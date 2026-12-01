@@ -168,6 +168,10 @@ function Is-Special([string]$Relative) {
 }
 
 function Install-Overlay([string]$Game, [string]$Payload) {
+    $gameDrive = New-Object IO.DriveInfo([IO.Path]::GetPathRoot($Game))
+    if ($gameDrive.AvailableFreeSpace -lt 1610612736) {
+        throw 'The game drive needs at least 1.5 GB free space for the upstream test overlay.'
+    }
     $backupRoot = Join-Path $Game '.b580-rtx-test-backup'
     $statePath = Join-Path $backupRoot 'state.json'
     if (Test-Path -LiteralPath $statePath) { throw "Active backup exists: $statePath" }
@@ -351,8 +355,15 @@ try {
         Install-Overlay $game $payload
         Write-Host 'Launching the upstream game directly. Close the game when the test is finished.'
         $launchArgs = @('-insecure', '-steam', '-novid', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1')
+        $launchStarted = Get-Date
         $process = Start-Process -FilePath (Join-Path $game 'left4dead2.exe') -WorkingDirectory $game -ArgumentList $launchArgs -PassThru -Wait
         $exitDescription = "exit-code-$($process.ExitCode)"
+        if (((Get-Date) - $launchStarted).TotalSeconds -lt 15) {
+            for ($attempt = 0; $attempt -lt 8; $attempt++) {
+                if (Get-Process -Name 'left4dead2' -ErrorAction SilentlyContinue) { break }
+                Start-Sleep -Seconds 2
+            }
+        }
         while (Get-Process -Name 'left4dead2' -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 2 }
     } catch {
         $exitDescription = "script-error: $($_.Exception.Message)"

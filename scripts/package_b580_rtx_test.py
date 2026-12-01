@@ -21,10 +21,11 @@ def build() -> bytes:
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for name in FILES:
-            content = (SOURCE / name).read_bytes()
+            content = (SOURCE / name).read_bytes().replace(b"\r\n", b"\n")
             if name.endswith(".cmd"):
-                content = content.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+                content = content.replace(b"\n", b"\r\n")
             info = zipfile.ZipInfo(name, date_time=(2026, 11, 30, 0, 0, 0))
+            info.create_system = 3
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
             archive.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
@@ -38,8 +39,12 @@ def main() -> None:
     args = parser.parse_args()
     expected = build()
     if args.check:
-        if args.check.read_bytes() != expected:
-            raise SystemExit(f"ZIP differs from tracked sources: {args.check}")
+        with zipfile.ZipFile(args.check) as actual_zip, zipfile.ZipFile(io.BytesIO(expected)) as expected_zip:
+            if actual_zip.namelist() != list(FILES):
+                raise SystemExit(f"Unexpected ZIP members: {args.check}")
+            for name in FILES:
+                if actual_zip.read(name) != expected_zip.read(name):
+                    raise SystemExit(f"ZIP member differs from tracked source: {name}")
         print(f"PASS: {args.check} matches tracked sources")
     else:
         destination = args.output or ROOT / "downloads" / "rtx-b580-upstream-baseline.zip"
