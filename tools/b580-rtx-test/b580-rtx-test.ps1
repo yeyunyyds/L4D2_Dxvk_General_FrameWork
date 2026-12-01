@@ -258,6 +258,13 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription) {
     }
     $gpus = @()
     try { $gpus = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion) } catch { }
+    $gameDllHashes = [ordered]@{}
+    foreach ($relative in @('bin\engine.dll', 'bin\studiorender.dll', 'bin\shaderapidx9.dll', 'bin\materialsystem.dll', 'left4dead2\bin\client.dll', 'left4dead2\bin\server.dll')) {
+        $modulePath = Join-Path $Game $relative
+        if (Test-Path -LiteralPath $modulePath -PathType Leaf) {
+            $gameDllHashes[$relative] = Get-Sha256 $modulePath
+        }
+    }
     $report = [ordered]@{
         schema = 1
         startedUtc = $state.startedUtc
@@ -266,6 +273,7 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription) {
         upstreamSha256 = $state.upstreamSha256
         baseModCommit = $state.baseModCommit
         gpu = $gpus
+        gameDllSha256 = $gameDllHashes
         copiedLogs = @($copied)
         settings = @('rtx.dlssPreset=2', 'rtx.upscalerType=3', 'rtx.enableRayReconstruction=False', 'rtx.dlfg.enable=False', 'rtx.reflexMode=0', 'rtx.isReflexEnabled=False', 'rtx.integrateIndirectMode=1', 'rtx.graphicsPreset=3')
     }
@@ -406,7 +414,7 @@ try {
             Restore-Overlay $game
         }
     }
-    if ($exitDescription -like 'script-error*') { exit 1 }
+    if ($exitDescription -ne 'exit-code-0') { exit 1 }
     exit 0
 } catch {
     [Console]::Error.WriteLine($_.ToString())
