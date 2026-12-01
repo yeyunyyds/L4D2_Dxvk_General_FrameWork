@@ -1,0 +1,559 @@
+{
+  "source_commit": "1fc8ded63a8491e9c1972eb2940d6cebbc20ad9e",
+  "method": "raw PE bytes, wildcard signature scan; not a loaded process test",
+  "dll_sha256": {
+    "client.dll": "4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d",
+    "engine.dll": "d451800729322f25bfc65d58a408edb4f4243a8ea8c26fabccbba4bc7ecc1db3",
+    "studiorender.dll": "a7efe8304d0e0bb5cfa87193d234670ea59ead1323d43a10da60b2fbd6f65d14",
+    "materialsystem.dll": "09fd324cd977d5d4e2a216ee831c07ff8b882efd024137c27de4155fbdfcf0ba",
+    "shaderapidx9.dll": "0db402cc58f86aa4318d5cdb59c8f081a77374448e5d0214a3618910568c3aa6"
+  },
+  "patterns": [
+    {
+      "line": 148,
+      "module": "SERVER_MOD",
+      "variable": "mdl_cache",
+      "result": "no_dll"
+    },
+    {
+      "line": 151,
+      "module": "SERVER_MOD",
+      "variable": "GetCurrentSkyCamera",
+      "result": "no_dll"
+    },
+    {
+      "line": 154,
+      "module": "SERVER_MOD",
+      "variable": "hk_addr__scene_ent_on_start_event",
+      "result": "no_dll"
+    },
+    {
+      "line": 155,
+      "module": "SERVER_MOD",
+      "variable": "hk_addr__scene_ent_on_finish_event",
+      "result": "no_dll"
+    },
+    {
+      "line": 156,
+      "module": "SERVER_MOD",
+      "variable": "fn_addr__util_remove",
+      "result": "no_dll"
+    },
+    {
+      "line": 157,
+      "module": "SERVER_MOD",
+      "variable": "nop_addr__unreachable_nav_msg_print",
+      "result": "no_dll"
+    },
+    {
+      "line": 161,
+      "module": "ENGINE_MOD",
+      "variable": "engine_renderer",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        694194
+      ]
+    },
+    {
+      "line": 165,
+      "module": "ENGINE_MOD",
+      "variable": "hoststate_worldbrush_data_ptr",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        380755
+      ]
+    },
+    {
+      "line": 166,
+      "module": "ENGINE_MOD",
+      "variable": "current_view_origin",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        756803
+      ]
+    },
+    {
+      "line": 167,
+      "module": "ENGINE_MOD",
+      "variable": "current_view_forward",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        799209
+      ]
+    },
+    {
+      "line": 168,
+      "module": "ENGINE_MOD",
+      "variable": "visframecount",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        838234
+      ]
+    },
+    {
+      "line": 173,
+      "module": "ENGINE_MOD",
+      "variable": "R_CullNode",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1030288
+      ]
+    },
+    {
+      "line": 174,
+      "module": "ENGINE_MOD",
+      "variable": "CM_LeafArea",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1357536
+      ]
+    },
+    {
+      "line": 177,
+      "module": "ENGINE_MOD",
+      "variable": "hk_addr__on_map_load",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        971868
+      ]
+    },
+    {
+      "line": 178,
+      "module": "ENGINE_MOD",
+      "variable": "hk_addr__on_host_disconnect",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1647425
+      ]
+    },
+    {
+      "line": 179,
+      "module": "ENGINE_MOD",
+      "variable": "hk_addr__on_host_change_level",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1623160
+      ]
+    },
+    {
+      "line": 180,
+      "module": "ENGINE_MOD",
+      "variable": "nop_addr__cdispinfo_render",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        722917
+      ]
+    },
+    {
+      "line": 181,
+      "module": "ENGINE_MOD",
+      "variable": "hk_addr__pre_recursive_world_node",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        854600
+      ]
+    },
+    {
+      "line": 182,
+      "module": "ENGINE_MOD",
+      "variable": "jmp_addr__cullnode01",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        838629
+      ]
+    },
+    {
+      "line": 183,
+      "module": "ENGINE_MOD",
+      "variable": "retn_addr__cullnode_cull",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        838965
+      ]
+    },
+    {
+      "line": 184,
+      "module": "ENGINE_MOD",
+      "variable": "retn_addr__cullnode_skip",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        838648
+      ]
+    },
+    {
+      "line": 185,
+      "module": "ENGINE_MOD",
+      "variable": "nop_addr__cullnode_backface_check01",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        838849
+      ]
+    },
+    {
+      "line": 186,
+      "module": "ENGINE_MOD",
+      "variable": "nop_addr__cullnode_backface_check02",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        838859
+      ]
+    },
+    {
+      "line": 187,
+      "module": "ENGINE_MOD",
+      "variable": "nop_addr__drawleaf_backface_check",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        837863
+      ]
+    },
+    {
+      "line": 188,
+      "module": "ENGINE_MOD",
+      "variable": "nop_addr__draw_opaque_bmodel_backface_check",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        857680
+      ]
+    },
+    {
+      "line": 189,
+      "module": "ENGINE_MOD",
+      "variable": "hk_addr__start_sound",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        111798
+      ]
+    },
+    {
+      "line": 191,
+      "module": "ENGINE_MOD",
+      "variable": "fn_addr__debug_overlay_add_text",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        111620
+      ]
+    },
+    {
+      "line": 195,
+      "module": "ENGINE_MOD",
+      "variable": "fn_addr__debug_overlay_add_text_colored",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        894783
+      ]
+    },
+    {
+      "line": 199,
+      "module": "ENGINE_MOD",
+      "variable": "fn_addr__point_leafnum",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1353040
+      ]
+    },
+    {
+      "line": 204,
+      "module": "CLIENT_MOD",
+      "variable": "g_vecCurrentRenderOrigin",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1885130
+      ]
+    },
+    {
+      "line": 205,
+      "module": "CLIENT_MOD",
+      "variable": "s_viewFadeColor",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1849715
+      ]
+    },
+    {
+      "line": 206,
+      "module": "CLIENT_MOD",
+      "variable": "material_system_ptr",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        69494
+      ]
+    },
+    {
+      "line": 207,
+      "module": "CLIENT_MOD",
+      "variable": "modelinfo_ptr",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        99894
+      ]
+    },
+    {
+      "line": 208,
+      "module": "CLIENT_MOD",
+      "variable": "camera_forward_vector",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1810392
+      ]
+    },
+    {
+      "line": 209,
+      "module": "CLIENT_MOD",
+      "variable": "viewid",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1885244
+      ]
+    },
+    {
+      "line": 215,
+      "module": "CLIENT_MOD",
+      "variable": "hk_addr__cviewrenderer_renderview",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1926547
+      ]
+    },
+    {
+      "line": 216,
+      "module": "CLIENT_MOD",
+      "variable": "hk_addr__skyboxview_draw_internal",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1913757
+      ]
+    },
+    {
+      "line": 217,
+      "module": "CLIENT_MOD",
+      "variable": "jmp_addr__extract_culled_renderables",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        773798
+      ]
+    },
+    {
+      "line": 218,
+      "module": "CLIENT_MOD",
+      "variable": "nop_addr__simple_world_view_intersect_water_check",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1894623
+      ]
+    },
+    {
+      "line": 219,
+      "module": "CLIENT_MOD",
+      "variable": "hk_addr__draw_player_thirdperson_mesh_check01",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        2238545
+      ]
+    },
+    {
+      "line": 220,
+      "module": "CLIENT_MOD",
+      "variable": "hk_addr__draw_player_thirdperson_mesh_check02",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        2238567
+      ]
+    },
+    {
+      "line": 221,
+      "module": "CLIENT_MOD",
+      "variable": "hk_addr__draw_player_thirdperson_mesh_check03",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        2238591
+      ]
+    },
+    {
+      "line": 222,
+      "module": "CLIENT_MOD",
+      "variable": "retn_addr__draw_player_thirdperson_mesh",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        2238719
+      ]
+    },
+    {
+      "line": 223,
+      "module": "CLIENT_MOD",
+      "variable": "hk_addr__impact_marks_pshadow",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1015198
+      ]
+    },
+    {
+      "line": 229,
+      "module": "CLIENT_MOD",
+      "variable": "hk_addr__render_spritecard_new",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        3969983
+      ]
+    },
+    {
+      "line": 230,
+      "module": "CLIENT_MOD",
+      "variable": "hk_addr__rope_mgr_draw_render_cache",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        601661
+      ]
+    },
+    {
+      "line": 231,
+      "module": "CLIENT_MOD",
+      "variable": "hk_addr__glow_overlay_draw",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        1078544
+      ]
+    },
+    {
+      "line": 232,
+      "module": "CLIENT_MOD",
+      "variable": "nop_addr__func_area_portal_window_draw_mdl",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        482574
+      ]
+    },
+    {
+      "line": 233,
+      "module": "CLIENT_MOD",
+      "variable": "fn_addr__add_console_cmd",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        4008848
+      ]
+    },
+    {
+      "line": 234,
+      "module": "CLIENT_MOD",
+      "variable": "fn_addr__get_bone_transform",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        206272
+      ]
+    },
+    {
+      "line": 236,
+      "module": "CLIENT_MOD",
+      "variable": "fn_addr__lookup_bone",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        576770
+      ]
+    },
+    {
+      "line": 240,
+      "module": "CLIENT_MOD",
+      "variable": "fn_addr__get_model_ptr",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        5440
+      ]
+    },
+    {
+      "line": 245,
+      "module": "RENDERER_MOD",
+      "variable": "d3d_device_ptr",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        21084
+      ]
+    },
+    {
+      "line": 246,
+      "module": "RENDERER_MOD",
+      "variable": "shaderapi_ptr",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        23664
+      ]
+    },
+    {
+      "line": 252,
+      "module": "RENDERER_MOD",
+      "variable": "kh_addr__cmeshdx8_renderpass_pre_draw",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        45818
+      ]
+    },
+    {
+      "line": 253,
+      "module": "RENDERER_MOD",
+      "variable": "kh_addr__cmeshdx8_renderpass_post_draw",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        46170
+      ]
+    },
+    {
+      "line": 267,
+      "module": "STUDIORENDER_MOD",
+      "variable": "hk_addr__studio_draw_static_mesh",
+      "result": "match",
+      "count": 1,
+      "offsets": [
+        58235
+      ]
+    }
+  ]
+}

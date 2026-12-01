@@ -1,0 +1,39 @@
+# 上游 L4D2 RTX 在 Arc B580 上的兼容性审查
+
+## 审查范围与结论
+
+本次在独立工作树 `research/l4d2-rtx-b580` 审查，没有修改 GF 的运行代码。完整克隆的上游源码位于 `/workspace/l4d2-rtx-upstream`，提交 `1fc8ded63a8491e9c1972eb2940d6cebbc20ad9e`（`develop`，2026-07-26），含 `deps/toml11` 及其递归子模块。定制的 `dxvk-remix` 源码位于 `/workspace/l4d2-dxvk-remix-upstream`，分支 `game/l4d2_rebase1`，提交 `b73eb23053aa50d3787b0c6c8b4b8ae49962880e`（2026-07-23）。这些目录是本机研究副本，不纳入 GF Git 历史。
+
+**代码审查没有发现 Intel 厂商 ID 硬拒绝。** 定制 Remix 源码有非 NVIDIA 的低画质和 Ray Query 默认路径，且包含 XeSS 后端。因此在 B580 上尝试上游原始光追基线有技术依据。**尚不能宣称运行成功**：上游 `rtx.conf` 未提供 Intel 专用配置，Remix 的默认上采样器仍是 DLSS；打包的 64 位 runtime 及 Bridge 尚未在这套组合上实机验证。GF 以另一套 runtime 完成的 B580 最小 RT 图像，只证明 GPU 能执行该类工作，不证明上游游戏包能正常运行。
+
+## 启动链和与 GF 的关系
+
+上游使用 `bin/winmm.dll`/dxwrapper 加载 x86 `l4d2-rtx.dll`，`bin/d3d9.dll` 是 x86 Remix 客户端，`.trex/NvRemixBridge.exe` 与打包的 `d3d9_runtime.zip` 中 runtime 是 x64。`src_installer/installer.cpp` 还把 base remix mod 视作游戏正常运行的必要资源。`assets/run-l4d2-rtx.bat` 提供固定启动参数。构建工作流用 Win32 编译 Mod，并在打包时解开 runtime ZIP。单独克隆源码不等于可直接安装的成品。
+
+这条链会占用与 LDB/GF 相同的 `bin/d3d9.dll` 入口，且启用上游自己的 Bridge。**必须在隔离的游戏目录中试验**；直接覆盖现有 LDB/FG 安装无法判断是上游兼容性、DLL 冲突还是 GF 干扰。首次验收目标应为上游原始画面，不同时加入 GF 的光追重建或插帧。
+
+## B580 相关项
+
+| 项目 | 代码证据 | 判断 |
+| --- | --- | --- |
+| GPU 厂商准入 | 定制 runtime `src/dxvk/dxvk_adapter.h` 将 Intel 识别为 `0x8086`；`dxvk_device_filter.cpp` 没有 NVIDIA 白名单；驱动最低版本检查在 `dxvk_adapter.cpp` 只对 NVIDIA 执行 | 未见 B580 硬拒绝 |
+| Vulkan 能力 | `dxvk_extensions.h` 将 `VK_KHR_acceleration_structure`、`VK_KHR_ray_query`、`VK_KHR_ray_tracing_pipeline`、`VK_KHR_buffer_device_address` 等列为 Required；缺失时 `dxvk_adapter.cpp` 会中止设备创建 | 必须以 B580 实机 `remix-dxvk.log` 核验，不能凭厂商推断 |
+| 光追路径 | `rtx_options.cpp` 对非 NVIDIA 选择 Low 与 Ray Query；`rtx.useRTXDI = True` 是直接光算法开关 | 存在跨厂商路径，但完整场景质量与性能未验证 |
+| NVIDIA 专有功能 | `rtx_nrc_context.cpp` 对非 NVIDIA 停用 NRC；DLSS、Ray Reconstruction、DLFG、Reflex 依赖各自硬件/驱动接口 | B580 基线应关闭这些功能；不能把初始化失败当作核心 RT 失败 |
+| 默认上采样 | `rtx_options.h` 默认 `upscalerType = DLSS`、`enableRayReconstruction = true`、`dlssPreset = On`；上游 `assets/rtx.conf` 未覆盖这些选项。源码同时提供 XeSS、TAAU 与 NIS | 这是首轮 B580 配置风险；需显式改为非 DLSS 路径并验证实际生效 |
+| CPU 性能 | 上游 README 与 `main_module.cpp` 强制 `mat_queue_mode=0`、`mat_softwareskin=1`，并关闭部分线程化路径 | 接受这条基线可降低移植变量，但 FPS 不可借此预测 |
+| 定制 runtime | README 指向 `xoxor4d/dxvk-remix` 的游戏分支；仓库带有约 201 MiB 的 x64 runtime DLL ZIP，其内部文件时间为 2026-07-24 | 普通官方 DXVK 或 GF 当前 runtime 不能直接等价替换 |
+
+## 2026-11-25 游戏 DLL 静态核对
+
+使用用户此前提供的 `client.dll`、`engine.dll`、`studiorender.dll`、`materialsystem.dll`、`shaderapidx9.dll`，把 `src/game/l4d2.cpp` 中启用的 57 条特征码按字节和通配符扫描文件。可检查的 **51 条全部恰好命中一次**：client 23、engine 23、shaderapidx9 4、studiorender 1。没有提供 `server.dll`，其 6 条未核。`materialsystem.dll` 未被这些特征码直接扫描。DLL SHA256 与逐项结果见同目录的 `l4d2-rtx-b580-patterns.json`。
+
+这项检查比版本日期推断更强，但仍只是**磁盘文件的静态特征码检查**。它没有验证加载后的相对地址、结构体布局、vtable 槽位、实际 hook 安装、Mod 初始化、地图加载或画面。特征码虽全部唯一，仍可能因语义变化而指向功能不再相同的代码。上游 `l4d2.cpp` 在缺失特征码时记录数量但仍进入模块注册，因此不能把启动日志有输出当作所有 Hook 安全。当前上游源码和随仓库 runtime 均早于 11 月游戏更新。
+
+## 后续一次实机试验的判定点
+
+1. 在隔离目录安装**完整的同一上游版本**：x86 Mod、x86 D3D9 客户端、x64 Bridge/runtime、配置和 base remix mod。核对启动时实际加载的 DLL 路径与版本。
+2. 用独立配置禁用 DLSS/Ray Reconstruction/DLFG/Reflex，优先使用 XeSS 或 TAAU；保留低画质和 Ray Query。核对日志的最终选项，而不只看配置文件。
+3. 一次运行收集 `remix-dxvk.log`、Bridge/Mod 日志和一张进入地图的真实画面。先确认设备创建、Remix API、地图加载、静态世界和动态模型；再判断是否为 B580 驱动能力问题或内容问题。
+
+当前最不确定的是 runtime 实际设备创建和默认 DLSS 关闭后是否能出图；已核的 Hook 特征码不应再被当作本轮的首要障碍。未在此云环境运行 Windows 游戏或 B580 实机测试。
