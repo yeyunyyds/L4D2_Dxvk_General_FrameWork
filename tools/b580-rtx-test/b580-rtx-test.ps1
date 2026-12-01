@@ -329,21 +329,40 @@ try {
         $fixture = Join-Path $toolDir 'verify-fixture'
         if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
         [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'bin'))
+        [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'bin\.trex'))
+        [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'rtx-remix\logs'))
         [IO.File]::WriteAllText((Join-Path $fixture 'left4dead2.exe'), 'fixture')
         [IO.File]::WriteAllText((Join-Path $fixture 'bin\d3d9.dll'), 'original-d3d9')
+        [IO.File]::WriteAllText((Join-Path $fixture 'bin\.trex\original.txt'), 'original-trex')
+        [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\logs\old.log'), 'old-log')
         [IO.File]::WriteAllText((Join-Path $fixture 'rtx.conf'), 'original-rtx-conf')
         try {
             Install-Overlay $fixture $payload
             if ((Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -notmatch 'rtx.upscalerType = 3') {
                 throw 'B580 config was not installed'
             }
+            [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'rtx-remix\logs'))
+            [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\logs\remix-dxvk.log'), 'fixture-runtime-log')
+            $evidenceZip = Collect-Evidence $fixture 'fixture-exit-code-0'
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $evidenceArchive = [IO.Compression.ZipFile]::OpenRead($evidenceZip)
+            try {
+                $entryNames = @($evidenceArchive.Entries | ForEach-Object { $_.FullName })
+                if ($entryNames -notcontains 'rtx-remix/logs/remix-dxvk.log' -or
+                    $entryNames -notcontains 'test-report.json') {
+                    throw 'Evidence ZIP omitted runtime log or report'
+                }
+            } finally { $evidenceArchive.Dispose() }
         } finally {
             if (Test-Path -LiteralPath (Join-Path $fixture '.b580-rtx-test-backup\state.json')) {
                 Restore-Overlay $fixture
             }
         }
         if ((Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -ne 'original-rtx-conf' -or
-            (Get-Content -LiteralPath (Join-Path $fixture 'bin\d3d9.dll') -Raw) -ne 'original-d3d9') {
+            (Get-Content -LiteralPath (Join-Path $fixture 'bin\d3d9.dll') -Raw) -ne 'original-d3d9' -or
+            (Get-Content -LiteralPath (Join-Path $fixture 'bin\.trex\original.txt') -Raw) -ne 'original-trex' -or
+            (Get-Content -LiteralPath (Join-Path $fixture 'rtx-remix\logs\old.log') -Raw) -ne 'old-log' -or
+            (Test-Path -LiteralPath (Join-Path $fixture 'rtx-remix\logs\remix-dxvk.log'))) {
             throw 'Overlay restore changed original files'
         }
         Remove-Item -LiteralPath $fixture -Recurse -Force

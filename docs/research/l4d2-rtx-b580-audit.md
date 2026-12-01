@@ -10,7 +10,7 @@
 
 上游使用 `bin/winmm.dll`/dxwrapper 加载 x86 `l4d2-rtx.dll`，`bin/d3d9.dll` 是 x86 Remix 客户端，`.trex/NvRemixBridge.exe` 与打包的 `d3d9_runtime.zip` 中 runtime 是 x64。`src_installer/installer.cpp` 还把 base remix mod 视作游戏正常运行的必要资源。`assets/run-l4d2-rtx.bat` 提供固定启动参数。构建工作流用 Win32 编译 Mod，并在打包时解开 runtime ZIP。单独克隆源码不等于可直接安装的成品。
 
-这条链会占用与 LDB/GF 相同的 `bin/d3d9.dll` 入口，且启用上游自己的 Bridge。**必须在隔离的游戏目录中试验**；直接覆盖现有 LDB/FG 安装无法判断是上游兼容性、DLL 冲突还是 GF 干扰。首次验收目标应为上游原始画面，不同时加入 GF 的光追重建或插帧。
+这条链会占用与 LDB/GF 相同的 `bin/d3d9.dll` 入口，且启用上游自己的 Bridge。测试时必须隔离两套文件；直接混装无法判断是上游兼容性、DLL 冲突还是 GF 干扰。首次验收目标应为上游原始画面，不同时加入 GF 的光追重建或插帧。下述测试工具通过临时移开现有文件、测试后恢复来隔离组合，无需再复制一整份游戏。
 
 ## B580 相关项
 
@@ -26,7 +26,7 @@
 
 ## 2026-11-25 游戏 DLL 静态核对
 
-使用用户此前提供的 `client.dll`、`engine.dll`、`studiorender.dll`、`materialsystem.dll`、`shaderapidx9.dll`，把 `src/game/l4d2.cpp` 中启用的 57 条特征码按字节和通配符扫描文件。可检查的 **51 条全部恰好命中一次**：client 23、engine 23、shaderapidx9 4、studiorender 1。没有提供 `server.dll`，其 6 条未核。`materialsystem.dll` 未被这些特征码直接扫描。DLL SHA256 与逐项结果见同目录的 `l4d2-rtx-b580-patterns.json`。
+使用用户此前提供的 `client.dll`、`engine.dll`、`studiorender.dll`、`materialsystem.dll`、`shaderapidx9.dll`，把 `src/game/l4d2.cpp` 中启用的 57 条特征码按字节和通配符扫描文件。可检查的 **51 条全部恰好命中一次**：client 23、engine 23、shaderapidx9 4、studiorender 1。没有提供 `server.dll`，其 6 条未核。`materialsystem.dll` 未被这些特征码直接扫描。DLL SHA256 与逐项结果见同目录的 `l4d2-rtx-b580-patterns.json`。官方发布标签 `v1.2.0-1` 指向 `90310d9b738a39560b386425dd493ef5d07bbde6`；它与已扫描的 `develop` 提交在 `src/game/l4d2.cpp` 及两个主要渲染 Hook 模块上没有差异，因此此项静态结果也适用于发布包对应源码。
 
 这项检查比版本日期推断更强，但仍只是**磁盘文件的静态特征码检查**。它没有验证加载后的相对地址、结构体布局、vtable 槽位、实际 hook 安装、Mod 初始化、地图加载或画面。特征码虽全部唯一，仍可能因语义变化而指向功能不再相同的代码。上游 `l4d2.cpp` 在缺失特征码时记录数量但仍进入模块注册，因此不能把启动日志有输出当作所有 Hook 安全。当前上游源码和随仓库 runtime 均早于 11 月游戏更新。
 
@@ -37,3 +37,9 @@
 3. 一次运行收集 `remix-dxvk.log`、Bridge/Mod 日志和一张进入地图的真实画面。先确认设备创建、Remix API、地图加载、静态世界和动态模型；再判断是否为 B580 驱动能力问题或内容问题。
 
 当前最不确定的是 runtime 实际设备创建和默认 DLSS 关闭后是否能出图；已核的 Hook 特征码不应再被当作本轮的首要障碍。未在此云环境运行 Windows 游戏或 B580 实机测试。
+
+## 可复现的首次测试工具
+
+[B580 上游基线测试引导包](../../downloads/rtx-b580-upstream-baseline.zip) 内含一个启动 CMD、一个异常恢复 CMD 和 PowerShell 脚本。它从官方发布地址下载 `L4D2-Remix-CompatibilityMod-1.2.0.zip`（SHA256 `4e7ed77a68f5af3ab8f7210b2be1e5cdfb4c0ecc247c333d802f7fd1dc48ffaa`），再下载 base mod 提交 `723bfb0f129a76c2a916444cf6e56dc3e082d288`（ZIP SHA256 `7c3f74968afccdfcac8e180bac8b3f827f9db38d4d4fc8be3757f2135d3a43a5`）。校验和解包均先于游戏目录改动。两份上游归档已经在云端逐文件通过 ZIP 完整性检查。
+
+首次配置使用低画质、Ray Query 自动路径、ReSTIR GI 和 TAAU；明确停用 DLSS、Ray Reconstruction、DLFG 与 Reflex。脚本将原游戏文件和日志目录移到同盘备份，直接运行与上游批处理相同的游戏参数，游戏退出后收集新日志和 GPU 驱动信息、生成一个结果 ZIP，然后恢复原文件。中途关闭脚本时可用包内恢复 CMD。此工具的 Windows 模拟验证仅覆盖下载、校验、解包、文件架构、配置、安装与恢复；**不替代 B580 实机画面验收**。
