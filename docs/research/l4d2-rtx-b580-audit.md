@@ -50,6 +50,8 @@
 
 本轮停在主菜单加载页约 5 分钟。Runtime 于 `00:45:01` 尝试对游戏窗口建立 `UWM_REMIX_BRIDGE_REGISTER_THREADPROC_MSG` 消息通道，之后每 5 秒超时；直到 `00:50:40` 游戏退出时才建立。该握手依赖游戏窗口线程处理消息，超时本身不确定是根因还是窗口线程阻塞的后果。Mod 日志最后停在 Steam 配置目录输出，同时有 `L4D2Visual`、`L4D2DangoMusic` 和 `Left4Neko` 等外部 Hook；`-gamepadui` 也是相对上次新增的变量。退出码 `0xCFFFFFFF` 发生于用户主动结束进程后，不应被解释为 B580 设备异常。测试工具的模块采样因把 `ProcessModuleCollection` 当单个对象而报 `ModuleName` 属性错误；Bridge 和 Mod 自身日志已足以确认本轮实际链路，采样迭代需要修正。
 
+用户随后确认本机 `left4dead2.exe` 已被修改。上游兼容包不含游戏 EXE，脚本只启动现有 EXE，因此前述结果是**上游 Remix 渲染链运行在用户改版游戏上**，不是原版游戏的兼容性基线。改版 EXE 不必然阻止 DX9/Remix；本轮已证明设备和 Hook 初始化可以通过。但它可能改变菜单、消息循环或 Steam 启动行为，不能从当前日志单独排除。后续结果报告会包含该 EXE 的 SHA-256、大小和文件版本，方便绑定实验对象；不自动替换用户的 EXE。
+
 ## 可复现的首次测试工具
 
 [B580 上游基线测试引导包](../../downloads/rtx-b580-upstream-baseline.zip) 内含一个启动 CMD、一个异常恢复 CMD 和 PowerShell 脚本。它从官方发布地址下载 `L4D2-Remix-CompatibilityMod-1.2.0.zip`（SHA256 `4e7ed77a68f5af3ab8f7210b2be1e5cdfb4c0ecc247c333d802f7fd1dc48ffaa`），再下载 base mod 提交 `723bfb0f129a76c2a916444cf6e56dc3e082d288`（ZIP SHA256 `7c3f74968afccdfcac8e180bac8b3f827f9db38d4d4fc8be3757f2135d3a43a5`）。校验和解包均先于游戏目录改动。两份上游归档已经在云端逐文件通过 ZIP 完整性检查。

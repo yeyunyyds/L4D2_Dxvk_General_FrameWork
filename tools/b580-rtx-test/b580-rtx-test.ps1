@@ -272,6 +272,7 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription, [object]$Runt
             $gameDllHashes[$relative] = Get-Sha256 $modulePath
         }
     }
+    $gameExe = Get-Item -LiteralPath (Join-Path $Game 'left4dead2.exe')
     $report = [ordered]@{
         schema = 1
         startedUtc = $state.startedUtc
@@ -280,6 +281,11 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription, [object]$Runt
         upstreamSha256 = $state.upstreamSha256
         baseModCommit = $state.baseModCommit
         gpu = $gpus
+        gameExe = [ordered]@{
+            sha256 = Get-Sha256 $gameExe.FullName
+            bytes = $gameExe.Length
+            fileVersion = $gameExe.VersionInfo.FileVersion
+        }
         gameDllSha256 = $gameDllHashes
         copiedLogs = @($copied)
         runtimeEvidence = $RuntimeEvidence

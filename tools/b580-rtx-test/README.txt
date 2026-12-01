@@ -6,4 +6,4 @@ L4D2 RTX / Intel Arc B580 上游基线测试
 
 若脚本窗口提前关闭，先退出游戏，再运行 Recover-B580-RTX-Test.cmd。恢复完成前，原文件保存在游戏目录的 .b580-rtx-test-backup。无需关闭 Steam。
 
-工具固定下载官方 L4D2 RTX v1.2.0-1 与 base mod 提交 723bfb0f，先校验 SHA-256，再改动游戏目录。它保持上游 x86 客户端、x64 Bridge 和定制 Remix runtime 配套。本轮明确使用 TAAU、ReSTIR GI、低画质，并关闭 DLSS、Ray Reconstruction、DLFG 和 Reflex。原 LDB/GF 客户端与 Host 目录、旧 user.conf 及可能抢占加载顺序的 ReShade 代理 DLL 会备份并在测试后恢复。结果报告会记录实际加载的 ShaderAPI、D3D9 DLL 和 Bridge 进程。
+工具固定下载官方 L4D2 RTX v1.2.0-1 与 base mod 提交 723bfb0f，先校验 SHA-256，再改动游戏目录。它使用当前游戏目录的 left4dead2.exe，不替换该 EXE；报告记录它的 SHA-256。工具保持上游 x86 客户端、x64 Bridge 和定制 Remix runtime 配套。本轮明确使用 TAAU、ReSTIR GI、低画质，并关闭 DLSS、Ray Reconstruction、DLFG 和 Reflex。原 LDB/GF 客户端与 Host 目录、旧 user.conf 及可能抢占加载顺序的 ReShade 代理 DLL 会备份并在测试后恢复。结果报告会记录实际加载的 ShaderAPI、D3D9 DLL 和 Bridge 进程。
