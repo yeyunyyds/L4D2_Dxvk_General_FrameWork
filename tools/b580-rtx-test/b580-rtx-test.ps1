@@ -1,0 +1,373 @@
+param(
+    [ValidateSet('Run', 'Recover', 'Verify')][string]$Mode = 'Run',
+    [string]$GameDir = ''
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$toolDir = Split-Path -Parent $PSCommandPath
+$cacheDir = Join-Path $toolDir 'cache'
+$resultsDir = Join-Path $toolDir 'results'
+$stageDir = Join-Path $toolDir 'stage'
+$activeFile = Join-Path $toolDir 'active-session.json'
+$upstreamUrl = 'https://github.com/xoxor4d/l4d2-rtx/releases/download/v1.2.0-1/L4D2-Remix-CompatibilityMod-1.2.0.zip'
+$upstreamHash = '4e7ed77a68f5af3ab8f7210b2be1e5cdfb4c0ecc247c333d802f7fd1dc48ffaa'
+$baseCommit = '723bfb0f129a76c2a916444cf6e56dc3e082d288'
+$baseUrl = "https://codeload.github.com/xoxor4d/l4d2-rtx-base-mod/zip/$baseCommit"
+$baseHash = '7c3f74968afccdfcac8e180bac8b3f827f9db38d4d4fc8be3757f2135d3a43a5'
+$specialPaths = @('bin\.trex', 'l4d2-rtx', 'left4dead2\addons\l4d2rtx', 'rtx-remix\mods\l4d2rtx', 'rtx-remix\logs', 'rtx_comp')
+
+function Write-JsonFile([object]$Value, [string]$Path) {
+    $temp = "$Path.tmp"
+    $Value | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $temp -Encoding UTF8
+    Move-Item -LiteralPath $temp -Destination $Path -Force
+}
+
+function Get-Sha256([string]$Path) {
+    return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+function Assert-Game([string]$Path) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Path 'left4dead2.exe') -PathType Leaf)) {
+        throw "left4dead2.exe not found: $Path"
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $Path 'bin') -PathType Container)) {
+        throw "bin directory not found: $Path"
+    }
+    return (Resolve-Path -LiteralPath $Path).Path.TrimEnd('\')
+}
+
+function Resolve-Game([string]$Requested) {
+    if ($Requested -and $Requested.Trim()) { return Assert-Game $Requested.Trim('"') }
+    $candidates = New-Object 'System.Collections.Generic.List[string]'
+    foreach ($registryPath in @('HKCU:\Software\Valve\Steam', 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam')) {
+        try {
+            $steamPath = (Get-ItemProperty -LiteralPath $registryPath -ErrorAction Stop).SteamPath
+            if ($steamPath) { $candidates.Add((Join-Path $steamPath 'steamapps\common\Left 4 Dead 2')) }
+        } catch { }
+    }
+    if (${env:ProgramFiles(x86)}) {
+        $candidates.Add((Join-Path ${env:ProgramFiles(x86)} 'Steam\steamapps\common\Left 4 Dead 2'))
+    }
+    foreach ($candidate in $candidates) {
+        if (Test-Path -LiteralPath (Join-Path $candidate 'left4dead2.exe') -PathType Leaf) {
+            return Assert-Game $candidate
+        }
+    }
+    $answer = Read-Host 'Enter the Left 4 Dead 2 folder containing left4dead2.exe'
+    return Assert-Game $answer.Trim('"')
+}
+
+function Assert-NoGameProcess {
+    foreach ($processName in @('left4dead2', 'NvRemixBridge', 'L4D2Bridge64')) {
+        if (Get-Process -Name $processName -ErrorAction SilentlyContinue) {
+            throw "$processName is still running. Close the game and Bridge before continuing. Steam may remain open."
+        }
+    }
+}
+
+function Get-PinnedArchive([string]$Name, [string]$Url, [string]$ExpectedHash) {
+    [void][IO.Directory]::CreateDirectory($cacheDir)
+    $path = Join-Path $cacheDir $Name
+    if ((Test-Path -LiteralPath $path -PathType Leaf) -and (Get-Sha256 $path) -eq $ExpectedHash) {
+        Write-Host "Verified cached archive: $Name"
+        return $path
+    }
+    $partial = "$path.download"
+    if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial -Force }
+    Write-Host "Downloading $Name ..."
+    & curl.exe --fail --location --retry 3 --output $partial $Url
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $partial -PathType Leaf)) {
+        throw "Download failed: $Name"
+    }
+    $actualHash = Get-Sha256 $partial
+    if ($actualHash -ne $ExpectedHash) {
+        Remove-Item -LiteralPath $partial -Force
+        throw "SHA256 mismatch for $Name. Expected $ExpectedHash, got $actualHash"
+    }
+    Move-Item -LiteralPath $partial -Destination $path -Force
+    return $path
+}
+
+function Get-PeMachine([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $reader = New-Object IO.BinaryReader($stream)
+        if ($reader.ReadUInt16() -ne 0x5A4D) { throw "Not a PE file: $Path" }
+        $stream.Position = 0x3C
+        $peOffset = $reader.ReadUInt32()
+        $stream.Position = $peOffset
+        if ($reader.ReadUInt32() -ne 0x4550) { throw "Invalid PE header: $Path" }
+        return $reader.ReadUInt16()
+    } finally { $stream.Dispose() }
+}
+
+function Build-Payload {
+    if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+    [void][IO.Directory]::CreateDirectory($stageDir)
+    $upstreamZip = Get-PinnedArchive 'L4D2-Remix-CompatibilityMod-1.2.0.zip' $upstreamUrl $upstreamHash
+    $baseZip = Get-PinnedArchive 'l4d2-rtx-base-mod-723bfb0f.zip' $baseUrl $baseHash
+    $upstreamExtract = Join-Path $stageDir 'upstream'
+    $baseExtract = Join-Path $stageDir 'base'
+    Write-Host 'Extracting pinned upstream release and base mod ...'
+    Expand-Archive -LiteralPath $upstreamZip -DestinationPath $upstreamExtract -Force
+    Expand-Archive -LiteralPath $baseZip -DestinationPath $baseExtract -Force
+    $source = Join-Path $upstreamExtract 'L4D2-Remix-CompatibilityMod'
+    $baseSource = Join-Path $baseExtract "l4d2-rtx-base-mod-$baseCommit\mods\l4d2rtx"
+    if (-not (Test-Path -LiteralPath $source -PathType Container) -or
+        -not (Test-Path -LiteralPath (Join-Path $baseSource '_compatibility.usda') -PathType Leaf)) {
+        throw 'Upstream archive layout changed'
+    }
+    $payload = Join-Path $stageDir 'payload'
+    [void][IO.Directory]::CreateDirectory($payload)
+    Copy-Item -Path (Join-Path $source '*') -Destination $payload -Recurse -Force
+    $baseTarget = Join-Path $payload 'rtx-remix\mods\l4d2rtx'
+    [void][IO.Directory]::CreateDirectory($baseTarget)
+    Copy-Item -Path (Join-Path $baseSource '*') -Destination $baseTarget -Recurse -Force
+
+    $rtxConfig = Join-Path $payload 'rtx.conf'
+    $originalConfig = [IO.File]::ReadAllText($rtxConfig)
+    $settings = [ordered]@{
+        'rtx.dlssPreset' = '2'
+        'rtx.upscalerType' = '3'
+        'rtx.enableRayReconstruction' = 'False'
+        'rtx.dlfg.enable' = 'False'
+        'rtx.reflexMode' = '0'
+        'rtx.isReflexEnabled' = 'False'
+        'rtx.integrateIndirectMode' = '1'
+        'rtx.graphicsPreset' = '3'
+    }
+    foreach ($key in $settings.Keys) {
+        $originalConfig = [regex]::Replace($originalConfig, "(?m)^\s*$([regex]::Escape($key))\s*=.*(?:\r?\n|$)", '')
+    }
+    $lines = foreach ($key in $settings.Keys) { "$key = $($settings[$key])" }
+    $newConfig = $originalConfig.TrimEnd() + "`r`n`r`n# Arc B580 upstream baseline overrides`r`n" + ($lines -join "`r`n") + "`r`n"
+    [IO.File]::WriteAllText($rtxConfig, $newConfig, (New-Object System.Text.UTF8Encoding($false)))
+
+    $machines = [ordered]@{
+        'bin\d3d9.dll' = 0x14C
+        'l4d2-rtx.dll' = 0x14C
+        'bin\.trex\NvRemixBridge.exe' = 0x8664
+        'bin\.trex\d3d9.dll' = 0x8664
+    }
+    foreach ($relative in $machines.Keys) {
+        $found = Get-PeMachine (Join-Path $payload $relative)
+        if ($found -ne $machines[$relative]) { throw "Wrong PE architecture: $relative ($found)" }
+    }
+    return $payload
+}
+
+function Is-Special([string]$Relative) {
+    foreach ($special in $specialPaths) {
+        if ($Relative.Equals($special, [StringComparison]::OrdinalIgnoreCase) -or
+            $Relative.StartsWith("$special\", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Install-Overlay([string]$Game, [string]$Payload) {
+    $backupRoot = Join-Path $Game '.b580-rtx-test-backup'
+    $statePath = Join-Path $backupRoot 'state.json'
+    if (Test-Path -LiteralPath $statePath) { throw "Active backup exists: $statePath" }
+    if (Test-Path -LiteralPath $activeFile) { throw "Active test exists: $activeFile" }
+    if (Test-Path -LiteralPath $backupRoot) { Remove-Item -LiteralPath $backupRoot -Recurse -Force }
+    [void][IO.Directory]::CreateDirectory($backupRoot)
+    $specialMeta = @()
+    foreach ($relative in $specialPaths) {
+        $specialMeta += [ordered]@{ path = $relative; existed = [bool](Test-Path -LiteralPath (Join-Path $Game $relative)) }
+    }
+    $regularMeta = @()
+    $stagedFiles = @(Get-ChildItem -LiteralPath $Payload -File -Recurse)
+    foreach ($file in $stagedFiles) {
+        $relative = $file.FullName.Substring($Payload.Length + 1)
+        if (Is-Special $relative) { continue }
+        $target = Join-Path $Game $relative
+        $existed = Test-Path -LiteralPath $target -PathType Leaf
+        $regularMeta += [ordered]@{ path = $relative; existed = [bool]$existed }
+        if ($existed) {
+            $backupFile = Join-Path $backupRoot "files\$relative"
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($backupFile))
+            Copy-Item -LiteralPath $target -Destination $backupFile -Force
+        }
+    }
+    $state = [ordered]@{
+        schema = 1
+        startedUtc = (Get-Date).ToUniversalTime().ToString('o')
+        upstreamSha256 = $upstreamHash
+        baseModCommit = $baseCommit
+        special = @($specialMeta)
+        regular = @($regularMeta)
+    }
+    Write-JsonFile $state $statePath
+    Write-JsonFile @{ gameDir = $Game } $activeFile
+    foreach ($entry in $specialMeta) {
+        if (-not $entry.existed) { continue }
+        $sourcePath = Join-Path $Game $entry.path
+        $backupPath = Join-Path $backupRoot "trees\$($entry.path)"
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($backupPath))
+        Move-Item -LiteralPath $sourcePath -Destination $backupPath
+    }
+    foreach ($file in $stagedFiles) {
+        $relative = $file.FullName.Substring($Payload.Length + 1)
+        $target = Join-Path $Game $relative
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+        Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+    }
+    Write-Host 'Pinned upstream baseline installed. Existing files have recoverable backups.'
+}
+
+function Get-ActiveGame([string]$Requested) {
+    if ($Requested -and $Requested.Trim()) { return Assert-Game $Requested.Trim('"') }
+    if (-not (Test-Path -LiteralPath $activeFile -PathType Leaf)) {
+        throw "No active session file found. Pass the game directory to Recover-B580-RTX-Test.cmd."
+    }
+    $active = Get-Content -LiteralPath $activeFile -Raw | ConvertFrom-Json
+    return Assert-Game $active.gameDir
+}
+
+function Collect-Evidence([string]$Game, [string]$ExitDescription) {
+    $statePath = Join-Path $Game '.b580-rtx-test-backup\state.json'
+    $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+    $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
+    $folder = Join-Path $resultsDir "rtx-b580-$stamp"
+    [void][IO.Directory]::CreateDirectory($folder)
+    $windowStart = ([datetime]::Parse($state.startedUtc)).ToUniversalTime().AddMinutes(-2)
+    $copied = @()
+    foreach ($relativeRoot in @('rtx-remix\logs', 'rtx_comp')) {
+        $logRoot = Join-Path $Game $relativeRoot
+        if (-not (Test-Path -LiteralPath $logRoot -PathType Container)) { continue }
+        foreach ($file in @(Get-ChildItem -LiteralPath $logRoot -File -Recurse -ErrorAction SilentlyContinue)) {
+            if ($file.LastWriteTimeUtc -lt $windowStart) { continue }
+            $relative = $file.FullName.Substring($Game.Length + 1)
+            $target = Join-Path $folder $relative
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+            if ($file.Length -le 12582912 -and $file.Extension -ne '.dmp') {
+                Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+                $copied += $relative
+            } elseif ($file.Extension -in @('.log', '.txt')) {
+                Get-Content -LiteralPath $file.FullName -Tail 5000 | Set-Content -LiteralPath "$target.tail.txt" -Encoding UTF8
+                $copied += "$relative.tail.txt"
+            }
+        }
+    }
+    $gpus = @()
+    try { $gpus = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion) } catch { }
+    $report = [ordered]@{
+        schema = 1
+        startedUtc = $state.startedUtc
+        collectedUtc = (Get-Date).ToUniversalTime().ToString('o')
+        processExit = $ExitDescription
+        upstreamSha256 = $state.upstreamSha256
+        baseModCommit = $state.baseModCommit
+        gpu = $gpus
+        copiedLogs = @($copied)
+        settings = @('rtx.dlssPreset=2', 'rtx.upscalerType=3', 'rtx.enableRayReconstruction=False', 'rtx.dlfg.enable=False', 'rtx.reflexMode=0', 'rtx.isReflexEnabled=False', 'rtx.integrateIndirectMode=1', 'rtx.graphicsPreset=3')
+    }
+    Write-JsonFile $report (Join-Path $folder 'test-report.json')
+    Copy-Item -LiteralPath (Join-Path $Game 'rtx.conf') -Destination (Join-Path $folder 'effective-rtx.conf') -Force
+    $zipPath = "$folder.zip"
+    Compress-Archive -Path (Join-Path $folder '*') -DestinationPath $zipPath -Force
+    Write-Host "Upload this result ZIP: $zipPath"
+    return $zipPath
+}
+
+function Restore-Overlay([string]$Game) {
+    Assert-NoGameProcess
+    $backupRoot = Join-Path $Game '.b580-rtx-test-backup'
+    $statePath = Join-Path $backupRoot 'state.json'
+    if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) { throw "Backup state not found: $statePath" }
+    $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+    foreach ($entry in @($state.regular)) {
+        $target = Join-Path $Game $entry.path
+        $backupFile = Join-Path $backupRoot "files\$($entry.path)"
+        if ($entry.existed) {
+            if (-not (Test-Path -LiteralPath $backupFile -PathType Leaf)) { throw "Missing original backup: $backupFile" }
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+            Copy-Item -LiteralPath $backupFile -Destination $target -Force
+        } elseif (Test-Path -LiteralPath $target -PathType Leaf) {
+            Remove-Item -LiteralPath $target -Force
+        }
+    }
+    foreach ($entry in @($state.special)) {
+        $target = Join-Path $Game $entry.path
+        $backupPath = Join-Path $backupRoot "trees\$($entry.path)"
+        if (Test-Path -LiteralPath $backupPath -PathType Container) {
+            if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+            Move-Item -LiteralPath $backupPath -Destination $target
+        } elseif (-not $entry.existed -and (Test-Path -LiteralPath $target)) {
+            Remove-Item -LiteralPath $target -Recurse -Force
+        }
+    }
+    Remove-Item -LiteralPath $backupRoot -Recurse -Force
+    if (Test-Path -LiteralPath $activeFile) { Remove-Item -LiteralPath $activeFile -Force }
+    Write-Host 'Original game files restored.'
+}
+
+try {
+    if ($Mode -eq 'Recover') {
+        $game = Get-ActiveGame $GameDir
+        Assert-NoGameProcess
+        try { [void](Collect-Evidence $game 'recovered-after-interrupted-script') }
+        finally { Restore-Overlay $game }
+        exit 0
+    }
+    if (Test-Path -LiteralPath $activeFile) { throw "Restore the previous test first: $activeFile" }
+    $game = ''
+    if ($Mode -eq 'Run') {
+        $game = Resolve-Game $GameDir
+        Assert-NoGameProcess
+    }
+    $payload = Build-Payload
+    if ($Mode -eq 'Verify') {
+        $fixture = Join-Path $toolDir 'verify-fixture'
+        if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
+        [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'bin'))
+        [IO.File]::WriteAllText((Join-Path $fixture 'left4dead2.exe'), 'fixture')
+        [IO.File]::WriteAllText((Join-Path $fixture 'bin\d3d9.dll'), 'original-d3d9')
+        [IO.File]::WriteAllText((Join-Path $fixture 'rtx.conf'), 'original-rtx-conf')
+        try {
+            Install-Overlay $fixture $payload
+            if ((Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -notmatch 'rtx.upscalerType = 3') {
+                throw 'B580 config was not installed'
+            }
+        } finally {
+            if (Test-Path -LiteralPath (Join-Path $fixture '.b580-rtx-test-backup\state.json')) {
+                Restore-Overlay $fixture
+            }
+        }
+        if ((Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -ne 'original-rtx-conf' -or
+            (Get-Content -LiteralPath (Join-Path $fixture 'bin\d3d9.dll') -Raw) -ne 'original-d3d9') {
+            throw 'Overlay restore changed original files'
+        }
+        Remove-Item -LiteralPath $fixture -Recurse -Force
+        Write-Host 'PASS: pinned archives, PE architectures, B580 overrides, install and restore fixture.'
+        exit 0
+    }
+    $exitDescription = 'not-launched'
+    try {
+        Install-Overlay $game $payload
+        Write-Host 'Launching the upstream game directly. Close the game when the test is finished.'
+        $launchArgs = @('-insecure', '-steam', '-novid', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1')
+        $process = Start-Process -FilePath (Join-Path $game 'left4dead2.exe') -WorkingDirectory $game -ArgumentList $launchArgs -PassThru -Wait
+        $exitDescription = "exit-code-$($process.ExitCode)"
+        while (Get-Process -Name 'left4dead2' -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 2 }
+    } catch {
+        $exitDescription = "script-error: $($_.Exception.Message)"
+        Write-Warning $exitDescription
+    } finally {
+        if (Test-Path -LiteralPath (Join-Path $game '.b580-rtx-test-backup\state.json')) {
+            try { [void](Collect-Evidence $game $exitDescription) } catch { Write-Warning "Evidence collection failed: $_" }
+            Restore-Overlay $game
+        }
+    }
+    if ($exitDescription -like 'script-error*') { exit 1 }
+    exit 0
+} catch {
+    [Console]::Error.WriteLine($_.ToString())
+    exit 1
+} finally {
+    if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+}

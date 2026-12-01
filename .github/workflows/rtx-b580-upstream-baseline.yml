@@ -1,0 +1,40 @@
+name: Verify upstream RTX B580 baseline tool
+
+on:
+  push:
+    branches: [research/l4d2-rtx-b580]
+    paths:
+      - tools/b580-rtx-test/**
+      - scripts/package_b580_rtx_test.py
+      - downloads/rtx-b580-upstream-baseline.zip
+      - .github/workflows/rtx-b580-upstream-baseline.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check downloadable ZIP matches source
+        shell: pwsh
+        run: python scripts/package_b580_rtx_test.py --check downloads/rtx-b580-upstream-baseline.zip
+      - name: Verify pinned archives and reversible install
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/b580-rtx-test/b580-rtx-test.ps1 -Mode Verify
+          if ($LASTEXITCODE -ne 0) { throw "B580 upstream baseline verifier failed: $LASTEXITCODE" }
+          'PASS: pinned release, pinned base mod, PE architecture, install and restore' | Set-Content -Path b580-rtx-verification.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b580-rtx-verification
+          path: b580-rtx-verification.txt
+          if-no-files-found: error
