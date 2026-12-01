@@ -475,7 +475,9 @@ try {
         $env:DXVK_RAY_RECONSTRUCTION = '0'
         $env:RTX_DLFG_ENABLE = '0'
         $env:RTX_INTEGRATE_INDIRECT_MODE = '1'
-        $launchArgs = @('-insecure', '-steam', '-novid', '-dx9', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1')
+        # In this materialsystem build, -dx9 is consulted in the gamepad UI
+        # branch; the desktop branch only tests for -vulkan.
+        $launchArgs = @('-insecure', '-steam', '-novid', '-gamepadui', '-dx9', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1')
         $process = Start-Process -FilePath (Join-Path $game 'left4dead2.exe') -WorkingDirectory $game -ArgumentList $launchArgs -PassThru
         $runtimeEvidence = Watch-Runtime $game $process
         $exitDescription = "exit-code-$($process.ExitCode)"

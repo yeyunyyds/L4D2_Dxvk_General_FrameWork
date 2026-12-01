@@ -2,7 +2,7 @@ L4D2 RTX / Intel Arc B580 上游基线测试
 
 1. 将本 ZIP 解压到至少有 5 GB 可用空间的位置。Steam 可以保持运行；先关闭 L4D2 和 Bridge。
 2. 双击 Start-B580-RTX-Test.cmd。若游戏不在默认 Steam 目录，按提示输入含 left4dead2.exe 的游戏文件夹路径。
-3. 等待下载、校验和启动。脚本会以 -dx9 启动，进入地图后观察场景及人物是否显示，然后正常关闭游戏。脚本自动生成 results/rtx-b580-*.zip 并恢复原文件。上传该结果 ZIP；若能附一张进图截图更好。
+3. 等待下载、校验和启动。脚本会以 -gamepadui -dx9 启动以选择 DX9 ShaderAPI；这次菜单样式可能变化。进入地图后观察场景及人物是否显示，然后正常关闭游戏。脚本自动生成 results/rtx-b580-*.zip 并恢复原文件。上传该结果 ZIP；若能附一张进图截图更好。
 
 若脚本窗口提前关闭，先退出游戏，再运行 Recover-B580-RTX-Test.cmd。恢复完成前，原文件保存在游戏目录的 .b580-rtx-test-backup。无需关闭 Steam。
 

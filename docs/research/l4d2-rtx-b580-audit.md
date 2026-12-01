@@ -44,7 +44,7 @@
 
 上游发布 DLL 的偏移 `0xA861C` 对应 `shaderapi_ptr` 特征码查询；异常发生于 Mod 等待渲染模块约 30 秒后。游戏当前的 `shaderapivk.dll` 导入 `DXVK_D3D9.DLL`，而 Mod 代码固定等待 `shaderapidx9.dll` 并扫描它。因此最强解释是测试仍走 Vulkan ShaderAPI/LDB，而 Mod 走 DX9 ShaderAPI 路径；异常信息文本未收集，不能把根因说成已完全证明。`l4d2-rtx.dll` 本身早于 11 月游戏更新，其他运行期 Hook 问题仍须在隔离后排查。
 
-测试工具原先只移开 `bin/.trex` 等路径，遗漏 `bin/dxvk_d3d9.dll` 与 `bin/.l4d2bridge`；并且没有创建上游 Mod 写 `rtx_comp/logfile.txt` 所需的父目录，导致日志空缺。新版在同盘备份这两处 LDB 路径，以游戏二进制明确支持的 `-dx9` 启动，检查上游 x86 客户端 SHA，创建日志目录，并记录实际加载的 `shaderapidx9.dll`/`shaderapivk.dll`、D3D9 DLL 与 Bridge 进程。只有观察到 `NvRemixBridge.exe` 和 DX9 ShaderAPI，才进入 B580 上游光追能力判定。
+测试工具原先只移开 `bin/.trex` 等路径，遗漏 `bin/dxvk_d3d9.dll` 与 `bin/.l4d2bridge`；并且没有创建上游 Mod 写 `rtx_comp/logfile.txt` 所需的父目录，导致日志空缺。新版在同盘备份这两处 LDB 路径，检查上游 x86 客户端 SHA，创建日志目录，并记录实际加载的 `shaderapidx9.dll`/`shaderapivk.dll`、D3D9 DLL 与 Bridge 进程。当前 `materialsystem.dll` 的普通 UI 分支只检查 `-vulkan`；其 gamepad UI 分支才检查 `-dx9`。因此测试启动用 `-gamepadui -dx9` 明确选择 DX9 ShaderAPI，菜单样式可能变化。只有观察到 `NvRemixBridge.exe` 和 DX9 ShaderAPI，才进入 B580 上游光追能力判定。
 
 ## 可复现的首次测试工具
 
@@ -52,4 +52,4 @@
 
 发布 ZIP 中的 x86 `bin/d3d9.dll` SHA256 为 `566e8d255df59beded739dbec381a4cf8fd1ed86da9080e01c03e49651077055`，x64 `.trex/d3d9.dll` 为 `9c099dcf0bd6eba4fbba50958cd08865cb752a60f73aa095121292633e7bef23`；它们与上游源码仓库携带的对应二进制逐字节一致。测试工具使用发布包原件，不混搭 GF 的 Bridge/runtime。
 
-首次配置使用低画质、Ray Query 自动路径、ReSTIR GI 和 TAAU；明确停用 DLSS、Ray Reconstruction、DLFG 与 Reflex。定制 runtime 的 `user.conf` 配置层高于 `rtx.conf`，故脚本也临时隔离旧 `user.conf`，并为子进程设置关键环境变量。脚本将原游戏文件、旧 Remix mods、LDB 客户端/Host 目录和日志目录移到同盘备份，以 `-dx9` 启动，游戏退出后收集新日志、实际加载模块、Bridge 进程、GPU 驱动信息、游戏 DLL 哈希与进程退出码，生成一个结果 ZIP，然后恢复原文件。中途关闭脚本时可用包内恢复 CMD。Windows CI 验证下载、校验、解包、文件架构、模拟日志打包和安装恢复；**不替代 B580 实机画面验收**。
+首次配置使用低画质、Ray Query 自动路径、ReSTIR GI 和 TAAU；明确停用 DLSS、Ray Reconstruction、DLFG 与 Reflex。定制 runtime 的 `user.conf` 配置层高于 `rtx.conf`，故脚本也临时隔离旧 `user.conf`，并为子进程设置关键环境变量。脚本将原游戏文件、旧 Remix mods、LDB 客户端/Host 目录和日志目录移到同盘备份，以 `-gamepadui -dx9` 启动，游戏退出后收集新日志、实际加载模块、Bridge 进程、GPU 驱动信息、游戏 DLL 哈希与进程退出码，生成一个结果 ZIP，然后恢复原文件。中途关闭脚本时可用包内恢复 CMD。Windows CI 验证下载、校验、解包、文件架构、模拟日志打包和安装恢复；**不替代 B580 实机画面验收**。
