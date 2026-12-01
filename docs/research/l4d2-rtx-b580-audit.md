@@ -42,4 +42,4 @@
 
 [B580 上游基线测试引导包](../../downloads/rtx-b580-upstream-baseline.zip) 内含一个启动 CMD、一个异常恢复 CMD 和 PowerShell 脚本。它从官方发布地址下载 `L4D2-Remix-CompatibilityMod-1.2.0.zip`（SHA256 `4e7ed77a68f5af3ab8f7210b2be1e5cdfb4c0ecc247c333d802f7fd1dc48ffaa`），再下载 base mod 提交 `723bfb0f129a76c2a916444cf6e56dc3e082d288`（ZIP SHA256 `7c3f74968afccdfcac8e180bac8b3f827f9db38d4d4fc8be3757f2135d3a43a5`）。校验和解包均先于游戏目录改动。两份上游归档已经在云端逐文件通过 ZIP 完整性检查。
 
-首次配置使用低画质、Ray Query 自动路径、ReSTIR GI 和 TAAU；明确停用 DLSS、Ray Reconstruction、DLFG 与 Reflex。脚本将原游戏文件和日志目录移到同盘备份，直接运行与上游批处理相同的游戏参数，游戏退出后收集新日志和 GPU 驱动信息、生成一个结果 ZIP，然后恢复原文件。中途关闭脚本时可用包内恢复 CMD。此工具的 Windows 模拟验证仅覆盖下载、校验、解包、文件架构、配置、安装与恢复；**不替代 B580 实机画面验收**。
+首次配置使用低画质、Ray Query 自动路径、ReSTIR GI 和 TAAU；明确停用 DLSS、Ray Reconstruction、DLFG 与 Reflex。定制 runtime 的 `user.conf` 配置层高于 `rtx.conf`，故脚本也临时隔离旧 `user.conf`，并为子进程设置关键环境变量。脚本将原游戏文件和日志目录移到同盘备份，直接运行与上游批处理相同的游戏参数，游戏退出后收集新日志和 GPU 驱动信息、生成一个结果 ZIP，然后恢复原文件。中途关闭脚本时可用包内恢复 CMD。此工具的 Windows 模拟验证仅覆盖下载、校验、解包、文件架构、配置、安装与恢复；**不替代 B580 实机画面验收**。

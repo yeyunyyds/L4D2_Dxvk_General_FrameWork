@@ -17,7 +17,7 @@ $upstreamHash = '4e7ed77a68f5af3ab8f7210b2be1e5cdfb4c0ecc247c333d802f7fd1dc48ffa
 $baseCommit = '723bfb0f129a76c2a916444cf6e56dc3e082d288'
 $baseUrl = "https://codeload.github.com/xoxor4d/l4d2-rtx-base-mod/zip/$baseCommit"
 $baseHash = '7c3f74968afccdfcac8e180bac8b3f827f9db38d4d4fc8be3757f2135d3a43a5'
-$specialPaths = @('bin\.trex', 'l4d2-rtx', 'left4dead2\addons\l4d2rtx', 'rtx-remix\mods\l4d2rtx', 'rtx-remix\logs', 'rtx_comp', 'd3d9.dll', 'dxgi.dll', 'winmm.dll', 'bin\dxgi.dll')
+$specialPaths = @('bin\.trex', 'l4d2-rtx', 'left4dead2\addons\l4d2rtx', 'rtx-remix\mods\l4d2rtx', 'rtx-remix\logs', 'rtx_comp', 'd3d9.dll', 'dxgi.dll', 'winmm.dll', 'bin\dxgi.dll', 'user.conf')
 
 function Write-JsonFile([object]$Value, [string]$Path) {
     $temp = "$Path.tmp"
@@ -333,6 +333,7 @@ try {
         [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'rtx-remix\logs'))
         [IO.File]::WriteAllText((Join-Path $fixture 'left4dead2.exe'), 'fixture')
         [IO.File]::WriteAllText((Join-Path $fixture 'dxgi.dll'), 'original-root-hook')
+        [IO.File]::WriteAllText((Join-Path $fixture 'user.conf'), 'original-user-settings')
         [IO.File]::WriteAllText((Join-Path $fixture 'bin\d3d9.dll'), 'original-d3d9')
         [IO.File]::WriteAllText((Join-Path $fixture 'bin\.trex\original.txt'), 'original-trex')
         [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\logs\old.log'), 'old-log')
@@ -363,6 +364,7 @@ try {
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\d3d9.dll') -Raw) -ne 'original-d3d9' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\.trex\original.txt') -Raw) -ne 'original-trex' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'dxgi.dll') -Raw) -ne 'original-root-hook' -or
+            (Get-Content -LiteralPath (Join-Path $fixture 'user.conf') -Raw) -ne 'original-user-settings' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'rtx-remix\logs\old.log') -Raw) -ne 'old-log' -or
             (Test-Path -LiteralPath (Join-Path $fixture 'rtx-remix\logs\remix-dxvk.log'))) {
             throw 'Overlay restore changed original files'
@@ -375,6 +377,12 @@ try {
     try {
         Install-Overlay $game $payload
         Write-Host 'Launching the upstream game directly. Close the game when the test is finished.'
+        $env:DXVK_RTX_CONFIG_FILE = Join-Path $game 'rtx.conf'
+        $env:RTX_DLSS_PRESET = '2'
+        $env:DXVK_UPSCALER_TYPE = '3'
+        $env:DXVK_RAY_RECONSTRUCTION = '0'
+        $env:RTX_DLFG_ENABLE = '0'
+        $env:RTX_INTEGRATE_INDIRECT_MODE = '1'
         $launchArgs = @('-insecure', '-steam', '-novid', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1')
         $launchStarted = Get-Date
         $process = Start-Process -FilePath (Join-Path $game 'left4dead2.exe') -WorkingDirectory $game -ArgumentList $launchArgs -PassThru -Wait
