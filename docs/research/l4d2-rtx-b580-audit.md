@@ -46,6 +46,10 @@
 
 测试工具原先只移开 `bin/.trex` 等路径，遗漏 `bin/dxvk_d3d9.dll` 与 `bin/.l4d2bridge`；并且没有创建上游 Mod 写 `rtx_comp/logfile.txt` 所需的父目录，导致日志空缺。新版在同盘备份这两处 LDB 路径，检查上游 x86 客户端 SHA，创建日志目录，并记录实际加载的 `shaderapidx9.dll`/`shaderapivk.dll`、D3D9 DLL 与 Bridge 进程。当前 `materialsystem.dll` 的普通 UI 分支只检查 `-vulkan`；其 gamepad UI 分支才检查 `-dx9`。因此测试启动用 `-gamepadui -dx9` 明确选择 DX9 ShaderAPI，菜单样式可能变化。只有观察到 `NvRemixBridge.exe` 和 DX9 ShaderAPI，才进入 B580 上游光追能力判定。
 
+第二轮 `rtx-b580-20261201-085056.zip` 已进入真正的上游链路：Mod 日志显示 `Using shader api: shaderapidx9`、60/60 个特征码命中，Bridge32/64 版本均为 `remix-main+16c15e82`，Host 从 `bin/.trex/d3d9.dll` 装载定制 runtime 并成功创建设备。Runtime 识别 B580，启用 `VK_KHR_acceleration_structure`、`VK_KHR_ray_query`、`VK_KHR_ray_tracing_pipeline`，选择非 NVIDIA 的 Ray Query 路径，创建 1920×1200 swapchain；TAAU、禁用 DLFG/Ray Reconstruction 的设置生效。NRC 缺少 NVIDIA 专有扩展，日志随后注明不支持；NGX 不可用与本轮显式关闭的 NVIDIA 功能一致。这证明硬件/驱动没有在上游初始化阶段被拒绝，**还没有进入地图或得到有效 RT 帧**。
+
+本轮停在主菜单加载页约 5 分钟。Runtime 于 `00:45:01` 尝试对游戏窗口建立 `UWM_REMIX_BRIDGE_REGISTER_THREADPROC_MSG` 消息通道，之后每 5 秒超时；直到 `00:50:40` 游戏退出时才建立。该握手依赖游戏窗口线程处理消息，超时本身不确定是根因还是窗口线程阻塞的后果。Mod 日志最后停在 Steam 配置目录输出，同时有 `L4D2Visual`、`L4D2DangoMusic` 和 `Left4Neko` 等外部 Hook；`-gamepadui` 也是相对上次新增的变量。退出码 `0xCFFFFFFF` 发生于用户主动结束进程后，不应被解释为 B580 设备异常。测试工具的模块采样因把 `ProcessModuleCollection` 当单个对象而报 `ModuleName` 属性错误；Bridge 和 Mod 自身日志已足以确认本轮实际链路，采样迭代需要修正。
+
 ## 可复现的首次测试工具
 
 [B580 上游基线测试引导包](../../downloads/rtx-b580-upstream-baseline.zip) 内含一个启动 CMD、一个异常恢复 CMD 和 PowerShell 脚本。它从官方发布地址下载 `L4D2-Remix-CompatibilityMod-1.2.0.zip`（SHA256 `4e7ed77a68f5af3ab8f7210b2be1e5cdfb4c0ecc247c333d802f7fd1dc48ffaa`），再下载 base mod 提交 `723bfb0f129a76c2a916444cf6e56dc3e082d288`（ZIP SHA256 `7c3f74968afccdfcac8e180bac8b3f827f9db38d4d4fc8be3757f2135d3a43a5`）。校验和解包均先于游戏目录改动。两份上游归档已经在云端逐文件通过 ZIP 完整性检查。

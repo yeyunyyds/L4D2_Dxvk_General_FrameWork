@@ -312,7 +312,7 @@ function Watch-Runtime([string]$Game, [object]$LaunchedProcess) {
                 }
                 if ($processName -ne 'left4dead2') { continue }
                 try {
-                    foreach ($module in @($running.Modules)) {
+                    foreach ($module in $running.Modules) {
                         if ($module.ModuleName -notin $wantedModules) { continue }
                         $moduleKey = "$($running.Id)/$($module.FileName)"
                         if ($seenModules.ContainsKey($moduleKey)) { continue }
