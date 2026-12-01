@@ -17,7 +17,7 @@ $upstreamHash = '4e7ed77a68f5af3ab8f7210b2be1e5cdfb4c0ecc247c333d802f7fd1dc48ffa
 $baseCommit = '723bfb0f129a76c2a916444cf6e56dc3e082d288'
 $baseUrl = "https://codeload.github.com/xoxor4d/l4d2-rtx-base-mod/zip/$baseCommit"
 $baseHash = '7c3f74968afccdfcac8e180bac8b3f827f9db38d4d4fc8be3757f2135d3a43a5'
-$specialPaths = @('bin\.trex', 'l4d2-rtx', 'left4dead2\addons\l4d2rtx', 'rtx-remix\mods\l4d2rtx', 'rtx-remix\logs', 'rtx_comp')
+$specialPaths = @('bin\.trex', 'l4d2-rtx', 'left4dead2\addons\l4d2rtx', 'rtx-remix\mods\l4d2rtx', 'rtx-remix\logs', 'rtx_comp', 'd3d9.dll', 'dxgi.dll', 'winmm.dll', 'bin\dxgi.dll')
 
 function Write-JsonFile([object]$Value, [string]$Path) {
     $temp = "$Path.tmp"
@@ -297,7 +297,7 @@ function Restore-Overlay([string]$Game) {
     foreach ($entry in @($state.special)) {
         $target = Join-Path $Game $entry.path
         $backupPath = Join-Path $backupRoot "trees\$($entry.path)"
-        if (Test-Path -LiteralPath $backupPath -PathType Container) {
+        if (Test-Path -LiteralPath $backupPath) {
             if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Recurse -Force }
             [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
             Move-Item -LiteralPath $backupPath -Destination $target
@@ -332,6 +332,7 @@ try {
         [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'bin\.trex'))
         [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'rtx-remix\logs'))
         [IO.File]::WriteAllText((Join-Path $fixture 'left4dead2.exe'), 'fixture')
+        [IO.File]::WriteAllText((Join-Path $fixture 'dxgi.dll'), 'original-root-hook')
         [IO.File]::WriteAllText((Join-Path $fixture 'bin\d3d9.dll'), 'original-d3d9')
         [IO.File]::WriteAllText((Join-Path $fixture 'bin\.trex\original.txt'), 'original-trex')
         [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\logs\old.log'), 'old-log')
@@ -347,10 +348,10 @@ try {
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $evidenceArchive = [IO.Compression.ZipFile]::OpenRead($evidenceZip)
             try {
-                $entryNames = @($evidenceArchive.Entries | ForEach-Object { $_.FullName })
+                $entryNames = @($evidenceArchive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
                 if ($entryNames -notcontains 'rtx-remix/logs/remix-dxvk.log' -or
                     $entryNames -notcontains 'test-report.json') {
-                    throw 'Evidence ZIP omitted runtime log or report'
+                    throw "Evidence ZIP omitted runtime log or report. Members: $($entryNames -join ', ')"
                 }
             } finally { $evidenceArchive.Dispose() }
         } finally {
@@ -361,6 +362,7 @@ try {
         if ((Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -ne 'original-rtx-conf' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\d3d9.dll') -Raw) -ne 'original-d3d9' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\.trex\original.txt') -Raw) -ne 'original-trex' -or
+            (Get-Content -LiteralPath (Join-Path $fixture 'dxgi.dll') -Raw) -ne 'original-root-hook' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'rtx-remix\logs\old.log') -Raw) -ne 'old-log' -or
             (Test-Path -LiteralPath (Join-Path $fixture 'rtx-remix\logs\remix-dxvk.log'))) {
             throw 'Overlay restore changed original files'
