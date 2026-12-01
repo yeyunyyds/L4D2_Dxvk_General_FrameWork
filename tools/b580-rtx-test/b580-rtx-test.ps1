@@ -17,7 +17,7 @@ $upstreamHash = '4e7ed77a68f5af3ab8f7210b2be1e5cdfb4c0ecc247c333d802f7fd1dc48ffa
 $baseCommit = '723bfb0f129a76c2a916444cf6e56dc3e082d288'
 $baseUrl = "https://codeload.github.com/xoxor4d/l4d2-rtx-base-mod/zip/$baseCommit"
 $baseHash = '7c3f74968afccdfcac8e180bac8b3f827f9db38d4d4fc8be3757f2135d3a43a5'
-$specialPaths = @('bin\.trex', 'l4d2-rtx', 'left4dead2\addons\l4d2rtx', 'rtx-remix\mods', 'rtx-remix\logs', 'rtx_comp', 'd3d9.dll', 'dxgi.dll', 'winmm.dll', 'bin\dxgi.dll', 'user.conf')
+$specialPaths = @('bin\.trex', 'bin\.l4d2bridge', 'bin\dxvk_d3d9.dll', 'l4d2-rtx', 'left4dead2\addons\l4d2rtx', 'rtx-remix\mods', 'rtx-remix\logs', 'rtx_comp', 'd3d9.dll', 'dxgi.dll', 'winmm.dll', 'bin\dxgi.dll', 'user.conf')
 
 function Write-JsonFile([object]$Value, [string]$Path) {
     $temp = "$Path.tmp"
@@ -219,6 +219,13 @@ function Install-Overlay([string]$Game, [string]$Payload) {
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
         Copy-Item -LiteralPath $file.FullName -Destination $target -Force
     }
+    # The upstream Mod opens this file directly and does not create its parent.
+    [void][IO.Directory]::CreateDirectory((Join-Path $Game 'rtx_comp'))
+    if ((Get-Sha256 (Join-Path $Game 'bin\d3d9.dll')) -ne '566e8d255df59beded739dbec381a4cf8fd1ed86da9080e01c03e49651077055' -or
+        (Test-Path -LiteralPath (Join-Path $Game 'bin\dxvk_d3d9.dll')) -or
+        (Test-Path -LiteralPath (Join-Path $Game 'bin\.l4d2bridge'))) {
+        throw 'Upstream client installation or LDB isolation failed'
+    }
     Write-Host 'Pinned upstream baseline installed. Existing files have recoverable backups.'
 }
 
@@ -231,7 +238,7 @@ function Get-ActiveGame([string]$Requested) {
     return Assert-Game $active.gameDir
 }
 
-function Collect-Evidence([string]$Game, [string]$ExitDescription) {
+function Collect-Evidence([string]$Game, [string]$ExitDescription, [object]$RuntimeEvidence = $null) {
     $statePath = Join-Path $Game '.b580-rtx-test-backup\state.json'
     $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
     $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
@@ -239,7 +246,7 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription) {
     [void][IO.Directory]::CreateDirectory($folder)
     $windowStart = ([datetime]::Parse($state.startedUtc)).ToUniversalTime().AddMinutes(-2)
     $copied = @()
-    foreach ($relativeRoot in @('rtx-remix\logs', 'rtx_comp')) {
+    foreach ($relativeRoot in @('rtx-remix\logs', 'rtx_comp', 'bin\.l4d2bridge\logs')) {
         $logRoot = Join-Path $Game $relativeRoot
         if (-not (Test-Path -LiteralPath $logRoot -PathType Container)) { continue }
         foreach ($file in @(Get-ChildItem -LiteralPath $logRoot -File -Recurse -ErrorAction SilentlyContinue)) {
@@ -275,6 +282,7 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription) {
         gpu = $gpus
         gameDllSha256 = $gameDllHashes
         copiedLogs = @($copied)
+        runtimeEvidence = $RuntimeEvidence
         settings = @('rtx.dlssPreset=2', 'rtx.upscalerType=3', 'rtx.enableRayReconstruction=False', 'rtx.dlfg.enable=False', 'rtx.reflexMode=0', 'rtx.isReflexEnabled=False', 'rtx.integrateIndirectMode=1', 'rtx.graphicsPreset=3')
     }
     Write-JsonFile $report (Join-Path $folder 'test-report.json')
@@ -283,6 +291,67 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription) {
     Compress-Archive -Path (Join-Path $folder '*') -DestinationPath $zipPath -Force
     Write-Host "Upload this result ZIP: $zipPath"
     return $zipPath
+}
+
+function Watch-Runtime([string]$Game, [object]$LaunchedProcess) {
+    $observedProcesses = New-Object 'System.Collections.Generic.List[object]'
+    $observedModules = New-Object 'System.Collections.Generic.List[object]'
+    $seenProcesses = @{}
+    $seenModules = @{}
+    $moduleInspectionError = ''
+    $exitSeenAt = $null
+    $wantedModules = @('d3d9.dll', 'dxvk_d3d9.dll', 'winmm.dll', 'l4d2-rtx.dll', 'shaderapidx9.dll', 'shaderapivk.dll')
+    while ($true) {
+        $gameProcesses = @(Get-Process -Name 'left4dead2' -ErrorAction SilentlyContinue)
+        foreach ($processName in @('left4dead2', 'NvRemixBridge', 'L4D2Bridge64')) {
+            foreach ($running in @(Get-Process -Name $processName -ErrorAction SilentlyContinue)) {
+                $key = "$processName/$($running.Id)"
+                if (-not $seenProcesses.ContainsKey($key)) {
+                    $seenProcesses[$key] = $true
+                    $observedProcesses.Add([ordered]@{ name = $processName; pid = $running.Id; observedUtc = (Get-Date).ToUniversalTime().ToString('o') })
+                }
+                if ($processName -ne 'left4dead2') { continue }
+                try {
+                    foreach ($module in @($running.Modules)) {
+                        if ($module.ModuleName -notin $wantedModules) { continue }
+                        $moduleKey = "$($running.Id)/$($module.FileName)"
+                        if ($seenModules.ContainsKey($moduleKey)) { continue }
+                        $seenModules[$moduleKey] = $true
+                        $moduleHash = ''
+                        if (Test-Path -LiteralPath $module.FileName -PathType Leaf) {
+                            $moduleHash = Get-Sha256 $module.FileName
+                        }
+                        $observedModules.Add([ordered]@{ pid = $running.Id; name = $module.ModuleName; path = $module.FileName; sha256 = $moduleHash })
+                    }
+                } catch {
+                    $moduleInspectionError = $_.Exception.Message
+                }
+            }
+        }
+        $LaunchedProcess.Refresh()
+        if ($LaunchedProcess.HasExited -and $null -eq $exitSeenAt) { $exitSeenAt = Get-Date }
+        # Steam may briefly relaunch the game after the directly started process exits.
+        if ($null -ne $exitSeenAt -and $gameProcesses.Count -eq 0 -and
+            ((Get-Date) - $exitSeenAt).TotalSeconds -ge 15) { break }
+        Start-Sleep -Seconds 1
+    }
+    $moduleNames = @($observedModules.ToArray() | ForEach-Object { $_.name.ToLowerInvariant() })
+    $processNames = @($observedProcesses.ToArray() | ForEach-Object { $_.name.ToLowerInvariant() })
+    $chainStatus = 'unverified'
+    if ('l4d2bridge64' -in $processNames -or 'shaderapivk.dll' -in $moduleNames -or
+        'dxvk_d3d9.dll' -in $moduleNames) {
+        $chainStatus = 'mixed-or-wrong-renderer'
+    } elseif ('nvremixbridge' -in $processNames -and 'shaderapidx9.dll' -in $moduleNames -and
+             'd3d9.dll' -in $moduleNames) {
+        $chainStatus = 'upstream-chain-observed'
+    }
+    return [ordered]@{
+        chainStatus = $chainStatus
+        observedProcesses = @($observedProcesses.ToArray())
+        observedModules = @($observedModules.ToArray())
+        moduleInspectionError = $moduleInspectionError
+        upstreamClientSha256AfterRun = Get-Sha256 (Join-Path $Game 'bin\d3d9.dll')
+    }
 }
 
 function Restore-Overlay([string]$Game) {
@@ -338,12 +407,17 @@ try {
         if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
         [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'bin'))
         [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'bin\.trex'))
+        [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'bin\.l4d2bridge'))
+        [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'rtx_comp'))
         [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'rtx-remix\logs'))
         [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'rtx-remix\mods\unrelated'))
         [IO.File]::WriteAllText((Join-Path $fixture 'left4dead2.exe'), 'fixture')
         [IO.File]::WriteAllText((Join-Path $fixture 'dxgi.dll'), 'original-root-hook')
         [IO.File]::WriteAllText((Join-Path $fixture 'user.conf'), 'original-user-settings')
         [IO.File]::WriteAllText((Join-Path $fixture 'bin\d3d9.dll'), 'original-d3d9')
+        [IO.File]::WriteAllText((Join-Path $fixture 'bin\dxvk_d3d9.dll'), 'original-ldb-client')
+        [IO.File]::WriteAllText((Join-Path $fixture 'bin\.l4d2bridge\bridge.conf'), 'original-ldb-settings')
+        [IO.File]::WriteAllText((Join-Path $fixture 'rtx_comp\old.log'), 'old-mod-log')
         [IO.File]::WriteAllText((Join-Path $fixture 'bin\.trex\original.txt'), 'original-trex')
         [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\logs\old.log'), 'old-log')
         [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\mods\unrelated\old.txt'), 'original-other-mod')
@@ -355,12 +429,14 @@ try {
             }
             [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'rtx-remix\logs'))
             [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\logs\remix-dxvk.log'), 'fixture-runtime-log')
+            [IO.File]::WriteAllText((Join-Path $fixture 'rtx_comp\logfile.txt'), 'fixture-mod-log')
             $evidenceZip = Collect-Evidence $fixture 'fixture-exit-code-0'
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $evidenceArchive = [IO.Compression.ZipFile]::OpenRead($evidenceZip)
             try {
                 $entryNames = @($evidenceArchive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
                 if ($entryNames -notcontains 'rtx-remix/logs/remix-dxvk.log' -or
+                    $entryNames -notcontains 'rtx_comp/logfile.txt' -or
                     $entryNames -notcontains 'test-report.json') {
                     throw "Evidence ZIP omitted runtime log or report. Members: $($entryNames -join ', ')"
                 }
@@ -372,12 +448,16 @@ try {
         }
         if ((Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -ne 'original-rtx-conf' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\d3d9.dll') -Raw) -ne 'original-d3d9' -or
+            (Get-Content -LiteralPath (Join-Path $fixture 'bin\dxvk_d3d9.dll') -Raw) -ne 'original-ldb-client' -or
+            (Get-Content -LiteralPath (Join-Path $fixture 'bin\.l4d2bridge\bridge.conf') -Raw) -ne 'original-ldb-settings' -or
+            (Get-Content -LiteralPath (Join-Path $fixture 'rtx_comp\old.log') -Raw) -ne 'old-mod-log' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\.trex\original.txt') -Raw) -ne 'original-trex' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'dxgi.dll') -Raw) -ne 'original-root-hook' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'user.conf') -Raw) -ne 'original-user-settings' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'rtx-remix\logs\old.log') -Raw) -ne 'old-log' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'rtx-remix\mods\unrelated\old.txt') -Raw) -ne 'original-other-mod' -or
-            (Test-Path -LiteralPath (Join-Path $fixture 'rtx-remix\logs\remix-dxvk.log'))) {
+            (Test-Path -LiteralPath (Join-Path $fixture 'rtx-remix\logs\remix-dxvk.log')) -or
+            (Test-Path -LiteralPath (Join-Path $fixture 'rtx_comp\logfile.txt'))) {
             throw 'Overlay restore changed original files'
         }
         Remove-Item -LiteralPath $fixture -Recurse -Force
@@ -385,6 +465,7 @@ try {
         exit 0
     }
     $exitDescription = 'not-launched'
+    $runtimeEvidence = $null
     try {
         Install-Overlay $game $payload
         Write-Host 'Launching the upstream game directly. Close the game when the test is finished.'
@@ -394,23 +475,16 @@ try {
         $env:DXVK_RAY_RECONSTRUCTION = '0'
         $env:RTX_DLFG_ENABLE = '0'
         $env:RTX_INTEGRATE_INDIRECT_MODE = '1'
-        $launchArgs = @('-insecure', '-steam', '-novid', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1')
-        $launchStarted = Get-Date
-        $process = Start-Process -FilePath (Join-Path $game 'left4dead2.exe') -WorkingDirectory $game -ArgumentList $launchArgs -PassThru -Wait
+        $launchArgs = @('-insecure', '-steam', '-novid', '-dx9', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1')
+        $process = Start-Process -FilePath (Join-Path $game 'left4dead2.exe') -WorkingDirectory $game -ArgumentList $launchArgs -PassThru
+        $runtimeEvidence = Watch-Runtime $game $process
         $exitDescription = "exit-code-$($process.ExitCode)"
-        if (((Get-Date) - $launchStarted).TotalSeconds -lt 15) {
-            for ($attempt = 0; $attempt -lt 8; $attempt++) {
-                if (Get-Process -Name 'left4dead2' -ErrorAction SilentlyContinue) { break }
-                Start-Sleep -Seconds 2
-            }
-        }
-        while (Get-Process -Name 'left4dead2' -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 2 }
     } catch {
         $exitDescription = "script-error: $($_.Exception.Message)"
         Write-Warning $exitDescription
     } finally {
         if (Test-Path -LiteralPath (Join-Path $game '.b580-rtx-test-backup\state.json')) {
-            try { [void](Collect-Evidence $game $exitDescription) } catch { Write-Warning "Evidence collection failed: $_" }
+            try { [void](Collect-Evidence $game $exitDescription $runtimeEvidence) } catch { Write-Warning "Evidence collection failed: $_" }
             Restore-Overlay $game
         }
     }

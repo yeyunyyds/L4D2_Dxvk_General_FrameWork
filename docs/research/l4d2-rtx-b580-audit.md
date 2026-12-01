@@ -38,10 +38,18 @@
 
 当前最不确定的是 runtime 实际设备创建和默认 DLSS 关闭后是否能出图；已核的 Hook 特征码不应再被当作本轮的首要障碍。未在此云环境运行 Windows 游戏或 B580 实机测试。
 
+## 2026-12-01 首次实机结果与隔离修正
+
+首轮 `rtx-b580-20261201-080418.zip` 只有配置和报告，`copiedLogs=[]`，退出码为 `0xE04C3441`。随后提供的同次 Bridge 会话 `496bc6f3-23fe-4a70-a522-123723212a00.zip` 说明实际运行的是 **LDB 1.3.5** x86 客户端和 `L4D2Bridge64.exe`，Host 装载 `bin/.l4d2bridge/d3d9vk_x64.dll`；这不是上游 Remix Bridge/runtime 的初始化证据。游戏可到主菜单，但进图时 x86 客户端发生未处理的 `0xE06D7363` C++ 异常，堆栈落在 `l4d2-rtx.dll`，LDB 异常处理器再以 `0xE04C3441` 终止进程。Host 的设备创建成功只属于 LDB/DXVK，不证明上游 RTX 支持或拒绝 B580。
+
+上游发布 DLL 的偏移 `0xA861C` 对应 `shaderapi_ptr` 特征码查询；异常发生于 Mod 等待渲染模块约 30 秒后。游戏当前的 `shaderapivk.dll` 导入 `DXVK_D3D9.DLL`，而 Mod 代码固定等待 `shaderapidx9.dll` 并扫描它。因此最强解释是测试仍走 Vulkan ShaderAPI/LDB，而 Mod 走 DX9 ShaderAPI 路径；异常信息文本未收集，不能把根因说成已完全证明。`l4d2-rtx.dll` 本身早于 11 月游戏更新，其他运行期 Hook 问题仍须在隔离后排查。
+
+测试工具原先只移开 `bin/.trex` 等路径，遗漏 `bin/dxvk_d3d9.dll` 与 `bin/.l4d2bridge`；并且没有创建上游 Mod 写 `rtx_comp/logfile.txt` 所需的父目录，导致日志空缺。新版在同盘备份这两处 LDB 路径，以游戏二进制明确支持的 `-dx9` 启动，检查上游 x86 客户端 SHA，创建日志目录，并记录实际加载的 `shaderapidx9.dll`/`shaderapivk.dll`、D3D9 DLL 与 Bridge 进程。只有观察到 `NvRemixBridge.exe` 和 DX9 ShaderAPI，才进入 B580 上游光追能力判定。
+
 ## 可复现的首次测试工具
 
 [B580 上游基线测试引导包](../../downloads/rtx-b580-upstream-baseline.zip) 内含一个启动 CMD、一个异常恢复 CMD 和 PowerShell 脚本。它从官方发布地址下载 `L4D2-Remix-CompatibilityMod-1.2.0.zip`（SHA256 `4e7ed77a68f5af3ab8f7210b2be1e5cdfb4c0ecc247c333d802f7fd1dc48ffaa`），再下载 base mod 提交 `723bfb0f129a76c2a916444cf6e56dc3e082d288`（ZIP SHA256 `7c3f74968afccdfcac8e180bac8b3f827f9db38d4d4fc8be3757f2135d3a43a5`）。校验和解包均先于游戏目录改动。两份上游归档已经在云端逐文件通过 ZIP 完整性检查。
 
 发布 ZIP 中的 x86 `bin/d3d9.dll` SHA256 为 `566e8d255df59beded739dbec381a4cf8fd1ed86da9080e01c03e49651077055`，x64 `.trex/d3d9.dll` 为 `9c099dcf0bd6eba4fbba50958cd08865cb752a60f73aa095121292633e7bef23`；它们与上游源码仓库携带的对应二进制逐字节一致。测试工具使用发布包原件，不混搭 GF 的 Bridge/runtime。
 
-首次配置使用低画质、Ray Query 自动路径、ReSTIR GI 和 TAAU；明确停用 DLSS、Ray Reconstruction、DLFG 与 Reflex。定制 runtime 的 `user.conf` 配置层高于 `rtx.conf`，故脚本也临时隔离旧 `user.conf`，并为子进程设置关键环境变量。脚本将原游戏文件、旧 Remix mods 和日志目录移到同盘备份，直接运行与上游批处理相同的游戏参数，游戏退出后收集新日志、GPU 驱动信息、游戏 DLL 哈希与进程退出码，生成一个结果 ZIP，然后恢复原文件。中途关闭脚本时可用包内恢复 CMD。[Windows CI 验证](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/46597625381)通过了下载、校验、解包、文件架构、模拟日志打包和安装恢复；**不替代 B580 实机画面验收**。
+首次配置使用低画质、Ray Query 自动路径、ReSTIR GI 和 TAAU；明确停用 DLSS、Ray Reconstruction、DLFG 与 Reflex。定制 runtime 的 `user.conf` 配置层高于 `rtx.conf`，故脚本也临时隔离旧 `user.conf`，并为子进程设置关键环境变量。脚本将原游戏文件、旧 Remix mods、LDB 客户端/Host 目录和日志目录移到同盘备份，以 `-dx9` 启动，游戏退出后收集新日志、实际加载模块、Bridge 进程、GPU 驱动信息、游戏 DLL 哈希与进程退出码，生成一个结果 ZIP，然后恢复原文件。中途关闭脚本时可用包内恢复 CMD。Windows CI 验证下载、校验、解包、文件架构、模拟日志打包和安装恢复；**不替代 B580 实机画面验收**。
