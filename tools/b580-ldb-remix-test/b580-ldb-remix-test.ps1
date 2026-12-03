@@ -168,6 +168,8 @@ function Build-Payload {
         'client.testX86Server' = 'False'
         'server.presenterWindow' = 'False'
         'client.pageBlockRetentionPolicy' = 'keep'
+        'server.colorDiagnostics' = 'True'
+        'server.colorSnapshotMs' = '10000'
     }
     foreach ($key in $bridgeSettings.Keys) {
         $bridgeText = [regex]::Replace($bridgeText, "(?m)^\s*$([regex]::Escape($key))\s*=.*(?:\r?\n|$)", '')
@@ -175,6 +177,15 @@ function Build-Payload {
     $bridgeLines = foreach ($key in $bridgeSettings.Keys) { "$key = $($bridgeSettings[$key])" }
     $bridgeText = $bridgeText.TrimEnd() + "`r`n`r`n# B580 LDB + Remix transport experiment`r`n" + ($bridgeLines -join "`r`n") + "`r`n"
     [IO.File]::WriteAllText($bridgeConfig, $bridgeText, (New-Object System.Text.UTF8Encoding($false)))
+
+    # The upstream profile advertises PS 2.0. Try PS 3.0 while preserving
+    # VS 2.0 and the rest of the pinned runtime, so failed shader creation
+    # can be compared with the previous PS 2.0 run.
+    $dxvkConfig = Join-Path $payload 'dxvk.conf'
+    $dxvkText = [IO.File]::ReadAllText($dxvkConfig)
+    $dxvkText = [regex]::Replace($dxvkText, '(?m)^\s*d3d9\.psShaderModel\s*=.*(?:\r?\n|$)', '')
+    $dxvkText = $dxvkText.TrimEnd() + "`r`n`r`n# B580 shader comparison`r`nd3d9.psShaderModel = 3`r`n"
+    [IO.File]::WriteAllText($dxvkConfig, $dxvkText, (New-Object System.Text.UTF8Encoding($false)))
 
     $rtxConfig = Join-Path $payload 'rtx.conf'
     $originalConfig = [IO.File]::ReadAllText($rtxConfig)
@@ -185,7 +196,7 @@ function Build-Payload {
         'rtx.dlfg.enable' = 'False'
         'rtx.reflexMode' = '0'
         'rtx.isReflexEnabled' = 'False'
-        'rtx.integrateIndirectMode' = '1'
+        'rtx.integrateIndirectMode' = '0'
         'rtx.graphicsPreset' = '3'
     }
     foreach ($key in $settings.Keys) {
@@ -295,7 +306,7 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription, [object]$Runt
     $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
     $folder = Join-Path $resultsDir "rtx-ldb-b580-$stamp"
     [void][IO.Directory]::CreateDirectory($folder)
-    $windowStart = ([datetime]::Parse($state.startedUtc)).ToUniversalTime().AddMinutes(-2)
+    $windowStart = ([datetime]::Parse($state.startedUtc)).ToUniversalTime()
     $copied = @()
     foreach ($relativeRoot in @('rtx-remix\logs', 'rtx_comp', 'L4D2BridgeLogs', 'bin\.l4d2bridge\logs')) {
         $logRoot = Join-Path $Game $relativeRoot
@@ -312,6 +323,17 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription, [object]$Runt
                 Get-Content -LiteralPath $file.FullName -Tail 5000 | Set-Content -LiteralPath "$target.tail.txt" -Encoding UTF8
                 $copied += "$relative.tail.txt"
             }
+        }
+    }
+    $colorLog = Join-Path $Game 'bin\.l4d2bridge\l4d2-color-host.log'
+    if (Test-Path -LiteralPath $colorLog -PathType Leaf) {
+        $target = Join-Path $folder 'l4d2-color-host.log'
+        if ((Get-Item -LiteralPath $colorLog).Length -le 12582912) {
+            Copy-Item -LiteralPath $colorLog -Destination $target -Force
+            $copied += 'l4d2-color-host.log'
+        } else {
+            Get-Content -LiteralPath $colorLog -Tail 15000 | Set-Content -LiteralPath "$target.tail.txt" -Encoding UTF8
+            $copied += 'l4d2-color-host.log.tail.txt'
         }
     }
     $gpus = @()
@@ -345,11 +367,13 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription, [object]$Runt
         copiedLogs = @($copied)
         runtimeEvidence = $RuntimeEvidence
         bridgeTransport = 'LDB-v1.3.5-client-host-with-xoxor4d-Remix-runtime'
+        testProfile = 'pixel-shader-model-3-importance-sampled-gi-with-host-shader-diagnostics'
         retentionPolicy = 'keep; learned-aggressive disabled for Remix backend'
-        settings = @('rtx.dlssPreset=2', 'rtx.upscalerType=3', 'rtx.enableRayReconstruction=False', 'rtx.dlfg.enable=False', 'rtx.reflexMode=0', 'rtx.isReflexEnabled=False', 'rtx.integrateIndirectMode=1', 'rtx.graphicsPreset=3')
+        settings = @('d3d9.psShaderModel=3', 'server.colorDiagnostics=True', 'rtx.dlssPreset=2', 'rtx.upscalerType=3', 'rtx.enableRayReconstruction=False', 'rtx.dlfg.enable=False', 'rtx.reflexMode=0', 'rtx.isReflexEnabled=False', 'rtx.integrateIndirectMode=0', 'rtx.graphicsPreset=3')
     }
     Write-JsonFile $report (Join-Path $folder 'test-report.json')
     Copy-Item -LiteralPath (Join-Path $Game 'rtx.conf') -Destination (Join-Path $folder 'effective-rtx.conf') -Force
+    Copy-Item -LiteralPath (Join-Path $Game 'dxvk.conf') -Destination (Join-Path $folder 'effective-dxvk.conf') -Force
     $zipPath = "$folder.zip"
     Compress-Archive -Path (Join-Path $folder '*') -DestinationPath $zipPath -Force
     Write-Host "Upload this result ZIP: $zipPath"
@@ -500,15 +524,20 @@ try {
         [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\logs\old.log'), 'old-log')
         [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\mods\unrelated\old.txt'), 'original-other-mod')
         [IO.File]::WriteAllText((Join-Path $fixture 'rtx.conf'), 'original-rtx-conf')
+        [IO.File]::WriteAllText((Join-Path $fixture 'dxvk.conf'), 'original-dxvk-conf')
         try {
             Install-Overlay $fixture $payload
             if ((Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -notmatch 'rtx.upscalerType = 3') {
                 throw 'B580 config was not installed'
             }
+            if ((Get-Content -LiteralPath (Join-Path $fixture 'dxvk.conf') -Raw) -notmatch 'd3d9.psShaderModel = 3') {
+                throw 'PS 3.0 comparison config was not installed'
+            }
             $activeBridgeConfig = Get-Content -LiteralPath (Join-Path $fixture 'bin\.l4d2bridge\bridge.conf') -Raw
             if ($activeBridgeConfig -notmatch 'server.useVanillaDxvk = False' -or
                 $activeBridgeConfig -notmatch 'exposeRemixApi = True' -or
                 $activeBridgeConfig -notmatch 'client.pageBlockRetentionPolicy = keep' -or
+                $activeBridgeConfig -notmatch 'server.colorDiagnostics = True' -or
                 (Test-Path -LiteralPath (Join-Path $fixture 'bin\.trex'))) {
                 throw 'LDB + Remix transport settings were not installed'
             }
@@ -517,6 +546,7 @@ try {
             [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\logs\remix-dxvk.log'), 'fixture-runtime-log')
             [IO.File]::WriteAllText((Join-Path $fixture 'L4D2BridgeLogs\fixture-session\bridge-client.log'), 'fixture-ldb-log')
             [IO.File]::WriteAllText((Join-Path $fixture 'rtx_comp\logfile.txt'), 'fixture-mod-log')
+            [IO.File]::WriteAllText((Join-Path $fixture 'bin\.l4d2bridge\l4d2-color-host.log'), 'fixture-shader-create-log')
             $evidenceZip = Collect-Evidence $fixture 'fixture-exit-code-0'
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $evidenceArchive = [IO.Compression.ZipFile]::OpenRead($evidenceZip)
@@ -524,6 +554,8 @@ try {
                 $entryNames = @($evidenceArchive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
                 if ($entryNames -notcontains 'rtx-remix/logs/remix-dxvk.log' -or
                     $entryNames -notcontains 'L4D2BridgeLogs/fixture-session/bridge-client.log' -or
+                    $entryNames -notcontains 'l4d2-color-host.log' -or
+                    $entryNames -notcontains 'effective-dxvk.conf' -or
                     $entryNames -notcontains 'rtx_comp/logfile.txt' -or
                     $entryNames -notcontains 'test-report.json') {
                     throw "Evidence ZIP omitted runtime log or report. Members: $($entryNames -join ', ')"
@@ -535,6 +567,7 @@ try {
             }
         }
         if ((Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -ne 'original-rtx-conf' -or
+            (Get-Content -LiteralPath (Join-Path $fixture 'dxvk.conf') -Raw) -ne 'original-dxvk-conf' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\d3d9.dll') -Raw) -ne 'original-d3d9' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\dxvk_d3d9.dll') -Raw) -ne 'original-ldb-client' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\.l4d2bridge\bridge.conf') -Raw) -ne 'original-ldb-settings' -or
@@ -562,7 +595,7 @@ try {
         $env:DXVK_UPSCALER_TYPE = '3'
         $env:DXVK_RAY_RECONSTRUCTION = '0'
         $env:RTX_DLFG_ENABLE = '0'
-        $env:RTX_INTEGRATE_INDIRECT_MODE = '1'
+        $env:RTX_INTEGRATE_INDIRECT_MODE = '0'
         # In this materialsystem build, -dx9 is consulted in the gamepad UI
         # branch; the desktop branch only tests for -vulkan.
         $launchArgs = @('-insecure', '-steam', '-novid', '-gamepadui', '-dx9', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1')

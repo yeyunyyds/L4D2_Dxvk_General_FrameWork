@@ -7,6 +7,7 @@ on:
       - tools/b580-ldb-remix-test/**
       - scripts/package_b580_ldb_remix_test.py
       - downloads/rtx-b580-ldb-remix-test.zip
+      - downloads/rtx-b580-ldb-remix-shader-diagnostic.zip
       - .github/workflows/rtx-b580-ldb-remix.yml
   workflow_dispatch:
 
@@ -26,7 +27,7 @@ jobs:
           python-version: '3.12'
       - name: Check downloadable ZIP matches source
         shell: pwsh
-        run: python scripts/package_b580_ldb_remix_test.py --check downloads/rtx-b580-ldb-remix-test.zip
+        run: python scripts/package_b580_ldb_remix_test.py --check downloads/rtx-b580-ldb-remix-shader-diagnostic.zip
       - name: Verify pinned archives and reversible install
         shell: pwsh
         run: |

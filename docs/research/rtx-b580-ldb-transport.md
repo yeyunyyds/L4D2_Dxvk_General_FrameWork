@@ -13,3 +13,9 @@ LDB 当前的 learned-aggressive page block 保留/恢复策略在 `server.useVa
 [实验引导包](../../downloads/rtx-b580-ldb-remix-test.zip) 固定校验上游 Mod v1.2.0-1、base mod 提交 `723bfb0f` 和 LDB v1.3.5 的发布 ZIP。脚本在同盘备份原文件后临时安装：上游 Mod 与 base mod、LDB x86 Client（命名为 `bin/d3d9.dll`）、LDB x64 Host、上游定制 Remix runtime。Host 配置显式设定 `server.useVanillaDxvk=False`、`exposeRemixApi=True`、`client.pageBlockRetentionPolicy=keep`，关闭独立 presenter；Remix 使用 B580 的 TAAU/Ray Query 基线，禁用 FG。运行 `-gamepadui -dx9` 以进入 Mod 所需的 DX9 ShaderAPI。
 
 结果 ZIP 汇总 Mod、Remix 与 LDB 日志、进程峰值内存、游戏 EXE 的哈希和大地址空间标志。脚本不替换游戏 EXE，退出后恢复原文件。验收顺序：LDB Client/Host 身份 → Host 装载指定 Remix runtime → Remix API 初始化 → B580 设备 → 进图 → 可见光追画面。任一阶段失败都必须以日志定位；首次通过设备初始化不能直接判为闭环成功。
+
+## 2026-12-03 着色器与设备丢失对照
+
+第一次 `tgxl` 进图后游戏因模型动态顶点容量报错退出。随后 `c1m1_hotel` 进入地图，但世界黑屏、HUD 可见；游戏侧记录 5,945 次像素着色器加载失败。Remix 在 23:01:59 报 `VK_ERROR_DEVICE_LOST`，LDB Client 在 23:02:03 的顶点缓冲区 Lock 才收到 `command-aborted`，因此 Lock 是后续故障。
+
+[着色器诊断包](../../downloads/rtx-b580-ldb-remix-shader-diagnostic.zip) 保留 LDB、RTX Mod 和 Remix runtime 的固定版本；尝试将 PS 能力从 2.0 改为 3.0、间接光照从 ReSTIR GI 改为较轻的 Importance Sampled，并开启现成的 Host `SHADER_CREATE` 返回码记录。结果同时保存有效的 `dxvk.conf`、Host 诊断日志和本次会话日志。观察黑屏是否消失、Host `CreatePixelShader` 是否失败、是否仍出现 `VK_ERROR_DEVICE_LOST`。这些配置是可回滚对照，尚非确认修复。
