@@ -1,0 +1,15 @@
+# B580：LDB 作为 RTX Remix Bridge 的首次闭环实验
+
+## 已知依据
+
+2026-12-01 的上游单独测试证明：上游 `l4d2-rtx` Mod 在用户改版游戏里识别全部 60 个特征码；定制 Remix runtime 在 Intel Arc B580 上创建 Vulkan/D3D9 设备并选择 Ray Query。进入自定义地图 `tgxl` 后游戏报告可用内存不足，尚无有效地图光追帧。
+
+LDB v1.3.5 的 x86 Client 导出 `remixapi_InitializeLibrary`、`remixapi_RegisterCallbacks`；上游 Mod 通过 `GetModuleHandleA("d3d9.dll")` 查找这两个函数。因此 Client 在 DX9 模式下必须以 `bin/d3d9.dll` 加载。LDB Host 的非 vanilla 路径会从 Host 程序目录加载 `d3d9.dll`，并在 `exposeRemixApi=True` 时初始化 Remix API。定制 runtime 与相邻依赖必须和 LDB Host 一起部署在 `bin/.l4d2bridge`，不能只把 `.trex` 留在旧位置。
+
+LDB 当前的 learned-aggressive page block 保留/恢复策略在 `server.useVanillaDxvk=False` 时被源码守卫禁用。首轮显式设为 `keep`。这不是 LDB 地址空间优化已与 Remix 后端兼容的证据；若首轮协议成功，再实现并验证该后端的安全回收与恢复。
+
+## 单次实验
+
+[实验引导包](../../downloads/rtx-b580-ldb-remix-test.zip) 固定校验上游 Mod v1.2.0-1、base mod 提交 `723bfb0f` 和 LDB v1.3.5 的发布 ZIP。脚本在同盘备份原文件后临时安装：上游 Mod 与 base mod、LDB x86 Client（命名为 `bin/d3d9.dll`）、LDB x64 Host、上游定制 Remix runtime。Host 配置显式设定 `server.useVanillaDxvk=False`、`exposeRemixApi=True`、`client.pageBlockRetentionPolicy=keep`，关闭独立 presenter；Remix 使用 B580 的 TAAU/Ray Query 基线，禁用 FG。运行 `-gamepadui -dx9` 以进入 Mod 所需的 DX9 ShaderAPI。
+
+结果 ZIP 汇总 Mod、Remix 与 LDB 日志、进程峰值内存、游戏 EXE 的哈希和大地址空间标志。脚本不替换游戏 EXE，退出后恢复原文件。验收顺序：LDB Client/Host 身份 → Host 装载指定 Remix runtime → Remix API 初始化 → B580 设备 → 进图 → 可见光追画面。任一阶段失败都必须以日志定位；首次通过设备初始化不能直接判为闭环成功。

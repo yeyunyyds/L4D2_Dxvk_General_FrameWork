@@ -1,0 +1,40 @@
+name: Verify B580 LDB plus RTX Remix experiment
+
+on:
+  push:
+    branches: [research/rtx-on-ldb]
+    paths:
+      - tools/b580-ldb-remix-test/**
+      - scripts/package_b580_ldb_remix_test.py
+      - downloads/rtx-b580-ldb-remix-test.zip
+      - .github/workflows/rtx-b580-ldb-remix.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check downloadable ZIP matches source
+        shell: pwsh
+        run: python scripts/package_b580_ldb_remix_test.py --check downloads/rtx-b580-ldb-remix-test.zip
+      - name: Verify pinned archives and reversible install
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/b580-ldb-remix-test/b580-ldb-remix-test.ps1 -Mode Verify
+          if ($LASTEXITCODE -ne 0) { throw "B580 LDB + Remix verifier failed: $LASTEXITCODE" }
+          'PASS: pinned releases, PE architecture, transport config, install and restore' | Set-Content -Path b580-ldb-rtx-verification.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: b580-ldb-rtx-verification
+          path: b580-ldb-rtx-verification.txt
+          if-no-files-found: error
