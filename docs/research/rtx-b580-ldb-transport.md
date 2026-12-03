@@ -19,3 +19,7 @@ LDB 当前的 learned-aggressive page block 保留/恢复策略在 `server.useVa
 第一次 `tgxl` 进图后游戏因模型动态顶点容量报错退出。随后 `c1m1_hotel` 进入地图，但世界黑屏、HUD 可见；游戏侧记录 5,945 次像素着色器加载失败。Remix 在 23:01:59 报 `VK_ERROR_DEVICE_LOST`，LDB Client 在 23:02:03 的顶点缓冲区 Lock 才收到 `command-aborted`，因此 Lock 是后续故障。
 
 [着色器诊断包](../../downloads/rtx-b580-ldb-remix-shader-diagnostic.zip) 保留 LDB、RTX Mod 和 Remix runtime 的固定版本；尝试将 PS 能力从 2.0 改为 3.0、间接光照从 ReSTIR GI 改为较轻的 Importance Sampled，并开启现成的 Host `SHADER_CREATE` 返回码记录。结果同时保存有效的 `dxvk.conf`、Host 诊断日志和本次会话日志。观察黑屏是否消失、Host `CreatePixelShader` 是否失败、是否仍出现 `VK_ERROR_DEVICE_LOST`。这些配置是可回滚对照，尚非确认修复。
+
+第二轮 `c1m1_hotel` 结果：PS 3.0 已生效，前轮 5,945 次像素着色器加载失败降为 0；用户确认世界画面依旧全黑。因此像素着色器加载警告不是黑屏的充分解释。所保留的 Host 诊断日志末尾有 2,279 次着色器创建，返回码均为成功；完整日志因容量限制未打包，因此不能推断全部创建均成功。Remix 启动 Ray Query 后约 2 秒仍报 `VK_ERROR_DEVICE_LOST`，随后 Client Lock 收到 `command-aborted`。原包虽写入 `rtx.integrateIndirectMode=0`，但 `graphicsPreset=Low` 在 RTX Remix 源码中覆盖它并强制 ReSTIR GI，日志也证实实际运行 ReSTIR。第一轮 GPU 负载减轻试验因此没有生效。
+
+[GPU 基线包](../../downloads/rtx-b580-ldb-remix-gpu-baseline.zip) 临时隔离可找到的 `L4D2Visual*.dll/asi` 插件，排除它的相机 Hook 与 RTX 冲突；改用 Custom 预设并指定 Importance Sampled、最多两次反弹及 1280x720，同时关闭 Host 着色器诊断的额外开销。保留 PS 3.0。下一次实机必须先核对 Remix 日志确实显示 Importance Sampled、报告记录的插件隔离文件，再观察世界画面和设备丢失。

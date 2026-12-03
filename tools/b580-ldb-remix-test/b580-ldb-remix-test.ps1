@@ -168,8 +168,7 @@ function Build-Payload {
         'client.testX86Server' = 'False'
         'server.presenterWindow' = 'False'
         'client.pageBlockRetentionPolicy' = 'keep'
-        'server.colorDiagnostics' = 'True'
-        'server.colorSnapshotMs' = '10000'
+        'server.colorDiagnostics' = 'False'
     }
     foreach ($key in $bridgeSettings.Keys) {
         $bridgeText = [regex]::Replace($bridgeText, "(?m)^\s*$([regex]::Escape($key))\s*=.*(?:\r?\n|$)", '')
@@ -178,9 +177,8 @@ function Build-Payload {
     $bridgeText = $bridgeText.TrimEnd() + "`r`n`r`n# B580 LDB + Remix transport experiment`r`n" + ($bridgeLines -join "`r`n") + "`r`n"
     [IO.File]::WriteAllText($bridgeConfig, $bridgeText, (New-Object System.Text.UTF8Encoding($false)))
 
-    # The upstream profile advertises PS 2.0. Try PS 3.0 while preserving
-    # VS 2.0 and the rest of the pinned runtime, so failed shader creation
-    # can be compared with the previous PS 2.0 run.
+    # PS 3.0 removed the repeated pixel-shader-load warnings in the previous
+    # run. Keep it while testing a smaller ray-tracing workload.
     $dxvkConfig = Join-Path $payload 'dxvk.conf'
     $dxvkText = [IO.File]::ReadAllText($dxvkConfig)
     $dxvkText = [regex]::Replace($dxvkText, '(?m)^\s*d3d9\.psShaderModel\s*=.*(?:\r?\n|$)', '')
@@ -197,7 +195,9 @@ function Build-Payload {
         'rtx.reflexMode' = '0'
         'rtx.isReflexEnabled' = 'False'
         'rtx.integrateIndirectMode' = '0'
-        'rtx.graphicsPreset' = '3'
+        'rtx.graphicsPreset' = '4'
+        'rtx.pathMinBounces' = '0'
+        'rtx.pathMaxBounces' = '2'
     }
     foreach ($key in $settings.Keys) {
         $originalConfig = [regex]::Replace($originalConfig, "(?m)^\s*$([regex]::Escape($key))\s*=.*(?:\r?\n|$)", '')
@@ -300,9 +300,34 @@ function Get-ActiveGame([string]$Requested) {
     return Assert-Game $active.gameDir
 }
 
+function Isolate-VisualPlugin([string]$Game) {
+    $backupRoot = Join-Path $Game '.b580-rtx-test-backup'
+    $manifestPath = Join-Path $backupRoot 'visual-isolation.json'
+    $bin = Join-Path $Game 'bin'
+    $candidates = @()
+    if (Test-Path -LiteralPath $bin -PathType Container) {
+        $candidates = @(Get-ChildItem -LiteralPath $bin -File -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^L4D2Visual.*\.(dll|asi)$' })
+    }
+    $relativePaths = @($candidates | ForEach-Object { $_.FullName.Substring($Game.Length + 1) })
+    Write-JsonFile @{ files = $relativePaths } $manifestPath
+    foreach ($relative in $relativePaths) {
+        $source = Join-Path $Game $relative
+        $target = Join-Path $backupRoot "visual-plugin\$relative"
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+        Move-Item -LiteralPath $source -Destination $target
+    }
+    Write-Host "Temporarily isolated $($relativePaths.Count) L4D2Visual plugin file(s)."
+}
+
 function Collect-Evidence([string]$Game, [string]$ExitDescription, [object]$RuntimeEvidence = $null) {
     $statePath = Join-Path $Game '.b580-rtx-test-backup\state.json'
     $state = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
+    $visualIsolationPath = Join-Path $Game '.b580-rtx-test-backup\visual-isolation.json'
+    $visualIsolation = $null
+    if (Test-Path -LiteralPath $visualIsolationPath -PathType Leaf) {
+        $visualIsolation = Get-Content -LiteralPath $visualIsolationPath -Raw | ConvertFrom-Json
+    }
     $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
     $folder = Join-Path $resultsDir "rtx-ldb-b580-$stamp"
     [void][IO.Directory]::CreateDirectory($folder)
@@ -367,9 +392,10 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription, [object]$Runt
         copiedLogs = @($copied)
         runtimeEvidence = $RuntimeEvidence
         bridgeTransport = 'LDB-v1.3.5-client-host-with-xoxor4d-Remix-runtime'
-        testProfile = 'pixel-shader-model-3-importance-sampled-gi-with-host-shader-diagnostics'
+        testProfile = 'pixel-shader-model-3-custom-importance-sampled-gi-720p-visual-plugin-isolated'
+        visualPluginIsolation = $visualIsolation
         retentionPolicy = 'keep; learned-aggressive disabled for Remix backend'
-        settings = @('d3d9.psShaderModel=3', 'server.colorDiagnostics=True', 'rtx.dlssPreset=2', 'rtx.upscalerType=3', 'rtx.enableRayReconstruction=False', 'rtx.dlfg.enable=False', 'rtx.reflexMode=0', 'rtx.isReflexEnabled=False', 'rtx.integrateIndirectMode=0', 'rtx.graphicsPreset=3')
+        settings = @('d3d9.psShaderModel=3', 'server.colorDiagnostics=False', 'rtx.dlssPreset=2', 'rtx.upscalerType=3', 'rtx.enableRayReconstruction=False', 'rtx.dlfg.enable=False', 'rtx.reflexMode=0', 'rtx.isReflexEnabled=False', 'rtx.integrateIndirectMode=0', 'rtx.graphicsPreset=4', 'rtx.pathMinBounces=0', 'rtx.pathMaxBounces=2', 'resolution=1280x720')
     }
     Write-JsonFile $report (Join-Path $folder 'test-report.json')
     Copy-Item -LiteralPath (Join-Path $Game 'rtx.conf') -Destination (Join-Path $folder 'effective-rtx.conf') -Force
@@ -484,6 +510,19 @@ function Restore-Overlay([string]$Game) {
             Remove-Item -LiteralPath $target -Recurse -Force
         }
     }
+    $visualIsolationPath = Join-Path $backupRoot 'visual-isolation.json'
+    if (Test-Path -LiteralPath $visualIsolationPath -PathType Leaf) {
+        $visualIsolation = Get-Content -LiteralPath $visualIsolationPath -Raw | ConvertFrom-Json
+        foreach ($relative in @($visualIsolation.files)) {
+            $source = Join-Path $backupRoot "visual-plugin\$relative"
+            $target = Join-Path $Game $relative
+            if (Test-Path -LiteralPath $source -PathType Leaf) {
+                if (Test-Path -LiteralPath $target) { throw "Visual plugin restore target already exists: $target" }
+                [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+                Move-Item -LiteralPath $source -Destination $target
+            }
+        }
+    }
     Remove-Item -LiteralPath $backupRoot -Recurse -Force
     if (Test-Path -LiteralPath $activeFile) { Remove-Item -LiteralPath $activeFile -Force }
     Write-Host 'Original game files restored.'
@@ -525,9 +564,17 @@ try {
         [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\mods\unrelated\old.txt'), 'original-other-mod')
         [IO.File]::WriteAllText((Join-Path $fixture 'rtx.conf'), 'original-rtx-conf')
         [IO.File]::WriteAllText((Join-Path $fixture 'dxvk.conf'), 'original-dxvk-conf')
+        [void][IO.Directory]::CreateDirectory((Join-Path $fixture 'bin\neko\plugins'))
+        [IO.File]::WriteAllText((Join-Path $fixture 'bin\neko\plugins\L4D2Visual.dll'), 'original-visual-plugin')
         try {
             Install-Overlay $fixture $payload
-            if ((Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -notmatch 'rtx.upscalerType = 3') {
+            Isolate-VisualPlugin $fixture
+            if (Test-Path -LiteralPath (Join-Path $fixture 'bin\neko\plugins\L4D2Visual.dll')) {
+                throw 'L4D2Visual plugin isolation failed'
+            }
+            if ((Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -notmatch 'rtx.upscalerType = 3' -or
+                (Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -notmatch 'rtx.graphicsPreset = 4' -or
+                (Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -notmatch 'rtx.integrateIndirectMode = 0') {
                 throw 'B580 config was not installed'
             }
             if ((Get-Content -LiteralPath (Join-Path $fixture 'dxvk.conf') -Raw) -notmatch 'd3d9.psShaderModel = 3') {
@@ -537,7 +584,7 @@ try {
             if ($activeBridgeConfig -notmatch 'server.useVanillaDxvk = False' -or
                 $activeBridgeConfig -notmatch 'exposeRemixApi = True' -or
                 $activeBridgeConfig -notmatch 'client.pageBlockRetentionPolicy = keep' -or
-                $activeBridgeConfig -notmatch 'server.colorDiagnostics = True' -or
+                $activeBridgeConfig -notmatch 'server.colorDiagnostics = False' -or
                 (Test-Path -LiteralPath (Join-Path $fixture 'bin\.trex'))) {
                 throw 'LDB + Remix transport settings were not installed'
             }
@@ -546,7 +593,6 @@ try {
             [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\logs\remix-dxvk.log'), 'fixture-runtime-log')
             [IO.File]::WriteAllText((Join-Path $fixture 'L4D2BridgeLogs\fixture-session\bridge-client.log'), 'fixture-ldb-log')
             [IO.File]::WriteAllText((Join-Path $fixture 'rtx_comp\logfile.txt'), 'fixture-mod-log')
-            [IO.File]::WriteAllText((Join-Path $fixture 'bin\.l4d2bridge\l4d2-color-host.log'), 'fixture-shader-create-log')
             $evidenceZip = Collect-Evidence $fixture 'fixture-exit-code-0'
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $evidenceArchive = [IO.Compression.ZipFile]::OpenRead($evidenceZip)
@@ -554,7 +600,6 @@ try {
                 $entryNames = @($evidenceArchive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
                 if ($entryNames -notcontains 'rtx-remix/logs/remix-dxvk.log' -or
                     $entryNames -notcontains 'L4D2BridgeLogs/fixture-session/bridge-client.log' -or
-                    $entryNames -notcontains 'l4d2-color-host.log' -or
                     $entryNames -notcontains 'effective-dxvk.conf' -or
                     $entryNames -notcontains 'rtx_comp/logfile.txt' -or
                     $entryNames -notcontains 'test-report.json') {
@@ -568,6 +613,7 @@ try {
         }
         if ((Get-Content -LiteralPath (Join-Path $fixture 'rtx.conf') -Raw) -ne 'original-rtx-conf' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'dxvk.conf') -Raw) -ne 'original-dxvk-conf' -or
+            (Get-Content -LiteralPath (Join-Path $fixture 'bin\neko\plugins\L4D2Visual.dll') -Raw) -ne 'original-visual-plugin' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\d3d9.dll') -Raw) -ne 'original-d3d9' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\dxvk_d3d9.dll') -Raw) -ne 'original-ldb-client' -or
             (Get-Content -LiteralPath (Join-Path $fixture 'bin\.l4d2bridge\bridge.conf') -Raw) -ne 'original-ldb-settings' -or
@@ -589,6 +635,7 @@ try {
     $runtimeEvidence = $null
     try {
         Install-Overlay $game $payload
+        Isolate-VisualPlugin $game
         Write-Host 'Launching LDB + Remix transport experiment. Close the game when the test is finished.'
         $env:DXVK_RTX_CONFIG_FILE = Join-Path $game 'rtx.conf'
         $env:RTX_DLSS_PRESET = '2'
@@ -598,7 +645,7 @@ try {
         $env:RTX_INTEGRATE_INDIRECT_MODE = '0'
         # In this materialsystem build, -dx9 is consulted in the gamepad UI
         # branch; the desktop branch only tests for -vulkan.
-        $launchArgs = @('-insecure', '-steam', '-novid', '-gamepadui', '-dx9', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1')
+        $launchArgs = @('-insecure', '-steam', '-novid', '-gamepadui', '-dx9', '-w', '1280', '-h', '720', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1')
         $process = Start-Process -FilePath (Join-Path $game 'left4dead2.exe') -WorkingDirectory $game -ArgumentList $launchArgs -PassThru
         $runtimeEvidence = Watch-Runtime $game $process
         $exitDescription = "exit-code-$($process.ExitCode)"
