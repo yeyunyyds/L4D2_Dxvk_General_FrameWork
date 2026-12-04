@@ -12,7 +12,9 @@ SOURCE = ROOT / "tools" / "b580-ldb-remix-test"
 FILES = (
     "Start-B580-LDB-RTX-Test.cmd",
     "Recover-B580-LDB-RTX-Test.cmd",
+    "Capture-B580-Hang.cmd",
     "b580-ldb-remix-test.ps1",
+    "thread-dump-worker.ps1",
     "README.txt",
 )
 
@@ -47,7 +49,7 @@ def main() -> None:
                     raise SystemExit(f"ZIP member differs from tracked source: {name}")
         print(f"PASS: {args.check} matches tracked sources")
     else:
-        destination = args.output or ROOT / "downloads" / "rtx-b580-ldb-map-hang-diagnostic.zip"
+        destination = args.output or ROOT / "downloads" / "rtx-b580-ldb-map-hang-control.zip"
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(expected)
         print(f"Wrote {destination} ({len(expected)} bytes)")
