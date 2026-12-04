@@ -47,7 +47,7 @@ def main() -> None:
                     raise SystemExit(f"ZIP member differs from tracked source: {name}")
         print(f"PASS: {args.check} matches tracked sources")
     else:
-        destination = args.output or ROOT / "downloads" / "rtx-b580-ldb-remix-gpu-baseline.zip"
+        destination = args.output or ROOT / "downloads" / "rtx-b580-ldb-map-hang-diagnostic.zip"
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(expected)
         print(f"Wrote {destination} ({len(expected)} bytes)")

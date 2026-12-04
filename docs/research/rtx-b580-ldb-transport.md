@@ -23,3 +23,9 @@ LDB 当前的 learned-aggressive page block 保留/恢复策略在 `server.useVa
 第二轮 `c1m1_hotel` 结果：PS 3.0 已生效，前轮 5,945 次像素着色器加载失败降为 0；用户确认世界画面依旧全黑。因此像素着色器加载警告不是黑屏的充分解释。所保留的 Host 诊断日志末尾有 2,279 次着色器创建，返回码均为成功；完整日志因容量限制未打包，因此不能推断全部创建均成功。Remix 启动 Ray Query 后约 2 秒仍报 `VK_ERROR_DEVICE_LOST`，随后 Client Lock 收到 `command-aborted`。原包虽写入 `rtx.integrateIndirectMode=0`，但 `graphicsPreset=Low` 在 RTX Remix 源码中覆盖它并强制 ReSTIR GI，日志也证实实际运行 ReSTIR。第一轮 GPU 负载减轻试验因此没有生效。
 
 [GPU 基线包](../../downloads/rtx-b580-ldb-remix-gpu-baseline.zip) 临时隔离可找到的 `L4D2Visual*.dll/asi` 插件，排除它的相机 Hook 与 RTX 冲突；改用 Custom 预设并指定 Importance Sampled、最多两次反弹及 1280x720，同时关闭 Host 着色器诊断的额外开销。保留 PS 3.0。下一次实机必须先核对 Remix 日志确实显示 Importance Sampled、报告记录的插件隔离文件，再观察世界画面和设备丢失。
+
+## 进图停滞的边界
+
+`rtx-ldb-b580-20261203-103645.zip` 证实 PS 3.0、Custom 预设与 Importance Sampled 配置已被解析，`L4D2Visual.dll` 被临时隔离。LDB Host 仍成功加载 Remix，游戏在 10:30:56 UTC 把 1280x720 窗口重置为 1920x1200；重置完成。随后日志只到 10:31:21 的无效相机警告，直至 10:36:29 游戏进程被结束。游戏日志停在任务文件枚举之后，缺少前轮 `---- Host_NewGame ----`、`c1m1_hotel` 关卡记录；Remix 也没有前轮首帧出现的 `Integrate Indirect Mode ... activated`。本轮没有运行预定的地图光追负载，因此没有 `VK_ERROR_DEVICE_LOST` 并不能证明 GPU 故障已修复。相机警告在此前能进图的测试同样出现，不能单独作为原因。
+
+[进图停滞诊断包](../../downloads/rtx-b580-ldb-map-hang-diagnostic.zip) 保留上轮配置和插件隔离，启动时直接请求 `+map c1m1_hotel`，每五秒记录是否见到 `Host_NewGame`、地图数据、光追分派及设备丢失。若三分钟仍无 `Host_NewGame`，自动保存游戏和 LDB Host 的线程信息及小型转储；用户结束游戏后合入单个结果 ZIP。此实验的首要判断是地图命令是否到达关卡建立；若仍卡住，转储用于区分游戏线程自锁、Bridge IPC 等待和 Host 后端等待。请求的 720p 可能被游戏重置，当前不把分辨率当作进图卡住的原因。

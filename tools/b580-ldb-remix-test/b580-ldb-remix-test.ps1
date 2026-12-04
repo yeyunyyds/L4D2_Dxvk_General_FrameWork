@@ -118,6 +118,47 @@ function Get-PeLargeAddressAware([string]$Path) {
     } finally { $stream.Dispose() }
 }
 
+function Save-ThreadDump([int]$ProcessId, [string]$Path) {
+    if (-not ('B580ThreadDump' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+
+public static class B580ThreadDump {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inheritHandle, int processId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("dbghelp.dll", SetLastError = true)]
+    private static extern bool MiniDumpWriteDump(IntPtr process, int processId, IntPtr file,
+        uint dumpType, IntPtr exception, IntPtr userStreams, IntPtr callback);
+
+    public static void Save(int processId, string path) {
+        // PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE.
+        IntPtr process = OpenProcess(0x450, false, processId);
+        if (process == IntPtr.Zero)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenProcess failed");
+        try {
+            using (FileStream file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                // Normal dump + unloaded modules + process/thread data + thread info.
+                if (!MiniDumpWriteDump(process, processId, file.SafeFileHandle.DangerousGetHandle(),
+                        0x1120, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "MiniDumpWriteDump failed");
+            }
+        } finally {
+            CloseHandle(process);
+        }
+    }
+}
+'@
+    }
+    [B580ThreadDump]::Save($ProcessId, $Path)
+}
+
 function Build-Payload {
     if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
     [void][IO.Directory]::CreateDirectory($stageDir)
@@ -361,6 +402,17 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription, [object]$Runt
             $copied += 'l4d2-color-host.log.tail.txt'
         }
     }
+    $hangRoot = Join-Path $Game '.b580-rtx-test-backup\hang-diagnostics'
+    if (Test-Path -LiteralPath $hangRoot -PathType Container) {
+        [void][IO.Directory]::CreateDirectory((Join-Path $folder 'hang-diagnostics'))
+        foreach ($file in @(Get-ChildItem -LiteralPath $hangRoot -File -ErrorAction SilentlyContinue)) {
+            # Thread-only dumps are normally small; do not silently produce a huge upload.
+            if ($file.Length -gt 134217728) { continue }
+            $relative = "hang-diagnostics\$($file.Name)"
+            Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $folder $relative) -Force
+            $copied += $relative
+        }
+    }
     $gpus = @()
     try { $gpus = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion) } catch { }
     $gameDllHashes = [ordered]@{}
@@ -392,10 +444,10 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription, [object]$Runt
         copiedLogs = @($copied)
         runtimeEvidence = $RuntimeEvidence
         bridgeTransport = 'LDB-v1.3.5-client-host-with-xoxor4d-Remix-runtime'
-        testProfile = 'pixel-shader-model-3-custom-importance-sampled-gi-720p-visual-plugin-isolated'
+        testProfile = 'direct-c1m1-map-start-and-thread-hang-diagnostic'
         visualPluginIsolation = $visualIsolation
         retentionPolicy = 'keep; learned-aggressive disabled for Remix backend'
-        settings = @('d3d9.psShaderModel=3', 'server.colorDiagnostics=False', 'rtx.dlssPreset=2', 'rtx.upscalerType=3', 'rtx.enableRayReconstruction=False', 'rtx.dlfg.enable=False', 'rtx.reflexMode=0', 'rtx.isReflexEnabled=False', 'rtx.integrateIndirectMode=0', 'rtx.graphicsPreset=4', 'rtx.pathMinBounces=0', 'rtx.pathMaxBounces=2', 'resolution=1280x720')
+        settings = @('d3d9.psShaderModel=3', 'server.colorDiagnostics=False', 'rtx.dlssPreset=2', 'rtx.upscalerType=3', 'rtx.enableRayReconstruction=False', 'rtx.dlfg.enable=False', 'rtx.reflexMode=0', 'rtx.isReflexEnabled=False', 'rtx.integrateIndirectMode=0', 'rtx.graphicsPreset=4', 'rtx.pathMinBounces=0', 'rtx.pathMaxBounces=2', 'requested-resolution=1280x720', 'startup-map=c1m1_hotel')
     }
     Write-JsonFile $report (Join-Path $folder 'test-report.json')
     Copy-Item -LiteralPath (Join-Path $Game 'rtx.conf') -Destination (Join-Path $folder 'effective-rtx.conf') -Force
@@ -404,6 +456,56 @@ function Collect-Evidence([string]$Game, [string]$ExitDescription, [object]$Runt
     Compress-Archive -Path (Join-Path $folder '*') -DestinationPath $zipPath -Force
     Write-Host "Upload this result ZIP: $zipPath"
     return $zipPath
+}
+
+function Capture-HangDiagnostic([string]$Game, [object[]]$GameProcesses) {
+    $directory = Join-Path $Game '.b580-rtx-test-backup\hang-diagnostics'
+    [void][IO.Directory]::CreateDirectory($directory)
+    $result = [ordered]@{ capturedUtc = (Get-Date).ToUniversalTime().ToString('o'); processes = @() }
+    $targets = @($GameProcesses) + @(Get-Process -Name 'L4D2Bridge64' -ErrorAction SilentlyContinue)
+    foreach ($target in $targets) {
+        $record = [ordered]@{
+            name = $target.ProcessName
+            pid = $target.Id
+            privateBytes = 0
+            threads = @()
+            threadError = ''
+            dump = ''
+            dumpBytes = 0
+            error = ''
+        }
+        try { $record.privateBytes = [long]$target.PrivateMemorySize64 } catch { }
+        try {
+            $threadRecords = @()
+            foreach ($thread in $target.Threads) {
+                $waitReason = ''
+                if ($thread.ThreadState -eq 'Wait') {
+                    try { $waitReason = $thread.WaitReason.ToString() } catch { }
+                }
+                $threadRecords += [ordered]@{
+                    tid = $thread.Id
+                    state = $thread.ThreadState.ToString()
+                    waitReason = $waitReason
+                }
+            }
+            $record.threads = $threadRecords
+        } catch { $record.threadError = $_.Exception.Message }
+        $name = "$($target.ProcessName)-$($target.Id).dmp"
+        $dumpPath = Join-Path $directory $name
+        try {
+            Save-ThreadDump $target.Id $dumpPath
+            $record.dump = $name
+            $record.dumpBytes = (Get-Item -LiteralPath $dumpPath).Length
+        } catch {
+            $record.error = $_.Exception.Message
+            if ($dumpPath -and (Test-Path -LiteralPath $dumpPath -PathType Leaf)) {
+                Remove-Item -LiteralPath $dumpPath -Force
+            }
+        }
+        $result.processes += $record
+    }
+    Write-JsonFile $result (Join-Path $directory 'capture-report.json')
+    return $result
 }
 
 function Watch-Runtime([string]$Game, [object]$LaunchedProcess) {
@@ -416,6 +518,16 @@ function Watch-Runtime([string]$Game, [object]$LaunchedProcess) {
     $gamePeakPrivateBytes = [long]0
     $hostPeakPrivateBytes = [long]0
     $exitSeenAt = $null
+    $startedAt = Get-Date
+    $lastStageProbe = [datetime]::MinValue
+    $stageSamples = New-Object 'System.Collections.Generic.List[object]'
+    $hostNewGameSeen = $false
+    $mapDataSeen = $false
+    $rayDispatchSeen = $false
+    $deviceLostSeen = $false
+    $hangCapture = $null
+    $hangDirectory = Join-Path $Game '.b580-rtx-test-backup\hang-diagnostics'
+    [void][IO.Directory]::CreateDirectory($hangDirectory)
     $wantedModules = @('d3d9.dll', 'dxvk_d3d9.dll', 'winmm.dll', 'l4d2-rtx.dll', 'shaderapidx9.dll', 'shaderapivk.dll')
     while ($true) {
         $gameProcesses = @(Get-Process -Name 'left4dead2' -ErrorAction SilentlyContinue)
@@ -452,6 +564,64 @@ function Watch-Runtime([string]$Game, [object]$LaunchedProcess) {
                 }
             }
         }
+        if (((Get-Date) - $lastStageProbe).TotalSeconds -ge 5) {
+            $lastStageProbe = Get-Date
+            $modLog = Join-Path $Game 'rtx_comp\logfile.txt'
+            $remixLog = Join-Path $Game 'rtx-remix\logs\remix-dxvk.log'
+            $modBytes = [long]0
+            $remixBytes = [long]0
+            try {
+                if (Test-Path -LiteralPath $modLog -PathType Leaf) {
+                    $modBytes = (Get-Item -LiteralPath $modLog).Length
+                    if (-not $hostNewGameSeen -or -not $mapDataSeen) {
+                        $modText = Get-Content -LiteralPath $modLog -Raw -ErrorAction Stop
+                        if ($modText -match '---- Host_NewGame ----') { $hostNewGameSeen = $true }
+                        if ($modText -match 'c1m1_hotel_(commentary|entities)') { $mapDataSeen = $true }
+                    }
+                }
+                if (Test-Path -LiteralPath $remixLog -PathType Leaf) {
+                    $remixBytes = (Get-Item -LiteralPath $remixLog).Length
+                    if (-not $rayDispatchSeen -or -not $deviceLostSeen) {
+                        $remixTail = Get-Content -LiteralPath $remixLog -Tail 80 -ErrorAction Stop | Out-String
+                        if ($remixTail -match 'Integrate Indirect Mode: .* - activated') { $rayDispatchSeen = $true }
+                        if ($remixTail -match 'VK_ERROR_DEVICE_LOST') { $deviceLostSeen = $true }
+                    }
+                }
+            } catch { }
+            $gameCpuSeconds = @()
+            foreach ($running in $gameProcesses) {
+                try { $gameCpuSeconds += [double]$running.CPU }
+                catch { $gameCpuSeconds += -1.0 }
+            }
+            $hostProcesses = @(Get-Process -Name 'L4D2Bridge64' -ErrorAction SilentlyContinue)
+            $hostCpuSeconds = @()
+            foreach ($running in $hostProcesses) {
+                try { $hostCpuSeconds += [double]$running.CPU }
+                catch { $hostCpuSeconds += -1.0 }
+            }
+            $sample = [ordered]@{
+                utc = (Get-Date).ToUniversalTime().ToString('o')
+                elapsedSeconds = [int](((Get-Date) - $startedAt).TotalSeconds)
+                gamePids = @($gameProcesses | ForEach-Object { $_.Id })
+                hostPids = @($hostProcesses | ForEach-Object { $_.Id })
+                gameCpuSeconds = $gameCpuSeconds
+                hostCpuSeconds = $hostCpuSeconds
+                modLogBytes = $modBytes
+                remixLogBytes = $remixBytes
+                hostNewGame = $hostNewGameSeen
+                mapData = $mapDataSeen
+                rayDispatch = $rayDispatchSeen
+                deviceLost = $deviceLostSeen
+            }
+            $stageSamples.Add($sample)
+            Write-JsonFile @{ samples = @($stageSamples.ToArray()); hangCapture = $hangCapture } (Join-Path $hangDirectory 'stage-progress.json')
+        }
+        if ($null -eq $hangCapture -and -not $hostNewGameSeen -and $gameProcesses.Count -gt 0 -and
+            ((Get-Date) - $startedAt).TotalSeconds -ge 180) {
+            Write-Host 'Map startup has not reached Host_NewGame after 180 seconds. Saving game and Host thread diagnostics...'
+            $hangCapture = Capture-HangDiagnostic $Game $gameProcesses
+            Write-Host 'Thread diagnostics saved. You may close the game if it remains stuck.'
+        }
         $LaunchedProcess.Refresh()
         if ($LaunchedProcess.HasExited -and $null -eq $exitSeenAt) { $exitSeenAt = Get-Date }
         # Steam may briefly relaunch the game after the directly started process exits.
@@ -477,6 +647,8 @@ function Watch-Runtime([string]$Game, [object]$LaunchedProcess) {
         gamePeakVirtualBytes = $gamePeakVirtualBytes
         gamePeakPrivateBytes = $gamePeakPrivateBytes
         hostPeakPrivateBytes = $hostPeakPrivateBytes
+        stageSamples = @($stageSamples.ToArray())
+        hangCapture = $hangCapture
         ldbClientSha256AfterRun = Get-Sha256 (Join-Path $Game 'bin\d3d9.dll')
         remixRuntimeSha256AfterRun = Get-Sha256 (Join-Path $Game 'bin\.l4d2bridge\d3d9.dll')
     }
@@ -593,6 +765,8 @@ try {
             [IO.File]::WriteAllText((Join-Path $fixture 'rtx-remix\logs\remix-dxvk.log'), 'fixture-runtime-log')
             [IO.File]::WriteAllText((Join-Path $fixture 'L4D2BridgeLogs\fixture-session\bridge-client.log'), 'fixture-ldb-log')
             [IO.File]::WriteAllText((Join-Path $fixture 'rtx_comp\logfile.txt'), 'fixture-mod-log')
+            [void][IO.Directory]::CreateDirectory((Join-Path $fixture '.b580-rtx-test-backup\hang-diagnostics'))
+            [IO.File]::WriteAllText((Join-Path $fixture '.b580-rtx-test-backup\hang-diagnostics\fixture.txt'), 'fixture-hang-report')
             $evidenceZip = Collect-Evidence $fixture 'fixture-exit-code-0'
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             $evidenceArchive = [IO.Compression.ZipFile]::OpenRead($evidenceZip)
@@ -602,6 +776,7 @@ try {
                     $entryNames -notcontains 'L4D2BridgeLogs/fixture-session/bridge-client.log' -or
                     $entryNames -notcontains 'effective-dxvk.conf' -or
                     $entryNames -notcontains 'rtx_comp/logfile.txt' -or
+                    $entryNames -notcontains 'hang-diagnostics/fixture.txt' -or
                     $entryNames -notcontains 'test-report.json') {
                     throw "Evidence ZIP omitted runtime log or report. Members: $($entryNames -join ', ')"
                 }
@@ -627,8 +802,17 @@ try {
             (Test-Path -LiteralPath (Join-Path $fixture 'rtx_comp\logfile.txt'))) {
             throw 'Overlay restore changed original files'
         }
+        $probeCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Start-Sleep -Seconds 30'))
+        $probe = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-EncodedCommand', $probeCommand) -PassThru -WindowStyle Hidden
+        try {
+            $probeDump = Join-Path $fixture 'thread-dump-probe.dmp'
+            Save-ThreadDump $probe.Id $probeDump
+            if ((Get-Item -LiteralPath $probeDump).Length -lt 1024) { throw 'Thread dump probe was empty' }
+        } finally {
+            Stop-Process -Id $probe.Id -Force -ErrorAction SilentlyContinue
+        }
         Remove-Item -LiteralPath $fixture -Recurse -Force
-        Write-Host 'PASS: pinned LDB + RTX archives, PE architectures, transport config, logs, install and restore fixture.'
+        Write-Host 'PASS: pinned archives, reversible install, evidence ZIP and thread dump probe.'
         exit 0
     }
     $exitDescription = 'not-launched'
@@ -645,7 +829,7 @@ try {
         $env:RTX_INTEGRATE_INDIRECT_MODE = '0'
         # In this materialsystem build, -dx9 is consulted in the gamepad UI
         # branch; the desktop branch only tests for -vulkan.
-        $launchArgs = @('-insecure', '-steam', '-novid', '-gamepadui', '-dx9', '-w', '1280', '-h', '720', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1')
+        $launchArgs = @('-insecure', '-steam', '-novid', '-gamepadui', '-dx9', '-w', '1280', '-h', '720', '-disable_d3d9_hacks', '-limitvsconst', '-softparticlesdefaultoff', '-disallowhwmorph', '-no_compressed_verts', '+mat_phong', '1', '+map', 'c1m1_hotel')
         $process = Start-Process -FilePath (Join-Path $game 'left4dead2.exe') -WorkingDirectory $game -ArgumentList $launchArgs -PassThru
         $runtimeEvidence = Watch-Runtime $game $process
         $exitDescription = "exit-code-$($process.ExitCode)"
