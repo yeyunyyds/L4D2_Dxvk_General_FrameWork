@@ -1,16 +1,12 @@
-LDGF Studio observer (Win32, local offline diagnostics)
-========================================================
-Independent of LDB. Requires an existing trusted x86 ASI loader or other
-existing authorized plugin loader capable of loading this DLL. The artifact
-does not install or include a loader. Do not replace d3d9.dll or other proxies.
-Use a local offline/non-VAC test session, start the game with the observer
-loaded, and enter a map promptly. Observation lasts 180 seconds from READY.
-Return LDGF-Studio-Observer.log written next to the module. Restart the game
-and remove the observer to stop using it; never unload it in a running game.
-No game data modification, pointer dereference, queue insertion or frame
-generation. All three consumer entry checks must pass before any hook is
-installed. Refusal is an expected outcome if an existing plugin modified one.
-A log READY means installed, not proven correct; compare call counts, thread
-IDs, batch counts, strides, flags and caller RVAs. kind 0=single,
-1=first array, 2=second array; instances counts are submissions, not unique
-entities; queued_known is only exact known second-array invoker return RVA.
+LDGF Studio observer 0.1.1 (L4N x86 plugin)
+================================================
+Extract bin/ into the Left 4 Dead 2 game root, the folder containing
+left4dead2.exe. Install path: bin/neko/plugins/LDGFStudioObserver.dll.
+Requires existing Left4Neko; no ASI loader, no proxy replacement, no LDB changes.
+Restart game, enter a local offline/non-VAC map promptly and play for 180 seconds.
+Send bin/neko/plugins/LDGF-Studio-Observer.log, including REFUSED if present.
+If log is missing, check L4N plugin load logs. Close the game before removing DLL.
+Never unload the observer in a running game. The DLL is pinned until process exit.
+READY = hooks installed, not ABI correctness verified. No pointer dereferences,
+render data changes or queue insertion. kind 0=single, 1=first array,
+2=second array; instance counts are submissions, not unique entities.

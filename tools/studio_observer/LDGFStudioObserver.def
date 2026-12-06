@@ -1,0 +1,3 @@
+LIBRARY LDGFStudioObserver
+EXPORTS
+    GetL4NPluginInstance

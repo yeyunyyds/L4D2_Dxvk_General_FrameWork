@@ -34,6 +34,7 @@ Counters stats[3];
 std::atomic<bool> observing{false};
 DWORD studioBase=0;
 HMODULE self=nullptr;
+std::atomic<bool> started{false};
 using Single=void(__thiscall*)(void*,DWORD,DWORD,DWORD,DWORD,DWORD);
 using Array=void(__thiscall*)(void*,DWORD,DWORD,DWORD,DWORD,DWORD,DWORD);
 Single originalSingle=nullptr;
@@ -149,7 +150,7 @@ DWORD WINAPI worker(void*){
  const size_t remaining=std::size(path)-static_cast<size_t>(tail+1-path);
  if(wcscpy_s(tail+1,remaining,L"LDGF-Studio-Observer.log"))return 0;
  FILE* f=nullptr;if(_wfopen_s(&f,path,L"w")||!f)return 0;
- std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=1 x86 observer_only=1\n");std::fflush(f);
+ std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=1 x86 observer_only=1 loader=l4n\n");std::fflush(f);
  HMODULE studio=nullptr;
  for(unsigned n=0;n<120&&!studio;++n){studio=GetModuleHandleW(L"studiorender.dll");if(!studio)Sleep(500);}
  if(!studio||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"studiorender.dll",&studio)||!checkFile(studio)){
@@ -188,11 +189,45 @@ DWORD WINAPI worker(void*){
  report(f,180);std::fprintf(f,"DONE restart_to_remove=1\n");std::fclose(f);return 0;
 }
 }
-BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,LPVOID){
- if(reason==DLL_PROCESS_ATTACH){
-  self=instance;DisableThreadLibraryCalls(instance);
-  // Worker executes outside loader lock. No hook or I/O in DllMain.
-  if(HANDLE t=CreateThread(nullptr,0,worker,nullptr,0,nullptr))CloseHandle(t);
+namespace {
+// MSVC x86 L4N interface v2: matches Visual's nine-slot layout.
+class PluginV1 {
+public:
+ virtual ~PluginV1()=default;
+ virtual unsigned int GetInterfaceVersion(){return 2;}
+ virtual const char* GetName(){return "LDGFStudioObserver";}
+ virtual const char* GetVersion(){return "0.1.1";}
+ virtual void OnModuleLoaded(const char*,std::uintptr_t){}
+ virtual void OnGameLaunch(){}
+ virtual void OnD3DCreated(void*){}
+ virtual void OnD3DDeviceCreated(void*,bool){}
+};
+class Plugin final:public PluginV1 {
+public:
+ virtual const char* RequestHudMenu(bool){return nullptr;}
+ void OnGameLaunch() override { start(); }
+ void OnModuleLoaded(const char* name,std::uintptr_t) override {
+  if(name&&(!_stricmp(name,"studiorender")||!_stricmp(name,"studiorender.dll")))start();
  }
+ static void start() noexcept {
+  if(started.exchange(true))return;
+  // Pin before returning to host, then do all initialization on worker.
+  HMODULE pinned=nullptr;
+  if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
+     reinterpret_cast<LPCWSTR>(&worker),&pinned)){started.store(false);return;}
+  self=pinned;
+  if(HANDLE t=CreateThread(nullptr,0,worker,nullptr,0,nullptr))CloseHandle(t);
+  else started.store(false);
+ }
+};
+}
+extern "C" __declspec(dllexport) PluginV1* GetL4NPluginInstance(){
+ static Plugin plugin;
+ // L4N may discover the plugin after modules are already loaded.
+ Plugin::start();
+ return &plugin;
+}
+BOOL WINAPI DllMain(HINSTANCE instance,DWORD reason,LPVOID){
+ if(reason==DLL_PROCESS_ATTACH)DisableThreadLibraryCalls(instance);
  return TRUE;
 }
