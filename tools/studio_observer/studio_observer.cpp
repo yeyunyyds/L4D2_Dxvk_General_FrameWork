@@ -37,6 +37,7 @@ std::atomic<bool> observing{false};
 std::atomic<DWORD> nextView{0}, completedViews{0}, nestedViews{0}, viewOwner{0};
 std::atomic<DWORD> inView[3]{}, outsideView[3]{};
 thread_local DWORD viewSerial=0,viewDepth=0;
+thread_local DWORD viewArg=0,viewHudArg=0,viewClearArg=0,viewDrawArg=0;
 using View=void(__thiscall*)(void*,DWORD,DWORD,DWORD,DWORD);
 View originalView=nullptr;
 void __fastcall renderView(void* self,void*,DWORD a,DWORD b,DWORD c,DWORD d){
@@ -44,10 +45,11 @@ void __fastcall renderView(void* self,void*,DWORD a,DWORD b,DWORD c,DWORD d){
  if(!active){originalView(self,a,b,c,d);return;}
  if(viewDepth++==0){
   viewSerial=nextView.fetch_add(1,std::memory_order_relaxed)+1;
+  viewArg=a;viewHudArg=b;viewClearArg=c;viewDrawArg=d;
   DWORD expected=0;viewOwner.compare_exchange_strong(expected,GetCurrentThreadId(),std::memory_order_relaxed);
  }else nestedViews.fetch_add(1,std::memory_order_relaxed);
  originalView(self,a,b,c,d);
- if(--viewDepth==0){completedViews.fetch_add(1,std::memory_order_relaxed);viewSerial=0;}
+ if(--viewDepth==0){completedViews.fetch_add(1,std::memory_order_relaxed);viewSerial=0;viewArg=viewHudArg=0;}
 }
 
 // Small immutable samples; never retain a game pointer for deferred reading.
@@ -60,9 +62,13 @@ struct RecordSample {
  DWORD lod=0,body=0,skin=0,checksum=0,version=0,bones=0,matrixCount=0,status=0;
  DWORD tick=0,groupIndex=0,instanceIndex=0,modelRenderable=0,instanceWord=0,invalidMatrices=0,view=0,depth=0;
  std::array<unsigned char,96> data{};
+ std::array<unsigned char,240> resourceHeader{};
+ std::array<unsigned char,16> hardwarePrefix{},bodypartPrefix{};
+ std::array<unsigned char,216> bonePrefix{};
+ DWORD resourceBytes=0,hardwareBytes=0,bodypartBytes=0,boneBytes=0;
  std::array<float,256*12> matrices{};
 };
-constexpr unsigned sampleLimit=24;
+constexpr unsigned sampleLimit=96;
 RecordSample samples[3][sampleLimit];
 std::atomic<DWORD> sampleNext[3]{};
 std::atomic<DWORD> sampleRejected[3]{};
@@ -73,7 +79,7 @@ bool readBounded(DWORD address,void* out,DWORD size) noexcept{
  SIZE_T got=0;
  return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),out,size,&got)&&got==size;
 }
-void captureSample(RecordSample& s,DWORD argA,DWORD argC,DWORD argD,unsigned index) noexcept{
+void captureSample(RecordSample& s,DWORD argA,DWORD argC,DWORD argD,unsigned index,bool resource=false,DWORD explicitGroup=0xffffffffu,DWORD explicitInstance=0xffffffffu) noexcept{
  // Status 4 = first matrix finite, 5 = bounded full header-sized range read and finite.
  // This diagnoses readable ranges, not allocator ownership or all-bone correctness.
  if(s.kind==0){
@@ -90,7 +96,8 @@ void captureSample(RecordSample& s,DWORD argA,DWORD argC,DWORD argD,unsigned ind
   s.groupCount=s.count;s.record=argD;s.status=1;
  }else{
   // Select one group within the observed outer count; no full traversal.
-  std::array<unsigned char,16> outer{};s.groupIndex=index%s.count;
+  std::array<unsigned char,16> outer{};s.groupIndex=explicitGroup==0xffffffffu?index%s.count:explicitGroup;
+  if(s.groupIndex>=s.count)return;
   uint32_t selected=0;
   if(!studio_probe::indexedAddress(argD,s.groupIndex,16,16,selected))return;
   s.outer=selected;
@@ -101,7 +108,8 @@ void captureSample(RecordSample& s,DWORD argA,DWORD argC,DWORD argD,unsigned ind
  }
  if(s.kind){
   if(!s.groupCount||s.groupCount>4096)return;
-  s.instanceIndex=index%s.groupCount;
+  s.instanceIndex=explicitInstance==0xffffffffu?index%s.groupCount:explicitInstance;
+  if(s.instanceIndex>=s.groupCount)return;
   uint32_t selected=0;
   if(!studio_probe::indexedAddress(s.record,s.instanceIndex,s.stride,s.stride,selected))return;
   s.record=selected;
@@ -115,6 +123,23 @@ void captureSample(RecordSample& s,DWORD argA,DWORD argC,DWORD argD,unsigned ind
  std::array<unsigned char,160> raw{};studio_probe::Header h{};
  if(!readBounded(s.header,raw.data(),160)||!studio_probe::header(raw,h))return;
  s.checksum=h.checksum;s.version=h.version;s.bones=h.bones;s.status=3;
+ if(resource){
+  // Copy only bounded candidate descriptors. Header-relative offsets must fit
+  // the validated declared MDL length, and no embedded pointer is followed.
+  if(h.length>=s.resourceHeader.size()&&readBounded(s.header,s.resourceHeader.data(),DWORD(s.resourceHeader.size()))){
+   s.resourceBytes=DWORD(s.resourceHeader.size());
+   auto relative=[&](DWORD offset,void* out,DWORD bytes)->bool{
+    if(offset<160||offset>h.length||bytes>h.length-offset)return false;
+    uint32_t at=0;return studio_probe::indexedAddress(s.header,1,offset,bytes,at)&&readBounded(at,out,bytes);
+   };
+   const DWORD boneOffset=studio_probe::word(s.resourceHeader.data()+160);
+   if(relative(boneOffset,s.bonePrefix.data(),DWORD(s.bonePrefix.size())))s.boneBytes=DWORD(s.bonePrefix.size());
+   const DWORD bodyCount=studio_probe::word(s.resourceHeader.data()+232);
+   const DWORD bodyOffset=studio_probe::word(s.resourceHeader.data()+236);
+   if(bodyCount&&bodyCount<=1024&&relative(bodyOffset,s.bodypartPrefix.data(),16))s.bodypartBytes=16;
+  }
+  if(readBounded(s.hardware,s.hardwarePrefix.data(),16))s.hardwareBytes=16;
+ }
  // Source producer allocates header-sized matrices; runtime check is limited
  // to readability/finite values. Bone-to-world (single) is not pose-to-world.
  if(!readBounded(s.pose,s.matrices.data(),48)||!studio_probe::finiteMatrices(s.matrices.data(),1))return;
@@ -130,12 +155,12 @@ void sample(unsigned kind,DWORD info,DWORD context,DWORD count,DWORD record,DWOR
  if(!count||count>4096||(kind&&stride!=(kind==1?72u:96u)))return;
  // Spread diagnostic samples across time; never allocate on the render thread.
  DWORD now=GetTickCount(),old=lastSampleTick[kind].load(std::memory_order_relaxed);
- if(old&&DWORD(now-old)<250u)return;
+ if(old&&DWORD(now-old)<750u)return;
  if(!lastSampleTick[kind].compare_exchange_strong(old,now,std::memory_order_relaxed))return;
  DWORD index=sampleNext[kind].fetch_add(1,std::memory_order_relaxed);if(index>=sampleLimit)return;
  auto& s=samples[kind][index];s.kind=kind;s.count=count;s.stride=stride;s.flags=flags;
  s.caller=reinterpret_cast<DWORD>(caller);s.info=info;s.context=context;s.record=record;
- s.tick=now;s.view=viewSerial;s.depth=viewDepth;captureSample(s,info,singlePose,record,index);
+ s.tick=now;s.view=viewSerial;s.depth=viewDepth;captureSample(s,info,singlePose,record,index,true);
  if(s.status!=5)sampleRejected[kind].fetch_add(1,std::memory_order_relaxed);
  s.ready.store(true,std::memory_order_release);
 }
@@ -150,11 +175,112 @@ void dumpSamples(FILE* f){
    std::fprintf(f," view=%lu view_depth=%lu tick=%lu group_index=%lu instance_index=%lu model_renderable=%08lx instance_word=%08lx invalid_matrices=%lu matrix_space=%s matrix_count=%lu matrix=",s.view,s.depth,s.tick,s.groupIndex,s.instanceIndex,s.modelRenderable,s.instanceWord,s.invalidMatrices,s.kind?"pose_to_world_candidate":"bone_to_world_candidate",s.matrixCount);
    for(DWORD j=0;j<s.matrixCount*12;++j)std::fprintf(f,"%.7g,",double(s.matrices[j]));
    std::fprintf(f,"\n");
+   std::fprintf(f,"RESOURCE kind=%u index=%u checksum=%08lx header_bytes=%lu header=",k,i,s.checksum,s.resourceBytes);
+   for(DWORD j=0;j<s.resourceBytes;++j)std::fprintf(f,"%02x",unsigned(s.resourceHeader[j]));
+   std::fprintf(f," hardware_bytes=%lu hardware=",s.hardwareBytes);
+   for(DWORD j=0;j<s.hardwareBytes;++j)std::fprintf(f,"%02x",unsigned(s.hardwarePrefix[j]));
+   std::fprintf(f," bone_bytes=%lu bone=",s.boneBytes);
+   for(DWORD j=0;j<s.boneBytes;++j)std::fprintf(f,"%02x",unsigned(s.bonePrefix[j]));
+   std::fprintf(f," bodypart_bytes=%lu bodypart=",s.bodypartBytes);
+   for(DWORD j=0;j<s.bodypartBytes;++j)std::fprintf(f,"%02x",unsigned(s.bodypartPrefix[j]));
+   std::fprintf(f,"\n");
   }
   std::fprintf(f,"SAMPLE_SUMMARY kind=%u attempted=%lu incomplete=%lu\n",k,sampleNext[k].load(),sampleRejected[k].load());
  }
  std::fflush(f);
 }
+
+// Three short bursts of consecutive OUTER RenderView scopes. Every record is
+// immutable after publication; only the view's owning thread writes its slot.
+// No game addresses retained for later dereference. Compact hash is a change
+// detector, not proof of equality or a stable identity.
+constexpr unsigned burstViews=8,cohortViews=24,cohortCap=32;
+struct CohortRecord {
+ std::atomic<bool> ready{false};
+ DWORD entity=0,handleWord=0,header=0,hardware=0,checksum=0,lod=0,skin=0,body=0;
+ DWORD status=0,bones=0,flags=0,group=0,instance=0,invalid=0,pose=0;
+ uint32_t paletteHash=0;
+ float root[12]{};
+};
+struct CohortView {
+ std::atomic<bool> ready{false};
+ DWORD serial=0,tid=0,tick=0,clearArg=0,drawArg=0,viewBytes=0,hudBytes=0;
+ std::array<unsigned char,112> viewRaw{},hudRaw{};
+ DWORD calls[3]{},used[3]{};
+ CohortRecord records[3][cohortCap];
+};
+CohortView cohorts[cohortViews];
+std::atomic<DWORD> cohortBase{0};
+int cohortSlot(DWORD serial,DWORD base) noexcept {
+ if(!base||serial<base)return -1;
+ DWORD delta=serial-base;
+ if(delta<burstViews)return int(delta);
+ if(delta>=120&&delta<120+burstViews)return int(burstViews+delta-120);
+ if(delta>=600&&delta<600+burstViews)return int(2*burstViews+delta-600);
+ return -1;
+}
+void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD singlePose=0) noexcept{
+ if(!observing.load(std::memory_order_relaxed)||viewDepth!=1||!viewSerial||kind>2||!c||c>4096)return;
+ if(kind&&stride!=(kind==1?72u:96u))return;
+ DWORD base=cohortBase.load(std::memory_order_relaxed);
+ if(!base){DWORD zero=0;cohortBase.compare_exchange_strong(zero,viewSerial,std::memory_order_relaxed);base=cohortBase.load(std::memory_order_relaxed);}
+ int slot=cohortSlot(viewSerial,base);if(slot<0)return;
+ auto& v=cohorts[slot];
+ if(!v.ready.load(std::memory_order_relaxed)){
+  v.serial=viewSerial;v.tid=GetCurrentThreadId();v.tick=GetTickCount();
+  v.clearArg=viewClearArg;v.drawArg=viewDrawArg;
+  if(readBounded(viewArg,v.viewRaw.data(),112))v.viewBytes=112;
+  if(readBounded(viewHudArg,v.hudRaw.data(),112))v.hudBytes=112;
+  v.ready.store(true,std::memory_order_release);
+ }
+ // At most 24 single calls, 8 first-array calls (2 instances per call),
+ // and 4 second-array calls (up to 8 groups, first instance per group).
+ constexpr DWORD callCap[]={24,8,4};
+ if(v.calls[kind]>=callCap[kind]||v.used[kind]>=cohortCap)return;
+ ++v.calls[kind];
+ DWORD groups=kind==2?(std::min)(c,8ul):1;
+ DWORD instances=kind==1?(std::min)(c,2ul):1;
+ for(DWORD g=0;g<groups;++g)for(DWORD i=0;i<instances;++i){
+  if(v.used[kind]>=cohortCap)return;
+  auto& out=v.records[kind][v.used[kind]++];
+  RecordSample tmp;tmp.kind=kind;tmp.count=c;tmp.stride=stride;tmp.flags=flags;
+  captureSample(tmp,a,singlePose,d,0,false,g,i);
+  out.entity=tmp.entity;out.handleWord=tmp.instanceWord;out.header=tmp.header;out.hardware=tmp.hardware;out.checksum=tmp.checksum;
+  out.lod=tmp.lod;out.skin=tmp.skin;out.body=tmp.body;out.status=tmp.status;out.bones=tmp.bones;
+  out.flags=flags;out.group=g;out.instance=i;out.invalid=tmp.invalidMatrices;out.pose=tmp.pose;
+  if(tmp.status>=4){std::memcpy(out.root,tmp.matrices.data(),sizeof(out.root));}
+  if(tmp.status==5){
+   const unsigned char* p=reinterpret_cast<const unsigned char*>(tmp.matrices.data());
+   uint32_t h=2166136261u;
+   for(DWORD j=0;j<tmp.bones*48u;++j){h^=p[j];h*=16777619u;}
+   out.paletteHash=h;
+  }
+  out.ready.store(true,std::memory_order_release);
+ }
+}
+void dumpCohorts(FILE* f){
+ static bool viewsEmitted[cohortViews]{},recordsEmitted[cohortViews][3][cohortCap]{};
+ for(unsigned s=0;s<cohortViews;++s){
+  auto& v=cohorts[s];if(!v.ready.load(std::memory_order_acquire))continue;
+  if(!viewsEmitted[s]){
+   viewsEmitted[s]=true;
+   std::fprintf(f,"COHORT_VIEW slot=%u view=%lu thread=%lu tick=%lu clear_arg=%08lx draw_arg=%08lx view_bytes=%lu view_raw=",s,v.serial,v.tid,v.tick,v.clearArg,v.drawArg,v.viewBytes);
+   for(DWORD j=0;j<v.viewBytes;++j)std::fprintf(f,"%02x",unsigned(v.viewRaw[j]));
+   std::fprintf(f," hud_bytes=%lu hud_raw=",v.hudBytes);
+   for(DWORD j=0;j<v.hudBytes;++j)std::fprintf(f,"%02x",unsigned(v.hudRaw[j]));
+   std::fprintf(f,"\n");
+  }
+  for(unsigned k=0;k<3;++k)for(unsigned i=0;i<cohortCap;++i){
+   auto& x=v.records[k][i];if(recordsEmitted[s][k][i]||!x.ready.load(std::memory_order_acquire))continue;
+   recordsEmitted[s][k][i]=true;
+   std::fprintf(f,"COHORT view=%lu kind=%u index=%u status=%lu entity=%08lx handle_word=%08lx header=%08lx hardware=%08lx checksum=%08lx lod=%lu body=%lu skin=%lu bones=%lu flags=%08lx group=%lu instance=%lu pose=%08lx invalid=%lu hash=%08x root=",v.serial,k,i,x.status,x.entity,x.handleWord,x.header,x.hardware,x.checksum,x.lod,x.body,x.skin,x.bones,x.flags,x.group,x.instance,x.pose,x.invalid,unsigned(x.paletteHash));
+   if(x.status>=4)for(float z:x.root)std::fprintf(f,"%.7g,",double(z));
+   std::fprintf(f,"\n");
+  }
+ }
+ std::fflush(f);
+}
+
 DWORD studioBase=0;
 HMODULE self=nullptr;
 std::atomic<bool> started{false};
@@ -204,13 +330,13 @@ void observe(unsigned kind,DWORD count,DWORD stride,DWORD flags,void* caller) no
  addBucket(c.callers,rva,c);
 }
 void __fastcall single(void* s,void*,DWORD a,DWORD b,DWORD c,DWORD d,DWORD e){
- sample(0,a,b,1,0,0,e,_ReturnAddress(),c);observe(0,1,0,e,_ReturnAddress());originalSingle(s,a,b,c,d,e);
+ sample(0,a,b,1,0,0,e,_ReturnAddress(),c);cohort(0,a,1,0,0,e,c);observe(0,1,0,e,_ReturnAddress());originalSingle(s,a,b,c,d,e);
 }
 void __fastcall array1(void* s,void*,DWORD a,DWORD b,DWORD c,DWORD d,DWORD e,DWORD f){
- sample(1,a,b,c,d,e,f,_ReturnAddress());observe(1,c,e,f,_ReturnAddress());originalArray(s,a,b,c,d,e,f);
+ sample(1,a,b,c,d,e,f,_ReturnAddress());cohort(1,a,c,d,e,f);observe(1,c,e,f,_ReturnAddress());originalArray(s,a,b,c,d,e,f);
 }
 void __fastcall array2(void* s,void*,DWORD a,DWORD b,DWORD c,DWORD d,DWORD e,DWORD f){
- sample(2,a,b,c,d,e,f,_ReturnAddress());observe(2,c,e,f,_ReturnAddress());originalArray2(s,a,b,c,d,e,f);
+ sample(2,a,b,c,d,e,f,_ReturnAddress());cohort(2,a,c,d,e,f);observe(2,c,e,f,_ReturnAddress());originalArray2(s,a,b,c,d,e,f);
 }
 int digit(char c){return c>='0'&&c<='9'?c-'0':c-'a'+10;}
 bool checkFile(HMODULE mod,const char* hashText=expectedHash){
@@ -278,7 +404,7 @@ DWORD WINAPI worker(void*){
  const size_t remaining=std::size(path)-static_cast<size_t>(tail+1-path);
  if(wcscpy_s(tail+1,remaining,L"LDGF-Studio-Observer.log"))return 0;
  FILE* f=nullptr;if(_wfopen_s(&f,path,L"w")||!f)return 0;
- std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=5 x86 observer_only=1 loader=l4n\n");std::fflush(f);
+ std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=6 x86 observer_only=1 loader=l4n\n");std::fflush(f);
  HMODULE studio=nullptr;
  for(unsigned n=0;n<120&&!studio;++n){studio=GetModuleHandleW(L"studiorender.dll");if(!studio)Sleep(500);}
  if(!studio||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"studiorender.dll",&studio)||!checkFile(studio)){
@@ -334,9 +460,9 @@ DWORD WINAPI worker(void*){
   observing.store(false,std::memory_order_release);std::fprintf(f,"DONE no_model_calls=1 restart_to_remove=1\n");std::fclose(f);return 0;
  }
  std::fprintf(f,"FIRST_HIT startup_wait_seconds=%u\n",waited);std::fflush(f);
- for(unsigned i=1;i<=180;++i){Sleep(1000);if(i%5==0||i==1)report(f,i);if(i==1||i%30==0)dumpSamples(f);}
+ for(unsigned i=1;i<=180;++i){Sleep(1000);if(i%5==0||i==1)report(f,i);if(i==1||i%5==0){dumpSamples(f);dumpCohorts(f);}}
  observing.store(false,std::memory_order_release);
- report(f,180);dumpSamples(f);std::fprintf(f,"DONE restart_to_remove=1\n");std::fclose(f);return 0;
+ report(f,180);dumpSamples(f);dumpCohorts(f);std::fprintf(f,"DONE restart_to_remove=1\n");std::fclose(f);return 0;
 }
 }
 namespace {
@@ -346,7 +472,7 @@ public:
  virtual ~PluginV1()=default;
  virtual unsigned int GetInterfaceVersion(){return 2;}
  virtual const char* GetName(){return "LDGFStudioObserver";}
- virtual const char* GetVersion(){return "0.1.5";}
+ virtual const char* GetVersion(){return "0.1.6";}
  virtual void OnModuleLoaded(const char*,std::uintptr_t){}
  virtual void OnGameLaunch(){}
  virtual void OnD3DCreated(void*){}
