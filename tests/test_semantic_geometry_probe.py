@@ -1,9 +1,10 @@
 import sys
 import struct
 import unittest
+import tempfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name, new_mesh, encode_cache, replay_poses, model_candidates
+from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name, new_mesh, encode_cache, replay_poses, model_candidates, cache_weights_eligible, read_log
 
 def put(data, offset, fmt, *values):
     struct.pack_into("<"+fmt,data,offset,*values)
@@ -53,6 +54,24 @@ class GeometryTests(unittest.TestCase):
         self.assertFalse(singular(bind[0]))
         put(vtx,125,"H",9)
         with self.assertRaises(ValueError): geometry(mdl,vvd,vtx,123)
+    def test_roundoff_policy(self):
+        stats={"strict_rejected":1,"min_weight":0.05,"max_weight":1.0000001192092896,
+               "max_sum_error":1.6e-7,"max_adjustment":1.5e-7}
+        self.assertTrue(cache_weights_eligible(stats))
+        self.assertFalse(cache_weights_eligible(dict(stats,max_adjustment=1e-4)))
+        self.assertFalse(cache_weights_eligible(dict(stats,max_weight=1.00001)))
+        self.assertFalse(cache_weights_eligible(dict(stats,max_sum_error=float("nan"))))
+        self.assertFalse(cache_weights_eligible(dict(stats,min_weight=-0.00001)))
+    def test_log_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"test.log"
+            p.write_text("LDGF_STUDIO_OBSERVER schema=6 x86\nCOHORT status=5 checksum=0000007b\n",encoding="ascii")
+            evidence={}
+            read_log(p,evidence)
+            self.assertEqual(evidence["observer_schema"],6)
+            self.assertEqual(evidence["cohort_rows"],1)
+            self.assertEqual(evidence["cohort_full_palette_rows"],0)
+            self.assertEqual(len(evidence["sha256"]),64)
     def test_alias(self):
         self.assertEqual(model_candidates("models/w_rifle_ncl2.mdl"),
                          ("models/w_rifle_ncl2.mdl","models/w_rifle.mdl"))

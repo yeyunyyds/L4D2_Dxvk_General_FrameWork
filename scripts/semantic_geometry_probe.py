@@ -49,7 +49,7 @@ def model_candidates(name):
 def model_files(name):
     return name,name[:-4]+".vvd",name[:-4]+".dx90.vtx"
 
-def read_log(path):
+def read_log(path, evidence=None):
     if path.suffix.lower() == ".zip":
         with zipfile.ZipFile(path) as z:
             files = [x for x in z.infolist() if x.filename.lower().endswith(".log")]
@@ -59,7 +59,14 @@ def read_log(path):
         require(path.stat().st_size <= LIMIT, "log too large")
         raw = path.read_bytes()
     assets, samples = {}, collections.defaultdict(list)
+    if evidence is not None:
+        evidence.update({"sha256":hashlib.sha256(raw).hexdigest(),"observer_schema":None,"periodic_palette_rows":0,"cohort_rows":0,"cohort_full_palette_rows":0})
     for line in raw.decode("ascii", "replace").splitlines():
+        if evidence is not None:
+            if line.startswith("LDGF_STUDIO_OBSERVER "):
+                match=re.search(r"\bschema=(\d+)",line)
+                if match: evidence["observer_schema"]=int(match.group(1))
+            if line.startswith("COHORT "): evidence["cohort_rows"]+=1
         if not line.startswith(("RESOURCE ", "SAMPLE ", "COHORT ")):
             continue
         kv = dict(re.findall(r"(\w+)=([^ ]*)", line))
@@ -89,6 +96,8 @@ def read_log(path):
                 kv["instance_word"]=kv.get("handle_word","0")
                 kv["cohort"]="1"
             samples[int(kv["checksum"], 16)].append(kv)
+            if evidence is not None:
+                evidence["cohort_full_palette_rows" if kv.get("cohort")=="1" else "periodic_palette_rows"]+=1
     return assets, samples
 
 class Vpk:
@@ -318,6 +327,19 @@ def geometry(mdl, vvd, vtx, ck, mesh=None):
             "lods":lods,"variants":variants,"weight_stats":weight_stats}, bind
 
 
+def cache_weights_eligible(stats):
+    # Preserve previous strict acceptance. Otherwise admit only roundoff-sized
+    # deviations, with finite and bounded normalization confirmed independently.
+    if not stats["strict_rejected"]:
+        return True
+    eps=1e-6
+    keys=("min_weight","max_weight","max_sum_error","max_adjustment")
+    if not all(math.isfinite(stats[k]) for k in keys):
+        return False
+    return (-eps <= stats["min_weight"] <= stats["max_weight"] <= 1+eps
+            and 0 <= stats["max_sum_error"] <= eps
+            and 0 <= stats["max_adjustment"] <= eps)
+
 def encode_cache(ck, hashes, mesh, bind):
     # Little endian: header 124, affine 48, vertex 44, range 28 bytes.
     nv, ni, nr = map(len,(mesh["vertices"],mesh["indices"],mesh["ranges"]))
@@ -455,7 +477,8 @@ def replay_poses(samples, mesh, bind, adjacent_only=False):
 def run(game, log, cache_dir=None):
     if cache_dir is not None:
         cache_dir.mkdir(parents=True,exist_ok=True)
-    assets, samples = read_log(log)
+    evidence = {}
+    assets, samples = read_log(log,evidence)
     require(assets, "no RESOURCE rows in log")
     names = set()
     for name,ck in assets:
@@ -500,8 +523,8 @@ def run(game, log, cache_dir=None):
                 item["world_replay"] = replay_poses(samples[ck],mesh,bind)
                 item["adjacent_world_replay"] = replay_poses(samples[ck],mesh,bind,adjacent_only=True)
                 item["replay_uses_adjusted_weights"] = bool(geo["weight_stats"]["strict_rejected"])
-                # Non-strict normalization is diagnostic only.
-                require(not geo["weight_stats"]["strict_rejected"], "cache weights: diagnostic normalization only")
+                # Only admit newly normalized weights within roundoff bounds.
+                require(cache_weights_eligible(geo["weight_stats"]), "cache weights: diagnostic normalization only")
                 blob = encode_cache(ck,hashes,mesh,bind)
                 digest = hashlib.sha256(blob).hexdigest()
                 target = cache_dir / (digest+".ldg")
@@ -514,14 +537,14 @@ def run(game, log, cache_dir=None):
                 item["cache_error"] = str(e)
         result.append(item)
         print(item["status"],item["checksum"],name,flush=True)
-    return {"schema":1,"scope":"local same-source MDL/VVD/DX90.VTX, packed v7, LOD0 only; no GPU or mount precedence validation",
+    return {"schema":1,"log_evidence":evidence,"scope":"local same-source MDL/VVD/DX90.VTX, packed v7, LOD0 only; no GPU or mount precedence validation",
             "summary":dict(collections.Counter(x["status"] for x in result)),
             "scan_errors":scan_errors,"models":result}
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--game", required=True, type=Path, help="Left 4 Dead 2 root")
-    p.add_argument("--log", required=True, type=Path, help="schema 6 observer log or zip")
+    p.add_argument("--log", required=True, type=Path, help="schema 6/7 observer log or zip")
     p.add_argument("--out", type=Path, default=Path("ldgf-geometry-evidence.json"))
     p.add_argument("--cache-dir",type=Path,help="optional local derived geometry cache (do not distribute game assets)")
     a = p.parse_args()
