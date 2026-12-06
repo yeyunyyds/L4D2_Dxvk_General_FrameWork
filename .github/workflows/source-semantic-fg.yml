@@ -5,6 +5,9 @@ on:
     paths:
       - 'integration/semantic/**'
       - 'tools/semantic_motion_smoke.cpp'
+      - 'tools/semantic_motion_replay/**'
+      - 'scripts/semantic_motion_replay.py'
+      - 'tests/semantic_replay_fixture.py'
       - 'tools/studio_observer/**'
       - 'shaders/semantic_motion.*'
       - 'tests/semantic_*_cases.cpp'
@@ -66,11 +69,46 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Iintegration/semantic tools/semantic_motion_smoke.cpp -lvulkan -o /tmp/semantic-motion-smoke
           /tmp/semantic-motion-smoke vert.spv frag.spv semantic-motion-output
+          python tests/semantic_replay_fixture.py /tmp/replay-fixture
+          /tmp/semantic-motion-smoke vert.spv frag.spv semantic-motion-output/replay /tmp/replay-fixture/mesh.ldg /tmp/replay-fixture/pair.ldp --validate
+          python -c "import json; r=json.load(open('semantic-motion-output/replay/report.json')); assert r['moving_pixels']>100 and r['interior_compared']>100 and r['interior_agree_0_05px']==r['interior_compared'] and r['validation_errors']==0"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ldgf-semantic-motion-raster
           path: semantic-motion-output/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldgf-semantic-motion-spirv
+          path: |
+            vert.spv
+            frag.spv
+  motion-replay-windows:
+    needs: shaders
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: v1.3.290
+          path: vulkan-headers
+      - run: cmake -S tools/semantic_motion_replay -B build/motion-replay -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers"
+      - run: cmake --build build/motion-replay --config Release --parallel
+      - uses: actions/download-artifact@v4
+        with:
+          name: ldgf-semantic-motion-spirv
+          path: replay-package
+      - shell: pwsh
+        run: |
+          Copy-Item build/motion-replay/Release/semantic-motion-replay.exe replay-package/
+          Copy-Item scripts/semantic_motion_replay.py,scripts/semantic_geometry_probe.py replay-package/
+          Copy-Item tools/semantic_motion_replay/README.txt replay-package/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldgf-semantic-motion-replay-win64
+          path: replay-package/
+          if-no-files-found: error
   engine-evidence:
     strategy:
       matrix:

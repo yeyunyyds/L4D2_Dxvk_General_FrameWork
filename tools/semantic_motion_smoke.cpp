@@ -13,7 +13,7 @@
 #include <vector>
 #include <algorithm>
 namespace {
-constexpr uint32_t W = 128, H = 96;
+uint32_t W = 128, H = 96;
 std::atomic<uint32_t> validationErrors{0};
 void vkcheck(VkResult result, const char *op) {
   if (result != VK_SUCCESS)
@@ -38,7 +38,7 @@ struct Driver {
   VkCommandPool pool{};
   VkCommandBuffer cmd{};
   std::string name;
-  Driver() {
+  explicit Driver(bool validate=true) {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "LDGF semantic motion raster test";
     app.apiVersion = VK_API_VERSION_1_1;
@@ -62,17 +62,14 @@ struct Driver {
     validationFeatures.pNext = &debug;
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ci.pApplicationInfo = &app;
-    ci.enabledLayerCount = 1;
-    ci.enabledExtensionCount = 2;
-    ci.ppEnabledLayerNames = &layer;
-    ci.ppEnabledExtensionNames = extensions;
-    ci.pNext = &validationFeatures;
+    if(validate){ci.enabledLayerCount = 1;ci.ppEnabledLayerNames = &layer;
+    ci.enabledExtensionCount = 2;ci.ppEnabledExtensionNames = extensions;ci.pNext = &validationFeatures;}
     vkcheck(vkCreateInstance(&ci, nullptr, &instance), "Instance");
-    auto createDebug = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
+    if(validate){auto createDebug = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
         vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT"));
     if (!createDebug)
       throw std::runtime_error("Validation messenger unavailable");
-    vkcheck(createDebug(instance, &debug, nullptr, &messenger), "Validation");
+    vkcheck(createDebug(instance, &debug, nullptr, &messenger), "Validation");}
     uint32_t count = 0;
     vkcheck(vkEnumeratePhysicalDevices(instance, &count, nullptr), "Devices");
     if (!count)
@@ -292,14 +289,14 @@ struct Pipeline {
   vkDestroyShaderModule(d.device,vert,nullptr);vkDestroyShaderModule(d.device,frag,nullptr);vkcheck(result,"graphics pipeline");
  }
  ~Pipeline(){vkDestroyPipeline(d.device,pipeline,nullptr);vkDestroyFramebuffer(d.device,fb,nullptr);vkDestroyRenderPass(d.device,pass,nullptr);vkDestroyPipelineLayout(d.device,layout,nullptr);vkDestroyDescriptorPool(d.device,pool,nullptr);vkDestroyDescriptorSetLayout(d.device,setLayout,nullptr);vkDestroySampler(d.device,sampler,nullptr);}
- void draw(Buffer& vertices,Buffer& indices,Push push){
+ void draw(Buffer& vertices,Buffer& indices,Push push,uint32_t count=6){
   VkClearValue clear[2]{};
   VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};bi.renderPass=pass;bi.framebuffer=fb;bi.renderArea={{0,0},{W,H}};bi.clearValueCount=2;bi.pClearValues=clear;
   vkCmdBeginRenderPass(d.cmd,&bi,VK_SUBPASS_CONTENTS_INLINE);vkCmdBindPipeline(d.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
   vkCmdBindDescriptorSets(d.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&set,0,nullptr);
   vkCmdPushConstants(d.cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof(push),&push);
   VkDeviceSize off=0;vkCmdBindVertexBuffers(d.cmd,0,1,&vertices.buffer,&off);vkCmdBindIndexBuffer(d.cmd,indices.buffer,0,VK_INDEX_TYPE_UINT32);
-  vkCmdDrawIndexed(d.cmd,6,1,0,0,0);vkCmdEndRenderPass(d.cmd);
+  vkCmdDrawIndexed(d.cmd,count,1,0,0,0);vkCmdEndRenderPass(d.cmd);
  }
 };
 void run(const std::filesystem::path& vs,const std::filesystem::path& fs,const std::filesystem::path& out){
@@ -355,8 +352,9 @@ void run(const std::filesystem::path& vs,const std::filesystem::path& fs,const s
   std::cout<<names[c]<<" valid="<<counts[2]<<" error="<<maxError<<"\n";
  }
 }
+#include "semantic_motion_replay/replay.inc"
 }
 int main(int argc,char** argv){
- try{if(argc!=4)throw std::runtime_error("usage: semantic-motion-smoke vert.spv frag.spv output_dir");run(argv[1],argv[2],argv[3]);return validationErrors?1:0;}
+ try{if(argc==4)run(argv[1],argv[2],argv[3]);else if(argc==6||argc==7){if(argc==7&&std::string(argv[6])!="--validate")throw std::runtime_error("unknown option");replay(argv[1],argv[2],argv[3],argv[4],argv[5],argc==7);}else throw std::runtime_error("usage: semantic-motion-replay vert.spv frag.spv output_dir [mesh.ldg pair.ldp [--validate]]");return validationErrors?1:0;}
  catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
 }
