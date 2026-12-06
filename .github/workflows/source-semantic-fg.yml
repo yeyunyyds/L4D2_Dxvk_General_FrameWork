@@ -4,6 +4,7 @@ on:
     branches: [research/source-semantic-fg]
     paths:
       - 'integration/semantic/**'
+      - 'shaders/semantic_motion.*'
       - 'tests/semantic_*_cases.cpp'
       - '.github/workflows/source-semantic-fg.yml'
   workflow_dispatch:
@@ -24,6 +25,8 @@ jobs:
           /tmp/semantic_observer_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_motion_cases.cpp -o /tmp/semantic_motion_cases
           /tmp/semantic_motion_cases
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_pose_cases.cpp -o /tmp/semantic_pose_cases
+          /tmp/semantic_pose_cases
       - name: Sanitizer build and execution
         run: |
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_sanitized
@@ -34,3 +37,15 @@ jobs:
           /tmp/semantic_observer_sanitized
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_motion_cases.cpp -o /tmp/semantic_motion_sanitized
           /tmp/semantic_motion_sanitized
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_pose_cases.cpp -o /tmp/semantic_pose_sanitized
+          /tmp/semantic_pose_sanitized
+  shaders:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools
+      - name: Compile and validate linked motion stages
+        run: |
+          glslangValidator -V --target-env vulkan1.1 -l shaders/semantic_motion.vert shaders/semantic_motion.frag
+          spirv-val --target-env vulkan1.1 vert.spv
+          spirv-val --target-env vulkan1.1 frag.spv
