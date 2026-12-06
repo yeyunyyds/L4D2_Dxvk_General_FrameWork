@@ -184,7 +184,7 @@ def vvd_vertices(vvd, ck):
     require(len(order) == n and len(set(order)) == n, "LOD0 fixup coverage")
     return order, start
 
-def geometry(mdl, vvd, vtx, ck):
+def geometry(mdl, vvd, vtx, ck, mesh=None):
     require(mdl[:4] == b"IDST" and uint(mdl, 4) == 49 and uint(mdl, 8) == ck, "MDL identity")
     length, bones, boneoff = uint(mdl, 76), uint(mdl, 156), uint(mdl, 160)
     require(240 <= length <= len(mdl) and 1 <= bones <= 256, "MDL header")
@@ -213,6 +213,16 @@ def geometry(mdl, vvd, vtx, ck):
             used = [(j,w) for j,w in zip((a,b,c)[:n], weights[:n]) if w>1e-7]
             require(used and all(j < bones for j,w in used), "bone index")
             vertex_bones[index] = {j for j,w in used}
+            if mesh is not None:
+                require(all(0 <= w <= 1 for w in weights[:n])
+                        and abs(sum(weights[:n])-1) <= 1e-4, "cache weights")
+                joints = [j for j,w in used]
+                ws = [w for j,w in used]
+                total = sum(ws)
+                require(abs(total-1) <= 1e-4, "cache active weights")
+                mesh["remap"][index] = len(mesh["vertices"])
+                mesh["vertices"].append((*pos, *(joints+[0]*(4-len(joints))),
+                                         *([w/total for w in ws]+[0]*(4-len(ws)))))
         return vertex_bones[index]
     # Source v7 packed layout, LOD0 only. Fail closed on unknown variants.
     for bp,(mp,vp) in enumerate(zip(span(mdl,mdlbodyoff,parts,16,1024),
@@ -228,8 +238,11 @@ def geometry(mdl, vvd, vtx, ck):
             vn, vmo = unpack("2I",vtx,l)
             require(vn == meshes and meshes <= 4096, "mesh count")
             used, triangles, groups, flexed = set(), 0, 0, 0
+            first_index = len(mesh['indices']) if mesh is not None else 0
+            special = False
             for mm, vv in zip(span(mdl,m+mso,meshes,116,4096),span(vtx,l+vmo,vn,9,4096)):
                 nv, offset = unpack("2I",mdl,mm+8)
+                special |= bool(unpack('B',vtx,vv+8)[0] & 3) or bool(uint(mdl,mm+16))
                 require(offset <= mv and nv <= mv-offset, "mesh vertex range")
                 ng, go = unpack("2I",vtx,vv)
                 for g in span(vtx,vv+go,ng,25,4096):
@@ -251,7 +264,7 @@ def geometry(mdl, vvd, vtx, ck):
                             require(sn%3 == 0,"triangle list length")
                             tris = (ix[j:j+3] for j in range(0,sn,3))
                         elif sf == 2:
-                            tris = (ix[j:j+3] for j in range(max(0,sn-2)))
+                            tris = (ix[j:j+3] if j%2==0 else [ix[j+1],ix[j],ix[j+2]] for j in range(max(0,sn-2)))
                         else:
                             raise ValueError("unsupported strip flags")
                         for tri in tris:
@@ -260,13 +273,36 @@ def geometry(mdl, vvd, vtx, ck):
                             triangles += 1
                             for k in tri:
                                 used.update(vertex(group_vertices[k]))
+                                if mesh is not None:
+                                    require(len(mesh['indices']) < 12_000_000, 'cache index cap')
+                                    mesh['indices'].append(mesh['remap'][group_vertices[k]])
                     groups += 1
                     flexed += bool(flags & 5)
+            if mesh is not None:
+                mesh['ranges'].append((bp,mi,bodybase,nm,first_index,len(mesh['indices'])-first_index,int(bool(flexed or special))))
             variants.append({"bodypart":bp,"submodel":mi,"base":bodybase,"submodels":nm,
                              "triangles":triangles,"groups":groups,"flex_groups":flexed,
                              "used_bones":sorted(used)})
     return {"bones":bones,"vvd_lod0_vertices":len(order),"referenced_vertices":len(vertex_bones),
             "lods":lods,"variants":variants}, bind
+
+
+def encode_cache(ck, hashes, mesh, bind):
+    # Little endian: header 124, affine 48, vertex 44, range 28 bytes.
+    nv, ni, nr = map(len,(mesh["vertices"],mesh["indices"],mesh["ranges"]))
+    require(0<nv<=2_000_000 and 0<ni<=12_000_000 and 0<nr<=65536, "cache counts")
+    require(len(hashes)==3 and all(len(h)==64 for h in hashes), "cache revision")
+    payload = bytearray(struct.pack("<4s6I",b"LDG1",1,ck,len(bind),nv,ni,nr))
+    payload.extend(b"".join(bytes.fromhex(h) for h in hashes))
+    for a in bind: payload.extend(struct.pack("<12f",*a))
+    for v in mesh["vertices"]: payload.extend(struct.pack("<3f4I4f",*v))
+    for r in mesh["ranges"]: payload.extend(struct.pack("<7I",*r))
+    for i in mesh["indices"]: payload.extend(struct.pack("<I",i))
+    require(len(payload)<=LIMIT, "cache byte cap")
+    return payload
+
+def new_mesh():
+    return {"vertices":[],"indices":[],"ranges":[],"remap":{}}
 
 def singular(m):
     a,b,c,_,d,e,f,_,g,h,i,_ = m
@@ -304,7 +340,9 @@ def pose_checks(samples, geo, bind):
     return {"lod0_samples":tested,"skipped_other_lod":other_lod,
             "single_bind_compositions":converted,"singular_or_nonfinite_used_bones":invalid_used}
 
-def run(game, log):
+def run(game, log, cache_dir=None):
+    if cache_dir is not None:
+        cache_dir.mkdir(parents=True,exist_ok=True)
     assets, samples = read_log(log)
     require(assets, "no RESOURCE rows in log")
     names = set()
@@ -317,6 +355,7 @@ def run(game, log):
         stem = name[:-4]
         item = {"name":name,"checksum":"%08x"%ck,"observed_bones":bones,"attempts":[]}
         seen = {}
+        export_source = {}
         for s in src:
             files = (name,stem+".vvd",stem+".dx90.vtx")
             if not all(p in s.entries for p in files):
@@ -330,12 +369,31 @@ def run(game, log):
                     continue
                 geo,bind = geometry(m,v,x,ck)
                 require(geo["bones"] == bones,"live/file bone count")
+                export_source[hashes] = s
                 seen[hashes] = {"source":s.path.name,"sha256":list(hashes),"geometry":geo,
                                 "pose_checks":pose_checks(samples[ck],geo,bind)}
             except (OSError, ValueError, KeyError, struct.error) as e:
                 item["attempts"].append({"source":s.path.name,"error":str(e)})
         item["matches"] = list(seen.values())
         item["status"] = "validated_lod0" if len(seen)==1 else "ambiguous" if seen else "unresolved"
+        if cache_dir is not None and len(seen)==1:
+            hashes = next(iter(seen))
+            try:
+                s = export_source[hashes]
+                m,v,x = (s.read(p) for p in (name,stem+".vvd",stem+".dx90.vtx"))
+                require(tuple(hashlib.sha256(t).hexdigest() for t in (m,v,x))==hashes, "asset changed")
+                mesh = new_mesh()
+                _,bind = geometry(m,v,x,ck,mesh)
+                blob = encode_cache(ck,hashes,mesh,bind)
+                digest = hashlib.sha256(blob).hexdigest()
+                target = cache_dir / (digest+".ldg")
+                temp = target.with_suffix(".tmp")
+                temp.write_bytes(blob);temp.replace(target)
+                item["cache"] = {"file":target.name,"sha256":digest,"bytes":len(blob),
+                                 "vertices":len(mesh["vertices"]),"indices":len(mesh["indices"]),
+                                 "ranges":len(mesh["ranges"])}
+            except (OSError, ValueError, KeyError, struct.error) as e:
+                item["cache_error"] = str(e)
         result.append(item)
         print(item["status"],item["checksum"],name,flush=True)
     return {"schema":1,"scope":"local same-source MDL/VVD/DX90.VTX, packed v7, LOD0 only; no GPU or mount precedence validation",
@@ -347,8 +405,9 @@ def main():
     p.add_argument("--game", required=True, type=Path, help="Left 4 Dead 2 root")
     p.add_argument("--log", required=True, type=Path, help="schema 6 observer log or zip")
     p.add_argument("--out", type=Path, default=Path("ldgf-geometry-evidence.json"))
+    p.add_argument("--cache-dir",type=Path,help="optional local derived geometry cache (do not distribute game assets)")
     a = p.parse_args()
-    report = run(a.game.resolve(),a.log)
+    report = run(a.game.resolve(),a.log,a.cache_dir)
     a.out.write_text(json.dumps(report,indent=2),encoding="utf-8")
     print(json.dumps(report["summary"]), "report:", a.out)
 if __name__ == "__main__":

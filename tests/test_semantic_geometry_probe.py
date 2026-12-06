@@ -3,7 +3,7 @@ import struct
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name
+from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name, new_mesh, encode_cache
 
 def put(data, offset, fmt, *values):
     struct.pack_into("<"+fmt,data,offset,*values)
@@ -27,7 +27,12 @@ class GeometryTests(unittest.TestCase):
         for i in range(3):
             put(vtx,98+i*9+4,"H",i)
         put(vtx,125,"3H",0,1,2);put(vtx,131,"4IHB2I",3,0,3,0,1,1,0,0)
-        geo,bind=geometry(mdl,vvd,vtx,123)
+        mesh=new_mesh()
+        geo,bind=geometry(mdl,vvd,vtx,123,mesh)
+        blob=encode_cache(123,["12"*32,"34"*32,"56"*32],mesh,bind)
+        self.assertEqual(len(blob),124+48+3*44+28+3*4)
+        self.assertEqual(blob[:4],b"LDG1")
+        self.assertEqual(mesh["indices"],[0,1,2])
         self.assertEqual(geo["referenced_vertices"],3)
         self.assertEqual(geo["variants"][0]["triangles"],1)
         self.assertEqual(geo["variants"][0]["used_bones"],[0])
