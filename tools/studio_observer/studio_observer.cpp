@@ -33,6 +33,23 @@ struct Counters {
 };
 Counters stats[3];
 std::atomic<bool> observing{false};
+// Only a same-thread RenderView scope. Not a native Present/frame identifier.
+std::atomic<DWORD> nextView{0}, completedViews{0}, nestedViews{0}, viewOwner{0};
+std::atomic<DWORD> inView[3]{}, outsideView[3]{};
+thread_local DWORD viewSerial=0,viewDepth=0;
+using View=void(__thiscall*)(void*,DWORD,DWORD,DWORD,DWORD);
+View originalView=nullptr;
+void __fastcall renderView(void* self,void*,DWORD a,DWORD b,DWORD c,DWORD d){
+ const bool active=observing.load(std::memory_order_relaxed);
+ if(!active){originalView(self,a,b,c,d);return;}
+ if(viewDepth++==0){
+  viewSerial=nextView.fetch_add(1,std::memory_order_relaxed)+1;
+  DWORD expected=0;viewOwner.compare_exchange_strong(expected,GetCurrentThreadId(),std::memory_order_relaxed);
+ }else nestedViews.fetch_add(1,std::memory_order_relaxed);
+ originalView(self,a,b,c,d);
+ if(--viewDepth==0){completedViews.fetch_add(1,std::memory_order_relaxed);viewSerial=0;}
+}
+
 // Small immutable samples; never retain a game pointer for deferred reading.
 // Array2 outer descriptors are 16 bytes; 96 is the inner instance stride.
 struct RecordSample {
@@ -41,7 +58,7 @@ struct RecordSample {
  DWORD info=0,context=0,record=0,bytes=0;
  DWORD outer=0,groupCount=0,header=0,hardware=0,pose=0,entity=0;
  DWORD lod=0,body=0,skin=0,checksum=0,version=0,bones=0,matrixCount=0,status=0;
- DWORD tick=0,groupIndex=0,instanceIndex=0,modelRenderable=0,instanceWord=0,invalidMatrices=0;
+ DWORD tick=0,groupIndex=0,instanceIndex=0,modelRenderable=0,instanceWord=0,invalidMatrices=0,view=0,depth=0;
  std::array<unsigned char,96> data{};
  std::array<float,256*12> matrices{};
 };
@@ -118,7 +135,7 @@ void sample(unsigned kind,DWORD info,DWORD context,DWORD count,DWORD record,DWOR
  DWORD index=sampleNext[kind].fetch_add(1,std::memory_order_relaxed);if(index>=sampleLimit)return;
  auto& s=samples[kind][index];s.kind=kind;s.count=count;s.stride=stride;s.flags=flags;
  s.caller=reinterpret_cast<DWORD>(caller);s.info=info;s.context=context;s.record=record;
- s.tick=now;captureSample(s,info,singlePose,record,index);
+ s.tick=now;s.view=viewSerial;s.depth=viewDepth;captureSample(s,info,singlePose,record,index);
  if(s.status!=5)sampleRejected[kind].fetch_add(1,std::memory_order_relaxed);
  s.ready.store(true,std::memory_order_release);
 }
@@ -130,7 +147,7 @@ void dumpSamples(FILE* f){
    emitted[k][i]=true;
    std::fprintf(f,"SAMPLE kind=%lu index=%u status=%lu count=%lu group_count=%lu stride=%lu flags=%08lx header=%08lx hardware=%08lx outer=%08lx record=%08lx pose=%08lx entity=%08lx lod=%lu body=%lu skin=%lu checksum=%08lx version=%lu bones=%lu bytes=%lu data=",s.kind,i,s.status,s.count,s.groupCount,s.stride,s.flags,s.header,s.hardware,s.outer,s.record,s.pose,s.entity,s.lod,s.body,s.skin,s.checksum,s.version,s.bones,s.bytes);
    for(DWORD j=0;j<s.bytes;++j)std::fprintf(f,"%02x",unsigned(s.data[j]));
-   std::fprintf(f," tick=%lu group_index=%lu instance_index=%lu model_renderable=%08lx instance_word=%08lx invalid_matrices=%lu matrix_space=%s matrix_count=%lu matrix=",s.tick,s.groupIndex,s.instanceIndex,s.modelRenderable,s.instanceWord,s.invalidMatrices,s.kind?"pose_to_world_candidate":"bone_to_world_candidate",s.matrixCount);
+   std::fprintf(f," view=%lu view_depth=%lu tick=%lu group_index=%lu instance_index=%lu model_renderable=%08lx instance_word=%08lx invalid_matrices=%lu matrix_space=%s matrix_count=%lu matrix=",s.view,s.depth,s.tick,s.groupIndex,s.instanceIndex,s.modelRenderable,s.instanceWord,s.invalidMatrices,s.kind?"pose_to_world_candidate":"bone_to_world_candidate",s.matrixCount);
    for(DWORD j=0;j<s.matrixCount*12;++j)std::fprintf(f,"%.7g,",double(s.matrices[j]));
    std::fprintf(f,"\n");
   }
@@ -167,6 +184,7 @@ void observe(unsigned kind,DWORD count,DWORD stride,DWORD flags,void* caller) no
  if(!observing.load(std::memory_order_relaxed))return;
  if(!firstHit.load(std::memory_order_relaxed))firstHit.store(true,std::memory_order_release);
  auto& c=stats[kind];
+ (viewSerial?inView[kind]:outsideView[kind]).fetch_add(1,std::memory_order_relaxed);
  c.calls.fetch_add(1,std::memory_order_relaxed);
  if(count>0&&count<=65536){c.instances.fetch_add(count,std::memory_order_relaxed);maxValue(c.countMax,count);}
  else if(!count)c.empty.fetch_add(1,std::memory_order_relaxed);
@@ -195,7 +213,7 @@ void __fastcall array2(void* s,void*,DWORD a,DWORD b,DWORD c,DWORD d,DWORD e,DWO
  sample(2,a,b,c,d,e,f,_ReturnAddress());observe(2,c,e,f,_ReturnAddress());originalArray2(s,a,b,c,d,e,f);
 }
 int digit(char c){return c>='0'&&c<='9'?c-'0':c-'a'+10;}
-bool checkFile(HMODULE mod){
+bool checkFile(HMODULE mod,const char* hashText=expectedHash){
  wchar_t path[32768]{};
  DWORD len=GetModuleFileNameW(mod,path,static_cast<DWORD>(std::size(path)));
  if(!len||len>=std::size(path))return false;
@@ -214,28 +232,30 @@ bool checkFile(HMODULE mod){
  if(ok)ok=BCryptFinishHash(hash,digest.data(),static_cast<ULONG>(digest.size()),0)==0;
  if(hash)BCryptDestroyHash(hash);if(alg)BCryptCloseAlgorithmProvider(alg,0);CloseHandle(file);
  if(!ok)return false;
- for(size_t i=0;i<digest.size();++i)if(digest[i]!=(digit(expectedHash[2*i])*16+digit(expectedHash[2*i+1])))return false;
+ for(size_t i=0;i<digest.size();++i)if(digest[i]!=(digit(hashText[2*i])*16+digit(hashText[2*i+1])))return false;
  return true;
 }
-bool checkEntry(const Entry& e){
+bool checkEntry(const Entry& e,DWORD base=0){
+ if(!base)base=studioBase;
  constexpr size_t n=24;
  // 24-byte exact comparison, including HIGHLOW relocated words.
  unsigned char expected[n]{},actual[n]{};
  if(std::strlen(e.hex)!=2*n)return false;
  for(size_t i=0;i<n;++i)expected[i]=static_cast<unsigned char>(digit(e.hex[2*i])*16+digit(e.hex[2*i+1]));
  for(int at:e.reloc)if(at>=0){
-  DWORD v;std::memcpy(&v,expected+at,4);v+=studioBase-preferredBase;std::memcpy(expected+at,&v,4);
+  DWORD v;std::memcpy(&v,expected+at,4);v+=base-preferredBase;std::memcpy(expected+at,&v,4);
  }
  SIZE_T got=0;
- void* addr=reinterpret_cast<void*>(studioBase+e.rva);
+ void* addr=reinterpret_cast<void*>(base+e.rva);
  MEMORY_BASIC_INFORMATION info{};
  if(!VirtualQuery(addr,&info,sizeof(info))||info.State!=MEM_COMMIT||
-    info.AllocationBase!=reinterpret_cast<void*>(studioBase)||info.Protect&PAGE_GUARD)return false;
+    info.AllocationBase!=reinterpret_cast<void*>(base)||info.Protect&PAGE_GUARD)return false;
  DWORD access=info.Protect&0xff;
  if(access!=PAGE_EXECUTE_READ&&access!=PAGE_EXECUTE_READWRITE&&access!=PAGE_EXECUTE_WRITECOPY)return false;
  return ReadProcessMemory(GetCurrentProcess(),addr,actual,n,&got)&&got==n&&std::memcmp(expected,actual,n)==0;
 }
 void report(FILE* f,unsigned second){
+ std::fprintf(f,"VIEW t=%u started=%lu completed=%lu nested=%lu owner=%lu inside=%lu,%lu,%lu outside=%lu,%lu,%lu\n",second,nextView.load(),completedViews.load(),nestedViews.load(),viewOwner.load(),inView[0].load(),inView[1].load(),inView[2].load(),outsideView[0].load(),outsideView[1].load(),outsideView[2].load());
  for(unsigned i=0;i<3;++i){
   auto& c=stats[i];
   std::fprintf(f,"t=%u kind=%u calls=%lu items=%lu invalid=%lu empty=%lu bad_count=%lu bad_stride=%lu direct=%lu queued_known=%lu other=%lu stride_min=%lu stride_max=%lu count_max=%lu flags_or=%08lx overflow=%lu threads=",second,i,c.calls.load(),c.instances.load(),c.suspicious.load(),c.empty.load(),c.badCount.load(),c.badStride.load(),c.direct.load(),c.knownQueued.load(),c.other.load(),c.strideMin.load(),c.strideMax.load(),c.countMax.load(),c.flagsOr.load(),c.overflow.load());
@@ -258,7 +278,7 @@ DWORD WINAPI worker(void*){
  const size_t remaining=std::size(path)-static_cast<size_t>(tail+1-path);
  if(wcscpy_s(tail+1,remaining,L"LDGF-Studio-Observer.log"))return 0;
  FILE* f=nullptr;if(_wfopen_s(&f,path,L"w")||!f)return 0;
- std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=4 x86 observer_only=1 loader=l4n\n");std::fflush(f);
+ std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=5 x86 observer_only=1 loader=l4n\n");std::fflush(f);
  HMODULE studio=nullptr;
  for(unsigned n=0;n<120&&!studio;++n){studio=GetModuleHandleW(L"studiorender.dll");if(!studio)Sleep(500);}
  if(!studio||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"studiorender.dll",&studio)||!checkFile(studio)){
@@ -290,6 +310,22 @@ DWORD WINAPI worker(void*){
   // ApplyQueued can partially succeed; leave pinned trampolines valid, observation off.
   std::fprintf(f,"REFUSED enable=%d observation_off=1 restart_required=1\n",int(mh));std::fclose(f);return 0;
  }
+ // Optional view hook: pinned client disk fingerprint and exact first 24
+ // bytes (no relocations within this prefix). A conflict does not block Studio.
+ constexpr Entry viewEntry{0x1d6e00,"558bec81ec380200005356578bd933f6568d8bac020000e8",{-1,-1}};
+ HMODULE client=nullptr;
+ for(unsigned n=0;n<60&&!client;++n){client=GetModuleHandleW(L"client.dll");if(!client)Sleep(500);}
+ bool viewReady=false;
+ if(client&&GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"client.dll",&client)&&
+    checkFile(client,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d")&&
+    checkEntry(viewEntry,reinterpret_cast<DWORD>(client))){
+  void* target=reinterpret_cast<void*>(reinterpret_cast<DWORD>(client)+viewEntry.rva);
+  auto vs=MH_CreateHook(target,reinterpret_cast<void*>(&renderView),reinterpret_cast<void**>(&originalView));
+  if(vs==MH_OK&&checkEntry(viewEntry,reinterpret_cast<DWORD>(client)))vs=MH_EnableHook(target);
+  else if(vs==MH_OK)vs=MH_ERROR_UNSUPPORTED_FUNCTION;
+  viewReady=vs==MH_OK;
+  std::fprintf(f,"VIEW_BIND status=%d enabled=%d\n",int(vs),int(viewReady));
+ }else std::fprintf(f,"VIEW_BIND refused=1\n");
  std::fprintf(f,"READY all_three_consumers=1 wait_first_hit_seconds=900 observe_seconds=180\nITEM_UNITS kind0=single kind1=instance kind2=group\n");std::fflush(f);
  observing.store(true,std::memory_order_release);
  unsigned waited=0;
@@ -310,7 +346,7 @@ public:
  virtual ~PluginV1()=default;
  virtual unsigned int GetInterfaceVersion(){return 2;}
  virtual const char* GetName(){return "LDGFStudioObserver";}
- virtual const char* GetVersion(){return "0.1.4";}
+ virtual const char* GetVersion(){return "0.1.5";}
  virtual void OnModuleLoaded(const char*,std::uintptr_t){}
  virtual void OnGameLaunch(){}
  virtual void OnD3DCreated(void*){}

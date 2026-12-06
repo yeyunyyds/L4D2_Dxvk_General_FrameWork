@@ -1,4 +1,4 @@
-LDGF Studio observer 0.1.4 (L4N x86 plugin)
+LDGF Studio observer 0.1.5 (L4N x86 plugin)
 ================================================
 Extract bin/ into the Left 4 Dead 2 game root, the folder containing
 left4dead2.exe. Install path: bin/neko/plugins/LDGFStudioObserver.dll.
@@ -14,3 +14,7 @@ If log is missing, check L4N plugin load logs. Close the game before removing DL
 Never unload the observer in a running game. The DLL is pinned until process exit.
 READY = hooks installed, not ABI correctness verified. No rendering-data changes or queue insertion; only bounded memory reads. kind 0=single, 1=first array,
 2=second array; instance counts are submissions, not unique entities.
+
+Optional guarded client RenderView hook tags samples with same-thread view
+serial/depth and logs in/out-of-view counts. A refused view hook does not
+stop Studio diagnostics. View serial is not a native frame or Present ID.
