@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "scope": "one live read-only snapshot, static candidates only",
+  "source_report_sha256": "9d9693214c642951e4cb0223c2a4379dbe8c09703d300e2070c0d52c5a641ebe",
+  "snapshot_collected": true,
+  "stable_module_list": true,
+  "read_errors": 0,
+  "hook_install_allowed": false,
+  "runtime_calls_observed": false,
+  "modules": {
+    "client.dll": "4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d",
+    "engine.dll": "d451800729322f25bfc65d58a408edb4f4243a8ea8c26fabccbba4bc7ecc1db3",
+    "studiorender.dll": "a7efe8304d0e0bb5cfa87193d234670ea59ead1323d43a10da60b2fbd6f65d14",
+    "materialsystem.dll": "09fd324cd977d5d4e2a216ee831c07ff8b882efd024137c27de4155fbdfcf0ba"
+  },
+  "candidates": [
+    {
+      "symbol": "CViewRender::RenderView",
+      "module": "client.dll",
+      "entry_rva": "0x1d6e00",
+      "rtti_table_rva": "0x58ca74",
+      "object_offset": 0,
+      "slot": 6,
+      "label_refs": [
+        "0x1d6e98",
+        "0x1d7992"
+      ],
+      "overlap_matching_bytes": 24,
+      "classification": "strong static candidate; source-interface slot agrees"
+    },
+    {
+      "symbol": "CModelRenderSystem::DrawModels",
+      "module": "client.dll",
+      "entry_rva": "0x144ac0",
+      "rtti_table_rva": "0x577bf4",
+      "object_offset": 12,
+      "slot": 0,
+      "label_refs": [
+        "0x144b11",
+        "0x144b60"
+      ],
+      "overlap_matching_bytes": [
+        95,
+        16
+      ],
+      "classification": "strong static candidate; secondary interface slot agrees"
+    },
+    {
+      "symbol": "C_BaseAnimating::SetupBones",
+      "module": "client.dll",
+      "entry_rva": "0x3c380",
+      "label_refs": [
+        "0x3c3e1",
+        "0x3c455"
+      ],
+      "overlap_matching_bytes": 79,
+      "classification": "strong static candidate; entry starts E9 rel32, original entry unverified; do not patch"
+    },
+    {
+      "symbol": "CStudioRenderContext::DrawModelArray (first overload candidate)",
+      "module": "studiorender.dll",
+      "entry_rva": "0x6a3e0",
+      "label_refs": [
+        "0x6a403"
+      ],
+      "classification": "prologue after preceding return, label reference within nearby function; not verified consumer"
+    },
+    {
+      "symbol": "CStudioRenderContext::DrawModelArray (second overload candidate)",
+      "module": "studiorender.dll",
+      "entry_rva": null,
+      "label_refs": [
+        "0x6a629"
+      ],
+      "classification": "label reference only; actual entry and downstream CStudioRender::DrawModelArray2 unresolved"
+    },
+    {
+      "symbol": "CViewRender::ViewDrawScene",
+      "module": "client.dll",
+      "entry_rva": null,
+      "label_refs": [
+        "0x1d1d31"
+      ]
+    },
+    {
+      "symbol": "CViewRender::DrawViewModels",
+      "module": "client.dll",
+      "entry_rva": null,
+      "label_refs": [
+        "0x1d69c5"
+      ]
+    },
+    {
+      "symbol": "DoEnginePostProcessing",
+      "module": "client.dll",
+      "entry_rva": null,
+      "label_refs": [
+        "0x1c93d6"
+      ]
+    }
+  ],
+  "cautions": [
+    "VEngineModel016 interface contiguous executable slots end at 18; slot 19 unresolved in primary RTTI table. Do not assume absent or hooked without original disk comparison.",
+    "VStudioRender026 interface contiguous executable slots end at 24; later RTTI slots include unresolved entries. Do not infer missing game functionality.",
+    "Mapped code can be modified by other plugins, and snapshot is not atomic.",
+    "No actual game DLL file bytes were collected. No binary compatibility or call coverage claim."
+  ]
+}
