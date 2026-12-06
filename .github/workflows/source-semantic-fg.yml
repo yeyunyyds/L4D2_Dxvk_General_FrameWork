@@ -1,0 +1,25 @@
+name: Source semantic FG foundation
+on:
+  push:
+    branches: [research/source-semantic-fg]
+    paths:
+      - 'integration/semantic/**'
+      - 'integration/ldb/camera_state.h'
+      - 'tests/semantic_frame_cases.cpp'
+      - '.github/workflows/source-semantic-fg.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict C++17 build and execution
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_cases
+          /tmp/semantic_frame_cases
+      - name: Sanitizer build and execution
+        run: |
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_sanitized
+          /tmp/semantic_frame_sanitized
