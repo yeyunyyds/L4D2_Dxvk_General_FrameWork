@@ -3,7 +3,23 @@
 // released immediately on the render thread. Addresses are diagnostics only.
 std::atomic<DWORD> nativeEngine{0};
 std::atomic<DWORD> nativeDevice{0},nativeDeviceThread{0},nativeDeviceEpoch{0},nativeDxvk{0};
+std::atomic<ldgf_native::Mark> nativeMark{nullptr};
 void noteNativeDevice(void* d,bool dxvk) noexcept {
+ nativeMark.store(nullptr,std::memory_order_release);
+ // Discover the single explicit export once at device creation, even if
+ // L4N renamed the actual backend module. Never scan each draw.
+ if(d&&dxvk){
+  HANDLE h=CreateToolhelp32Snapshot(TH32CS_SNAPMODULE,GetCurrentProcessId());
+  if(h!=INVALID_HANDLE_VALUE){
+   MODULEENTRY32W entry{};entry.dwSize=sizeof(entry);ldgf_native::Mark found=nullptr;unsigned count=0;
+   if(Module32FirstW(h,&entry))do{
+    auto mark=reinterpret_cast<ldgf_native::Mark>(GetProcAddress(entry.hModule,"LdgfNativeMarkV1"));
+    if(mark){found=mark;++count;}
+   }while(Module32NextW(h,&entry));
+   CloseHandle(h);
+   if(count==1)nativeMark.store(found,std::memory_order_release);
+  }
+ }
  nativeDevice.store(0,std::memory_order_release);
  nativeDeviceThread.store(GetCurrentThreadId(),std::memory_order_relaxed);
  nativeDxvk.store(dxvk?1u:0u,std::memory_order_relaxed);
@@ -22,6 +38,7 @@ struct NativeScene {
  DWORD depthTexture=0,vertexShader=0,swapChain=0,presentCount=0;
  HRESULT containerHr=E_FAIL,shaderHr=E_FAIL,constantsHr=E_FAIL,swapHr=E_FAIL,presentCountHr=E_FAIL;
  float constants[32*4]{};
+ ldgf_native::Info ldgf{};DWORD ldgfResult=0;
 };
 bool nativeExecutable(DWORD address) noexcept {
  MEMORY_BASIC_INFORMATION mi{};
@@ -115,6 +132,13 @@ void captureNative(NativeScene& n,DWORD view,DWORD kind,DWORD call,DWORD flags) 
  if(n.ready.load(std::memory_order_relaxed))return;
  n.view=view;n.kind=kind;n.call=call;n.flags=flags;n.tid=GetCurrentThreadId();n.tick=GetTickCount();
  nativeCamera(n);nativeDepth(n);
+ static thread_local DWORD markedView=0;
+ if(n.deviceStatus==3&&n.cameraStatus==4&&n.view!=markedView){
+  if(auto mark=nativeMark.load(std::memory_order_acquire)){
+   markedView=n.view;
+   n.ldgfResult=mark(reinterpret_cast<void*>(n.device),n.view,&n.ldgf);
+  }
+ }
  n.ready.store(true,std::memory_order_release);
 }
 void dumpNative(FILE* f,NativeScene& n){
@@ -133,5 +157,6 @@ void dumpNative(FILE* f,NativeScene& n){
  std::fprintf(f," depth_container_hr=%08lx depth_texture=%08lx shader_hr=%08lx vertex_shader=%08lx constants_hr=%08lx swap_hr=%08lx swapchain=%08lx present_count_hr=%08lx present_count=%lu vs_constants=",
  DWORD(n.containerHr),n.depthTexture,DWORD(n.shaderHr),n.vertexShader,DWORD(n.constantsHr),DWORD(n.swapHr),n.swapChain,DWORD(n.presentCountHr),n.presentCount);
  if(SUCCEEDED(n.constantsHr))for(float x:n.constants)std::fprintf(f,"%.9g,",double(x));
- std::fprintf(f,"\n");
+ std::fprintf(f," ldgf_result=%lu ldgf_status=%u ldgf_generation=%u ldgf_markers=%u ldgf_present_queued=%u ldgf_present_at_marker=%u ldgf_extent=%u,%u ldgf_format=%u ldgf_samples=%u ldgf_sampled=%u\n",
+ n.ldgfResult,n.ldgf.status,n.ldgf.generation,n.ldgf.markers,n.ldgf.presentQueued,n.ldgf.presentAtMarker,n.ldgf.width,n.ldgf.height,n.ldgf.format,n.ldgf.samples,n.ldgf.sampled);
 }

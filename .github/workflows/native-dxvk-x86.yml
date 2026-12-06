@@ -1,0 +1,45 @@
+name: LDGF standalone DXVK x86
+on:
+  push:
+    branches: [research/source-semantic-fg]
+    paths:
+      - 'integration/native_dxvk/**'
+      - 'scripts/prepare_native_dxvk.py'
+      - '.github/workflows/native-dxvk-x86.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-i686-posix binutils-mingw-w64-i686 meson ninja-build glslang-tools pkg-config
+      - name: Fetch pinned DXVK and submodules
+        run: |
+          python scripts/prepare_research.py --only dxvk
+          git -C .research/sources/dxvk submodule update --init --recursive --depth 1
+      - name: Apply guarded native patch
+        run: python scripts/prepare_native_dxvk.py --manifest native-dxvk-build.json
+      - name: Build x86 D3D9 only
+        run: |
+          meson setup build/native-dxvk .research/sources/dxvk --cross-file .research/sources/dxvk/build-win32.txt --buildtype=release -Denable_dxgi=false -Denable_d3d8=false -Denable_d3d10=false -Denable_d3d11=false
+          meson compile -C build/native-dxvk -j 4
+      - name: Check PE architecture and exported ABI
+        run: |
+          i686-w64-mingw32-objdump -f build/native-dxvk/src/d3d9/d3d9.dll | tee native-pe.txt
+          grep -q 'architecture: i386,' native-pe.txt
+          i686-w64-mingw32-objdump -p build/native-dxvk/src/d3d9/d3d9.dll > native-exports.txt
+          grep -q 'LdgfNativeMarkV1' native-exports.txt
+          grep -q 'LdgfNativeQueryV1' native-exports.txt
+          mkdir native-dxvk-package
+          cp build/native-dxvk/src/d3d9/d3d9.dll native-dxvk-package/
+          cp native-dxvk-build.json native-pe.txt native-exports.txt integration/native_dxvk/README.txt native-dxvk-package/
+          cp .research/sources/dxvk/LICENSE native-dxvk-package/DXVK-LICENSE.txt
+          sha256sum native-dxvk-package/d3d9.dll > native-dxvk-package/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldgf-native-dxvk-x86
+          path: native-dxvk-package/
+          if-no-files-found: error

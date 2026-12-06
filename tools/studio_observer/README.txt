@@ -1,4 +1,4 @@
-LDGF Studio observer 0.1.8 (L4N x86 plugin)
+LDGF Studio observer 0.1.9 (L4N x86 plugin)
 ================================================
 Extract bin/ into the Left 4 Dead 2 game root, the folder containing
 left4dead2.exe. Install path: bin/neko/plugins/LDGFStudioObserver.dll.
@@ -29,3 +29,5 @@ If view binding refuses, periodic Studio/RESOURCE samples still work.
 
 Schema 8 adds NATIVE_SCENE rows at first and last bounded Studio sample per path in each cohort. Engine camera requires exact disk SHA and known VEngineClient013 slots. L4N device metadata is queried only on device creation thread, during existing Studio callback; depth/target descriptors, viewport and fixed-function transform candidates only. No GPU depth content, no Present hook, no new detours. If device_status=1 the callback thread differs; no D3D calls made. camera=4 means readable finite matrices, not main-view classification. Keep local offline test only. Send original log (zip if large).
 Additional evidence in Schema 8: whether the bound depth surface has a texture container, current vertex shader and first 32 vertex constant registers (pre-Studio-call state; may belong to preceding draw), swapchain 0 and optional D3D9Ex GetLastPresentCount. No Present hook, count may be unsupported or unrelated to accepted native source frames. All queried COM refs released immediately.
+
+Schema 9 optionally calls the standalone LDGF DXVK explicit depth marker once per eligible cohort view, only if the backend export is uniquely found on L4N device creation and the guarded camera/device checks pass. It does not replace DXVK or install Present hooks. Send observer and DXVK logs. With stock DXVK there is no marker call.
