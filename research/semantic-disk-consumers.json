@@ -1,0 +1,105 @@
+{
+  "schema": 1,
+  "scope": "offline disassembly of three supplied original PE32 DLLs, SHA-256 equal to live report; no runtime hook authorization",
+  "runtime_calls_observed": false,
+  "hook_install_allowed": false,
+  "modules": {
+    "client.dll": "4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d",
+    "engine.dll": "d451800729322f25bfc65d58a408edb4f4243a8ea8c26fabccbba4bc7ecc1db3",
+    "studiorender.dll": "a7efe8304d0e0bb5cfa87193d234670ea59ead1323d43a10da60b2fbd6f65d14"
+  },
+  "entries": [
+    {
+      "symbol": "CViewRender::RenderView",
+      "module": "client.dll",
+      "rva": 1928704,
+      "slot": 6,
+      "table": 5818996,
+      "live_first_32_matches_after_relocation": true
+    },
+    {
+      "symbol": "CModelRenderSystem::DrawModels",
+      "module": "client.dll",
+      "rva": 1329856,
+      "slot": 0,
+      "table": 5733364,
+      "secondary_this_offset": 12,
+      "live_first_32_matches_after_relocation": true
+    },
+    {
+      "symbol": "C_BaseAnimating::SetupBones",
+      "module": "client.dll",
+      "rva": 246656,
+      "live_first_32_matches_after_relocation": false,
+      "difference_offsets": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "classification": "entry detoured; skip"
+    },
+    {
+      "symbol": "CModelRender::DrawModelExecute",
+      "module": "engine.dll",
+      "rva": 919040,
+      "slot": 19,
+      "table": 3618916,
+      "live_slot_in_module": false,
+      "classification": "original disk vtable verified; live slot unresolved; skip"
+    },
+    {
+      "symbol": "CStudioRenderContext::DrawModel",
+      "module": "studiorender.dll",
+      "rva": 434512,
+      "slot": 25,
+      "table": 520252,
+      "live_slot_in_module": false,
+      "consumer": 405632,
+      "direct_call": 435032,
+      "queue_target_operand_instruction": 434966,
+      "consumer_stack_cleanup": 20
+    },
+    {
+      "symbol": "CStudioRenderContext::DrawModelArray",
+      "module": "studiorender.dll",
+      "rva": 435168,
+      "slot": 44,
+      "table": 520252,
+      "live_slot_in_module": false,
+      "consumer": 411552,
+      "direct_call": 435660,
+      "queue_target_operand_instructions": [
+        435481,
+        435612
+      ],
+      "consumer_stack_cleanup": 24
+    },
+    {
+      "symbol": "CStudioRenderContext::DrawModelArray second overload",
+      "module": "studiorender.dll",
+      "rva": 435680,
+      "slot": 43,
+      "table": 520252,
+      "live_slot_in_module": false,
+      "consumer": 412256,
+      "direct_call": 436124,
+      "queue_target_write": 435931,
+      "queue_functor_vtable": 520888,
+      "queue_invoke": 426400,
+      "queue_indirect_call": 426444,
+      "consumer_stack_cleanup": 24,
+      "queue_function_offset": 16,
+      "queue_this_offset": 20
+    }
+  ],
+  "limitations": [
+    "Live snapshot not atomic; no current bytes sampled at the three internal Studio consumer entries.",
+    "Disk/mapped differences after relocations establish modification, not plugin ownership.",
+    "Source names inferred by structural agreement; runtime thread/coverage, argument field layouts, instance association and actual geometry still unverified.",
+    "Do not assume second overload is sufficient for all models; observe three consumers separately.",
+    "No original DLLs or full disassembly committed."
+  ]
+}
