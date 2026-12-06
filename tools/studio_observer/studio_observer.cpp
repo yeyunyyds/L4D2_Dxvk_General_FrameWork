@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <d3d9.h>
 #include <bcrypt.h>
 #include <MinHook.h>
 #include <intrin.h>
@@ -196,6 +197,7 @@ void dumpSamples(FILE* f){
 // immutable after publication; only the view's owning thread writes its slot.
 // No game addresses retained for later dereference. Compact hash is a change
 // detector, not proof of equality or a stable identity.
+#include "native_scene.inc"
 constexpr unsigned burstViews=8,cohortViews=48,cohortCap=32,cohortMatrixCap=4096;
 struct CohortRecord {
  std::atomic<bool> ready{false};
@@ -211,6 +213,7 @@ struct CohortView {
  DWORD serial=0,tid=0,tick=0,clearArg=0,drawArg=0,viewBytes=0,hudBytes=0;
  std::array<unsigned char,112> viewRaw{},hudRaw{};
  DWORD calls[3]{},used[3]{};
+ NativeScene native[3][2];
  CohortRecord records[3][cohortCap];
  DWORD matrixUsed=0;
  std::array<float,cohortMatrixCap*12> matrices{};
@@ -244,6 +247,7 @@ void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD
  constexpr DWORD callCap[]={24,8,4};
  if(v.calls[kind]>=callCap[kind]||v.used[kind]>=cohortCap)return;
  ++v.calls[kind];
+ if(v.calls[kind]==1||v.calls[kind]==callCap[kind])captureNative(v.native[kind][v.calls[kind]==1?0:1],viewSerial,kind,v.calls[kind],flags);
  DWORD groups=kind==2?(std::min)(c,8ul):1;
  DWORD instances=kind==1?(std::min)(c,2ul):1;
  for(DWORD g=0;g<groups;++g)for(DWORD i=0;i<instances;++i){
@@ -283,6 +287,7 @@ void dumpCohorts(FILE* f){
    for(DWORD j=0;j<v.hudBytes;++j)std::fprintf(f,"%02x",unsigned(v.hudRaw[j]));
    std::fprintf(f,"\n");
   }
+  for(unsigned k=0;k<3;++k)for(unsigned i=0;i<2;++i)dumpNative(f,v.native[k][i]);
   for(unsigned k=0;k<3;++k)for(unsigned i=0;i<cohortCap;++i){
    auto& x=v.records[k][i];if(recordsEmitted[s][k][i]||!x.ready.load(std::memory_order_acquire))continue;
    recordsEmitted[s][k][i]=true;
@@ -421,7 +426,7 @@ DWORD WINAPI worker(void*){
  const size_t remaining=std::size(path)-static_cast<size_t>(tail+1-path);
  if(wcscpy_s(tail+1,remaining,L"LDGF-Studio-Observer.log"))return 0;
  FILE* f=nullptr;if(_wfopen_s(&f,path,L"w")||!f)return 0;
- std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=7 x86 observer_only=1 loader=l4n\n");std::fflush(f);
+ std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=8 x86 observer_only=1 loader=l4n\n");std::fflush(f);
  HMODULE studio=nullptr;
  for(unsigned n=0;n<120&&!studio;++n){studio=GetModuleHandleW(L"studiorender.dll");if(!studio)Sleep(500);}
  if(!studio||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"studiorender.dll",&studio)||!checkFile(studio)){
@@ -469,6 +474,9 @@ DWORD WINAPI worker(void*){
   viewReady=vs==MH_OK;
   std::fprintf(f,"VIEW_BIND status=%d enabled=%d\n",int(vs),int(viewReady));
  }else std::fprintf(f,"VIEW_BIND refused=1\n");
+ HMODULE engine=GetModuleHandleW(L"engine.dll");
+ if(engine&&GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"engine.dll",&engine)&&checkFile(engine,"d451800729322f25bfc65d58a408edb4f4243a8ea8c26fabccbba4bc7ecc1db3"))nativeEngine.store(reinterpret_cast<DWORD>(engine),std::memory_order_release);
+ std::fprintf(f,"NATIVE_BIND engine_sha_match=%d\n",nativeEngine.load()!=0);
  std::fprintf(f,"READY all_three_consumers=1 wait_first_hit_seconds=900 observe_seconds=180\nITEM_UNITS kind0=single kind1=instance kind2=group\n");std::fflush(f);
  observing.store(true,std::memory_order_release);
  unsigned waited=0;
@@ -489,7 +497,7 @@ public:
  virtual ~PluginV1()=default;
  virtual unsigned int GetInterfaceVersion(){return 2;}
  virtual const char* GetName(){return "LDGFStudioObserver";}
- virtual const char* GetVersion(){return "0.1.7";}
+ virtual const char* GetVersion(){return "0.1.8";}
  virtual void OnModuleLoaded(const char*,std::uintptr_t){}
  virtual void OnGameLaunch(){}
  virtual void OnD3DCreated(void*){}
@@ -499,6 +507,7 @@ class Plugin final:public PluginV1 {
 public:
  virtual const char* RequestHudMenu(bool){return nullptr;}
  void OnGameLaunch() override { start(); }
+ void OnD3DDeviceCreated(void* d,bool dxvk) override { noteNativeDevice(d,dxvk); }
  void OnModuleLoaded(const char* name,std::uintptr_t) override {
   if(name&&(!_stricmp(name,"studiorender")||!_stricmp(name,"studiorender.dll")))start();
  }

@@ -1,4 +1,4 @@
-LDGF Studio observer 0.1.7 (L4N x86 plugin)
+LDGF Studio observer 0.1.8 (L4N x86 plugin)
 ================================================
 Extract bin/ into the Left 4 Dead 2 game root, the folder containing
 left4dead2.exe. Install path: bin/neko/plugins/LDGFStudioObserver.dll.
@@ -26,3 +26,5 @@ View/HUD raw prefixes, candidate IDs, full palette hashes, root matrices, and bo
 No forced render mode, no game resource calls; view serial is not Present ID.
 Normal local play for 180 seconds; move, turn, and encounter moving models.
 If view binding refuses, periodic Studio/RESOURCE samples still work.
+
+Schema 8 adds NATIVE_SCENE rows at first and last bounded Studio sample per path in each cohort. Engine camera requires exact disk SHA and known VEngineClient013 slots. L4N device metadata is queried only on device creation thread, during existing Studio callback; depth/target descriptors, viewport and fixed-function transform candidates only. No GPU depth content, no Present hook, no new detours. If device_status=1 the callback thread differs; no D3D calls made. camera=4 means readable finite matrices, not main-view classification. Keep local offline test only. Send original log (zip if large).

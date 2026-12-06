@@ -1,0 +1,110 @@
+// Included inside observer private namespace. No new detours, GPU readback,
+// texture copies, Reset, Present or render-state writes. COM surfaces are
+// released immediately on the render thread. Addresses are diagnostics only.
+std::atomic<DWORD> nativeEngine{0};
+std::atomic<DWORD> nativeDevice{0},nativeDeviceThread{0},nativeDeviceEpoch{0},nativeDxvk{0};
+void noteNativeDevice(void* d,bool dxvk) noexcept {
+ nativeDevice.store(0,std::memory_order_release);
+ nativeDeviceThread.store(GetCurrentThreadId(),std::memory_order_relaxed);
+ nativeDxvk.store(dxvk?1u:0u,std::memory_order_relaxed);
+ nativeDeviceEpoch.fetch_add(1,std::memory_order_relaxed);
+ nativeDevice.store(reinterpret_cast<DWORD>(d),std::memory_order_release);
+}
+struct NativeScene {
+ std::atomic<bool> ready{false};bool emitted=false;
+ DWORD view=0,kind=0,call=0,flags=0,tid=0,tick=0,cameraStatus=0,deviceStatus=0,device=0,epoch=0,dxvk=0;
+ int width=0,height=0;
+ float clip[16]{},viewMatrix[16]{};
+ DWORD depthId=0,targetId=0;
+ HRESULT depthHr=E_FAIL,targetHr=E_FAIL,viewportHr=E_FAIL,viewHr=E_FAIL,projHr=E_FAIL;
+ D3DSURFACE_DESC depth{},target{};D3DVIEWPORT9 viewport{};
+ D3DMATRIX fixedView{},fixedProjection{};
+};
+bool nativeExecutable(DWORD address) noexcept {
+ MEMORY_BASIC_INFORMATION mi{};
+ if(!address||!VirtualQuery(reinterpret_cast<void*>(address),&mi,sizeof(mi))||mi.State!=MEM_COMMIT||mi.Protect&(PAGE_GUARD|PAGE_NOACCESS))return false;
+ DWORD x=mi.Protect&0xff;
+ return x==PAGE_EXECUTE||x==PAGE_EXECUTE_READ||x==PAGE_EXECUTE_READWRITE||x==PAGE_EXECUTE_WRITECOPY;
+}
+bool nativeMatrix(const float* m) noexcept {
+ bool nonzero=false;
+ for(unsigned i=0;i<16;++i){if(!std::isfinite(m[i])||std::abs(m[i])>1e8f)return false;nonzero|=m[i]!=0;}
+ return nonzero;
+}
+void nativeCamera(NativeScene& n) noexcept {
+ const DWORD engine=nativeEngine.load(std::memory_order_acquire);if(!engine)return;
+ // Existing Visual's verified VEngineClient013 slots, and exact engine SHA
+ // from the installed binary. Refuse modified vtable dispatch targets.
+ using Factory=void*(__cdecl*)(const char*,int*);
+ using Bool=bool(__thiscall*)(void*);
+ using Size=void(__thiscall*)(void*,int&,int&);
+ using Matrix=const float*(__thiscall*)(void*);
+ auto factory=reinterpret_cast<Factory>(GetProcAddress(reinterpret_cast<HMODULE>(engine),"CreateInterface"));
+ if(!factory||!nativeExecutable(reinterpret_cast<DWORD>(factory)))return;
+ void* object=factory("VEngineClient013",nullptr);DWORD table=0;
+ std::array<DWORD,39> slots{};
+ if(!readBounded(reinterpret_cast<DWORD>(object),&table,4)||!readBounded(table,slots.data(),sizeof(slots)))return;
+ constexpr unsigned ids[]={5,26,28,37,38};constexpr DWORD rvas[]={0x60680,0x5f1a0,0x5d350,0x5d620,0x5d630};
+ for(unsigned i=0;i<5;++i)if(slots[ids[i]]!=engine+rvas[i]||!nativeExecutable(slots[ids[i]])){n.cameraStatus=1;return;}
+ if(!reinterpret_cast<Bool>(slots[26])(object)||reinterpret_cast<Bool>(slots[28])(object)){n.cameraStatus=2;return;}
+ reinterpret_cast<Size>(slots[5])(object,n.width,n.height);
+ auto clip=reinterpret_cast<Matrix>(slots[37])(object);auto view=reinterpret_cast<Matrix>(slots[38])(object);
+ if(n.width<=0||n.width>16384||n.height<=0||n.height>16384||
+    !readBounded(reinterpret_cast<DWORD>(clip),n.clip,64)||!readBounded(reinterpret_cast<DWORD>(view),n.viewMatrix,64)||
+    !nativeMatrix(n.clip)||!nativeMatrix(n.viewMatrix)){n.cameraStatus=3;return;}
+ n.cameraStatus=4;
+}
+bool nativeDeviceSlots(DWORD address) noexcept {
+ DWORD table=0;std::array<DWORD,49> slots{};
+ if(!readBounded(address,&table,4)||!readBounded(table,slots.data(),sizeof(slots)))return false;
+ // IUnknown Release, GetRenderTarget, GetDepthStencilSurface,
+ // GetTransform and GetViewport. No calls through an unreadable vtable.
+ constexpr unsigned required[]={2,38,40,45,48};
+ for(auto i:required)if(!nativeExecutable(slots[i]))return false;
+ return true;
+}
+void nativeSurface(IDirect3DSurface9* s,DWORD& id,D3DSURFACE_DESC& desc,HRESULT& hr) noexcept {
+ if(!s)return;
+ id=reinterpret_cast<DWORD>(s);
+ hr=s->GetDesc(&desc);s->Release();
+}
+void nativeDepth(NativeScene& n) noexcept {
+ DWORD d=nativeDevice.load(std::memory_order_acquire);if(!d)return;
+ n.device=d;n.epoch=nativeDeviceEpoch.load();n.dxvk=nativeDxvk.load();
+ // L4N supplies a borrowed device pointer, not a lifetime lease. Only call
+ // during active Studio submission on the device creation thread. Refuse
+ // cross-thread devices rather than forcing synchronization or AddRef lifetime.
+ if(nativeDeviceThread.load()!=n.tid){n.deviceStatus=1;return;}
+ if(nativeDevice.load(std::memory_order_acquire)!=d||!nativeDeviceSlots(d)){n.deviceStatus=2;return;}
+ auto device=reinterpret_cast<IDirect3DDevice9*>(d);
+ IDirect3DSurface9* depth=nullptr;IDirect3DSurface9* target=nullptr;
+ n.depthHr=device->GetDepthStencilSurface(&depth);
+ n.targetHr=device->GetRenderTarget(0,&target);
+ if(SUCCEEDED(n.depthHr))nativeSurface(depth,n.depthId,n.depth,n.depthHr);
+ if(SUCCEEDED(n.targetHr))nativeSurface(target,n.targetId,n.target,n.targetHr);
+ n.viewportHr=device->GetViewport(&n.viewport);
+ n.viewHr=device->GetTransform(D3DTS_VIEW,&n.fixedView);
+ n.projHr=device->GetTransform(D3DTS_PROJECTION,&n.fixedProjection);
+ n.deviceStatus=3;
+}
+void captureNative(NativeScene& n,DWORD view,DWORD kind,DWORD call,DWORD flags) noexcept {
+ if(n.ready.load(std::memory_order_relaxed))return;
+ n.view=view;n.kind=kind;n.call=call;n.flags=flags;n.tid=GetCurrentThreadId();n.tick=GetTickCount();
+ nativeCamera(n);nativeDepth(n);
+ n.ready.store(true,std::memory_order_release);
+}
+void dumpNative(FILE* f,NativeScene& n){
+ if(!n.ready.load(std::memory_order_acquire)||n.emitted)return;
+ n.emitted=true;
+ std::fprintf(f,"NATIVE_SCENE view=%lu kind=%lu call=%lu flags=%08lx thread=%lu tick=%lu camera=%lu device_status=%lu device=%08lx epoch=%lu dxvk=%lu screen=%d,%d clip=",n.view,n.kind,n.call,n.flags,n.tid,n.tick,n.cameraStatus,n.deviceStatus,n.device,n.epoch,n.dxvk,n.width,n.height);
+ for(float x:n.clip)std::fprintf(f,"%.9g,",double(x));std::fprintf(f," world_view=");
+ for(float x:n.viewMatrix)std::fprintf(f,"%.9g,",double(x));
+ std::fprintf(f," depth_hr=%08lx depth=%08lx depth_desc=%u,%u,%u,%u,%u,%lu target_hr=%08lx target=%08lx target_desc=%u,%u,%u,%u,%u,%lu viewport_hr=%08lx viewport=%lu,%lu,%lu,%lu,%.9g,%.9g fixed_view_hr=%08lx fixed_proj_hr=%08lx fixed_view=",
+ DWORD(n.depthHr),n.depthId,n.depth.Width,n.depth.Height,unsigned(n.depth.Format),unsigned(n.depth.MultiSampleType),unsigned(n.depth.MultiSampleQuality),n.depth.Usage,
+ DWORD(n.targetHr),n.targetId,n.target.Width,n.target.Height,unsigned(n.target.Format),unsigned(n.target.MultiSampleType),unsigned(n.target.MultiSampleQuality),n.target.Usage,
+ DWORD(n.viewportHr),n.viewport.X,n.viewport.Y,n.viewport.Width,n.viewport.Height,double(n.viewport.MinZ),double(n.viewport.MaxZ),DWORD(n.viewHr),DWORD(n.projHr));
+ for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)std::fprintf(f,"%.9g,",double(n.fixedView.m[i][j]));
+ std::fprintf(f," fixed_proj=");
+ for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)std::fprintf(f,"%.9g,",double(n.fixedProjection.m[i][j]));
+ std::fprintf(f,"\n");
+}
