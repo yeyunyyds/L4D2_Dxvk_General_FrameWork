@@ -63,6 +63,7 @@ struct RecordSample {
  DWORD tick=0,groupIndex=0,instanceIndex=0,modelRenderable=0,instanceWord=0,invalidMatrices=0,view=0,depth=0;
  std::array<unsigned char,96> data{};
  std::array<unsigned char,240> resourceHeader{};
+ std::array<unsigned char,64> modelName{};
  std::array<unsigned char,16> hardwarePrefix{},bodypartPrefix{};
  std::array<unsigned char,216> bonePrefix{};
  DWORD resourceBytes=0,hardwareBytes=0,bodypartBytes=0,boneBytes=0;
@@ -123,6 +124,7 @@ void captureSample(RecordSample& s,DWORD argA,DWORD argC,DWORD argD,unsigned ind
  std::array<unsigned char,160> raw{};studio_probe::Header h{};
  if(!readBounded(s.header,raw.data(),160)||!studio_probe::header(raw,h))return;
  s.checksum=h.checksum;s.version=h.version;s.bones=h.bones;s.status=3;
+ std::memcpy(s.modelName.data(),raw.data()+12,64);
  if(resource){
   // Copy only bounded candidate descriptors. Header-relative offsets must fit
   // the validated declared MDL length, and no embedded pointer is followed.
@@ -194,12 +196,14 @@ void dumpSamples(FILE* f){
 // immutable after publication; only the view's owning thread writes its slot.
 // No game addresses retained for later dereference. Compact hash is a change
 // detector, not proof of equality or a stable identity.
-constexpr unsigned burstViews=8,cohortViews=24,cohortCap=32;
+constexpr unsigned burstViews=8,cohortViews=48,cohortCap=32,cohortMatrixCap=4096;
 struct CohortRecord {
  std::atomic<bool> ready{false};
  DWORD entity=0,handleWord=0,header=0,hardware=0,checksum=0,lod=0,skin=0,body=0;
  DWORD status=0,bones=0,flags=0,group=0,instance=0,invalid=0,pose=0;
  uint32_t paletteHash=0;
+ DWORD matrixOffset=0,matrixCount=0;
+ std::array<unsigned char,64> modelName{};
  float root[12]{};
 };
 struct CohortView {
@@ -208,15 +212,17 @@ struct CohortView {
  std::array<unsigned char,112> viewRaw{},hudRaw{};
  DWORD calls[3]{},used[3]{};
  CohortRecord records[3][cohortCap];
+ DWORD matrixUsed=0;
+ std::array<float,cohortMatrixCap*12> matrices{};
 };
 CohortView cohorts[cohortViews];
 std::atomic<DWORD> cohortBase{0};
 int cohortSlot(DWORD serial,DWORD base) noexcept {
  if(!base||serial<base)return -1;
  DWORD delta=serial-base;
- if(delta<burstViews)return int(delta);
- if(delta>=120&&delta<120+burstViews)return int(burstViews+delta-120);
- if(delta>=600&&delta<600+burstViews)return int(2*burstViews+delta-600);
+ constexpr DWORD offsets[]={0,120,600,1800,3600,7200};
+ for(unsigned i=0;i<6;++i)if(delta>=offsets[i]&&delta-offsets[i]<burstViews)
+  return int(i*burstViews+delta-offsets[i]);
  return -1;
 }
 void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD singlePose=0) noexcept{
@@ -254,6 +260,13 @@ void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD
    uint32_t h=2166136261u;
    for(DWORD j=0;j<tmp.bones*48u;++j){h^=p[j];h*=16777619u;}
    out.paletteHash=h;
+   out.modelName=tmp.modelName;
+   // Publish immutable arena slices together with the record.
+   if(kind!=1&&tmp.entity&&tmp.bones<=cohortMatrixCap-v.matrixUsed){
+    out.matrixOffset=v.matrixUsed;out.matrixCount=tmp.bones;
+    std::memcpy(v.matrices.data()+v.matrixUsed*12,tmp.matrices.data(),tmp.bones*48u);
+    v.matrixUsed+=tmp.bones;
+   }
   }
   out.ready.store(true,std::memory_order_release);
  }
@@ -275,6 +288,10 @@ void dumpCohorts(FILE* f){
    recordsEmitted[s][k][i]=true;
    std::fprintf(f,"COHORT view=%lu kind=%u index=%u status=%lu entity=%08lx handle_word=%08lx header=%08lx hardware=%08lx checksum=%08lx lod=%lu body=%lu skin=%lu bones=%lu flags=%08lx group=%lu instance=%lu pose=%08lx invalid=%lu hash=%08x root=",v.serial,k,i,x.status,x.entity,x.handleWord,x.header,x.hardware,x.checksum,x.lod,x.body,x.skin,x.bones,x.flags,x.group,x.instance,x.pose,x.invalid,unsigned(x.paletteHash));
    if(x.status>=4)for(float z:x.root)std::fprintf(f,"%.7g,",double(z));
+   std::fprintf(f," tick=%lu matrix_count=%lu name_hex=",v.tick,x.matrixCount);
+   for(auto z:x.modelName)std::fprintf(f,"%02x",unsigned(z));
+   std::fprintf(f," matrix=");
+   for(DWORD j=0;j<x.matrixCount*12;++j)std::fprintf(f,"%.9g,",double(v.matrices[x.matrixOffset*12+j]));
    std::fprintf(f,"\n");
   }
  }
@@ -404,7 +421,7 @@ DWORD WINAPI worker(void*){
  const size_t remaining=std::size(path)-static_cast<size_t>(tail+1-path);
  if(wcscpy_s(tail+1,remaining,L"LDGF-Studio-Observer.log"))return 0;
  FILE* f=nullptr;if(_wfopen_s(&f,path,L"w")||!f)return 0;
- std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=6 x86 observer_only=1 loader=l4n\n");std::fflush(f);
+ std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=7 x86 observer_only=1 loader=l4n\n");std::fflush(f);
  HMODULE studio=nullptr;
  for(unsigned n=0;n<120&&!studio;++n){studio=GetModuleHandleW(L"studiorender.dll");if(!studio)Sleep(500);}
  if(!studio||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"studiorender.dll",&studio)||!checkFile(studio)){
@@ -472,7 +489,7 @@ public:
  virtual ~PluginV1()=default;
  virtual unsigned int GetInterfaceVersion(){return 2;}
  virtual const char* GetName(){return "LDGFStudioObserver";}
- virtual const char* GetVersion(){return "0.1.6";}
+ virtual const char* GetVersion(){return "0.1.7";}
  virtual void OnModuleLoaded(const char*,std::uintptr_t){}
  virtual void OnGameLaunch(){}
  virtual void OnD3DCreated(void*){}

@@ -3,7 +3,7 @@ import struct
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name, new_mesh, encode_cache, replay_poses
+from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name, new_mesh, encode_cache, replay_poses, model_candidates
 
 def put(data, offset, fmt, *values):
     struct.pack_into("<"+fmt,data,offset,*values)
@@ -42,12 +42,22 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(replay["adjacent_view_pairs"],0)
         self.assertEqual(replay["moving_vertices"],3)
         self.assertEqual(replay["max_world_displacement"],2)
+        x=dict(sample,cohort="1")
+        y=dict(later,cohort="1",view="11",tick="10")
+        self.assertEqual(replay_poses([x,y],mesh,bind,True)["adjacent_view_pairs"],1)
+        conflict=dict(x,matrix=later["matrix"])
+        self.assertEqual(replay_poses([x,conflict,y],mesh,bind,True)["pairs"],0)
         self.assertEqual(geo["referenced_vertices"],3)
         self.assertEqual(geo["variants"][0]["triangles"],1)
         self.assertEqual(geo["variants"][0]["used_bones"],[0])
         self.assertFalse(singular(bind[0]))
         put(vtx,125,"H",9)
         with self.assertRaises(ValueError): geometry(mdl,vvd,vtx,123)
+    def test_alias(self):
+        self.assertEqual(model_candidates("models/w_rifle_ncl2.mdl"),
+                         ("models/w_rifle_ncl2.mdl","models/w_rifle.mdl"))
+        self.assertEqual(model_candidates("models/ncl/w_rifle.mdl"),("models/ncl/w_rifle.mdl",))
+        self.assertEqual(model_candidates("models/w_ncl2_extra.mdl"),("models/w_ncl2_extra.mdl",))
     def test_bad_path(self):
         with self.assertRaises(ValueError): safe_name("../bad.mdl")
         self.assertEqual(safe_name(r"Survivors\A.mdl"),"models/survivors/a.mdl")

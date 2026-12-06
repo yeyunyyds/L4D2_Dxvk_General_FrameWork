@@ -39,6 +39,16 @@ def safe_name(name):
             "model path")
     return name
 
+def model_candidates(name):
+    # Necola coexistence aliases: search the exact name AND the original
+    # basename. Never accept a candidate on name alone.
+    name = safe_name(name)
+    original = re.sub(r"_ncl[0-9]+(?=\.mdl$)", "", name)
+    return (name,) if original == name else (name, original)
+
+def model_files(name):
+    return name,name[:-4]+".vvd",name[:-4]+".dx90.vtx"
+
 def read_log(path):
     if path.suffix.lower() == ".zip":
         with zipfile.ZipFile(path) as z:
@@ -50,7 +60,7 @@ def read_log(path):
         raw = path.read_bytes()
     assets, samples = {}, collections.defaultdict(list)
     for line in raw.decode("ascii", "replace").splitlines():
-        if not line.startswith(("RESOURCE ", "SAMPLE ")):
+        if not line.startswith(("RESOURCE ", "SAMPLE ", "COHORT ")):
             continue
         kv = dict(re.findall(r"(\w+)=([^ ]*)", line))
         if line.startswith("RESOURCE ") and kv.get("header_bytes") == "240":
@@ -65,6 +75,19 @@ def read_log(path):
             except (ValueError, UnicodeError, KeyError):
                 continue
         elif kv.get("status") == "5":
+            if line.startswith("COHORT "):
+                if not int(kv.get("matrix_count","0")):
+                    continue
+                try:
+                    name=safe_name(bytes.fromhex(kv["name_hex"]).split(b"\0",1)[0].decode("ascii"))
+                    ck=int(kv["checksum"],16)
+                    bones=int(kv["bones"])
+                    require(1<=bones<=256 and int(kv["matrix_count"])==bones,"cohort count")
+                    assets[(name,ck)]=bones
+                except (ValueError,UnicodeError,KeyError):
+                    continue
+                kv["instance_word"]=kv.get("handle_word","0")
+                kv["cohort"]="1"
             samples[int(kv["checksum"], 16)].append(kv)
     return assets, samples
 
@@ -200,6 +223,7 @@ def geometry(mdl, vvd, vtx, ck, mesh=None):
     mdlparts, mdlbodyoff = unpack("2I", mdl, 232)
     require(1 <= lods <= 8 and 0 < parts == mdlparts <= 1024, "bodypart count")
     vertex_bones, variants = {}, []
+    weight_stats = {"vertices":0,"strict_rejected":0,"max_sum_error":0.0,"max_adjustment":0.0,"min_weight":1.0,"max_weight":0.0}
     def vertex(index):
         require(0 <= index < len(order), "vertex index")
         if index not in vertex_bones:
@@ -213,13 +237,20 @@ def geometry(mdl, vvd, vtx, ck, mesh=None):
             used = [(j,w) for j,w in zip((a,b,c)[:n], weights[:n]) if w>1e-7]
             require(used and all(j < bones for j,w in used), "bone index")
             vertex_bones[index] = {j for j,w in used}
+            total = sum(w for j,w in used)
+            strict = all(0 <= w <= 1 for w in weights[:n]) and abs(sum(weights[:n])-1)<=1e-4 and abs(total-1)<=1e-4
+            weight_stats["vertices"] += 1
+            weight_stats["strict_rejected"] += int(not strict)
+            weight_stats["max_sum_error"] = max(weight_stats["max_sum_error"],abs(sum(weights[:n])-1))
+            weight_stats["min_weight"] = min(weight_stats["min_weight"],*weights[:n])
+            weight_stats["max_weight"] = max(weight_stats["max_weight"],*weights[:n])
+            adjusted = [w/total if w>1e-7 else 0 for w in weights[:n]]
+            weight_stats["max_adjustment"] = max(weight_stats["max_adjustment"],*(abs(a-b) for a,b in zip(adjusted,weights[:n])))
             if mesh is not None:
-                require(all(0 <= w <= 1 for w in weights[:n])
-                        and abs(sum(weights[:n])-1) <= 1e-4, "cache weights")
                 joints = [j for j,w in used]
                 ws = [w for j,w in used]
                 total = sum(ws)
-                require(abs(total-1) <= 1e-4, "cache active weights")
+                require(total > 0, "cache active weights")
                 mesh["remap"][index] = len(mesh["vertices"])
                 mesh["vertices"].append((*pos, *(joints+[0]*(4-len(joints))),
                                          *([w/total for w in ws]+[0]*(4-len(ws)))))
@@ -284,7 +315,7 @@ def geometry(mdl, vvd, vtx, ck, mesh=None):
                              "triangles":triangles,"groups":groups,"flex_groups":flexed,
                              "used_bones":sorted(used)})
     return {"bones":bones,"vvd_lod0_vertices":len(order),"referenced_vertices":len(vertex_bones),
-            "lods":lods,"variants":variants}, bind
+            "lods":lods,"variants":variants,"weight_stats":weight_stats}, bind
 
 
 def encode_cache(ck, hashes, mesh, bind):
@@ -312,6 +343,8 @@ def pose_checks(samples, geo, bind):
     # Only LOD0: selected bodypart submodel, and only actually referenced bones.
     tested, invalid_used, converted, other_lod = 0,0,0,0
     for s in samples:
+        if s.get("cohort")=="1":
+            continue
         if int(s["lod"]) != 0:
             other_lod += 1
             continue
@@ -340,10 +373,12 @@ def pose_checks(samples, geo, bind):
     return {"lod0_samples":tested,"skipped_other_lod":other_lod,
             "single_bind_compositions":converted,"singular_or_nonfinite_used_bones":invalid_used}
 
-def replay_poses(samples, mesh, bind):
+def replay_poses(samples, mesh, bind, adjacent_only=False):
     """Sparse CPU oracle, world displacement only; no adjacent-frame claim."""
     groups = collections.defaultdict(list)
     for s in samples:
+        if (s.get("cohort")=="1") != adjacent_only:
+            continue
         if s.get("kind") not in ("0","2") or int(s["lod"]) or not int(s.get("entity","0"),16):
             continue
         if int(s["matrix_count"]) != len(bind):
@@ -371,7 +406,16 @@ def replay_poses(samples, mesh, bind):
             "moving_vertices":0,"nonfinite_vertices":0,"max_world_displacement":0.0,
             "skipped_special_pairs":0}
     for key,seq in groups.items():
-        seq.sort(key=lambda p:p[1])
+        if adjacent_only:
+            per_view = {}
+            for view,tick,palette in seq:
+                if view not in per_view:
+                    per_view[view]=(view,tick,palette)
+                elif per_view[view] is not None and per_view[view][2]!=palette:
+                    per_view[view]=None
+            seq=[x for _,x in sorted(per_view.items()) if x is not None]
+        else:
+            seq.sort(key=lambda p:p[1])
         body=int(key[7])
         ranges=[r for r in mesh["ranges"] if body//r[2]%r[3]==r[1] and r[5]]
         if not ranges:
@@ -390,7 +434,9 @@ def replay_poses(samples, mesh, bind):
             if len(selected)>=128:
                 break
         for prev,cur in zip(seq,seq[1:]):
-            if cur[1]<=prev[1] or cur[0]<=prev[0]:
+            if adjacent_only:
+                if cur[0]-prev[0]!=1: continue
+            elif cur[1]<=prev[1] or cur[0]<=prev[0]:
                 continue
             result["pairs"]+=1
             result["adjacent_view_pairs"]+=int(cur[0]-prev[0]==1)
@@ -413,45 +459,50 @@ def run(game, log, cache_dir=None):
     require(assets, "no RESOURCE rows in log")
     names = set()
     for name,ck in assets:
-        stem = name[:-4]
-        names.update((name,stem+".vvd",stem+".dx90.vtx"))
+        for candidate in model_candidates(name):
+            names.update(model_files(candidate))
     src, scan_errors = sources(game,names)
     result = []
     for (name,ck),bones in sorted(assets.items()):
-        stem = name[:-4]
-        item = {"name":name,"checksum":"%08x"%ck,"observed_bones":bones,"attempts":[]}
+        item = {"name":name,"checksum":"%08x"%ck,"observed_bones":bones,"attempts":[],
+                "lookup_candidates":list(model_candidates(name))}
         seen = {}
         export_source = {}
-        for s in src:
-            files = (name,stem+".vvd",stem+".dx90.vtx")
-            if not all(p in s.entries for p in files):
-                continue
-            try:
-                m,v,x = (s.read(p) for p in files)
-                if m[:4] != b"IDST" or uint(m,8) != ck:
+        for candidate in model_candidates(name):
+            files = model_files(candidate)
+            for s in src:
+                if not all(p in s.entries for p in files):
                     continue
-                hashes = tuple(hashlib.sha256(t).hexdigest() for t in (m,v,x))
-                if hashes in seen:
-                    continue
-                geo,bind = geometry(m,v,x,ck)
-                require(geo["bones"] == bones,"live/file bone count")
-                export_source[hashes] = s
-                seen[hashes] = {"source":s.path.name,"sha256":list(hashes),"geometry":geo,
-                                "pose_checks":pose_checks(samples[ck],geo,bind)}
-            except (OSError, ValueError, KeyError, struct.error) as e:
-                item["attempts"].append({"source":s.path.name,"error":str(e)})
+                try:
+                    m,v,x = (s.read(p) for p in files)
+                    if m[:4] != b"IDST" or uint(m,8) != ck:
+                        continue
+                    hashes = tuple(hashlib.sha256(t).hexdigest() for t in (m,v,x))
+                    if hashes in seen:
+                        continue
+                    geo,bind = geometry(m,v,x,ck)
+                    require(geo["bones"] == bones,"live/file bone count")
+                    export_source[hashes] = (s,files)
+                    seen[hashes] = {"source":s.path.name,"asset_name":candidate,"sha256":list(hashes),"geometry":geo,
+                                    "pose_checks":pose_checks(samples[ck],geo,bind)}
+                except (OSError, ValueError, KeyError, struct.error) as e:
+                    item["attempts"].append({"source":s.path.name,"asset_name":candidate,"error":str(e)})
         item["matches"] = list(seen.values())
         item["status"] = "validated_lod0" if len(seen)==1 else "ambiguous" if seen else "unresolved"
         if cache_dir is not None and len(seen)==1:
             hashes = next(iter(seen))
             try:
-                s = export_source[hashes]
-                m,v,x = (s.read(p) for p in (name,stem+".vvd",stem+".dx90.vtx"))
+                s,files = export_source[hashes]
+                m,v,x = (s.read(p) for p in files)
                 require(tuple(hashlib.sha256(t).hexdigest() for t in (m,v,x))==hashes, "asset changed")
                 mesh = new_mesh()
-                _,bind = geometry(m,v,x,ck,mesh)
-                blob = encode_cache(ck,hashes,mesh,bind)
+                geo,bind = geometry(m,v,x,ck,mesh)
                 item["world_replay"] = replay_poses(samples[ck],mesh,bind)
+                item["adjacent_world_replay"] = replay_poses(samples[ck],mesh,bind,adjacent_only=True)
+                item["replay_uses_adjusted_weights"] = bool(geo["weight_stats"]["strict_rejected"])
+                # Non-strict normalization is diagnostic only.
+                require(not geo["weight_stats"]["strict_rejected"], "cache weights: diagnostic normalization only")
+                blob = encode_cache(ck,hashes,mesh,bind)
                 digest = hashlib.sha256(blob).hexdigest()
                 target = cache_dir / (digest+".ldg")
                 temp = target.with_suffix(".tmp")

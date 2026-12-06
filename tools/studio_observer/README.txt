@@ -1,4 +1,4 @@
-LDGF Studio observer 0.1.6 (L4N x86 plugin)
+LDGF Studio observer 0.1.7 (L4N x86 plugin)
 ================================================
 Extract bin/ into the Left 4 Dead 2 game root, the folder containing
 left4dead2.exe. Install path: bin/neko/plugins/LDGFStudioObserver.dll.
@@ -19,10 +19,10 @@ Optional guarded client RenderView hook tags samples with same-thread view
 serial/depth and logs in/out-of-view counts. A refused view hook does not
 stop Studio diagnostics. View serial is not a native frame or Present ID.
 
-Schema 6: RESOURCE rows contain bounded raw MDL/header/bone/bodypart/hardware prefixes.
-COHORT rows sample 3 bursts of 8 consecutive outer view scopes, starting at
-first in-view model call and +120/+600 views. Up to 72 compact records/view.
-View/HUD raw prefixes, candidate IDs, full palette hashes and root matrices.
+Schema 7: RESOURCE rows contain bounded raw MDL/header/bone/bodypart/hardware prefixes.
+COHORT rows sample 6 bursts of 8 consecutive outer view scopes, starting at
+first in-view model call and +120/+600/+1800/+3600/+7200 views. Up to 72 compact records/view.
+View/HUD raw prefixes, candidate IDs, full palette hashes, root matrices, and bounded full palettes for single/Array2 identity candidates (4096 matrices per view).
 No forced render mode, no game resource calls; view serial is not Present ID.
 Normal local play for 180 seconds; move, turn, and encounter moving models.
 If view binding refuses, periodic Studio/RESOURCE samples still work.
