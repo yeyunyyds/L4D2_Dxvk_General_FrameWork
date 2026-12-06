@@ -3,7 +3,7 @@ import struct
 import unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name, new_mesh, encode_cache
+from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name, new_mesh, encode_cache, replay_poses
 
 def put(data, offset, fmt, *values):
     struct.pack_into("<"+fmt,data,offset,*values)
@@ -33,6 +33,15 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(len(blob),124+48+3*44+28+3*4)
         self.assertEqual(blob[:4],b"LDG1")
         self.assertEqual(mesh["indices"],[0,1,2])
+        sample={"kind":"0","entity":"1000","checksum":"7b","header":"2000","hardware":"3000",
+                "lod":"0","body":"0","skin":"0","matrix_count":"1","view":"10","tick":"10",
+                "matrix":"1,0,0,0,0,1,0,0,0,0,1,0,"}
+        later=dict(sample,view="12",tick="20",matrix="1,0,0,2,0,1,0,0,0,0,1,0,")
+        replay=replay_poses([sample,later],mesh,bind)
+        self.assertEqual(replay["pairs"],1)
+        self.assertEqual(replay["adjacent_view_pairs"],0)
+        self.assertEqual(replay["moving_vertices"],3)
+        self.assertEqual(replay["max_world_displacement"],2)
         self.assertEqual(geo["referenced_vertices"],3)
         self.assertEqual(geo["variants"][0]["triangles"],1)
         self.assertEqual(geo["variants"][0]["used_bones"],[0])

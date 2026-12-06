@@ -340,6 +340,72 @@ def pose_checks(samples, geo, bind):
     return {"lod0_samples":tested,"skipped_other_lod":other_lod,
             "single_bind_compositions":converted,"singular_or_nonfinite_used_bones":invalid_used}
 
+def replay_poses(samples, mesh, bind):
+    """Sparse CPU oracle, world displacement only; no adjacent-frame claim."""
+    groups = collections.defaultdict(list)
+    for s in samples:
+        if s.get("kind") not in ("0","2") or int(s["lod"]) or not int(s.get("entity","0"),16):
+            continue
+        if int(s["matrix_count"]) != len(bind):
+            continue
+        if s["kind"]=="2" and not int(s.get("instance_word","0"),16):
+            continue
+        key=tuple(s.get(k,"") for k in ("kind","entity","instance_word","checksum","header","hardware","lod","body","skin"))
+        raw=[float(x) for x in s["matrix"].rstrip(",").split(",")]
+        if len(raw)!=12*len(bind) or not all(map(math.isfinite,raw)):
+            continue
+        palette=[]
+        for j,n in enumerate(bind):
+            m=raw[j*12:j*12+12]
+            if s["kind"]=="0":
+                m=[sum(m[row*4+k]*n[k*4+col] for k in range(3))+
+                   (m[row*4+3] if col==3 else 0) for row in range(3) for col in range(4)]
+            palette.append(m)
+        groups[key].append((int(s.get("view","0")),int(s["tick"]),palette))
+    def skin(v,palette):
+        xyz=v[:3]
+        return tuple(sum(w*(sum(palette[j][row*4+k]*xyz[k] for k in range(3))+palette[j][row*4+3])
+                         for j,w in zip(v[3:7],v[7:11]) if w)
+                     for row in range(3))
+    result={"pairs":0,"adjacent_view_pairs":0,"tested_vertices":0,
+            "moving_vertices":0,"nonfinite_vertices":0,"max_world_displacement":0.0,
+            "skipped_special_pairs":0}
+    for key,seq in groups.items():
+        seq.sort(key=lambda p:p[1])
+        body=int(key[7])
+        ranges=[r for r in mesh["ranges"] if body//r[2]%r[3]==r[1] and r[5]]
+        if not ranges:
+            continue
+        if any(r[6] for r in ranges):
+            result["skipped_special_pairs"]+=max(0,len(seq)-1)
+            continue
+        count=sum(r[5] for r in ranges)
+        step=max(1,(count+127)//128)
+        selected=set()
+        for r in ranges:
+            for i in range(r[4],r[4]+r[5],step):
+                selected.add(mesh["indices"][i])
+                if len(selected)>=128:
+                    break
+            if len(selected)>=128:
+                break
+        for prev,cur in zip(seq,seq[1:]):
+            if cur[1]<=prev[1] or cur[0]<=prev[0]:
+                continue
+            result["pairs"]+=1
+            result["adjacent_view_pairs"]+=int(cur[0]-prev[0]==1)
+            for i in selected:
+                v=mesh["vertices"][i]
+                a,b=skin(v,prev[2]),skin(v,cur[2])
+                d=math.dist(a,b)
+                result["tested_vertices"]+=1
+                if not math.isfinite(d):
+                    result["nonfinite_vertices"]+=1
+                else:
+                    result["moving_vertices"]+=int(d>1e-5)
+                    result["max_world_displacement"]=max(result["max_world_displacement"],d)
+    return result
+
 def run(game, log, cache_dir=None):
     if cache_dir is not None:
         cache_dir.mkdir(parents=True,exist_ok=True)
@@ -385,6 +451,7 @@ def run(game, log, cache_dir=None):
                 mesh = new_mesh()
                 _,bind = geometry(m,v,x,ck,mesh)
                 blob = encode_cache(ck,hashes,mesh,bind)
+                item["world_replay"] = replay_poses(samples[ck],mesh,bind)
                 digest = hashlib.sha256(blob).hexdigest()
                 target = cache_dir / (digest+".ldg")
                 temp = target.with_suffix(".tmp")
