@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <initguid.h>
 #include <d3d9.h>
 #include <bcrypt.h>
 #include <MinHook.h>

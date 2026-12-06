@@ -37,6 +37,9 @@ def analyze(raw):
     depth=[d for d in rows if d["device_status"]==3 and d["depth_hr"]=="00000000" and d["depth"]!="00000000"]
     same_size=[d for d in depth if d["target_hr"]=="00000000" and d["depth_desc"][:2]==d["target_desc"][:2] and d["viewport_hr"]=="00000000" and d["viewport"][2:4]==d["target_desc"][:2]]
     changes=[]
+    texture=[d for d in depth if d.get("depth_container_hr")=="00000000" and d.get("depth_texture")!="00000000"]
+    present=[d for d in rows if d.get("present_count_hr")=="00000000"]
+    constant_rows=[d for d in rows if d.get("constants_hr")=="00000000" and d.get("vs_constants")]
     for v,rs in sorted(views.items()):
         matrices={d["clip"] for d in rs if d["camera"]==4}
         ids={d["depth"] for d in rs if d["depth_hr"]=="00000000"}
@@ -44,6 +47,9 @@ def analyze(raw):
     return {"schema":schema,"sha256":hashlib.sha256(raw).hexdigest(),"native_rows":len(rows),"views":len(views),
             "camera_status":dict(camera),"device_status":dict(device),"finite_camera_rows":len(valid),"depth_rows":len(depth),"same_extent_rows":len(same_size),
             "depth_formats":dict(collections.Counter(str(int(d["depth_desc"][2])) for d in depth)),
+            "texture_backed_depth_rows":len(texture),"present_count_rows":len(present),
+            "distinct_present_counts":len({(d["epoch"],d.get("swapchain"),d.get("present_count")) for d in present}),
+            "vertex_constant_rows":len(constant_rows),
             "view_changes":changes,"scope":"metadata and candidate matrices only; no depth pixels or accepted Present identity"}
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("--log",type=Path,required=True);p.add_argument("--out",type=Path,default=Path("ldgf-native-scene.json"))

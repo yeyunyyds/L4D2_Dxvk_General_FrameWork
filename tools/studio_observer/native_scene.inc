@@ -19,6 +19,9 @@ struct NativeScene {
  HRESULT depthHr=E_FAIL,targetHr=E_FAIL,viewportHr=E_FAIL,viewHr=E_FAIL,projHr=E_FAIL;
  D3DSURFACE_DESC depth{},target{};D3DVIEWPORT9 viewport{};
  D3DMATRIX fixedView{},fixedProjection{};
+ DWORD depthTexture=0,vertexShader=0,swapChain=0,presentCount=0;
+ HRESULT containerHr=E_FAIL,shaderHr=E_FAIL,constantsHr=E_FAIL,swapHr=E_FAIL,presentCountHr=E_FAIL;
+ float constants[32*4]{};
 };
 bool nativeExecutable(DWORD address) noexcept {
  MEMORY_BASIC_INFORMATION mi{};
@@ -55,11 +58,11 @@ void nativeCamera(NativeScene& n) noexcept {
  n.cameraStatus=4;
 }
 bool nativeDeviceSlots(DWORD address) noexcept {
- DWORD table=0;std::array<DWORD,49> slots{};
+ DWORD table=0;std::array<DWORD,96> slots{};
  if(!readBounded(address,&table,4)||!readBounded(table,slots.data(),sizeof(slots)))return false;
  // IUnknown Release, GetRenderTarget, GetDepthStencilSurface,
  // GetTransform and GetViewport. No calls through an unreadable vtable.
- constexpr unsigned required[]={2,38,40,45,48};
+ constexpr unsigned required[]={2,14,38,40,45,48,93,95};
  for(auto i:required)if(!nativeExecutable(slots[i]))return false;
  return true;
 }
@@ -80,11 +83,32 @@ void nativeDepth(NativeScene& n) noexcept {
  IDirect3DSurface9* depth=nullptr;IDirect3DSurface9* target=nullptr;
  n.depthHr=device->GetDepthStencilSurface(&depth);
  n.targetHr=device->GetRenderTarget(0,&target);
- if(SUCCEEDED(n.depthHr))nativeSurface(depth,n.depthId,n.depth,n.depthHr);
+ if(SUCCEEDED(n.depthHr)&&depth){
+  // Is the bound depth surface actually backed by a D3D9 texture? No
+  // assumption that texture format is sampleable, and no retained reference.
+  IDirect3DTexture9* tex=nullptr;
+  n.containerHr=depth->GetContainer(IID_IDirect3DTexture9,reinterpret_cast<void**>(&tex));
+  if(SUCCEEDED(n.containerHr)&&tex){n.depthTexture=reinterpret_cast<DWORD>(tex);tex->Release();}
+  nativeSurface(depth,n.depthId,n.depth,n.depthHr);
+ }
  if(SUCCEEDED(n.targetHr))nativeSurface(target,n.targetId,n.target,n.targetHr);
  n.viewportHr=device->GetViewport(&n.viewport);
  n.viewHr=device->GetTransform(D3DTS_VIEW,&n.fixedView);
  n.projHr=device->GetTransform(D3DTS_PROJECTION,&n.fixedProjection);
+ IDirect3DVertexShader9* vs=nullptr;
+ n.shaderHr=device->GetVertexShader(&vs);
+ if(SUCCEEDED(n.shaderHr)&&vs){n.vertexShader=reinterpret_cast<DWORD>(vs);vs->Release();}
+ n.constantsHr=device->GetVertexShaderConstantF(0,n.constants,32);
+ IDirect3DSwapChain9* chain=nullptr;
+ n.swapHr=device->GetSwapChain(0,&chain);
+ if(SUCCEEDED(n.swapHr)&&chain){
+  n.swapChain=reinterpret_cast<DWORD>(chain);
+  IDirect3DSwapChain9Ex* ex=nullptr;
+  if(SUCCEEDED(chain->QueryInterface(IID_IDirect3DSwapChain9Ex,reinterpret_cast<void**>(&ex)))&&ex){
+   UINT count=0;n.presentCountHr=ex->GetLastPresentCount(&count);n.presentCount=count;ex->Release();
+  }
+  chain->Release();
+ }
  n.deviceStatus=3;
 }
 void captureNative(NativeScene& n,DWORD view,DWORD kind,DWORD call,DWORD flags) noexcept {
@@ -106,5 +130,8 @@ void dumpNative(FILE* f,NativeScene& n){
  for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)std::fprintf(f,"%.9g,",double(n.fixedView.m[i][j]));
  std::fprintf(f," fixed_proj=");
  for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j)std::fprintf(f,"%.9g,",double(n.fixedProjection.m[i][j]));
+ std::fprintf(f," depth_container_hr=%08lx depth_texture=%08lx shader_hr=%08lx vertex_shader=%08lx constants_hr=%08lx swap_hr=%08lx swapchain=%08lx present_count_hr=%08lx present_count=%lu vs_constants=",
+ DWORD(n.containerHr),n.depthTexture,DWORD(n.shaderHr),n.vertexShader,DWORD(n.constantsHr),DWORD(n.swapHr),n.swapChain,DWORD(n.presentCountHr),n.presentCount);
+ if(SUCCEEDED(n.constantsHr))for(float x:n.constants)std::fprintf(f,"%.9g,",double(x));
  std::fprintf(f,"\n");
 }
