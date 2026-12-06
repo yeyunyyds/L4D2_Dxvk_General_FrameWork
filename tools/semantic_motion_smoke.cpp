@@ -301,7 +301,7 @@ struct Pipeline {
 };
 void run(const std::filesystem::path& vs,const std::filesystem::path& fs,const std::filesystem::path& out){
  std::filesystem::create_directories(out);Driver d;
- constexpr size_t N=W*H;
+ const size_t N=size_t(W)*H;
  Buffer vb(d,4*sizeof(Vertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT),ib(d,6*sizeof(uint32_t),VK_BUFFER_USAGE_INDEX_BUFFER_BIT),
   camera(d,sizeof(CameraPair),VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT),cur(d,2*sizeof(Affine),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT),prev(d,2*sizeof(Affine),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT),
   zUpload(d,N*4),oldUpload(d,N*4),mvRead(d,N*8),maskRead(d,N);
