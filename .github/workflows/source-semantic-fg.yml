@@ -4,6 +4,7 @@ on:
     branches: [research/source-semantic-fg]
     paths:
       - 'integration/semantic/**'
+      - 'tools/semantic_motion_smoke.cpp'
       - 'tools/studio_observer/**'
       - 'shaders/semantic_motion.*'
       - 'tests/semantic_*_cases.cpp'
@@ -55,12 +56,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools
+      - run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
       - name: Compile and validate linked motion stages
         run: |
           glslangValidator -V --target-env vulkan1.1 -l shaders/semantic_motion.vert shaders/semantic_motion.frag
           spirv-val --target-env vulkan1.1 vert.spv
           spirv-val --target-env vulkan1.1 frag.spv
+      - name: Execute real graphics pipeline on headless Vulkan
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Iintegration/semantic tools/semantic_motion_smoke.cpp -lvulkan -o /tmp/semantic-motion-smoke
+          /tmp/semantic-motion-smoke vert.spv frag.spv semantic-motion-output
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ldgf-semantic-motion-raster
+          path: semantic-motion-output/
   engine-evidence:
     strategy:
       matrix:
