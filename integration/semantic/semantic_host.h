@@ -3,6 +3,7 @@
 #include <d3d9.h>
 #include <map>
 #include <cstdio>
+#include "log/log.h"
 namespace ldgf::semantic::host {
 struct Bound {
   IDirect3DDevice9* device;
@@ -16,7 +17,7 @@ inline void report(uint64_t id,const Bound& b,const char* event) noexcept {
     char line[512]{};
     std::snprintf(line,sizeof(line),"LDGF_SEMANTIC event=%s device=%llu generation=%llu accepted=%llu rejected=%llu presents=%llu complete=%llu partial=%llu failed=%llu unmarked=%llu resets=%llu observer_only=1",
       event,(unsigned long long)id,(unsigned long long)b.observer.generation(),(unsigned long long)s.accepted,(unsigned long long)s.rejected,(unsigned long long)s.presents,(unsigned long long)s.complete,(unsigned long long)s.partial,(unsigned long long)s.failed,(unsigned long long)s.unmarked,(unsigned long long)s.resets);
-    Logger::info(line);
+    bridge_util::Logger::info(line);
   } catch(...) {}
 }
 inline HRESULT activate(uint64_t id,IDirect3DDevice9* device,uint32_t version) noexcept {

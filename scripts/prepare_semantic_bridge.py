@@ -84,17 +84,14 @@ ULONG Direct3DDevice9Ex_LSS<EnableSync>::AddRef()''')
          '        ldb_capture::afterPresent(pD3DDevice, currentUID, hresult);\n        ldgf::semantic::host::present(rpcHeader.pHandle,hresult);')
     edit('server/main.cpp','        if (pD3DDeviceForFg) pD3DDeviceForFg->Release();',
          '        ldgf::semantic::host::swapPresent(pD3DDeviceForFg,pSwapChain,hresult);\n        if (pD3DDeviceForFg) pD3DDeviceForFg->Release();')
-    # Preserve relative include path used by frame_coordinator.h.
-    for role,names in [('client',['frame_coordinator.h','semantic_wire.h','semantic_api.h','semantic_client.h']),
-                       ('server',['frame_coordinator.h','semantic_wire.h','boundary_observer.h','semantic_host.h'])]:
+    # Keep the semantic core self-contained; only the adapter knows Bridge.
+    for role,names in [('client',['semantic_camera.h','frame_coordinator.h','semantic_wire.h','semantic_api.h','semantic_client.h']),
+                       ('server',['semantic_camera.h','frame_coordinator.h','semantic_wire.h','boundary_observer.h','semantic_host.h'])]:
         folder=src/role
         for name in names:
             dest=folder/'semantic'/name
             dest.parent.mkdir(exist_ok=True)
             shutil.copy2(ROOT/'integration/semantic'/name,dest);touched.add(dest)
-        dest=folder/'ldb'/'camera_state.h'
-        dest.parent.mkdir(exist_ok=True)
-        shutil.copy2(ROOT/'integration/ldb/camera_state.h',dest);touched.add(dest)
     receipt_path=root/'capture-source.json'
     receipt=json.loads(receipt_path.read_text())
     receipt['semantic_observer_only']=True

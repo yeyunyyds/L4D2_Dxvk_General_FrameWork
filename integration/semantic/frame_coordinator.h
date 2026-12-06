@@ -1,7 +1,7 @@
 #pragma once
 // Independent semantic frame coordinator. Serialized Host device dispatcher only.
 // Not a wire struct: adapters must encode fields explicitly, never memcpy ABI layout.
-#include "../ldb/camera_state.h"
+#include "semantic_camera.h"
 #include <cstdint>
 #include <cmath>
 
@@ -23,14 +23,13 @@ struct Extent {
   bool operator==(const Extent& b) const noexcept { return width==b.width && height==b.height; }
 };
 struct Camera {
-  ldb_camera::Matrix viewProjection{};
+  Matrix viewProjection{};
   float nearPlane=0, farPlane=0, verticalFov=0;
   Extent extent{};
   bool valid() const noexcept {
-    std::array<double,16> inv{};
     return extent.valid() && std::isfinite(nearPlane) && std::isfinite(farPlane)
       && std::isfinite(verticalFov) && nearPlane>0 && farPlane>nearPlane
-      && verticalFov>0 && verticalFov<3.141593f && ldb_camera::inverse(viewProjection,inv);
+      && verticalFov>0 && verticalFov<3.141593f && invertible(viewProjection);
   }
 };
 // ID refers to a verified Host resource snapshot, not an engine pointer.
