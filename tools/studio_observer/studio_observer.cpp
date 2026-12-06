@@ -12,6 +12,7 @@
 #include <iterator>
 #include <cwchar>
 #include <atomic>
+#include "studio_layout.h"
 
 static_assert(sizeof(void*)==4,"Requires x86 game");
 namespace {
@@ -32,44 +33,86 @@ struct Counters {
 };
 Counters stats[3];
 std::atomic<bool> observing{false};
-// Bounded raw records, never follow embedded pointers. One record per selected
-// call; capture happens synchronously while the original arguments are alive.
+// Small immutable samples; never retain a game pointer for deferred reading.
+// Array2 outer descriptors are 16 bytes; 96 is the inner instance stride.
 struct RecordSample {
  std::atomic<bool> ready{false};
- DWORD kind=0, count=0, stride=0, flags=0, caller=0;
- DWORD info=0, context=0, record=0, bytes=0;
+ DWORD kind=0,count=0,stride=0,flags=0,caller=0;
+ DWORD info=0,context=0,record=0,bytes=0;
+ DWORD outer=0,groupCount=0,header=0,hardware=0,pose=0,entity=0;
+ DWORD lod=0,body=0,skin=0,checksum=0,version=0,bones=0,matrixCount=0,status=0;
  std::array<unsigned char,96> data{};
+ std::array<float,48> matrices{};
 };
 constexpr unsigned sampleLimit=24;
 RecordSample samples[3][sampleLimit];
 std::atomic<DWORD> sampleNext[3]{};
 std::atomic<DWORD> sampleRejected[3]{};
 std::atomic<bool> firstHit{false};
-void sample(unsigned kind,DWORD info,DWORD context,DWORD count,DWORD record,DWORD stride,DWORD flags,void* caller) noexcept {
- if(!observing.load(std::memory_order_relaxed)||kind<1||kind>2)return;
- // The first 24 eligible submissions of each array kind only. Avoid any
- // ongoing RPM cost after the sample budget is exhausted.
- if(sampleNext[kind].load(std::memory_order_relaxed)>=sampleLimit)return;
- if(stride!=(kind==1?72u:96u)||!count||count>65536||record<0x10000u||record>0xffffffffu-stride)return;
- DWORD index=sampleNext[kind].fetch_add(1,std::memory_order_relaxed);
- if(index>=sampleLimit)return;
- auto& s=samples[kind][index];
- s.kind=kind;s.count=count;s.stride=stride;s.flags=flags;
- s.caller=reinterpret_cast<DWORD>(caller);s.info=info;s.context=context;s.record=record;
+bool readBounded(DWORD address,void* out,DWORD size) noexcept{
+ if(!studio_probe::pointer(address,size))return false;
  SIZE_T got=0;
- if(ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(record),s.data.data(),stride,&got)&&got==stride)s.bytes=stride;
- else sampleRejected[kind].fetch_add(1,std::memory_order_relaxed);
+ return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),out,size,&got)&&got==size;
+}
+void captureSample(RecordSample& s,DWORD argA,DWORD argC,DWORD argD) noexcept{
+ // Status: 1 raw info/group, 2 record read, 3 header validated, 4 pose prefix.
+ // No assumption that header bone count proves full allocation size.
+ if(s.kind==0){
+  if(!readBounded(argA,s.data.data(),36))return;
+  s.bytes=36;s.status=2;s.header=studio_probe::word(s.data.data());
+  s.hardware=studio_probe::word(s.data.data()+4);
+  s.skin=studio_probe::word(s.data.data()+12);s.body=studio_probe::word(s.data.data()+16);
+  s.entity=studio_probe::word(s.data.data()+24);s.lod=studio_probe::word(s.data.data()+28);
+  s.pose=argC;
+ }else if(s.kind==1){
+  std::array<unsigned char,16> info{};
+  if(!readBounded(argA,info.data(),16))return;
+  s.header=studio_probe::word(info.data()+8);s.hardware=studio_probe::word(info.data()+12);
+  s.groupCount=s.count;s.record=argD;s.status=1;
+ }else{
+  // First group only; do not traverse unverified array lengths.
+  std::array<unsigned char,16> outer{};s.outer=argD;
+  if(!readBounded(s.outer,outer.data(),16))return;
+  const auto g=studio_probe::group(outer);
+  s.header=g.header;s.hardware=g.hardware;s.record=g.records;s.groupCount=g.count;s.status=1;
+  if(!studio_probe::validGroup(g))return;
+ }
+ if(s.kind){
+  if(!readBounded(s.record,s.data.data(),s.stride))return;
+  s.bytes=s.stride;s.status=2;
+  s.lod=studio_probe::word(s.data.data());s.body=studio_probe::word(s.data.data()+4);
+  s.skin=studio_probe::word(s.data.data()+8);s.pose=studio_probe::word(s.data.data()+12);
+ }
+ if(s.lod>32||s.body>0x7fffffffu||s.skin>65535||!studio_probe::pointer(s.hardware,4))return;
+ std::array<unsigned char,160> raw{};studio_probe::Header h{};
+ if(!readBounded(s.header,raw.data(),160)||!studio_probe::header(raw,h))return;
+ s.checksum=h.checksum;s.version=h.version;s.bones=h.bones;s.status=3;
+ // Only first matrix: header bone count is not proof of allocation extent.
+ if(!readBounded(s.pose,s.matrices.data(),48)||!studio_probe::finiteMatrices(s.matrices.data(),1))return;
+ s.matrixCount=1;s.status=4;
+}
+void sample(unsigned kind,DWORD info,DWORD context,DWORD count,DWORD record,DWORD stride,DWORD flags,void* caller,DWORD singlePose=0) noexcept{
+ if(!observing.load(std::memory_order_relaxed)||kind>2)return;
+ if(sampleNext[kind].load(std::memory_order_relaxed)>=sampleLimit)return;
+ if(!count||count>4096||(kind&&stride!=(kind==1?72u:96u)))return;
+ DWORD index=sampleNext[kind].fetch_add(1,std::memory_order_relaxed);if(index>=sampleLimit)return;
+ auto& s=samples[kind][index];s.kind=kind;s.count=count;s.stride=stride;s.flags=flags;
+ s.caller=reinterpret_cast<DWORD>(caller);s.info=info;s.context=context;s.record=record;
+ captureSample(s,info,singlePose,record);
+ if(s.status!=4)sampleRejected[kind].fetch_add(1,std::memory_order_relaxed);
  s.ready.store(true,std::memory_order_release);
 }
 void dumpSamples(FILE* f){
- for(unsigned k=1;k<=2;++k){
+ for(unsigned k=0;k<=2;++k){
   for(unsigned i=0;i<sampleLimit;++i){
    auto& s=samples[k][i];if(!s.ready.load(std::memory_order_acquire))continue;
-   std::fprintf(f,"SAMPLE kind=%lu index=%u count=%lu stride=%lu flags=%08lx info=%08lx context=%08lx record=%08lx bytes=%lu data=",s.kind,i,s.count,s.stride,s.flags,s.info,s.context,s.record,s.bytes);
+   std::fprintf(f,"SAMPLE kind=%lu index=%u status=%lu count=%lu group_count=%lu stride=%lu flags=%08lx header=%08lx hardware=%08lx outer=%08lx record=%08lx pose=%08lx entity=%08lx lod=%lu body=%lu skin=%lu checksum=%08lx version=%lu bones=%lu bytes=%lu data=",s.kind,i,s.status,s.count,s.groupCount,s.stride,s.flags,s.header,s.hardware,s.outer,s.record,s.pose,s.entity,s.lod,s.body,s.skin,s.checksum,s.version,s.bones,s.bytes);
    for(DWORD j=0;j<s.bytes;++j)std::fprintf(f,"%02x",unsigned(s.data[j]));
+   std::fprintf(f," matrix_count=%lu matrix=",s.matrixCount);
+   for(DWORD j=0;j<s.matrixCount*12;++j)std::fprintf(f,"%.7g,",double(s.matrices[j]));
    std::fprintf(f,"\n");
   }
-  std::fprintf(f,"SAMPLE_SUMMARY kind=%u attempted=%lu read_failed=%lu\n",k,sampleNext[k].load(),sampleRejected[k].load());
+  std::fprintf(f,"SAMPLE_SUMMARY kind=%u attempted=%lu incomplete=%lu\n",k,sampleNext[k].load(),sampleRejected[k].load());
  }
  std::fflush(f);
 }
@@ -120,7 +163,7 @@ void observe(unsigned kind,DWORD count,DWORD stride,DWORD flags,void* caller) no
  addBucket(c.callers,rva,c);
 }
 void __fastcall single(void* s,void*,DWORD a,DWORD b,DWORD c,DWORD d,DWORD e){
- observe(0,1,0,e,_ReturnAddress());originalSingle(s,a,b,c,d,e);
+ sample(0,a,b,1,0,0,e,_ReturnAddress(),c);observe(0,1,0,e,_ReturnAddress());originalSingle(s,a,b,c,d,e);
 }
 void __fastcall array1(void* s,void*,DWORD a,DWORD b,DWORD c,DWORD d,DWORD e,DWORD f){
  sample(1,a,b,c,d,e,f,_ReturnAddress());observe(1,c,e,f,_ReturnAddress());originalArray(s,a,b,c,d,e,f);
@@ -172,7 +215,7 @@ bool checkEntry(const Entry& e){
 void report(FILE* f,unsigned second){
  for(unsigned i=0;i<3;++i){
   auto& c=stats[i];
-  std::fprintf(f,"t=%u kind=%u calls=%lu instances=%lu invalid=%lu direct=%lu queued_known=%lu other=%lu stride_min=%lu stride_max=%lu count_max=%lu flags_or=%08lx overflow=%lu threads=",second,i,c.calls.load(),c.instances.load(),c.suspicious.load(),c.direct.load(),c.knownQueued.load(),c.other.load(),c.strideMin.load(),c.strideMax.load(),c.countMax.load(),c.flagsOr.load(),c.overflow.load());
+  std::fprintf(f,"t=%u kind=%u calls=%lu items=%lu invalid=%lu direct=%lu queued_known=%lu other=%lu stride_min=%lu stride_max=%lu count_max=%lu flags_or=%08lx overflow=%lu threads=",second,i,c.calls.load(),c.instances.load(),c.suspicious.load(),c.direct.load(),c.knownQueued.load(),c.other.load(),c.strideMin.load(),c.strideMax.load(),c.countMax.load(),c.flagsOr.load(),c.overflow.load());
   for(auto& v:c.threads)if(auto id=v.id.load())std::fprintf(f,"%lu:%lu,",id,v.calls.load());
   std::fprintf(f," callers=");
   for(auto& v:c.callers)if(auto id=v.id.load())std::fprintf(f,"%08lx:%lu,",id,v.calls.load());
@@ -192,7 +235,7 @@ DWORD WINAPI worker(void*){
  const size_t remaining=std::size(path)-static_cast<size_t>(tail+1-path);
  if(wcscpy_s(tail+1,remaining,L"LDGF-Studio-Observer.log"))return 0;
  FILE* f=nullptr;if(_wfopen_s(&f,path,L"w")||!f)return 0;
- std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=2 x86 observer_only=1 loader=l4n\n");std::fflush(f);
+ std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=3 x86 observer_only=1 loader=l4n\n");std::fflush(f);
  HMODULE studio=nullptr;
  for(unsigned n=0;n<120&&!studio;++n){studio=GetModuleHandleW(L"studiorender.dll");if(!studio)Sleep(500);}
  if(!studio||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"studiorender.dll",&studio)||!checkFile(studio)){
@@ -224,7 +267,7 @@ DWORD WINAPI worker(void*){
   // ApplyQueued can partially succeed; leave pinned trampolines valid, observation off.
   std::fprintf(f,"REFUSED enable=%d observation_off=1 restart_required=1\n",int(mh));std::fclose(f);return 0;
  }
- std::fprintf(f,"READY all_three_consumers=1 wait_first_hit_seconds=900 observe_seconds=180\n");std::fflush(f);
+ std::fprintf(f,"READY all_three_consumers=1 wait_first_hit_seconds=900 observe_seconds=180\nITEM_UNITS kind0=single kind1=instance kind2=group\n");std::fflush(f);
  observing.store(true,std::memory_order_release);
  unsigned waited=0;
  while(!firstHit.load(std::memory_order_acquire)&&waited<900){Sleep(1000);++waited;if(waited%30==0){std::fprintf(f,"WAIT_FIRST_HIT seconds=%u\n",waited);std::fflush(f);}}
@@ -244,7 +287,7 @@ public:
  virtual ~PluginV1()=default;
  virtual unsigned int GetInterfaceVersion(){return 2;}
  virtual const char* GetName(){return "LDGFStudioObserver";}
- virtual const char* GetVersion(){return "0.1.2";}
+ virtual const char* GetVersion(){return "0.1.3";}
  virtual void OnModuleLoaded(const char*,std::uintptr_t){}
  virtual void OnGameLaunch(){}
  virtual void OnD3DCreated(void*){}

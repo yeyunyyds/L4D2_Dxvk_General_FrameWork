@@ -33,6 +33,8 @@ jobs:
           /tmp/semantic_motion_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_pose_cases.cpp -o /tmp/semantic_pose_cases
           /tmp/semantic_pose_cases
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Itools/studio_observer tests/semantic_studio_layout_cases.cpp -o /tmp/semantic_studio_layout_cases
+          /tmp/semantic_studio_layout_cases
       - name: Sanitizer build and execution
         run: |
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_sanitized
