@@ -65,7 +65,8 @@ class Coordinator {
   Stage stage_=Stage::Idle;
   Reason error_=Reason::None;
   Frame current_{};
-  Key previousKey_{};
+  Key previousKey_{}, lastAttempt_{};
+  DepthEncoding previousDepthEncoding_=DepthEncoding::Device01;
   Camera previousCamera_{};
   bool history_=false, pending_=false, eligible_=false;
   uint64_t seq_=0;
@@ -84,7 +85,7 @@ class Coordinator {
 public:
   void reset() noexcept {
     stage_=Stage::Idle; error_=Reason::None; current_={}; seq_=0;
-    pending_=false; eligible_=false; clearHistory(); ++stats_.resets;
+    pending_=false; eligible_=false; lastAttempt_={}; clearHistory(); ++stats_.resets;
   }
   // Call on camera cuts, map changes, pause/resume, device loss or ambiguous views.
   void invalidate() noexcept { reject(Reason::Discontinuity); }
@@ -92,6 +93,9 @@ public:
     if(stage_!=Stage::Idle || pending_) return reject(Reason::Ordering);
     if(!key.valid()) return reject(Reason::Identity);
     if(!seq) return reject(Reason::Ordering);
+    if(lastAttempt_.valid() && (key.device!=lastAttempt_.device || key.generation<lastAttempt_.generation ||
+      (key.generation==lastAttempt_.generation && key.frame<=lastAttempt_.frame)))
+      return reject(Reason::Identity);
     if(!camera.valid()) return reject(Reason::Camera);
     current_={}; current_.key=key; current_.camera=camera;
     seq_=seq; stage_=Stage::Main; error_=Reason::None; return true;
@@ -116,10 +120,10 @@ public:
       ++stats_.native;
       return {Decision::Native,error_,{},{}};
     }
-    stage_=Stage::AwaitPresent; eligible_=true;
+    stage_=Stage::AwaitPresent; eligible_=true; lastAttempt_=key;
     const bool adjacent=history_ && previousKey_.device==key.device
       && previousKey_.generation==key.generation && key.frame>previousKey_.frame
-      && key.frame-previousKey_.frame==1 && previousCamera_.extent==current_.camera.extent;
+      && key.frame-previousKey_.frame==1 && previousCamera_.extent==current_.camera.extent && previousDepthEncoding_==current_.depthEncoding;
     if(!adjacent) {
       clearHistory(); ++stats_.warmup;
       return {Decision::Warmup,Reason::Discontinuity,current_,{}};
@@ -133,7 +137,8 @@ public:
     const bool commit=pending_ && eligible_ && stage_==Stage::AwaitPresent
       && key==current_.key && inputAccepted && presentSucceeded;
     if(commit) {
-      previousKey_=current_.key; previousCamera_=current_.camera; history_=true;
+      previousKey_=current_.key; previousCamera_=current_.camera;
+      previousDepthEncoding_=current_.depthEncoding; history_=true;
       ++stats_.committed;
     } else { clearHistory(); }
     stage_=Stage::Idle; current_={}; seq_=0; pending_=false; eligible_=false; error_=Reason::None;

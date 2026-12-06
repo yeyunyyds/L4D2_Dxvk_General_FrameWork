@@ -21,6 +21,9 @@ int main() {
   check(c.afterPresent(k,true,true),"commit warmup");
   k.frame++; check(frame(c,k).decision==Decision::Interpolate,"adjacent");
   check(c.afterPresent(k,true,true),"commit adjacent");
+  check(!c.begin(k,1,camera()),"replayed frame accepted");
+  check(c.beforePresent(k,2).decision==Decision::Native,"replay fallback");
+  c.afterPresent(k,false,true);
   k.frame+=2; check(frame(c,k).decision==Decision::Warmup,"gap");
   check(c.afterPresent(k,true,true),"commit gap");
   k.frame++; check(frame(c,k).decision==Decision::Interpolate,"post gap");

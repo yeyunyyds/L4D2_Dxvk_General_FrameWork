@@ -5,7 +5,7 @@ on:
     paths:
       - 'integration/semantic/**'
       - 'integration/ldb/camera_state.h'
-      - 'tests/semantic_frame_cases.cpp'
+      - 'tests/semantic_*_cases.cpp'
       - '.github/workflows/source-semantic-fg.yml'
   workflow_dispatch:
 permissions:
@@ -19,7 +19,11 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_cases
           /tmp/semantic_frame_cases
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_wire_cases.cpp -o /tmp/semantic_wire_cases
+          /tmp/semantic_wire_cases
       - name: Sanitizer build and execution
         run: |
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_sanitized
           /tmp/semantic_frame_sanitized
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_wire_cases.cpp -o /tmp/semantic_wire_sanitized
+          /tmp/semantic_wire_sanitized
