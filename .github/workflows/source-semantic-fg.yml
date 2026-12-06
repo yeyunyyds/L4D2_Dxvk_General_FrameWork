@@ -25,6 +25,8 @@ jobs:
           /tmp/semantic_wire_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_observer_cases.cpp -o /tmp/semantic_observer_cases
           /tmp/semantic_observer_cases
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_motion_cases.cpp -o /tmp/semantic_motion_cases
+          /tmp/semantic_motion_cases
       - name: Sanitizer build and execution
         run: |
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_sanitized
@@ -33,6 +35,8 @@ jobs:
           /tmp/semantic_wire_sanitized
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_observer_cases.cpp -o /tmp/semantic_observer_sanitized
           /tmp/semantic_observer_sanitized
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_motion_cases.cpp -o /tmp/semantic_motion_sanitized
+          /tmp/semantic_motion_sanitized
   bridge:
     runs-on: windows-2022
     timeout-minutes: 35
