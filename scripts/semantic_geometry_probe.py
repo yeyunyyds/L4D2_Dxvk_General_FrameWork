@@ -59,6 +59,7 @@ def read_log(path, evidence=None):
         require(path.stat().st_size <= LIMIT, "log too large")
         raw = path.read_bytes()
     assets, samples = {}, collections.defaultdict(list)
+    periodic_names, periodic_rows = {}, []
     if evidence is not None:
         evidence.update({"sha256":hashlib.sha256(raw).hexdigest(),"observer_schema":None,"periodic_palette_rows":0,"cohort_rows":0,"cohort_full_palette_rows":0})
     for line in raw.decode("ascii", "replace").splitlines():
@@ -79,6 +80,11 @@ def read_log(path, evidence=None):
                 ck = uint(h, 8)
                 require(ck == int(kv["checksum"], 16), "log checksum")
                 assets[(name, ck)] = uint(h, 156)
+                key=(kv.get('kind'),kv.get('index'),ck)
+                if key in periodic_names and periodic_names[key]!=name:
+                    periodic_names[key]=None
+                else:
+                    periodic_names[key]=name
             except (ValueError, UnicodeError, KeyError):
                 continue
         elif kv.get("status") == "5":
@@ -95,9 +101,23 @@ def read_log(path, evidence=None):
                     continue
                 kv["instance_word"]=kv.get("handle_word","0")
                 kv["cohort"]="1"
-            samples[int(kv["checksum"], 16)].append(kv)
+                samples[(name,ck)].append(kv)
+            else:
+                periodic_rows.append(kv)
             if evidence is not None:
                 evidence["cohort_full_palette_rows" if kv.get("cohort")=="1" else "periodic_palette_rows"]+=1
+    # RESOURCE rows follow SAMPLE rows. Resolve by the exact kind/index and
+    # checksum after scanning; never distribute one palette to every alias.
+    unmatched=0
+    for kv in periodic_rows:
+        ck=int(kv["checksum"],16)
+        name=periodic_names.get((kv.get("kind"),kv.get("index"),ck))
+        if name is None:
+            unmatched+=1
+            continue
+        samples[(name,ck)].append(kv)
+    if evidence is not None:
+        evidence["periodic_unmatched_resource_rows"]=unmatched
     return assets, samples
 
 class Vpk:
@@ -395,7 +415,7 @@ def pose_checks(samples, geo, bind):
     return {"lod0_samples":tested,"skipped_other_lod":other_lod,
             "single_bind_compositions":converted,"singular_or_nonfinite_used_bones":invalid_used}
 
-def replay_poses(samples, mesh, bind, adjacent_only=False):
+def replay_poses(samples, mesh, bind, adjacent_only=False, partial_geometry=False):
     """Sparse CPU oracle, world displacement only; no adjacent-frame claim."""
     groups = collections.defaultdict(list)
     for s in samples:
@@ -426,7 +446,7 @@ def replay_poses(samples, mesh, bind, adjacent_only=False):
                      for row in range(3))
     result={"pairs":0,"adjacent_view_pairs":0,"tested_vertices":0,
             "moving_vertices":0,"nonfinite_vertices":0,"max_world_displacement":0.0,
-            "skipped_special_pairs":0}
+            "skipped_special_pairs":0,"partial_geometry_pairs":0}
     for key,seq in groups.items():
         if adjacent_only:
             per_view = {}
@@ -442,9 +462,18 @@ def replay_poses(samples, mesh, bind, adjacent_only=False):
         ranges=[r for r in mesh["ranges"] if body//r[2]%r[3]==r[1] and r[5]]
         if not ranges:
             continue
-        if any(r[6] for r in ranges):
-            result["skipped_special_pairs"]+=max(0,len(seq)-1)
-            continue
+        eligible_pairs=[(prev,cur) for prev,cur in zip(seq,seq[1:])
+                        if (cur[0]-prev[0]==1 if adjacent_only else
+                            cur[1]>prev[1] and cur[0]>prev[0])]
+        special=any(r[6] for r in ranges)
+        if special:
+            if not partial_geometry:
+                result["skipped_special_pairs"]+=len(eligible_pairs)
+                continue
+            ranges=[r for r in ranges if not r[6]]
+            if not ranges:
+                result["skipped_special_pairs"]+=len(eligible_pairs)
+                continue
         count=sum(r[5] for r in ranges)
         step=max(1,(count+127)//128)
         selected=set()
@@ -455,12 +484,9 @@ def replay_poses(samples, mesh, bind, adjacent_only=False):
                     break
             if len(selected)>=128:
                 break
-        for prev,cur in zip(seq,seq[1:]):
-            if adjacent_only:
-                if cur[0]-prev[0]!=1: continue
-            elif cur[1]<=prev[1] or cur[0]<=prev[0]:
-                continue
+        for prev,cur in eligible_pairs:
             result["pairs"]+=1
+            result["partial_geometry_pairs"]+=int(special)
             result["adjacent_view_pairs"]+=int(cur[0]-prev[0]==1)
             for i in selected:
                 v=mesh["vertices"][i]
@@ -507,7 +533,7 @@ def run(game, log, cache_dir=None):
                     require(geo["bones"] == bones,"live/file bone count")
                     export_source[hashes] = (s,files)
                     seen[hashes] = {"source":s.path.name,"asset_name":candidate,"sha256":list(hashes),"geometry":geo,
-                                    "pose_checks":pose_checks(samples[ck],geo,bind)}
+                                    "pose_checks":pose_checks(samples[(name,ck)],geo,bind)}
                 except (OSError, ValueError, KeyError, struct.error) as e:
                     item["attempts"].append({"source":s.path.name,"asset_name":candidate,"error":str(e)})
         item["matches"] = list(seen.values())
@@ -520,8 +546,10 @@ def run(game, log, cache_dir=None):
                 require(tuple(hashlib.sha256(t).hexdigest() for t in (m,v,x))==hashes, "asset changed")
                 mesh = new_mesh()
                 geo,bind = geometry(m,v,x,ck,mesh)
-                item["world_replay"] = replay_poses(samples[ck],mesh,bind)
-                item["adjacent_world_replay"] = replay_poses(samples[ck],mesh,bind,adjacent_only=True)
+                item["world_replay"] = replay_poses(samples[(name,ck)],mesh,bind)
+                item["adjacent_world_replay"] = replay_poses(samples[(name,ck)],mesh,bind,adjacent_only=True)
+                if item["adjacent_world_replay"]["skipped_special_pairs"]:
+                    item["partial_adjacent_world_replay"] = replay_poses(samples[(name,ck)],mesh,bind,adjacent_only=True,partial_geometry=True)
                 item["replay_uses_adjusted_weights"] = bool(geo["weight_stats"]["strict_rejected"])
                 # Only admit newly normalized weights within roundoff bounds.
                 require(cache_weights_eligible(geo["weight_stats"]), "cache weights: diagnostic normalization only")

@@ -72,6 +72,40 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(evidence["cohort_rows"],1)
             self.assertEqual(evidence["cohort_full_palette_rows"],0)
             self.assertEqual(len(evidence["sha256"]),64)
+    def test_runtime_alias_palettes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"alias.log"
+            lines=["LDGF_STUDIO_OBSERVER schema=7 x86"]
+            names=["models/w_a.mdl","models/w_a_ncl1.mdl"]
+            for i,name in enumerate(names):
+                raw=bytearray(240);raw[:4]=b"IDST"
+                put(raw,8,"I",123);put(raw,156,"I",1)
+                raw[12:12+len(name)]=name.encode("ascii")
+                lines.append(f"SAMPLE kind=0 index={i} status=5 checksum=0000007b")
+                lines.append(f"RESOURCE kind=0 index={i} checksum=0000007b header_bytes=240 header={raw.hex()}")
+                lines.append(f"COHORT status=5 kind=0 checksum=0000007b bones=1 matrix_count=1 name_hex={name.encode('ascii').hex()}")
+            lines.append("SAMPLE kind=0 index=99 status=5 checksum=0000007b")
+            p.write_text("\n".join(lines),encoding="ascii")
+            evidence={}
+            assets,samples=read_log(p,evidence)
+            self.assertEqual(len(assets),2)
+            self.assertEqual(len(samples[(names[0],123)]),2)
+            self.assertEqual(len(samples[(names[1],123)]),2)
+            self.assertEqual(evidence["periodic_unmatched_resource_rows"],1)
+    def test_partial_geometry(self):
+        mesh=new_mesh()
+        mesh["vertices"]=[(0,0,0,0,0,0,0,1,0,0,0)]
+        mesh["indices"]=[0,0,0,0,0,0]
+        mesh["ranges"]=[(0,0,1,1,0,3,0),(1,0,1,1,3,3,1)]
+        bind=[(1,0,0,0,0,1,0,0,0,0,1,0)]
+        a={"kind":"0","entity":"1000","checksum":"7b","header":"2000","hardware":"3000",
+           "lod":"0","body":"0","skin":"0","matrix_count":"1","view":"1","tick":"10","cohort":"1",
+           "matrix":"1,0,0,0,0,1,0,0,0,0,1,0,"}
+        b=dict(a,view="2",matrix="1,0,0,2,0,1,0,0,0,0,1,0,")
+        self.assertEqual(replay_poses([a,b],mesh,bind,True)["skipped_special_pairs"],1)
+        result=replay_poses([a,b],mesh,bind,True,True)
+        self.assertEqual(result["partial_geometry_pairs"],1)
+        self.assertEqual(result["moving_vertices"],1)
     def test_alias(self):
         self.assertEqual(model_candidates("models/w_rifle_ncl2.mdl"),
                          ("models/w_rifle_ncl2.mdl","models/w_rifle.mdl"))
