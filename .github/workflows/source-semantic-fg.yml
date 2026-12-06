@@ -4,6 +4,7 @@ on:
     branches: [research/source-semantic-fg]
     paths:
       - 'integration/semantic/**'
+      - 'tools/studio_observer/**'
       - 'shaders/semantic_motion.*'
       - 'tests/semantic_*_cases.cpp'
       - 'tests/test_semantic_game_probe.py'
@@ -78,4 +79,20 @@ jobs:
         with:
           name: ldgf-semantic-game-probe
           path: semantic-probe/
+          if-no-files-found: error
+  studio-observer:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S tools/studio_observer -B build/studio-observer -A Win32
+      - run: cmake --build build/studio-observer --config Release --parallel
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force observer-package | Out-Null
+          Copy-Item build/studio-observer/Release/LDGFStudioObserver.asi observer-package/
+          Copy-Item tools/studio_observer/README.txt observer-package/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldgf-studio-observer-x86
+          path: observer-package/
           if-no-files-found: error
