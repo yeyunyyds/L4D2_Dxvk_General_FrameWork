@@ -6,6 +6,11 @@ on:
       - 'integration/semantic/**'
       - 'shaders/semantic_motion.*'
       - 'tests/semantic_*_cases.cpp'
+      - 'tests/test_semantic_game_probe.py'
+      - 'scripts/semantic_game_probe.py'
+      - 'scripts/run_semantic_game_probe.ps1'
+      - 'scripts/rt_game_probe.py'
+      - 'tests/test_rt_game_probe.py'
       - '.github/workflows/source-semantic-fg.yml'
   workflow_dispatch:
 permissions:
@@ -49,3 +54,28 @@ jobs:
           glslangValidator -V --target-env vulkan1.1 -l shaders/semantic_motion.vert shaders/semantic_motion.frag
           spirv-val --target-env vulkan1.1 vert.spv
           spirv-val --target-env vulkan1.1 frag.spv
+  engine-evidence:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_semantic_game_probe.py -v
+      - run: python -m unittest discover -s tests -p test_rt_game_probe.py -v
+      - name: Package read-only game probe
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force semantic-probe | Out-Null
+          Copy-Item scripts/semantic_game_probe.py, scripts/rt_game_probe.py semantic-probe/
+          Copy-Item scripts/run_semantic_game_probe.ps1 semantic-probe/
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: ldgf-semantic-game-probe
+          path: semantic-probe/
+          if-no-files-found: error
