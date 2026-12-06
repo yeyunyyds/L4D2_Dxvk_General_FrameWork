@@ -26,8 +26,13 @@ inline bool header(const std::array<unsigned char,160>& data,Header& h) noexcept
  return word(data.data())==0x54534449u&&h.version>=44&&h.version<=49&&h.checksum&&
  h.length>=160&&h.length<=64u*1024*1024&&h.bones&&h.bones<=256;
 }
+inline bool indexedAddress(uint32_t base,uint32_t index,uint32_t stride,uint32_t bytes,uint32_t& out) noexcept{
+ const uint64_t address=uint64_t(base)+uint64_t(index)*stride;
+ if(address>0xffffffffu||!pointer(static_cast<uint32_t>(address),bytes))return false;
+ out=static_cast<uint32_t>(address);return true;
+}
 inline bool finiteMatrices(const float* p,unsigned count) noexcept{
- if(!p||!count||count>4)return false;
+ if(!p||!count||count>256)return false;
  for(unsigned i=0;i<count*12;++i)if(!std::isfinite(p[i])||std::abs(p[i])>1e8f)return false;
  return true;
 }

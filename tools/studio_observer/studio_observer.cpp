@@ -27,7 +27,7 @@ constexpr Entry entries[]={
 };
 struct Bucket {std::atomic<DWORD> id{0}; std::atomic<DWORD> calls{0};};
 struct Counters {
- std::atomic<DWORD> calls{0}, instances{0}, suspicious{0}, direct{0}, knownQueued{0}, other{0};
+ std::atomic<DWORD> calls{0}, instances{0}, suspicious{0}, empty{0}, badCount{0}, badStride{0}, direct{0}, knownQueued{0}, other{0};
  std::atomic<DWORD> strideMin{0xffffffffu}, strideMax{0}, countMax{0}, flagsOr{0}, overflow{0};
  std::array<Bucket,16> threads{}, callers{};
 };
@@ -41,22 +41,24 @@ struct RecordSample {
  DWORD info=0,context=0,record=0,bytes=0;
  DWORD outer=0,groupCount=0,header=0,hardware=0,pose=0,entity=0;
  DWORD lod=0,body=0,skin=0,checksum=0,version=0,bones=0,matrixCount=0,status=0;
+ DWORD tick=0,groupIndex=0,instanceIndex=0,modelRenderable=0,instanceWord=0,invalidMatrices=0;
  std::array<unsigned char,96> data{};
- std::array<float,48> matrices{};
+ std::array<float,256*12> matrices{};
 };
 constexpr unsigned sampleLimit=24;
 RecordSample samples[3][sampleLimit];
 std::atomic<DWORD> sampleNext[3]{};
 std::atomic<DWORD> sampleRejected[3]{};
+std::atomic<DWORD> lastSampleTick[3]{};
 std::atomic<bool> firstHit{false};
 bool readBounded(DWORD address,void* out,DWORD size) noexcept{
  if(!studio_probe::pointer(address,size))return false;
  SIZE_T got=0;
  return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),out,size,&got)&&got==size;
 }
-void captureSample(RecordSample& s,DWORD argA,DWORD argC,DWORD argD) noexcept{
- // Status: 1 raw info/group, 2 record read, 3 header validated, 4 pose prefix.
- // No assumption that header bone count proves full allocation size.
+void captureSample(RecordSample& s,DWORD argA,DWORD argC,DWORD argD,unsigned index) noexcept{
+ // Status 4 = first matrix finite, 5 = bounded full header-sized range read and finite.
+ // This diagnoses readable ranges, not allocator ownership or all-bone correctness.
  if(s.kind==0){
   if(!readBounded(argA,s.data.data(),36))return;
   s.bytes=36;s.status=2;s.header=studio_probe::word(s.data.data());
@@ -70,45 +72,65 @@ void captureSample(RecordSample& s,DWORD argA,DWORD argC,DWORD argD) noexcept{
   s.header=studio_probe::word(info.data()+8);s.hardware=studio_probe::word(info.data()+12);
   s.groupCount=s.count;s.record=argD;s.status=1;
  }else{
-  // First group only; do not traverse unverified array lengths.
-  std::array<unsigned char,16> outer{};s.outer=argD;
+  // Select one group within the observed outer count; no full traversal.
+  std::array<unsigned char,16> outer{};s.groupIndex=index%s.count;
+  uint32_t selected=0;
+  if(!studio_probe::indexedAddress(argD,s.groupIndex,16,16,selected))return;
+  s.outer=selected;
   if(!readBounded(s.outer,outer.data(),16))return;
   const auto g=studio_probe::group(outer);
   s.header=g.header;s.hardware=g.hardware;s.record=g.records;s.groupCount=g.count;s.status=1;
   if(!studio_probe::validGroup(g))return;
  }
  if(s.kind){
+  if(!s.groupCount||s.groupCount>4096)return;
+  s.instanceIndex=index%s.groupCount;
+  uint32_t selected=0;
+  if(!studio_probe::indexedAddress(s.record,s.instanceIndex,s.stride,s.stride,selected))return;
+  s.record=selected;
   if(!readBounded(s.record,s.data.data(),s.stride))return;
   s.bytes=s.stride;s.status=2;
   s.lod=studio_probe::word(s.data.data());s.body=studio_probe::word(s.data.data()+4);
   s.skin=studio_probe::word(s.data.data()+8);s.pose=studio_probe::word(s.data.data()+12);
+  if(s.kind==2){s.entity=studio_probe::word(s.data.data()+72);s.modelRenderable=studio_probe::word(s.data.data()+76);s.instanceWord=studio_probe::word(s.data.data()+84);}
  }
  if(s.lod>32||s.body>0x7fffffffu||s.skin>65535||!studio_probe::pointer(s.hardware,4))return;
  std::array<unsigned char,160> raw{};studio_probe::Header h{};
  if(!readBounded(s.header,raw.data(),160)||!studio_probe::header(raw,h))return;
  s.checksum=h.checksum;s.version=h.version;s.bones=h.bones;s.status=3;
- // Only first matrix: header bone count is not proof of allocation extent.
+ // Source producer allocates header-sized matrices; runtime check is limited
+ // to readability/finite values. Bone-to-world (single) is not pose-to-world.
  if(!readBounded(s.pose,s.matrices.data(),48)||!studio_probe::finiteMatrices(s.matrices.data(),1))return;
  s.matrixCount=1;s.status=4;
+ if(!readBounded(s.pose,s.matrices.data(),s.bones*48u))return;
+ s.matrixCount=s.bones;
+ for(DWORD i=0;i<s.bones;++i)if(!studio_probe::finiteMatrices(s.matrices.data()+i*12,1))++s.invalidMatrices;
+ if(!s.invalidMatrices)s.status=5;
 }
 void sample(unsigned kind,DWORD info,DWORD context,DWORD count,DWORD record,DWORD stride,DWORD flags,void* caller,DWORD singlePose=0) noexcept{
  if(!observing.load(std::memory_order_relaxed)||kind>2)return;
  if(sampleNext[kind].load(std::memory_order_relaxed)>=sampleLimit)return;
  if(!count||count>4096||(kind&&stride!=(kind==1?72u:96u)))return;
+ // Spread diagnostic samples across time; never allocate on the render thread.
+ DWORD now=GetTickCount(),old=lastSampleTick[kind].load(std::memory_order_relaxed);
+ if(old&&DWORD(now-old)<250u)return;
+ if(!lastSampleTick[kind].compare_exchange_strong(old,now,std::memory_order_relaxed))return;
  DWORD index=sampleNext[kind].fetch_add(1,std::memory_order_relaxed);if(index>=sampleLimit)return;
  auto& s=samples[kind][index];s.kind=kind;s.count=count;s.stride=stride;s.flags=flags;
  s.caller=reinterpret_cast<DWORD>(caller);s.info=info;s.context=context;s.record=record;
- captureSample(s,info,singlePose,record);
- if(s.status!=4)sampleRejected[kind].fetch_add(1,std::memory_order_relaxed);
+ s.tick=now;captureSample(s,info,singlePose,record,index);
+ if(s.status!=5)sampleRejected[kind].fetch_add(1,std::memory_order_relaxed);
  s.ready.store(true,std::memory_order_release);
 }
 void dumpSamples(FILE* f){
+ static bool emitted[3][sampleLimit]{};
  for(unsigned k=0;k<=2;++k){
   for(unsigned i=0;i<sampleLimit;++i){
-   auto& s=samples[k][i];if(!s.ready.load(std::memory_order_acquire))continue;
+   auto& s=samples[k][i];if(emitted[k][i]||!s.ready.load(std::memory_order_acquire))continue;
+   emitted[k][i]=true;
    std::fprintf(f,"SAMPLE kind=%lu index=%u status=%lu count=%lu group_count=%lu stride=%lu flags=%08lx header=%08lx hardware=%08lx outer=%08lx record=%08lx pose=%08lx entity=%08lx lod=%lu body=%lu skin=%lu checksum=%08lx version=%lu bones=%lu bytes=%lu data=",s.kind,i,s.status,s.count,s.groupCount,s.stride,s.flags,s.header,s.hardware,s.outer,s.record,s.pose,s.entity,s.lod,s.body,s.skin,s.checksum,s.version,s.bones,s.bytes);
    for(DWORD j=0;j<s.bytes;++j)std::fprintf(f,"%02x",unsigned(s.data[j]));
-   std::fprintf(f," matrix_count=%lu matrix=",s.matrixCount);
+   std::fprintf(f," tick=%lu group_index=%lu instance_index=%lu model_renderable=%08lx instance_word=%08lx invalid_matrices=%lu matrix_space=%s matrix_count=%lu matrix=",s.tick,s.groupIndex,s.instanceIndex,s.modelRenderable,s.instanceWord,s.invalidMatrices,s.kind?"pose_to_world_candidate":"bone_to_world_candidate",s.matrixCount);
    for(DWORD j=0;j<s.matrixCount*12;++j)std::fprintf(f,"%.7g,",double(s.matrices[j]));
    std::fprintf(f,"\n");
   }
@@ -147,10 +169,11 @@ void observe(unsigned kind,DWORD count,DWORD stride,DWORD flags,void* caller) no
  auto& c=stats[kind];
  c.calls.fetch_add(1,std::memory_order_relaxed);
  if(count>0&&count<=65536){c.instances.fetch_add(count,std::memory_order_relaxed);maxValue(c.countMax,count);}
- else c.suspicious.fetch_add(1,std::memory_order_relaxed);
+ else if(!count)c.empty.fetch_add(1,std::memory_order_relaxed);
+ else {c.badCount.fetch_add(1,std::memory_order_relaxed);c.suspicious.fetch_add(1,std::memory_order_relaxed);}
  if(kind){
   if(stride>0&&stride<=65536){minValue(c.strideMin,stride);maxValue(c.strideMax,stride);}
-  else c.suspicious.fetch_add(1,std::memory_order_relaxed);
+  else {c.badStride.fetch_add(1,std::memory_order_relaxed);c.suspicious.fetch_add(1,std::memory_order_relaxed);}
  }
  c.flagsOr.fetch_or(flags,std::memory_order_relaxed);
  DWORD addr=reinterpret_cast<DWORD>(caller);
@@ -215,7 +238,7 @@ bool checkEntry(const Entry& e){
 void report(FILE* f,unsigned second){
  for(unsigned i=0;i<3;++i){
   auto& c=stats[i];
-  std::fprintf(f,"t=%u kind=%u calls=%lu items=%lu invalid=%lu direct=%lu queued_known=%lu other=%lu stride_min=%lu stride_max=%lu count_max=%lu flags_or=%08lx overflow=%lu threads=",second,i,c.calls.load(),c.instances.load(),c.suspicious.load(),c.direct.load(),c.knownQueued.load(),c.other.load(),c.strideMin.load(),c.strideMax.load(),c.countMax.load(),c.flagsOr.load(),c.overflow.load());
+  std::fprintf(f,"t=%u kind=%u calls=%lu items=%lu invalid=%lu empty=%lu bad_count=%lu bad_stride=%lu direct=%lu queued_known=%lu other=%lu stride_min=%lu stride_max=%lu count_max=%lu flags_or=%08lx overflow=%lu threads=",second,i,c.calls.load(),c.instances.load(),c.suspicious.load(),c.empty.load(),c.badCount.load(),c.badStride.load(),c.direct.load(),c.knownQueued.load(),c.other.load(),c.strideMin.load(),c.strideMax.load(),c.countMax.load(),c.flagsOr.load(),c.overflow.load());
   for(auto& v:c.threads)if(auto id=v.id.load())std::fprintf(f,"%lu:%lu,",id,v.calls.load());
   std::fprintf(f," callers=");
   for(auto& v:c.callers)if(auto id=v.id.load())std::fprintf(f,"%08lx:%lu,",id,v.calls.load());
@@ -235,7 +258,7 @@ DWORD WINAPI worker(void*){
  const size_t remaining=std::size(path)-static_cast<size_t>(tail+1-path);
  if(wcscpy_s(tail+1,remaining,L"LDGF-Studio-Observer.log"))return 0;
  FILE* f=nullptr;if(_wfopen_s(&f,path,L"w")||!f)return 0;
- std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=3 x86 observer_only=1 loader=l4n\n");std::fflush(f);
+ std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=4 x86 observer_only=1 loader=l4n\n");std::fflush(f);
  HMODULE studio=nullptr;
  for(unsigned n=0;n<120&&!studio;++n){studio=GetModuleHandleW(L"studiorender.dll");if(!studio)Sleep(500);}
  if(!studio||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"studiorender.dll",&studio)||!checkFile(studio)){
@@ -287,7 +310,7 @@ public:
  virtual ~PluginV1()=default;
  virtual unsigned int GetInterfaceVersion(){return 2;}
  virtual const char* GetName(){return "LDGFStudioObserver";}
- virtual const char* GetVersion(){return "0.1.3";}
+ virtual const char* GetVersion(){return "0.1.4";}
  virtual void OnModuleLoaded(const char*,std::uintptr_t){}
  virtual void OnGameLaunch(){}
  virtual void OnD3DCreated(void*){}
