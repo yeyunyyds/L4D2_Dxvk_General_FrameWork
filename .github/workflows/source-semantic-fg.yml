@@ -8,6 +8,8 @@ on:
       - 'shaders/semantic_motion.*'
       - 'tests/semantic_*_cases.cpp'
       - 'tests/test_semantic_game_probe.py'
+      - 'scripts/semantic_geometry_probe.py'
+      - 'tests/test_semantic_geometry_probe.py'
       - 'scripts/semantic_game_probe.py'
       - 'scripts/run_semantic_game_probe.ps1'
       - 'scripts/rt_game_probe.py'
@@ -67,8 +69,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_semantic_geometry_probe.py -v
       - run: python -m unittest discover -s tests -p test_semantic_game_probe.py -v
       - run: python -m unittest discover -s tests -p test_rt_game_probe.py -v
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: ldgf-semantic-geometry-probe
+          path: scripts/semantic_geometry_probe.py
+          if-no-files-found: error
       - name: Package read-only game probe
         if: runner.os == 'Windows'
         shell: pwsh

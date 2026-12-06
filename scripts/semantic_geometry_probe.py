@@ -1,0 +1,355 @@
+"""Offline LDGF geometry evidence. Python 3.10+, no game process access."""
+import argparse
+import collections
+import hashlib
+import json
+import math
+from pathlib import Path, PurePosixPath
+import re
+import struct
+import zipfile
+import zlib
+
+LIMIT = 128 * 1024 * 1024
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+def unpack(fmt, data, off):
+    fmt = "<" + fmt
+    size = struct.calcsize(fmt)
+    require(0 <= off <= len(data) - size, "range")
+    return struct.unpack_from(fmt, data, off)
+
+def uint(data, off):
+    return unpack("I", data, off)[0]
+
+def span(data, off, count, stride, cap=2_000_000):
+    require(0 <= count <= cap and 0 <= off <= len(data)
+            and count * stride <= len(data)-off, "array range")
+    return range(off, off + count * stride, stride)
+
+def safe_name(name):
+    name = name.replace("\\", "/").strip().lower()
+    if not name.startswith("models/"):
+        name = "models/" + name
+    require(name.endswith(".mdl") and all(x not in ("", ".", "..")
+            for x in name.split("/")) and ":" not in name and "\x00" not in name,
+            "model path")
+    return name
+
+def read_log(path):
+    if path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(path) as z:
+            files = [x for x in z.infolist() if x.filename.lower().endswith(".log")]
+            require(len(files) == 1 and files[0].file_size <= LIMIT, "one bounded log expected")
+            raw = z.read(files[0])
+    else:
+        require(path.stat().st_size <= LIMIT, "log too large")
+        raw = path.read_bytes()
+    assets, samples = {}, collections.defaultdict(list)
+    for line in raw.decode("ascii", "replace").splitlines():
+        if not line.startswith(("RESOURCE ", "SAMPLE ")):
+            continue
+        kv = dict(re.findall(r"(\w+)=([^ ]*)", line))
+        if line.startswith("RESOURCE ") and kv.get("header_bytes") == "240":
+            h = bytes.fromhex(kv["header"])
+            if len(h) != 240 or h[:4] != b"IDST":
+                continue
+            try:
+                name = safe_name(h[12:76].split(b"\0", 1)[0].decode("ascii"))
+                ck = uint(h, 8)
+                require(ck == int(kv["checksum"], 16), "log checksum")
+                assets[(name, ck)] = uint(h, 156)
+            except (ValueError, UnicodeError, KeyError):
+                continue
+        elif kv.get("status") == "5":
+            samples[int(kv["checksum"], 16)].append(kv)
+    return assets, samples
+
+class Vpk:
+    def __init__(self, path, wanted):
+        self.path, self.entries = path, {}
+        with path.open("rb") as f:
+            prefix = f.read(12)
+            magic, version, n = unpack("III", prefix, 0)
+            require(magic == 0x55aa1234 and version in (1, 2) and 0 < n <= LIMIT, "VPK header")
+            self.start = 12 if version == 1 else 28
+            f.seek(self.start)
+            tree = f.read(n)
+            require(len(tree) == n, "VPK tree truncated")
+        self.start += n
+        i = 0
+        def string():
+            nonlocal i
+            end = tree.find(b"\0", i)
+            require(end >= 0, "VPK unterminated string")
+            value = tree[i:end].decode("utf-8", "replace")
+            i = end + 1
+            return value
+        while True:
+            ext = string()
+            if not ext:
+                break
+            while True:
+                folder = string()
+                if not folder:
+                    break
+                while True:
+                    name = string()
+                    if not name:
+                        break
+                    crc, pre, arch, offset, size, term = unpack("IHHIIH", tree, i)
+                    i += 18
+                    require(term == 0xffff and i + pre <= len(tree), "VPK entry")
+                    full = ((folder + "/") if folder != " " else "") + name + "." + ext
+                    full = full.replace("\\", "/").lower()
+                    if full in wanted:
+                        self.entries[full] = (crc, tree[i:i+pre], arch, offset, size)
+                    i += pre
+    def read(self, name):
+        crc, pre, arch, off, size = self.entries[name]
+        require(size + len(pre) <= LIMIT, "asset too large")
+        if arch == 0x7fff:
+            path, off = self.path, self.start + off
+        else:
+            require(self.path.stem.endswith("_dir"), "external archive without directory index")
+            path = self.path.with_name(self.path.stem[:-4] + "_%03d.vpk" % arch)
+        if size:
+            with path.open("rb") as f:
+                f.seek(off)
+                raw = f.read(size)
+            require(len(raw) == size, "archive truncated")
+        else:
+            raw = b""
+        data = pre + raw
+        require(zlib.crc32(data) & 0xffffffff == crc, "VPK CRC")
+        return data
+
+class Loose:
+    def __init__(self, root, wanted):
+        self.path = root
+        self.entries = {x: root.joinpath(*PurePosixPath(x).parts)
+                        for x in wanted if root.joinpath(*PurePosixPath(x).parts).is_file()}
+    def read(self, name):
+        p = self.entries[name]
+        require(p.stat().st_size <= LIMIT, "asset too large")
+        return p.read_bytes()
+
+def sources(root, wanted):
+    # Local search only, not a claim about engine mount precedence.
+    roots = [root] + sorted(p for p in root.iterdir() if p.is_dir()
+                            and p.name.lower().startswith(("left4dead2", "update")))
+    errors, result = [], []
+    for d in roots:
+        q = Loose(d, wanted)
+        if q.entries:
+            result.append(q)
+        paths = list(d.glob("*.vpk"))
+        addons = d / "addons"
+        if addons.is_dir():
+            paths += list(addons.rglob("*.vpk"))
+            for child in addons.iterdir():
+                if child.is_dir():
+                    q = Loose(child, wanted)
+                    if q.entries:
+                        result.append(q)
+        for p in sorted(set(paths)):
+            if re.search(r"_\d{3}\.vpk$", p.name, re.I):
+                continue
+            try:
+                q = Vpk(p, wanted)
+                if q.entries:
+                    result.append(q)
+            except (OSError, ValueError) as e:
+                errors.append({"file": str(p), "error": str(e)})
+    return result, errors
+
+def vvd_vertices(vvd, ck):
+    require(vvd[:4] == b"IDSV" and uint(vvd, 4) == 4 and uint(vvd, 8) == ck, "VVD identity")
+    lods, n = uint(vvd, 12), uint(vvd, 16)
+    require(1 <= lods <= 8 and 0 < n <= 2_000_000, "VVD count")
+    fixups, fixoff, start, tangent = unpack("4I", vvd, 48)
+    span(vvd, start, n, 48)
+    require(not tangent or start + n*48 <= tangent <= len(vvd), "VVD vertex extent")
+    if not fixups:
+        return range(n), start
+    order = []
+    for p in span(vvd, fixoff, fixups, 12, 2_000_000):
+        lod, first, count = unpack("3I", vvd, p)
+        require(lod < lods and first <= n and count <= n-first and len(order)+count <= n,
+                "VVD fixup")
+        order.extend(range(first, first+count))
+    require(len(order) == n and len(set(order)) == n, "LOD0 fixup coverage")
+    return order, start
+
+def geometry(mdl, vvd, vtx, ck):
+    require(mdl[:4] == b"IDST" and uint(mdl, 4) == 49 and uint(mdl, 8) == ck, "MDL identity")
+    length, bones, boneoff = uint(mdl, 76), uint(mdl, 156), uint(mdl, 160)
+    require(240 <= length <= len(mdl) and 1 <= bones <= 256, "MDL header")
+    mdl = mdl[:length]
+    bind = []
+    for p in span(mdl, boneoff, bones, 216, 256):
+        mat = unpack("12f", mdl, p+96)
+        require(all(math.isfinite(x) for x in mat), "bind matrix")
+        bind.append(mat)
+    order, start = vvd_vertices(vvd, ck)
+    require(uint(vtx, 0) == 7 and uint(vtx, 16) == ck, "VTX identity")
+    lods, parts, bodyoff = uint(vtx, 20), uint(vtx, 28), uint(vtx, 32)
+    mdlparts, mdlbodyoff = unpack("2I", mdl, 232)
+    require(1 <= lods <= 8 and 0 < parts == mdlparts <= 1024, "bodypart count")
+    vertex_bones, variants = {}, []
+    def vertex(index):
+        require(0 <= index < len(order), "vertex index")
+        if index not in vertex_bones:
+            p = start + order[index]*48
+            weights = unpack("3f", vvd, p)
+            a,b,c,n = unpack("4B", vvd, p+12)
+            pos = unpack("3f", vvd, p+16)
+            require(1 <= n <= 3 and all(math.isfinite(x) and -0.0001 <= x <= 1.0001
+                    for x in weights[:n]) and abs(sum(weights[:n])-1) < .02
+                    and all(math.isfinite(x) for x in pos), "vertex weights/position")
+            used = [(j,w) for j,w in zip((a,b,c)[:n], weights[:n]) if w>1e-7]
+            require(used and all(j < bones for j,w in used), "bone index")
+            vertex_bones[index] = {j for j,w in used}
+        return vertex_bones[index]
+    # Source v7 packed layout, LOD0 only. Fail closed on unknown variants.
+    for bp,(mp,vp) in enumerate(zip(span(mdl,mdlbodyoff,parts,16,1024),
+                                   span(vtx,bodyoff,parts,8,1024))):
+        nm, bodybase, mo = unpack("3I",mdl,mp+4)
+        vm, vo = unpack("2I",vtx,vp)
+        require(nm == vm and 0 < nm <= 1024 and bodybase > 0, "submodel count/base")
+        for mi,(m,v) in enumerate(zip(span(mdl,mp+mo,nm,148,1024),span(vtx,vp+vo,vm,8,1024))):
+            meshes, mso, mv, vi = unpack("4I",mdl,m+72)
+            nlo, lo = unpack("2I",vtx,v)
+            require(1 <= nlo <= lods and vi%48 == 0, "model layout")
+            l = v+lo
+            vn, vmo = unpack("2I",vtx,l)
+            require(vn == meshes and meshes <= 4096, "mesh count")
+            used, triangles, groups, flexed = set(), 0, 0, 0
+            for mm, vv in zip(span(mdl,m+mso,meshes,116,4096),span(vtx,l+vmo,vn,9,4096)):
+                nv, offset = unpack("2I",mdl,mm+8)
+                require(offset <= mv and nv <= mv-offset, "mesh vertex range")
+                ng, go = unpack("2I",vtx,vv)
+                for g in span(vtx,vv+go,ng,25,4096):
+                    gn, gvo, ni, io, ns, so = unpack("6I",vtx,g)
+                    flags = unpack("B",vtx,g+24)[0]
+                    group_vertices = []
+                    for q in span(vtx,g+gvo,gn,9):
+                        original = unpack("H",vtx,q+4)[0]
+                        require(original < nv, "origMeshVertID")
+                        group_vertices.append(vi//48 + offset + original)
+                    indices = [unpack("H",vtx,q)[0] for q in span(vtx,g+io,ni,2)]
+                    require(all(i < gn for i in indices), "stripgroup index")
+                    for q in span(vtx,g+so,ns,27,65536):
+                        sn, si, sv, svi = unpack("4I",vtx,q)
+                        sf = unpack("B",vtx,q+18)[0]
+                        require(si <= ni and sn <= ni-si and svi <= gn and sv <= gn-svi, "strip extent")
+                        ix = indices[si:si+sn]
+                        if sf == 1:
+                            require(sn%3 == 0,"triangle list length")
+                            tris = (ix[j:j+3] for j in range(0,sn,3))
+                        elif sf == 2:
+                            tris = (ix[j:j+3] for j in range(max(0,sn-2)))
+                        else:
+                            raise ValueError("unsupported strip flags")
+                        for tri in tris:
+                            if len(set(tri)) != 3:
+                                continue
+                            triangles += 1
+                            for k in tri:
+                                used.update(vertex(group_vertices[k]))
+                    groups += 1
+                    flexed += bool(flags & 5)
+            variants.append({"bodypart":bp,"submodel":mi,"base":bodybase,"submodels":nm,
+                             "triangles":triangles,"groups":groups,"flex_groups":flexed,
+                             "used_bones":sorted(used)})
+    return {"bones":bones,"vvd_lod0_vertices":len(order),"referenced_vertices":len(vertex_bones),
+            "lods":lods,"variants":variants}, bind
+
+def singular(m):
+    a,b,c,_,d,e,f,_,g,h,i,_ = m
+    return abs(a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g)) < 1e-6
+
+def pose_checks(samples, geo, bind):
+    # Only LOD0: selected bodypart submodel, and only actually referenced bones.
+    tested, invalid_used, converted, other_lod = 0,0,0,0
+    for s in samples:
+        if int(s["lod"]) != 0:
+            other_lod += 1
+            continue
+        if int(s["matrix_count"]) != geo["bones"]:
+            continue
+        raw = [float(x) for x in s["matrix"].rstrip(",").split(",")]
+        if len(raw) != 12*geo["bones"] or not all(map(math.isfinite,raw)):
+            continue
+        body = int(s["body"])
+        used = set()
+        for v in geo["variants"]:
+            if body//v["base"]%v["submodels"] == v["submodel"]:
+                used.update(v["used_bones"])
+        if not used:
+            continue
+        tested += 1
+        for j in used:
+            m = raw[j*12:j*12+12]
+            if s["kind"] == "0":
+                n = bind[j]
+                m = [sum(m[row*4+k]*n[k*4+col] for k in range(3)) +
+                     (m[row*4+3] if col == 3 else 0) for row in range(3) for col in range(4)]
+                converted += 1
+            if not all(map(math.isfinite,m)) or singular(m):
+                invalid_used += 1
+    return {"lod0_samples":tested,"skipped_other_lod":other_lod,
+            "single_bind_compositions":converted,"singular_or_nonfinite_used_bones":invalid_used}
+
+def run(game, log):
+    assets, samples = read_log(log)
+    require(assets, "no RESOURCE rows in log")
+    names = set()
+    for name,ck in assets:
+        stem = name[:-4]
+        names.update((name,stem+".vvd",stem+".dx90.vtx"))
+    src, scan_errors = sources(game,names)
+    result = []
+    for (name,ck),bones in sorted(assets.items()):
+        stem = name[:-4]
+        item = {"name":name,"checksum":"%08x"%ck,"observed_bones":bones,"attempts":[]}
+        seen = {}
+        for s in src:
+            files = (name,stem+".vvd",stem+".dx90.vtx")
+            if not all(p in s.entries for p in files):
+                continue
+            try:
+                m,v,x = (s.read(p) for p in files)
+                if m[:4] != b"IDST" or uint(m,8) != ck:
+                    continue
+                hashes = tuple(hashlib.sha256(t).hexdigest() for t in (m,v,x))
+                if hashes in seen:
+                    continue
+                geo,bind = geometry(m,v,x,ck)
+                require(geo["bones"] == bones,"live/file bone count")
+                seen[hashes] = {"source":s.path.name,"sha256":list(hashes),"geometry":geo,
+                                "pose_checks":pose_checks(samples[ck],geo,bind)}
+            except (OSError, ValueError, KeyError, struct.error) as e:
+                item["attempts"].append({"source":s.path.name,"error":str(e)})
+        item["matches"] = list(seen.values())
+        item["status"] = "validated_lod0" if len(seen)==1 else "ambiguous" if seen else "unresolved"
+        result.append(item)
+        print(item["status"],item["checksum"],name,flush=True)
+    return {"schema":1,"scope":"local same-source MDL/VVD/DX90.VTX, packed v7, LOD0 only; no GPU or mount precedence validation",
+            "summary":dict(collections.Counter(x["status"] for x in result)),
+            "scan_errors":scan_errors,"models":result}
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--game", required=True, type=Path, help="Left 4 Dead 2 root")
+    p.add_argument("--log", required=True, type=Path, help="schema 6 observer log or zip")
+    p.add_argument("--out", type=Path, default=Path("ldgf-geometry-evidence.json"))
+    a = p.parse_args()
+    report = run(a.game.resolve(),a.log)
+    a.out.write_text(json.dumps(report,indent=2),encoding="utf-8")
+    print(json.dumps(report["summary"]), "report:", a.out)
+if __name__ == "__main__":
+    main()
