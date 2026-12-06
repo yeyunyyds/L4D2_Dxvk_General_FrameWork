@@ -20,8 +20,8 @@ constexpr DWORD preferredBase=0x10000000;
 constexpr DWORD imageSize=0x453000;
 struct Entry {DWORD rva; const char* hex; std::array<int,2> reloc;};
 constexpr Entry entries[]={
- {0x63080,"558bec51a1ec200b1083783000568bf10f851a0200008b4d0c",{5,-1}},
- {0x647a0,"558bec83ec40a170cf081033c58945fca1f4e007105333db89",{7,17}},
+ {0x63080,"558bec51a1ec200b1083783000568bf10f851a0200008b4d",{5,-1}},
+ {0x647a0,"558bec83ec40a170cf081033c58945fca1f4e007105333db",{7,17}},
  {0x64a60,"558bec83ec14a170cf081033c58945fc8b450c5356578bf9",{7,-1}},
 };
 struct Bucket {std::atomic<DWORD> id{0}; std::atomic<DWORD> calls{0};};
