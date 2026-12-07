@@ -34,9 +34,12 @@ class Probe {
  struct Image{VkImage image{};VkDeviceMemory mem{};VkImageView view{};};
  Image sourceCopy,depth[2],motion;
  bool pending=false,initialized=false,graphicsQueue=false;
+ VkQueryPool timestamps{};uint32_t timestampBits=0;double timestampPeriod=0;
+ bool lateSnapshot=false;
  uint32_t write=0,width=0,height=0;VkFormat format=VK_FORMAT_UNDEFINED;
 #define FN(n) PFN_##n n=nullptr
  FN(vkCreateCommandPool);FN(vkDestroyCommandPool);FN(vkResetCommandPool);FN(vkAllocateCommandBuffers);FN(vkBeginCommandBuffer);FN(vkEndCommandBuffer);
+ FN(vkCreateQueryPool);FN(vkDestroyQueryPool);FN(vkCmdResetQueryPool);FN(vkCmdWriteTimestamp);FN(vkGetQueryPoolResults);
  FN(vkCreateFence);FN(vkDestroyFence);FN(vkResetFences);FN(vkWaitForFences);FN(vkQueueSubmit);FN(vkQueueWaitIdle);
  FN(vkCreateImage);FN(vkDestroyImage);FN(vkGetImageMemoryRequirements);FN(vkAllocateMemory);FN(vkFreeMemory);FN(vkBindImageMemory);
  FN(vkCreateImageView);FN(vkDestroyImageView);FN(vkCreateSampler);FN(vkDestroySampler);
@@ -73,11 +76,13 @@ class Probe {
   auto loader=GetModuleHandleW(L"vulkan-1.dll");require(loader!=nullptr,"Vulkan loader unavailable");
   auto gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(loader,"vkGetInstanceProcAddr"));require(gipa!=nullptr,"Vulkan instance proc");
   auto gdpa=reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(instance,"vkGetDeviceProcAddr"));
+  auto getProperties=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(gipa(instance,"vkGetPhysicalDeviceProperties"));
   auto getMemory=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(gipa(instance,"vkGetPhysicalDeviceMemoryProperties"));
   auto getFamilies=reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(gipa(instance,"vkGetPhysicalDeviceQueueFamilyProperties"));
   auto getFormats=reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(gipa(instance,"vkGetPhysicalDeviceFormatProperties"));
   require(gdpa&&getMemory&&getFamilies&&getFormats,"Vulkan query functions");
   getMemory(physical,&memory);uint32_t count=0;getFamilies(physical,&count,nullptr);require(count&&count<=256,"queue family count");std::vector<VkQueueFamilyProperties> families(count);getFamilies(physical,&count,families.data());require(family<count&&(families[family].queueFlags&VK_QUEUE_COMPUTE_BIT),"graphics queue lacks compute");graphicsQueue=(families[family].queueFlags&VK_QUEUE_GRAPHICS_BIT)!=0;
+  if(getProperties){VkPhysicalDeviceProperties props{};getProperties(physical,&props);timestampBits=families[family].timestampValidBits;timestampPeriod=props.limits.timestampPeriod;}
   VkFormatProperties f{};getFormats(physical,fmt,&f);require((f.optimalTilingFeatures&(VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT))==(VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT),"depth snapshot format unsupported");
   for(auto format:{VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT}){getFormats(physical,format,&f);require(f.optimalTilingFeatures&VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,"storage format unsupported");}
 #define LOAD(n) n=reinterpret_cast<PFN_##n>(gdpa(device,#n));require(n!=nullptr,#n)
@@ -108,22 +113,31 @@ class Probe {
   VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};pi.queueFamilyIndex=family;check(vkCreateCommandPool(device,&pi,nullptr,&pool),"command pool");
   VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};ca.commandPool=pool;ca.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ca.commandBufferCount=1;check(vkAllocateCommandBuffers(device,&ca,&cmd),"command buffer");
   VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};check(vkCreateFence(device,&fi,nullptr,&fence),"fence");
+  if(timestampBits&&timestampBits<=64&&timestampPeriod>0){
+#define OPT(n) n=reinterpret_cast<PFN_##n>(gdpa(device,#n))
+   OPT(vkCreateQueryPool);OPT(vkDestroyQueryPool);OPT(vkCmdResetQueryPool);OPT(vkCmdWriteTimestamp);OPT(vkGetQueryPoolResults);
+#undef OPT
+   if(vkCreateQueryPool&&vkDestroyQueryPool&&vkCmdResetQueryPool&&vkCmdWriteTimestamp&&vkGetQueryPoolResults){VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};qi.queryType=VK_QUERY_TYPE_TIMESTAMP;qi.queryCount=2;if(vkCreateQueryPool(device,&qi,nullptr,&timestamps)!=VK_SUCCESS)timestamps={};}
+  }
   width=w;height=h;format=fmt;
  }
 public:
  Probe()=default;Probe(const Probe&)=delete;
  ~Probe(){
   if(!device)return;
-  drain();destroyRaster();
+  drain();destroyRaster();if(timestamps)vkDestroyQueryPool(device,timestamps,nullptr);
   if(mapped)vkUnmapMemory(device,statsMemory);if(fence)vkDestroyFence(device,fence,nullptr);if(pool)vkDestroyCommandPool(device,pool,nullptr);
   if(descriptors)vkDestroyDescriptorPool(device,descriptors,nullptr);if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);if(pipeLayout)vkDestroyPipelineLayout(device,pipeLayout,nullptr);if(setLayout)vkDestroyDescriptorSetLayout(device,setLayout,nullptr);if(module)vkDestroyShaderModule(device,module,nullptr);
   if(sampler)vkDestroySampler(device,sampler,nullptr);if(stats)vkDestroyBuffer(device,stats,nullptr);if(statsMemory)vkFreeMemory(device,statsMemory,nullptr);
   drop(motion);drop(depth[0]);drop(depth[1]);drop(sourceCopy);
  }
  void drain() noexcept{if(pending){interop->LockSubmissionQueue();vkQueueWaitIdle(queue);interop->ReleaseSubmissionQueue();pending=false;}}
+ void clockBegin(){if(timestamps){vkCmdResetQueryPool(cmd,timestamps,0,2);vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,timestamps,0);}}
+ void clockEnd(){if(timestamps)vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,timestamps,1);}
+ double clockMs(){if(!timestamps)return -1;uint64_t ticks[2]{};if(vkGetQueryPoolResults(device,timestamps,0,2,sizeof(ticks),ticks,sizeof(uint64_t),VK_QUERY_RESULT_64_BIT)!=VK_SUCCESS)return -1;const uint64_t mask=timestampBits==64?~uint64_t(0):(uint64_t(1)<<timestampBits)-1;return double((ticks[1]-ticks[0])&mask)*timestampPeriod/1e6;}
  #include "live_raster.inc"
  bool compatible(uint32_t w,uint32_t h,VkFormat fmt)const noexcept{return !device||(w==width&&h==height&&fmt==format);}
- struct Result{Evidence evidence{};uint32_t width=0,height=0,format=0;bool history=false;double sourceMs=0,submitMs=0,restoreMs=0;};
+ struct Result{Evidence evidence{};uint32_t width=0,height=0,format=0;bool history=false;double sourceMs=0,submitMs=0,restoreMs=0,copyWaitMs=0,computeWaitMs=0,copyGpuMs=-1,computeGpuMs=-1;};
  Result run(IDirect3DDevice9* d,IDirect3DSurface9* ds,uint32_t w,uint32_t h,Push push){
   Ref<ID3D9VkInteropTexture> tex;
   require(SUCCEEDED(ds->QueryInterface(__uuidof(ID3D9VkInteropTexture),reinterpret_cast<void**>(tex.put())))&&tex.p,"depth interop unavailable");
@@ -134,6 +148,7 @@ public:
   if(!device)setup(d,ci.format,w,h);
   require(width==w&&height==h&&format==ci.format,"depth history extent/format changed");
   const bool compareOnly=push.flags[1]==1;
+  lateSnapshot=false;
   require(!compareOnly||initialized,"late comparison without early depth");
   if(!initialized||compareOnly)push.flags[0]=0;
   if(initialized){check(vkResetCommandPool(device,pool,0),"reset command pool");check(vkResetFences(device,1,&fence),"reset fence");}
@@ -144,16 +159,13 @@ public:
   vkUpdateDescriptorSets(device,5,writes,0,nullptr);
   VkImageAspectFlags aspects=VK_IMAGE_ASPECT_DEPTH_BIT;if(ci.format!=VK_FORMAT_D32_SFLOAT)aspects|=VK_IMAGE_ASPECT_STENCIL_BIT;
   VkImageSubresourceRange range{aspects,0,1,0,1};
-  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(cmd,&begin),"begin");
-  barrier(sourceCopy.image,aspects,initialized?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,initialized?VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT:VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,initialized?VK_ACCESS_SHADER_READ_BIT:0,VK_ACCESS_TRANSFER_WRITE_BIT);
+  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(cmd,&begin),"begin copy");clockBegin();
+  barrier(sourceCopy.image,aspects,initialized?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,initialized?(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT):VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,initialized?VK_ACCESS_SHADER_READ_BIT:0,VK_ACCESS_TRANSFER_WRITE_BIT);
   // DXVK transitions the actual source. The private copy has separate ownership.
   VkImageCopy copy{};copy.srcSubresource={VK_IMAGE_ASPECT_DEPTH_BIT,0,0,1};copy.dstSubresource=copy.srcSubresource;copy.extent={w,h,1};
   vkCmdCopyImage(cmd,src,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,sourceCopy.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
   barrier(sourceCopy.image,aspects,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT);
-  for(auto* i:{&depth[0],&depth[1],&motion})barrier(i->image,VK_IMAGE_ASPECT_COLOR_BIT,initialized?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_GENERAL,initialized?VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT:VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,initialized?(VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT):0,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-  bufferBarrier(VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_HOST_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
-  vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeLayout,0,1,&set,0,nullptr);vkCmdPushConstants(cmd,pipeLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);vkCmdDispatch(cmd,(w+7)/8,(h+7)/8,1);
-  bufferBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_HOST_READ_BIT);check(vkEndCommandBuffer(cmd),"end");
+  clockEnd();check(vkEndCommandBuffer(cmd),"end copy");
   struct Restore{Probe& p;ID3D9VkInteropTexture* tex;VkImageSubresourceRange range;VkImageLayout old;bool active=true;void apply()noexcept{if(!active)return;p.drain();p.interop->TransitionTextureLayout(tex,&range,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,old);p.interop->FlushRenderingCommands();active=false;}~Restore(){apply();}};
   const auto startSource=std::chrono::steady_clock::now();
   interop->TransitionTextureLayout(tex.p,&range,original,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -163,11 +175,23 @@ public:
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
   interop->LockSubmissionQueue();VkResult submitted=vkQueueSubmit(queue,1,&submit,fence);interop->ReleaseSubmissionQueue();check(submitted,"submit");pending=true;
   check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),"GPU diagnostic fence");pending=false;
-  const auto startRestore=std::chrono::steady_clock::now();
+  const auto startRestore=std::chrono::steady_clock::now();const double copyGpu=clockMs();
   restore.apply();require(interop->WaitForResource(ds,0),"DXVK restore wait");
   const auto endRestore=std::chrono::steady_clock::now();
+  // The engine-owned image is restored before private compute is recorded/submitted.
+  // The private submission has no dependency on a live D3D surface.
+  check(vkResetCommandPool(device,pool,0),"reset private pool");check(vkResetFences(device,1,&fence),"reset private fence");
+  check(vkBeginCommandBuffer(cmd,&begin),"begin private compute");clockBegin();
+  for(auto* i:{&depth[0],&depth[1],&motion})barrier(i->image,VK_IMAGE_ASPECT_COLOR_BIT,initialized?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_GENERAL,initialized?VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT:VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,initialized?(VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT):0,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+  bufferBarrier(VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_HOST_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+  vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeLayout,0,1,&set,0,nullptr);vkCmdPushConstants(cmd,pipeLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);vkCmdDispatch(cmd,(w+7)/8,(h+7)/8,1);
+  bufferBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_HOST_READ_BIT);clockEnd();check(vkEndCommandBuffer(cmd),"end private compute");
+  const auto startCompute=std::chrono::steady_clock::now();
+  interop->LockSubmissionQueue();submitted=vkQueueSubmit(queue,1,&submit,fence);interop->ReleaseSubmissionQueue();check(submitted,"submit private compute");pending=true;
+  check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),"private diagnostic fence");pending=false;
+  const auto endCompute=std::chrono::steady_clock::now();const double computeGpu=clockMs();
   VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};mr.memory=statsMemory;mr.size=VK_WHOLE_SIZE;check(vkInvalidateMappedMemoryRanges(device,1,&mr),"invalidate stats");
-  Result out{};std::memcpy(&out.evidence,mapped,sizeof(Evidence));out.width=w;out.height=h;out.format=uint32_t(ci.format);out.history=push.flags[0]!=0;out.sourceMs=std::chrono::duration<double,std::milli>(startSubmit-startSource).count();out.submitMs=std::chrono::duration<double,std::milli>(startRestore-startSubmit).count();out.restoreMs=std::chrono::duration<double,std::milli>(endRestore-startRestore).count();initialized=true;if(!compareOnly)write^=1u;return out;
+  Result out{};std::memcpy(&out.evidence,mapped,sizeof(Evidence));out.width=w;out.height=h;out.format=uint32_t(ci.format);out.history=push.flags[0]!=0;out.sourceMs=std::chrono::duration<double,std::milli>(startSubmit-startSource).count();out.copyWaitMs=std::chrono::duration<double,std::milli>(startRestore-startSubmit).count();out.computeWaitMs=std::chrono::duration<double,std::milli>(endCompute-startCompute).count();out.submitMs=out.copyWaitMs+out.computeWaitMs;out.copyGpuMs=copyGpu;out.computeGpuMs=computeGpu;out.restoreMs=std::chrono::duration<double,std::milli>(endRestore-startRestore).count();initialized=true;lateSnapshot=compareOnly;if(!compareOnly)write^=1u;return out;
  }
 };
 }

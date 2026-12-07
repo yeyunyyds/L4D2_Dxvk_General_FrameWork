@@ -8,14 +8,15 @@ layout(std430,binding=2) buffer Stats {
  uint projected,covered,valid,moving,invalid,decomposed,cameraMoving,boneMoving;
  uint maxMotion,maxCamera,maxBone;
  uint nearDepth,behindDepth,aheadDepth,clearDepth,unknownDepth,compositeModel,compositeCamera,compositeInvalid,compositeUnknown;
+ uint lateNear,lateBehind,lateAhead,lateClear,lateUnknown,gained,lost;
 } stats;
 layout(binding=3) uniform sampler2D cameraMotion;
 layout(rgba32f,binding=4) uniform writeonly image2D composite;
 layout(push_constant) uniform Mode {uint mode;} pass;
-shared uint sums[20];
+shared uint sums[27];
 void main(){
  uint lane=gl_LocalInvocationIndex;
- if(lane<20u)sums[lane]=0u;
+ if(lane<27u)sums[lane]=0u;
  barrier();
  ivec2 q=ivec2(gl_GlobalInvocationID.xy),size=textureSize(mask,0);
  if(all(lessThan(q,size))){
@@ -23,9 +24,17 @@ void main(){
   if(pass.mode==0u){
    if(m==1u){
     atomicAdd(sums[0],1u);
-    vec2 z=texelFetch(motion,q,0).xy;
+    vec4 sampleZ=texelFetch(motion,q,0);
+    vec2 z=sampleZ.xy;
     uint k=any(isnan(z))||any(isinf(z))||any(lessThan(z,vec2(0)))||any(greaterThan(z,vec2(1)))?15u:z.y>=.999999?14u:abs(z.x-z.y)<=.0002?11u:z.x>z.y?12u:13u;
     atomicAdd(sums[k],1u);
+    if(sampleZ.w>0.5){
+     z=sampleZ.xz;
+     uint l=any(isnan(z))||any(isinf(z))||any(lessThan(z,vec2(0)))||any(greaterThan(z,vec2(1)))?24u:z.y>=.999999?23u:abs(z.x-z.y)<=.0002?20u:z.x>z.y?21u:22u;
+     atomicAdd(sums[l],1u);
+     if(l==20u&&k!=11u)atomicAdd(sums[25],1u);
+     if(k==11u&&l!=20u)atomicAdd(sums[26],1u);
+    }
    }else if(m!=0u)atomicAdd(sums[4],1u);
   }
   else{
@@ -83,5 +92,12 @@ void main(){
   if(sums[17]!=0u)atomicAdd(stats.compositeCamera,sums[17]);
   if(sums[18]!=0u)atomicAdd(stats.compositeInvalid,sums[18]);
   if(sums[19]!=0u)atomicAdd(stats.compositeUnknown,sums[19]);
+  if(sums[20]!=0u)atomicAdd(stats.lateNear,sums[20]);
+  if(sums[21]!=0u)atomicAdd(stats.lateBehind,sums[21]);
+  if(sums[22]!=0u)atomicAdd(stats.lateAhead,sums[22]);
+  if(sums[23]!=0u)atomicAdd(stats.lateClear,sums[23]);
+  if(sums[24]!=0u)atomicAdd(stats.lateUnknown,sums[24]);
+  if(sums[25]!=0u)atomicAdd(stats.gained,sums[25]);
+  if(sums[26]!=0u)atomicAdd(stats.lost,sums[26]);
  }
 }

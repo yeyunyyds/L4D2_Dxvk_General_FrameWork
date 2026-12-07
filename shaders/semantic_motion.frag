@@ -12,6 +12,7 @@ layout(location=1) in float historyOK;
 layout(location=2) in float currentOK;
 #ifdef LDGF_HOST_DIAGNOSTIC
 layout(location=3) in vec4 cameraOnlyClip;
+layout(binding=5) uniform sampler2D lateDepth;
 layout(push_constant) uniform Draw {uint currentBase;uint previousBase;uint count;uint historyValid;uint mode;} draw;
 layout(location=0) out vec4 velocity;
 #else
@@ -24,7 +25,7 @@ void main(){
   if(currentOK<0.999999||any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,size))||
      any(notEqual(textureSize(currentDepth,0),size)))discard;
 #ifdef LDGF_HOST_DIAGNOSTIC
-  if(draw.mode==0u){float z=texelFetch(currentDepth,q,0).r;velocity=vec4(gl_FragCoord.z,z,0,0);coverage=1u;return;}
+  if(draw.mode==0u){float z=texelFetch(currentDepth,q,0).r;float late=camera.policy.z>0.5?texelFetch(lateDepth,q,0).r:-1.0;velocity=vec4(gl_FragCoord.z,z,late,camera.policy.z);coverage=1u;return;}
 #endif
   float z=texelFetch(currentDepth,q,0).r;
   float tol=camera.policy.x;

@@ -2,8 +2,8 @@
 // Probe; the source DXVK image is never touched here. Bounded diagnostic.
 private:
  struct RasterBuffer{VkBuffer b{};VkDeviceMemory m{};void* ptr=nullptr;VkDeviceSize size=0;};
- struct RasterStats{uint32_t projected,covered,valid,moving,invalid,decomposed,cameraMoving,boneMoving,maxMotion,maxCamera,maxBone,nearDepth,behindDepth,aheadDepth,clearDepth,unknownDepth,compositeModel,compositeCamera,compositeInvalid,compositeUnknown;};
- static_assert(sizeof(RasterStats)==80,"stats ABI");
+ struct RasterStats{uint32_t projected,covered,valid,moving,invalid,decomposed,cameraMoving,boneMoving,maxMotion,maxCamera,maxBone,nearDepth,behindDepth,aheadDepth,clearDepth,unknownDepth,compositeModel,compositeCamera,compositeInvalid,compositeUnknown,lateNear,lateBehind,lateAhead,lateClear,lateUnknown,gained,lost;};
+ static_assert(sizeof(RasterStats)==108,"stats ABI");
  struct RasterResources{
   RasterBuffer bufs[6]{};Image mv{},mask{},nearest{},composite{};
   bool compositeInitialized=false;
@@ -11,8 +11,8 @@ private:
   VkPipelineLayout pl{},statsPl{};VkRenderPass rp{};VkFramebuffer fb{};VkPipeline pipe{},statsPipe{};
   VkShaderModule vs{},fs{},cs{};
   PFN_vkDestroyRenderPass destroyPass=nullptr;PFN_vkDestroyFramebuffer destroyFb=nullptr;
-  std::vector<std::shared_ptr<const ldgf_live::geo::Mesh>> meshes;
-  std::vector<std::vector<uint32_t>> selections;
+  struct GeometrySlot{RasterBuffer vb{},ib{};std::shared_ptr<const ldgf_live::geo::Mesh> mesh;std::vector<uint32_t> selection;};
+  GeometrySlot geometry[4]{};
  } rr;
  void dropRasterBuffer(RasterBuffer& b)noexcept{
   if(b.ptr)vkUnmapMemory(device,b.m);if(b.b)vkDestroyBuffer(device,b.b,nullptr);if(b.m)vkFreeMemory(device,b.m,nullptr);b={};
@@ -31,24 +31,24 @@ private:
   if(rr.vs)vkDestroyShaderModule(device,rr.vs,nullptr);
   if(rr.fs)vkDestroyShaderModule(device,rr.fs,nullptr);
   if(rr.cs)vkDestroyShaderModule(device,rr.cs,nullptr);
-  drop(rr.composite);drop(rr.nearest);drop(rr.mask);drop(rr.mv);for(auto& b:rr.bufs)dropRasterBuffer(b);
+  drop(rr.composite);drop(rr.nearest);drop(rr.mask);drop(rr.mv);for(auto& b:rr.bufs)dropRasterBuffer(b);for(auto& slot:rr.geometry){dropRasterBuffer(slot.vb);dropRasterBuffer(slot.ib);}
   rr={};
  }
 public:
- struct RasterResult{uint32_t projected=0,covered=0,valid=0,moving=0,invalid=0,decomposed=0,cameraMoving=0,boneMoving=0;uint32_t nearDepth=0,behindDepth=0,aheadDepth=0,clearDepth=0,unknownDepth=0,compositeModel=0,compositeCamera=0,compositeInvalid=0,compositeUnknown=0;float maxMotion=0,maxCamera=0,maxBone=0;bool pipelineReused=false,geometryReused=false;};
+ struct RasterResult{uint32_t projected=0,covered=0,valid=0,moving=0,invalid=0,decomposed=0,cameraMoving=0,boneMoving=0;uint32_t nearDepth=0,behindDepth=0,aheadDepth=0,clearDepth=0,unknownDepth=0,compositeModel=0,compositeCamera=0,compositeInvalid=0,compositeUnknown=0;float maxMotion=0,maxCamera=0,maxBone=0;uint32_t lateNear=0,lateBehind=0,lateAhead=0,lateClear=0,lateUnknown=0,gained=0,lost=0,reusedModels=0;bool lateAvailable=false;double gpuMs=-1;bool pipelineReused=false,geometryReused=false;};
  RasterResult raster(const std::vector<ldgf_live::DrawInput>& inputs,const float* nowClip,const float* prevClip){
   require(initialized&&device&&queue&&graphicsQueue&&!inputs.empty()&&inputs.size()<=4&&uint64_t(width)*height<=4194304,"raster prerequisites");
-  struct Span{uint32_t first,count,vertex,bone,bones;};
+  struct Span{uint32_t slot,count,bone,bones;};
   std::vector<Span> spans;std::vector<ldgf_live::geo::Affine> now,prev;
-  size_t vertices=0,indices=0;bool same=rr.meshes.size()==inputs.size();
+  size_t vertices=0,indices=0;
   for(size_t i=0;i<inputs.size();++i){
    const auto& in=inputs[i];
    require(in.mesh&&!in.indices.empty()&&!in.current.empty()&&in.current.size()==in.previous.size()&&in.current.size()<=256,"batch input");
-   spans.push_back({uint32_t(indices),uint32_t(in.indices.size()),uint32_t(vertices),uint32_t(now.size()),uint32_t(in.current.size())});
+   spans.push_back({0,uint32_t(in.indices.size()),uint32_t(now.size()),uint32_t(in.current.size())});
    vertices+=in.mesh->vertices.size();indices+=in.indices.size();
    require(vertices<=500000&&indices<=3000000,"batch geometry cap");
    now.insert(now.end(),in.current.begin(),in.current.end());prev.insert(prev.end(),in.previous.begin(),in.previous.end());
-   if(same&&(rr.meshes[i]!=in.mesh||rr.selections[i]!=in.indices))same=false;
+
   }
   auto loader=GetModuleHandleW(L"vulkan-1.dll");require(loader!=nullptr,"raster loader");
   auto gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(loader,"vkGetInstanceProcAddr"));require(gipa!=nullptr,"raster instance proc");
@@ -93,14 +93,24 @@ public:
    cp.limits[0]=cp.limits[1]=uint32_t(now.size());cp.limits[2]=width;cp.limits[3]=height;
    cp.policy[0]=.0002f;cp.policy[1]=.003f;
    result.pipelineReused=pipe!=VK_NULL_HANDLE;
-   result.geometryReused=same;
-   if(!same){
-    std::vector<ldgf_live::geo::Vertex> verts;std::vector<uint32_t> inds;
-    verts.reserve(vertices);inds.reserve(indices);rr.meshes.clear();rr.selections.clear();
-    for(const auto& in:inputs){verts.insert(verts.end(),in.mesh->vertices.begin(),in.mesh->vertices.end());inds.insert(inds.end(),in.indices.begin(),in.indices.end());rr.meshes.push_back(in.mesh);rr.selections.push_back(in.indices);}
-    buffer(bufs[0],verts.size()*sizeof(ldgf_live::geo::Vertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,verts.data());
-    buffer(bufs[1],inds.size()*4,VK_BUFFER_USAGE_INDEX_BUFFER_BIT,inds.data());
+   result.lateAvailable=lateSnapshot;cp.policy[2]=lateSnapshot?1.f:0.f;
+   // Reserve reusable slots before replacing any unmatched geometry.
+   bool used[4]{};std::vector<int> slots(inputs.size(),-1);
+   for(size_t i=0;i<inputs.size();++i)for(int j=0;j<4;++j)if(!used[j]&&rr.geometry[j].mesh==inputs[i].mesh&&rr.geometry[j].selection==inputs[i].indices){used[j]=true;slots[i]=j;++result.reusedModels;break;}
+   for(size_t i=0;i<inputs.size();++i){
+    const auto& in=inputs[i];int j=slots[i];
+    if(j<0){
+     for(int k=0;k<4;++k)if(!used[k]&&!rr.geometry[k].mesh){j=k;break;}
+     if(j<0)for(int k=0;k<4;++k)if(!used[k]){j=k;break;}
+     require(j>=0,"geometry slot");used[j]=true;
+     auto& slot=rr.geometry[j];
+     buffer(slot.vb,in.mesh->vertices.size()*sizeof(ldgf_live::geo::Vertex),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,in.mesh->vertices.data());
+     buffer(slot.ib,in.indices.size()*4,VK_BUFFER_USAGE_INDEX_BUFFER_BIT,in.indices.data());
+     slot.mesh=in.mesh;slot.selection=in.indices;
+    }
+    spans[i].slot=uint32_t(j);
    }
+   result.geometryReused=result.reusedModels==inputs.size();
    buffer(bufs[2],sizeof(cp),VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,&cp);
    // Fixed palette capacity: descriptors and allocations remain stable.
    buffer(bufs[3],1024*48u,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,nullptr);
@@ -119,10 +129,10 @@ public:
     {1,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT,nullptr},
     {2,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_VERTEX_BIT,nullptr},
     {3,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},
-    {4,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr}};
-   VkDescriptorSetLayoutCreateInfo sci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};sci.bindingCount=5;sci.pBindings=bindings;
+    {4,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr},{5,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr}};
+   VkDescriptorSetLayoutCreateInfo sci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};sci.bindingCount=6;sci.pBindings=bindings;
    check(vkCreateDescriptorSetLayout(device,&sci,nullptr,&sl),"raster descriptor layout");
-   VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,2},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,2}};
+   VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,1},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,2},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,3}};
    VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};dpi.maxSets=1;dpi.poolSizeCount=3;dpi.pPoolSizes=sizes;
    check(vkCreateDescriptorPool(device,&dpi,nullptr,&dp),"raster descriptor pool");
    VkDescriptorSetAllocateInfo dai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};dai.descriptorPool=dp;dai.descriptorSetCount=1;dai.pSetLayouts=&sl;
@@ -179,13 +189,15 @@ public:
    }
    VkDescriptorBufferInfo bis[]={{bufs[2].b,0,sizeof(cp)},{bufs[3].b,0,VK_WHOLE_SIZE},{bufs[4].b,0,VK_WHOLE_SIZE}};
    // run() flips write after completion. The last completed depth is write^1.
-   VkDescriptorImageInfo dis[]={{sampler,depth[write^1u].view,VK_IMAGE_LAYOUT_GENERAL},{sampler,depth[write].view,VK_IMAGE_LAYOUT_GENERAL}};
-   VkWriteDescriptorSet writes[5]{};
-   for(unsigned i=0;i<5;++i){auto& x=writes[i];x.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;x.dstSet=ds;x.dstBinding=i;x.descriptorCount=1;x.descriptorType=i==0?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:i<3?VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;if(i<3)x.pBufferInfo=&bis[i];else x.pImageInfo=&dis[i-3];}
-   vkUpdateDescriptorSets(device,5,writes,0,nullptr);
+   VkDescriptorImageInfo dis[]={{sampler,depth[write^1u].view,VK_IMAGE_LAYOUT_GENERAL},{sampler,depth[write].view,VK_IMAGE_LAYOUT_GENERAL},{sampler,sourceCopy.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}};
+   VkWriteDescriptorSet writes[6]{};
+   for(unsigned i=0;i<6;++i){auto& x=writes[i];x.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;x.dstSet=ds;x.dstBinding=i;x.descriptorCount=1;x.descriptorType=i==0?VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:i<3?VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;if(i<3)x.pBufferInfo=&bis[i];else x.pImageInfo=&dis[i-3];}
+   vkUpdateDescriptorSets(device,6,writes,0,nullptr);
 
    check(vkResetCommandPool(device,pool,0),"raster reset pool");check(vkResetFences(device,1,&fence),"raster reset fence");
-   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(cmd,&bi),"raster begin");
+   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;check(vkBeginCommandBuffer(cmd,&bi),"raster begin");clockBegin();
+   VkImageAspectFlags copyAspects=VK_IMAGE_ASPECT_DEPTH_BIT;if(format!=VK_FORMAT_D32_SFLOAT)copyAspects|=VK_IMAGE_ASPECT_STENCIL_BIT;
+   barrier(sourceCopy.image,copyAspects,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_TRANSFER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_SHADER_READ_BIT);
    for(auto& z:depth)barrier(z.image,VK_IMAGE_ASPECT_COLOR_BIT,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_GENERAL,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_SHADER_READ_BIT);
    VkMemoryBarrier upload{VK_STRUCTURE_TYPE_MEMORY_BARRIER};upload.srcAccessMask=VK_ACCESS_HOST_WRITE_BIT;upload.dstAccessMask=VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT|VK_ACCESS_INDEX_READ_BIT|VK_ACCESS_UNIFORM_READ_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT|VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&upload,0,nullptr,0,nullptr);
@@ -195,11 +207,12 @@ public:
    for(uint32_t mode=0;mode<2;++mode){
    vkCmdBeginRenderPass(cmd,&rbi,VK_SUBPASS_CONTENTS_INLINE);
    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipe);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pl,0,1,&ds,0,nullptr);
-   VkDeviceSize off=0;vkCmdBindVertexBuffers(cmd,0,1,&bufs[0].b,&off);vkCmdBindIndexBuffer(cmd,bufs[1].b,0,VK_INDEX_TYPE_UINT32);
+   VkDeviceSize off=0;
    for(const auto& span:spans){
+    const auto& slot=rr.geometry[span.slot];vkCmdBindVertexBuffers(cmd,0,1,&slot.vb.b,&off);vkCmdBindIndexBuffer(cmd,slot.ib.b,0,VK_INDEX_TYPE_UINT32);
     uint32_t push[5]={span.bone,span.bone,span.bones,1,mode};
     vkCmdPushConstants(cmd,pl,VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT,0,sizeof(push),push);
-    vkCmdDrawIndexed(cmd,span.count,1,span.first,int32_t(span.vertex),0);
+    vkCmdDrawIndexed(cmd,span.count,1,0,0,0);
    }
    vkCmdEndRenderPass(cmd);
    vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,rr.statsPipe);
@@ -214,10 +227,10 @@ public:
    for(auto& z:depth)barrier(z.image,VK_IMAGE_ASPECT_COLOR_BIT,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_GENERAL,VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
    VkMemoryBarrier readback{VK_STRUCTURE_TYPE_MEMORY_BARRIER};readback.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;readback.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&readback,0,nullptr,0,nullptr);
-   check(vkEndCommandBuffer(cmd),"raster end");
+   clockEnd();check(vkEndCommandBuffer(cmd),"raster end");
    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};si.commandBufferCount=1;si.pCommandBuffers=&cmd;
    interop->LockSubmissionQueue();const auto submitted=vkQueueSubmit(queue,1,&si,fence);interop->ReleaseSubmissionQueue();check(submitted,"raster submit");pending=true;
-   check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),"raster fence");pending=false;rr.compositeInitialized=true;
+   check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),"raster fence");pending=false;rr.compositeInitialized=true;result.gpuMs=clockMs();
    VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};mr.memory=bufs[5].m;mr.size=VK_WHOLE_SIZE;
    check(vkInvalidateMappedMemoryRanges(device,1,&mr),"raster stats readback");
    RasterStats evidence{};std::memcpy(&evidence,bufs[5].ptr,sizeof(evidence));
@@ -226,6 +239,8 @@ public:
    result.nearDepth=evidence.nearDepth;result.behindDepth=evidence.behindDepth;result.aheadDepth=evidence.aheadDepth;result.clearDepth=evidence.clearDepth;result.unknownDepth=evidence.unknownDepth;
    result.compositeModel=evidence.compositeModel;result.compositeCamera=evidence.compositeCamera;result.compositeInvalid=evidence.compositeInvalid;result.compositeUnknown=evidence.compositeUnknown;
    require(uint64_t(result.nearDepth)+result.behindDepth+result.aheadDepth+result.clearDepth+result.unknownDepth==result.projected&&uint64_t(result.compositeModel)+result.compositeCamera+result.compositeInvalid+result.compositeUnknown==uint64_t(width)*height,"coverage/composite partition");
+   result.lateNear=evidence.lateNear;result.lateBehind=evidence.lateBehind;result.lateAhead=evidence.lateAhead;result.lateClear=evidence.lateClear;result.lateUnknown=evidence.lateUnknown;result.gained=evidence.gained;result.lost=evidence.lost;
+   require(uint64_t(result.lateNear)+result.lateBehind+result.lateAhead+result.lateClear+result.lateUnknown==(result.lateAvailable?result.projected:0)&&uint64_t(result.nearDepth)+result.gained==uint64_t(result.lateAvailable?result.lateNear:result.nearDepth)+result.lost,"late coverage partition");
    result.maxMotion=asFloat(evidence.maxMotion);result.maxCamera=asFloat(evidence.maxCamera);result.maxBone=asFloat(evidence.maxBone);
    require(result.covered<=result.projected&&result.valid<=result.covered&&result.decomposed<=result.valid&&result.boneMoving<=result.decomposed&&result.cameraMoving<=result.decomposed&&result.moving<=result.valid,"raster stats invariant");
   }catch(...){drain();destroyRaster();throw;}

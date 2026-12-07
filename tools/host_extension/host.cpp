@@ -97,8 +97,10 @@ void rasterAccepted(State& s,uint32_t presentUid){
   const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
   ++s.rasterCompleted;
   std::fprintf(logFile,"LDGF_RASTER device=%u generation=%u burst=%u view=%u frame=%u present_uid=%u phase=%u,%u,%08x models=%zu bones=%zu triangles=%zu covered=%u valid=%u moving=%u invalid=%u max_motion_px=%.9g raster_ms=%.3f gpu_draw_completed=1 native_depth_candidate=1 coverage_verified=0 candidate_identity=1\n",s.id,s.generation,s.gpuBursts,g.view,g.frame,presentUid,g.kind,g.call,g.flags,batch.size(),bones,indices/3,result.covered,result.valid,result.moving,result.invalid,double(result.maxMotion),ms);
-  std::fprintf(logFile,"LDGF_RASTER_EVIDENCE view=%u burst=%u projected=%u covered=%u valid=%u decomposed=%u camera_moving=%u bone_moving=%u max_camera_px=%.9g max_bone_px=%.9g view_delta=%.9g clip_delta=%.9g pipeline_reused=%u geometry_reused=%u readback_bytes=80\n",g.view,s.gpuBursts,result.projected,result.covered,result.valid,result.decomposed,result.cameraMoving,result.boneMoving,double(result.maxCamera),double(result.maxBone),double(g.viewDelta),double(g.clipDelta),unsigned(result.pipelineReused),unsigned(result.geometryReused));
+  std::fprintf(logFile,"LDGF_RASTER_EVIDENCE view=%u burst=%u projected=%u covered=%u valid=%u decomposed=%u camera_moving=%u bone_moving=%u max_camera_px=%.9g max_bone_px=%.9g view_delta=%.9g clip_delta=%.9g pipeline_reused=%u geometry_reused=%u readback_bytes=108\n",g.view,s.gpuBursts,result.projected,result.covered,result.valid,result.decomposed,result.cameraMoving,result.boneMoving,double(result.maxCamera),double(result.maxBone),double(g.viewDelta),double(g.clipDelta),unsigned(result.pipelineReused),unsigned(result.geometryReused));
   std::fprintf(logFile,"LDGF_COVERAGE view=%u projected=%u nearest_depth_match=%u model_behind_native=%u model_ahead_native=%u native_clear=%u unknown_depth=%u\n",g.view,result.projected,result.nearDepth,result.behindDepth,result.aheadDepth,result.clearDepth,result.unknownDepth);
+  std::fprintf(logFile,"LDGF_RASTER_TIMING view=%u gpu_ms=%.3f reused_models=%u models=%zu\n",g.view,result.gpuMs,result.reusedModels,batch.size());
+  if(result.lateAvailable)std::fprintf(logFile,"LDGF_COVERAGE_AB view=%u projected=%u early_match=%u late_match=%u late_behind=%u late_ahead=%u late_clear=%u late_unknown=%u gained=%u lost=%u certified=0\n",g.view,result.projected,result.nearDepth,result.lateNear,result.lateBehind,result.lateAhead,result.lateClear,result.lateUnknown,result.gained,result.lost);
   std::fprintf(logFile,"LDGF_COMPOSITE view=%u model_candidate=%u camera_candidate=%u model_invalid=%u unknown=%u certified=0\n",g.view,result.compositeModel,result.compositeCamera,result.compositeInvalid,result.compositeUnknown);
  }catch(const std::exception& e){
   std::fprintf(logFile,"LDGF_RASTER_REFUSED view=%u frame=%u reason=%s\n",g.view,g.frame,e.what());
@@ -275,6 +277,7 @@ void gpuProbe(State& s,const ldgf_bridge::Camera& c,IDirect3DDevice9* device,uin
   const double probeMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
   const auto& e=result.evidence;++s.gpuCompleted;
   std::fprintf(logFile,"LDGF_DEPTH_TIMING view=%u burst=%u source_wait_ms=%.3f submit_fence_ms=%.3f restore_wait_ms=%.3f total_ms=%.3f\n",c.view,s.gpuBursts,result.sourceMs,result.submitMs,result.restoreMs,probeMs);
+  std::fprintf(logFile,"LDGF_DEPTH_SPLIT view=%u burst=%u copy_wait_ms=%.3f copy_gpu_ms=%.3f private_wait_ms=%.3f private_gpu_ms=%.3f async=0\n",c.view,s.gpuBursts,result.copyWaitMs,result.copyGpuMs,result.computeWaitMs,result.computeGpuMs);
   std::fprintf(logFile,"LDGF_GPU device=%u generation=%u uid=%u view=%u frame=%u kind=%u call=%u flags=%08x extent=%u,%u vk_format=%u samples=%u finite=%u nonclear=%u min=%.9g max=%.9g history=%u history_reason=%s projection_delta=%.9g projected=%u depth_match=%u depth_rejected=%u moving=%u max_motion_px=%.9g gpu_copy_completed=1 camera_only=1 double_buffered=1 burst=%u attempt=%u view_delta=%.9g clip_delta=%.9g probe_ms=%.3f\n",s.id,s.generation,uid,c.view,s.frames+1,c.kind,c.call,c.flags,result.width,result.height,result.format,e.samples,e.finiteDepth,e.nonclear,double(ldgf_depth::asFloat(e.minBits)),double(ldgf_depth::asFloat(e.maxBits)),unsigned(result.history),history,double(projectionDelta),e.projected,e.depthMatch,e.disoccluded,e.moving,double(ldgf_depth::asFloat(e.maxMotionBits)),s.gpuBursts,s.gpuBurstAttempts,double(viewDelta),double(clipDelta),probeMs);
   // Reject an empty or numerically invalid capture as a phase candidate.
   // The copy finished and layout has been restored, so a later phase may
@@ -304,7 +307,7 @@ bool openLog(){
  wchar_t* tail=wcsrchr(path,L'\\');
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
  if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
- std::fprintf(logFile,"LDGF_HOST schema=9 x64 diagnostic_only=1 live_raster_candidate=1 max_raster_attempts=12 gpu_stats=1 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=per_burst_dynamic world_depth_verified=0\n");std::fflush(logFile);return true;
+ std::fprintf(logFile,"LDGF_HOST schema=10 x64 diagnostic_only=1 live_raster_candidate=1 max_raster_attempts=12 gpu_stats=1 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=per_burst_dynamic world_depth_verified=0\n");std::fflush(logFile);return true;
 }
 }
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV1(uint32_t version,ldb_host::Api* out){
