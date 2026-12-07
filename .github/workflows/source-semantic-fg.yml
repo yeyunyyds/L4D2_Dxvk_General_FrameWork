@@ -9,6 +9,8 @@ on:
       - 'scripts/semantic_motion_replay.py'
       - 'tests/semantic_replay_fixture.py'
       - 'tools/studio_observer/**'
+      - 'tools/host_extension/**'
+      - 'integration/host_extension/**'
       - 'shaders/semantic_motion.*'
       - 'tests/semantic_*_cases.cpp'
       - 'tests/test_semantic_game_probe.py'
@@ -159,4 +161,26 @@ jobs:
         with:
           name: ldgf-studio-observer-l4n-x86
           path: observer-package/
+          if-no-files-found: error
+
+  host-extension:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S tools/host_extension -B build/host-extension -A x64
+      - run: cmake --build build/host-extension --config Release --parallel
+      - name: Verify native DLL load, exports and bounded message decoding
+        shell: pwsh
+        run: |
+          & build/host-extension/Release/host_extension_test.exe (Resolve-Path build/host-extension/Release/LDBHostExtension.dll).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Host extension fixture failed' }
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force host-package/HostPlugins | Out-Null
+          Copy-Item build/host-extension/Release/LDBHostExtension.dll host-package/HostPlugins/
+          Copy-Item tools/host_extension/README.txt host-package/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldgf-ldb-host-x64
+          path: host-package/
           if-no-files-found: error

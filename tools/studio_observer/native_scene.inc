@@ -4,8 +4,10 @@
 std::atomic<DWORD> nativeEngine{0};
 std::atomic<DWORD> nativeDevice{0},nativeDeviceThread{0},nativeDeviceEpoch{0},nativeDxvk{0};
 std::atomic<ldgf_native::Mark> nativeMark{nullptr};
+std::atomic<DWORD> bridgeMode{0},bridgeSent{0},bridgeFailed{0};
 void noteNativeDevice(void* d,bool dxvk) noexcept {
  nativeMark.store(nullptr,std::memory_order_release);
+ bridgeMode.store(0,std::memory_order_release);
  // Discover the single explicit export once at device creation, even if
  // L4N renamed the actual backend module. Never scan each draw.
  if(d&&dxvk){
@@ -128,10 +130,54 @@ void nativeDepth(NativeScene& n) noexcept {
  }
  n.deviceStatus=3;
 }
+// Included inside Studio observer's private namespace.
+// Same-thread bounded diagnostic submissions only; release COM on every call.
+// No persistent device/stream reference and no new hook.
+struct BridgeLease {
+ ldb_extension::IStream* stream=nullptr;
+ ~BridgeLease(){if(stream)stream->Release();}
+ bool open(DWORD device,DWORD tid) {
+  if(!device||nativeDeviceThread.load()!=tid||nativeDevice.load(std::memory_order_acquire)!=device)return false;
+  if(bridgeMode.load()==2||bridgeMode.load()==3)return false;
+  if(!nativeDeviceSlots(device))return false;
+  auto d=reinterpret_cast<IDirect3DDevice9*>(device);
+  HRESULT hr=d->QueryInterface(ldb_extension::StreamGuid,reinterpret_cast<void**>(&stream));
+  if(FAILED(hr)||!stream){bridgeMode.store(2);return false;}
+  hr=stream->Activate(ldb_extension::Version);
+  if(hr!=S_OK){bridgeMode.store(3);++bridgeFailed;return false;}
+  bridgeMode.store(1);return true;
+ }
+ bool send(uint32_t type,const void* data,uint32_t bytes) {
+  if(!stream)return false;
+  if(stream->Submit(ldgf_bridge::Channel,type,data,bytes)==S_OK){++bridgeSent;return true;}
+  ++bridgeFailed;bridgeMode.store(3);return false;
+ }
+};
+bool bridgeCamera(NativeScene& n){
+ BridgeLease lease;
+ if(!lease.open(n.device,n.tid))return false;
+ ldgf_bridge::Camera c{};c.view=n.view;c.kind=n.kind;c.width=n.width;c.height=n.height;
+ std::memcpy(c.clip,n.clip,64);std::memcpy(c.worldView,n.viewMatrix,64);
+ return lease.send(ldgf_bridge::CameraType,&c,sizeof(c));
+}
+bool bridgePose(const RecordSample& s,DWORD view){
+ if(bridgeMode.load()!=1||s.status!=5||!s.entity||!s.checksum||(s.kind!=0&&s.kind!=2)||!s.bones||s.bones>ldgf_bridge::MaxBones)return false;
+ BridgeLease lease;if(!lease.open(nativeDevice.load(),GetCurrentThreadId()))return false;
+ ldgf_bridge::Pose p{};auto& h=p.h;h.view=view;h.kind=s.kind;
+ h.identity=ldgf_bridge::identity(s.entity,s.instanceWord,s.checksum);
+ h.checksum=s.checksum;h.lod=s.lod;h.body=s.body;h.skin=s.skin;h.bones=s.bones;h.flags=s.flags;
+ std::memcpy(h.modelName,s.modelName.data(),64);
+ std::memcpy(p.matrices,s.matrices.data(),s.bones*48u);
+ return lease.send(ldgf_bridge::PoseType,&p,sizeof(h)+s.bones*48u);
+}
+
 void captureNative(NativeScene& n,DWORD view,DWORD kind,DWORD call,DWORD flags) noexcept {
  if(n.ready.load(std::memory_order_relaxed))return;
  n.view=view;n.kind=kind;n.call=call;n.flags=flags;n.tid=GetCurrentThreadId();n.tick=GetTickCount();
- nativeCamera(n);nativeDepth(n);
+ nativeCamera(n);
+ n.device=nativeDevice.load(std::memory_order_acquire);n.epoch=nativeDeviceEpoch.load();n.dxvk=nativeDxvk.load();
+ if(n.cameraStatus==4&&bridgeCamera(n))n.deviceStatus=4; // Host owns GPU resources
+ else if(bridgeMode.load()!=1&&bridgeMode.load()!=3)nativeDepth(n);
  static thread_local DWORD markedView=0;
  if(n.deviceStatus==3&&n.cameraStatus==4&&n.view!=markedView){
   if(auto mark=nativeMark.load(std::memory_order_acquire)){

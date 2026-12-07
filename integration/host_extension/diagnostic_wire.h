@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <cstdint>
+#include <cstddef>
+#include <cstring>
+#include <cmath>
+#include <initializer_list>
+namespace ldgf_bridge {
+constexpr uint32_t Channel=0x4647444cu,Version=1,CameraType=1,PoseType=2,MaxBones=256;
+#pragma pack(push,4)
+struct Camera {
+ uint32_t version=Version,view=0,kind=0,width=0,height=0;
+ float clip[16]{},worldView[16]{};
+};
+struct PoseHeader {
+ uint32_t version=Version,view=0,kind=0,identity=0,checksum=0,lod=0,body=0,skin=0,bones=0,flags=0;
+ unsigned char modelName[64]{};
+};
+struct Pose {
+ PoseHeader h{};
+ float matrices[MaxBones*12]{};
+};
+#pragma pack(pop)
+static_assert(sizeof(Camera)==148 && sizeof(PoseHeader)==104 && sizeof(Pose)==12392,"LDGF wire size");
+inline bool finite(const float* p,size_t n) {
+ for(size_t i=0;i<n;++i)if(!std::isfinite(p[i])||std::abs(p[i])>1e8f)return false;
+ return true;
+}
+inline bool camera(const void* bytes,size_t size,Camera& out) {
+ if(!bytes||size!=sizeof(Camera))return false;
+ std::memcpy(&out,bytes,size);
+ bool nonzero=false;for(float x:out.clip)nonzero|=x!=0;
+ return out.version==Version&&out.view&&out.kind<=2&&out.width&&out.width<=16384&&out.height&&out.height<=16384&&nonzero&&finite(out.clip,16)&&finite(out.worldView,16);
+}
+inline bool pose(const void* bytes,size_t size,Pose& out) {
+ if(!bytes||size<sizeof(PoseHeader)||size>sizeof(Pose))return false;
+ std::memcpy(&out.h,bytes,sizeof(out.h));
+ const auto& h=out.h;
+ if(h.version!=Version||!h.view||(h.kind!=0&&h.kind!=2)||!h.identity||!h.checksum||!h.bones||h.bones>MaxBones||size!=sizeof(PoseHeader)+h.bones*48u)return false;
+ std::memcpy(out.matrices,static_cast<const unsigned char*>(bytes)+sizeof(PoseHeader),h.bones*48u);
+ return finite(out.matrices,h.bones*12u);
+}
+// Opaque diagnostic hash only; no cross-process address dereference or
+// claim that this identifies an entity incarnation.
+inline uint32_t identity(uint32_t entity,uint32_t instance,uint32_t checksum) {
+ uint32_t h=2166136261u;
+ for(uint32_t x : {entity,instance,checksum})for(unsigned i=0;i<4;++i){h^=(x>>(8*i))&255u;h*=16777619u;}
+ return h?h:1;
+}
+}

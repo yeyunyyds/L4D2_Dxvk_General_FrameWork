@@ -6,6 +6,8 @@
 #include <d3d9.h>
 #include <tlhelp32.h>
 #include "../../integration/native_dxvk/native_api.h"
+#include "../../integration/host_extension/host_extension_client_api.h"
+#include "../../integration/host_extension/diagnostic_wire.h"
 #include <bcrypt.h>
 #include <MinHook.h>
 #include <intrin.h>
@@ -219,6 +221,7 @@ struct CohortView {
  NativeScene native[3][2];
  CohortRecord records[3][cohortCap];
  DWORD matrixUsed=0;
+ DWORD bridgePoses[3]{};
  std::array<float,cohortMatrixCap*12> matrices{};
 };
 CohortView cohorts[cohortViews];
@@ -273,6 +276,8 @@ void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD
     out.matrixOffset=v.matrixUsed;out.matrixCount=tmp.bones;
     std::memcpy(v.matrices.data()+v.matrixUsed*12,tmp.matrices.data(),tmp.bones*48u);
     v.matrixUsed+=tmp.bones;
+    // At most four published poses per supported path per cohort view.
+    if(v.bridgePoses[kind]<4&&bridgePose(tmp,viewSerial))++v.bridgePoses[kind];
    }
   }
   out.ready.store(true,std::memory_order_release);
@@ -406,6 +411,7 @@ bool checkEntry(const Entry& e,DWORD base=0){
  return ReadProcessMemory(GetCurrentProcess(),addr,actual,n,&got)&&got==n&&std::memcmp(expected,actual,n)==0;
 }
 void report(FILE* f,unsigned second){
+ std::fprintf(f,"BRIDGE t=%u mode=%lu sent=%lu failed=%lu\n",second,bridgeMode.load(),bridgeSent.load(),bridgeFailed.load());
  std::fprintf(f,"VIEW t=%u started=%lu completed=%lu nested=%lu owner=%lu inside=%lu,%lu,%lu outside=%lu,%lu,%lu\n",second,nextView.load(),completedViews.load(),nestedViews.load(),viewOwner.load(),inView[0].load(),inView[1].load(),inView[2].load(),outsideView[0].load(),outsideView[1].load(),outsideView[2].load());
  for(unsigned i=0;i<3;++i){
   auto& c=stats[i];
@@ -429,7 +435,7 @@ DWORD WINAPI worker(void*){
  const size_t remaining=std::size(path)-static_cast<size_t>(tail+1-path);
  if(wcscpy_s(tail+1,remaining,L"LDGF-Studio-Observer.log"))return 0;
  FILE* f=nullptr;if(_wfopen_s(&f,path,L"w")||!f)return 0;
- std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=9 x86 observer_only=1 loader=l4n\n");std::fflush(f);
+ std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=10 x86 observer_only=1 loader=l4n\n");std::fflush(f);
  HMODULE studio=nullptr;
  for(unsigned n=0;n<120&&!studio;++n){studio=GetModuleHandleW(L"studiorender.dll");if(!studio)Sleep(500);}
  if(!studio||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"studiorender.dll",&studio)||!checkFile(studio)){
@@ -500,7 +506,7 @@ public:
  virtual ~PluginV1()=default;
  virtual unsigned int GetInterfaceVersion(){return 2;}
  virtual const char* GetName(){return "LDGFStudioObserver";}
- virtual const char* GetVersion(){return "0.1.9";}
+ virtual const char* GetVersion(){return "0.2.0";}
  virtual void OnModuleLoaded(const char*,std::uintptr_t){}
  virtual void OnGameLaunch(){}
  virtual void OnD3DCreated(void*){}
