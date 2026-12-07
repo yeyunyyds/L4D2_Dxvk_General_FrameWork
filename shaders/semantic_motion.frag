@@ -24,10 +24,13 @@ void main(){
   if(currentOK<0.999999||any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,size))||
      any(notEqual(textureSize(currentDepth,0),size)))discard;
 #ifdef LDGF_HOST_DIAGNOSTIC
-  if(draw.mode==0u){velocity=vec4(0);coverage=1u;return;}
+  if(draw.mode==0u){float z=texelFetch(currentDepth,q,0).r;velocity=vec4(gl_FragCoord.z,z,0,0);coverage=1u;return;}
 #endif
   float z=texelFetch(currentDepth,q,0).r;
   float tol=camera.policy.x;
+#ifdef LDGF_HOST_DIAGNOSTIC
+  if(z>=0.999999)discard;
+#endif
   if(isnan(z)||isinf(z)||z<0||z>1||isnan(tol)||isinf(tol)||tol<0||abs(gl_FragCoord.z-z)>tol)discard;
 #ifdef LDGF_HOST_DIAGNOSTIC
   velocity=vec4(0);

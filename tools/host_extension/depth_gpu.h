@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <chrono>
 namespace ldgf_depth {
 template<class T> struct Ref {T* p=nullptr;~Ref(){if(p)p->Release();} T** put(){return &p;} T* operator->()const{return p;}};
 inline void check(VkResult r,const char* text){if(r!=VK_SUCCESS)throw std::runtime_error(std::string(text)+" VkResult="+std::to_string(int(r)));}
@@ -121,7 +122,8 @@ public:
  }
  void drain() noexcept{if(pending){interop->LockSubmissionQueue();vkQueueWaitIdle(queue);interop->ReleaseSubmissionQueue();pending=false;}}
  #include "live_raster.inc"
- struct Result{Evidence evidence{};uint32_t width=0,height=0,format=0;bool history=false;};
+ bool compatible(uint32_t w,uint32_t h,VkFormat fmt)const noexcept{return !device||(w==width&&h==height&&fmt==format);}
+ struct Result{Evidence evidence{};uint32_t width=0,height=0,format=0;bool history=false;double sourceMs=0,submitMs=0,restoreMs=0;};
  Result run(IDirect3DDevice9* d,IDirect3DSurface9* ds,uint32_t w,uint32_t h,Push push){
   Ref<ID3D9VkInteropTexture> tex;
   require(SUCCEEDED(ds->QueryInterface(__uuidof(ID3D9VkInteropTexture),reinterpret_cast<void**>(tex.put())))&&tex.p,"depth interop unavailable");
@@ -151,15 +153,19 @@ public:
   vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeLayout,0,1,&set,0,nullptr);vkCmdPushConstants(cmd,pipeLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);vkCmdDispatch(cmd,(w+7)/8,(h+7)/8,1);
   bufferBarrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_HOST_READ_BIT);check(vkEndCommandBuffer(cmd),"end");
   struct Restore{Probe& p;ID3D9VkInteropTexture* tex;VkImageSubresourceRange range;VkImageLayout old;bool active=true;void apply()noexcept{if(!active)return;p.drain();p.interop->TransitionTextureLayout(tex,&range,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,old);p.interop->FlushRenderingCommands();active=false;}~Restore(){apply();}};
+  const auto startSource=std::chrono::steady_clock::now();
   interop->TransitionTextureLayout(tex.p,&range,original,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   Restore restore{*this,tex.p,range,original};
   interop->FlushRenderingCommands();require(interop->WaitForResource(ds,0),"DXVK source wait");
+  const auto startSubmit=std::chrono::steady_clock::now();
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
   interop->LockSubmissionQueue();VkResult submitted=vkQueueSubmit(queue,1,&submit,fence);interop->ReleaseSubmissionQueue();check(submitted,"submit");pending=true;
   check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),"GPU diagnostic fence");pending=false;
+  const auto startRestore=std::chrono::steady_clock::now();
   restore.apply();require(interop->WaitForResource(ds,0),"DXVK restore wait");
+  const auto endRestore=std::chrono::steady_clock::now();
   VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};mr.memory=statsMemory;mr.size=VK_WHOLE_SIZE;check(vkInvalidateMappedMemoryRanges(device,1,&mr),"invalidate stats");
-  Result out{};std::memcpy(&out.evidence,mapped,sizeof(Evidence));out.width=w;out.height=h;out.format=uint32_t(ci.format);out.history=push.flags[0]!=0;initialized=true;write^=1u;return out;
+  Result out{};std::memcpy(&out.evidence,mapped,sizeof(Evidence));out.width=w;out.height=h;out.format=uint32_t(ci.format);out.history=push.flags[0]!=0;out.sourceMs=std::chrono::duration<double,std::milli>(startSubmit-startSource).count();out.submitMs=std::chrono::duration<double,std::milli>(startRestore-startSubmit).count();out.restoreMs=std::chrono::duration<double,std::milli>(endRestore-startRestore).count();initialized=true;write^=1u;return out;
  }
 };
 }

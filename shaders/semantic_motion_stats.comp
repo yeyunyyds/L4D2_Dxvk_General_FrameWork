@@ -7,18 +7,39 @@ layout(binding=1) uniform usampler2D mask;
 layout(std430,binding=2) buffer Stats {
  uint projected,covered,valid,moving,invalid,decomposed,cameraMoving,boneMoving;
  uint maxMotion,maxCamera,maxBone;
+ uint nearDepth,behindDepth,aheadDepth,clearDepth,unknownDepth,compositeModel,compositeCamera,compositeInvalid,compositeUnknown;
 } stats;
+layout(binding=3) uniform sampler2D cameraMotion;
+layout(rgba32f,binding=4) uniform writeonly image2D composite;
 layout(push_constant) uniform Mode {uint mode;} pass;
-shared uint sums[11];
+shared uint sums[20];
 void main(){
  uint lane=gl_LocalInvocationIndex;
- if(lane<11u)sums[lane]=0u;
+ if(lane<20u)sums[lane]=0u;
  barrier();
  ivec2 q=ivec2(gl_GlobalInvocationID.xy),size=textureSize(mask,0);
  if(all(lessThan(q,size))){
   uint m=texelFetch(mask,q,0).r;
-  if(pass.mode==0u){if(m==1u)atomicAdd(sums[0],1u);else if(m!=0u)atomicAdd(sums[4],1u);}
-  else if(m!=0u){
+  if(pass.mode==0u){
+   if(m==1u){
+    atomicAdd(sums[0],1u);
+    vec2 z=texelFetch(motion,q,0).xy;
+    uint k=any(isnan(z))||any(isinf(z))||any(lessThan(z,vec2(0)))||any(greaterThan(z,vec2(1)))?15u:z.y>=.999999?14u:abs(z.x-z.y)<=.0002?11u:z.x>z.y?12u:13u;
+    atomicAdd(sums[k],1u);
+   }else if(m!=0u)atomicAdd(sums[4],1u);
+  }
+  else{
+   vec4 cam=texelFetch(cameraMotion,q,0);
+   vec4 mv=texelFetch(motion,q,0);
+   // Provenance only, not a certified motion field: 2=model, 1=camera,
+   // -1=invalid selected model history, 0=unresolved.
+   vec4 outv=vec4(0);
+   if(m==2u&&!any(isnan(mv.xy))&&!any(isinf(mv.xy))){outv=vec4(mv.xy,2,0);atomicAdd(sums[16],1u);}
+   else if(m!=0u){outv.z=-1;atomicAdd(sums[18],1u);}
+   else if(cam.z==1.0&&!any(isnan(cam.xy))&&!any(isinf(cam.xy))){outv=vec4(cam.xy,1,0);atomicAdd(sums[17],1u);}
+   else atomicAdd(sums[19],1u);
+   imageStore(composite,q,outv);
+   if(m!=0u){
    vec4 v=texelFetch(motion,q,0);
    if(m>2u||any(isnan(v))||any(isinf(v)))atomicAdd(sums[4],1u);
    else{
@@ -38,6 +59,7 @@ void main(){
     }
    }
   }
+  }
  }
  barrier();
  if(lane==0u){
@@ -52,5 +74,14 @@ void main(){
   if(sums[8]!=0u)atomicMax(stats.maxMotion,sums[8]);
   if(sums[9]!=0u)atomicMax(stats.maxCamera,sums[9]);
   if(sums[10]!=0u)atomicMax(stats.maxBone,sums[10]);
+  if(sums[11]!=0u)atomicAdd(stats.nearDepth,sums[11]);
+  if(sums[12]!=0u)atomicAdd(stats.behindDepth,sums[12]);
+  if(sums[13]!=0u)atomicAdd(stats.aheadDepth,sums[13]);
+  if(sums[14]!=0u)atomicAdd(stats.clearDepth,sums[14]);
+  if(sums[15]!=0u)atomicAdd(stats.unknownDepth,sums[15]);
+  if(sums[16]!=0u)atomicAdd(stats.compositeModel,sums[16]);
+  if(sums[17]!=0u)atomicAdd(stats.compositeCamera,sums[17]);
+  if(sums[18]!=0u)atomicAdd(stats.compositeInvalid,sums[18]);
+  if(sums[19]!=0u)atomicAdd(stats.compositeUnknown,sums[19]);
  }
 }
