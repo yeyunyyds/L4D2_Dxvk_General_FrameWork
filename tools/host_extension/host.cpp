@@ -72,9 +72,14 @@ void rasterAccepted(State& s,uint32_t presentUid){
    if(a.conflict||b.conflict||a.p.h.kind!=g.kind||a.p.h.bones<2||a.p.h.lod||!ldgf_host_pose::same(a.p,b.p))continue;
    bool moving=false;for(uint32_t k=0;k<a.p.h.bones*12u;++k)if(std::abs(a.p.matrices[k]-b.p.matrices[k])>1e-5f){moving=true;break;}
    if(!moving)continue;
-   auto mesh=models.find(a.p);
+   const char* reason=nullptr;
+   auto mesh=models.find(a.p,reason);
    ldgf_live::DrawInput input{};
-   if(!ldgf_live::prepare(a.p,b.p,mesh,input))continue;
+   if(!mesh||!ldgf_live::prepare(a.p,b.p,mesh,input,reason)){
+    const auto name=ldgf_live::modelName(a.p);
+    std::fprintf(logFile,"LDGF_RASTER_CANDIDATE_SKIP view=%u kind=%u checksum=%08x bones=%u model=%s reason=%s\n",g.view,a.p.h.kind,a.p.h.checksum,a.p.h.bones,name.empty()?"unsupported":name.c_str(),reason);
+    continue;
+   }
    ++s.rasterAttempts;s.rasterBurst=s.gpuBursts;
    const auto begin=std::chrono::steady_clock::now();
    const auto result=s.gpu->raster(input,g.clip,g.priorClip);
@@ -262,7 +267,7 @@ bool openLog(){
  wchar_t* tail=wcsrchr(path,L'\\');
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
  if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
- std::fprintf(logFile,"LDGF_HOST schema=6 x64 diagnostic_only=1 live_raster_candidate=1 max_raster_attempts=6 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=per_burst_dynamic world_depth_verified=0\n");std::fflush(logFile);return true;
+ std::fprintf(logFile,"LDGF_HOST schema=7 x64 diagnostic_only=1 live_raster_candidate=1 max_raster_attempts=6 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=per_burst_dynamic world_depth_verified=0\n");std::fflush(logFile);return true;
 }
 }
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV1(uint32_t version,ldb_host::Api* out){

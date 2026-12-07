@@ -2,8 +2,21 @@
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include <cstdio>
 #include <limits>
+#include "model_path.h"
 int main(int argc,char** argv){
  if(argc!=2)return 1;
+ using ldgf_live::canonicalModelName;
+ auto name=[](const char* s){return canonicalModelName(s,std::strlen(s));};
+ if(name("infected/hunter.mdl")!="models/infected/hunter.mdl"||
+    name("MODELS\\Infected\\HUNTER.MDL")!="models/infected/hunter.mdl"||
+    name("survivors/survivor_gambler_ncl2.mdl")!="models/survivors/survivor_gambler_ncl2.mdl"||
+    name("models/infected/hunter.mdl")!="models/infected/hunter.mdl"||
+    !name("models/infected/../hunter.mdl").empty()||
+    !name("models/infected//hunter.mdl").empty()||
+    !name("models/infected/.mdl").empty()||
+    !name("models/weapons/hunter.mdl").empty()||
+    !name("infected/hunter.vvd").empty())return 7;
+ std::puts("MODEL_PATH_PASS prefix, case, separators, exact alias, rejection");
  HMODULE mod=LoadLibraryA(argv[1]);if(!mod)return 2;
  auto query=reinterpret_cast<ldb_host::Query>(GetProcAddress(mod,"LDBHostExtensionGetApiV1"));
  auto message=reinterpret_cast<ldb_host::OnMessage>(GetProcAddress(mod,"LDBHostExtensionOnMessageV1"));
