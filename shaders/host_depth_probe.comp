@@ -13,6 +13,24 @@ void main(){
  ivec2 q=ivec2(gl_GlobalInvocationID.xy),size=imageSize(depthOut);
  if(any(greaterThanEqual(q,size)))return;
  float z=texelFetch(sourceDepth,q,0).r;
+ if(p.flags.y==1u){
+  // Compare late source against early private snapshot; do not write any image.
+  if((q.x&15)==8&&(q.y&15)==8){
+   float early=imageLoad(previousDepth,q).r;
+   atomicAdd(evidence.samples,1);
+   if(!isnan(z)&&!isinf(z)&&z>=0&&z<=1&&!isnan(early)&&!isinf(early)&&early>=0&&early<=1){
+    atomicAdd(evidence.finiteDepth,1);
+    bool lateScene=z<0.999999,earlyScene=early<0.999999;
+    if(lateScene)atomicAdd(evidence.nonclear,1);
+    if(lateScene&&earlyScene)atomicAdd(evidence.projected,1);
+    if(abs(z-early)<=0.0002)atomicAdd(evidence.depthMatch,1);else atomicAdd(evidence.disoccluded,1);
+    if(z<early-0.0002)atomicAdd(evidence.moving,1);
+    if(lateScene&&!earlyScene)atomicAdd(evidence.minBits,1);
+    if(earlyScene&&!lateScene)atomicAdd(evidence.maxBits,1);
+   }
+  }
+  return;
+ }
  bool valid=!isnan(z)&&!isinf(z)&&z>=0.0&&z<=1.0;
  bool scene=valid&&z<0.999999;
  imageStore(depthOut,q,vec4(valid?z:1.0));

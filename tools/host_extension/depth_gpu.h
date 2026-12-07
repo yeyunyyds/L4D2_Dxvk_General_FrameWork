@@ -133,9 +133,11 @@ public:
   require(ci.format==VK_FORMAT_D24_UNORM_S8_UINT||ci.format==VK_FORMAT_D32_SFLOAT_S8_UINT||ci.format==VK_FORMAT_D32_SFLOAT,"depth format unsupported");
   if(!device)setup(d,ci.format,w,h);
   require(width==w&&height==h&&format==ci.format,"depth history extent/format changed");
-  if(!initialized)push.flags[0]=0;
+  const bool compareOnly=push.flags[1]==1;
+  require(!compareOnly||initialized,"late comparison without early depth");
+  if(!initialized||compareOnly)push.flags[0]=0;
   if(initialized){check(vkResetCommandPool(device,pool,0),"reset command pool");check(vkResetFences(device,1,&fence),"reset fence");}
-  Evidence init{};init.minBits=0x7f800000;std::memcpy(mapped,&init,sizeof(init));VkMappedMemoryRange resetStats{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};resetStats.memory=statsMemory;resetStats.size=VK_WHOLE_SIZE;check(vkFlushMappedMemoryRanges(device,1,&resetStats),"reset stats");
+  Evidence init{};init.minBits=compareOnly?0:0x7f800000;std::memcpy(mapped,&init,sizeof(init));VkMappedMemoryRange resetStats{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};resetStats.memory=statsMemory;resetStats.size=VK_WHOLE_SIZE;check(vkFlushMappedMemoryRanges(device,1,&resetStats),"reset stats");
   VkDescriptorImageInfo ii[]={{sampler,sourceCopy.view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},{VK_NULL_HANDLE,depth[write].view,VK_IMAGE_LAYOUT_GENERAL},{VK_NULL_HANDLE,motion.view,VK_IMAGE_LAYOUT_GENERAL},{VK_NULL_HANDLE,depth[write^1u].view,VK_IMAGE_LAYOUT_GENERAL}};
   VkDescriptorBufferInfo db{stats,0,sizeof(Evidence)};VkWriteDescriptorSet writes[5]{};
   for(unsigned j=0;j<5;++j){auto& x=writes[j];x.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;x.dstSet=set;x.dstBinding=j;x.descriptorCount=1;x.descriptorType=j==0?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:j==3?VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;if(j==3)x.pBufferInfo=&db;else x.pImageInfo=&ii[j==4?3:j];}
@@ -165,7 +167,7 @@ public:
   restore.apply();require(interop->WaitForResource(ds,0),"DXVK restore wait");
   const auto endRestore=std::chrono::steady_clock::now();
   VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE};mr.memory=statsMemory;mr.size=VK_WHOLE_SIZE;check(vkInvalidateMappedMemoryRanges(device,1,&mr),"invalidate stats");
-  Result out{};std::memcpy(&out.evidence,mapped,sizeof(Evidence));out.width=w;out.height=h;out.format=uint32_t(ci.format);out.history=push.flags[0]!=0;out.sourceMs=std::chrono::duration<double,std::milli>(startSubmit-startSource).count();out.submitMs=std::chrono::duration<double,std::milli>(startRestore-startSubmit).count();out.restoreMs=std::chrono::duration<double,std::milli>(endRestore-startRestore).count();initialized=true;write^=1u;return out;
+  Result out{};std::memcpy(&out.evidence,mapped,sizeof(Evidence));out.width=w;out.height=h;out.format=uint32_t(ci.format);out.history=push.flags[0]!=0;out.sourceMs=std::chrono::duration<double,std::milli>(startSubmit-startSource).count();out.submitMs=std::chrono::duration<double,std::milli>(startRestore-startSubmit).count();out.restoreMs=std::chrono::duration<double,std::milli>(endRestore-startRestore).count();initialized=true;if(!compareOnly)write^=1u;return out;
  }
 };
 }

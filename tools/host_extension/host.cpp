@@ -26,6 +26,7 @@ constexpr bool inBurst(uint32_t view,uint32_t base){return base&&view>=base&&vie
 static_assert(inBurst(121,121)&&inBurst(128,121)&&!inBurst(129,121)&&!inBurst(120,121)&&!inBurst(1,0),"burst limits");
 struct GpuHistory {
  uint32_t view=0,frame=0,width=0,height=0,format=0,kind=0,call=0,flags=0,uid=0;
+ VkImage sourceImage{};
  uint32_t projected=0,matched=0,moving=0;
  bool temporal=false;
  float viewDelta=0,clipDelta=0,clip[16]{},priorClip[16]{},worldView[16]{};
@@ -39,6 +40,7 @@ struct State {
  uint32_t gpuPhaseKind=0,gpuPhaseCall=0,gpuPhaseFlags=0,gpuChecks=0,gpuViewAttempts=0;
  uint32_t gpuSkipped=0,gpuEmpty=0,rasterBurst=0,rasterBurstAttempts=0,rasterAttempts=0,rasterCompleted=0;
  bool rasterDisabled=false;
+ uint32_t phaseCompareBurst=0,phaseCompareAttempts=0;
  GpuHistory gpuHistory{};
  ldgf_depth::Probe* gpu=nullptr; // explicitly retired on dispatcher, never in DllMain
  ldgf_host_pose::Frame currentPose{},previousPose{};
@@ -177,14 +179,14 @@ void inspectDepth(State& s,IDirect3DDevice9* device){
 // Read-only preflight. Only failures before allocation/transition/submission
 // can be skipped. Any failure inside Probe::run still disables GPU diagnostics.
 struct DepthCandidate {
+ VkImage image{};
  VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
  VkImageLayout layout=VK_IMAGE_LAYOUT_UNDEFINED;
 };
 const char* preflight(IDirect3DSurface9* ds,uint32_t w,uint32_t h,DepthCandidate& out){
  ldgf_depth::Ref<ID3D9VkInteropTexture> tex;
  if(FAILED(ds->QueryInterface(__uuidof(ID3D9VkInteropTexture),reinterpret_cast<void**>(tex.put())))||!tex.p)return "texture_interop";
- VkImage image{};
- if(FAILED(tex->GetVulkanImageInfo(&image,&out.layout,&out.info))||!image)return "native_image";
+ if(FAILED(tex->GetVulkanImageInfo(&out.image,&out.layout,&out.info))||!out.image)return "native_image";
  const auto& ci=out.info;
  if(ci.extent.width!=w||ci.extent.height!=h||ci.extent.depth!=1)return "extent";
  if(ci.imageType!=VK_IMAGE_TYPE_2D||ci.mipLevels!=1||ci.arrayLayers!=1)return "image_shape";
@@ -198,6 +200,31 @@ void skipCandidate(State& s,const ldgf_bridge::Camera& c,uint32_t uid,const char
  ++s.gpuSkipped;
  std::fprintf(logFile,"LDGF_GPU_SKIP device=%u generation=%u burst=%u uid=%u view=%u phase=%u,%u,%08x reason=%s d3d_extent=%u,%u vk_extent=%u,%u,%u vk_type=%u vk_samples=%u vk_mips=%u vk_layers=%u vk_usage=%08x vk_layout=%u vk_format=%u\n",
   s.id,s.generation,s.gpuBursts,uid,c.view,c.kind,c.call,c.flags,why,s.depthWidth,s.depthHeight,d.info.extent.width,d.info.extent.height,d.info.extent.depth,unsigned(d.info.imageType),unsigned(d.info.samples),d.info.mipLevels,d.info.arrayLayers,unsigned(d.info.usage),unsigned(d.layout),unsigned(d.info.format));
+}
+// Existing later camera markers only, same source image, viewport, camera and
+// view. Compare contents on GPU without overwriting early/previous history.
+// A later marker is not automatically final world depth.
+void phaseCompare(State& s,const ldgf_bridge::Camera& c,IDirect3DDevice9* device,uint32_t uid){
+ const auto& old=s.gpuHistory;
+ if(!s.gpu||s.gpuDisabled||!old.temporal||old.view!=c.view||uid<=old.uid||s.phaseCompareBurst==s.gpuBursts||s.phaseCompareAttempts>=6||
+    samePhase(c.kind,c.call,c.flags,old.kind,old.call,old.flags)||c.width!=old.width||c.height!=old.height||
+    !s.depthOk||s.depthWidth!=c.width||s.depthHeight!=c.height)return;
+ for(unsigned i=0;i<16;++i)if(std::abs(c.clip[i]-old.clip[i])>1e-5f||std::abs(c.worldView[i]-old.worldView[i])>1e-5f)return;
+ D3DVIEWPORT9 vp{};
+ if(FAILED(device->GetViewport(&vp))||vp.X||vp.Y||vp.Width!=c.width||vp.Height!=c.height||vp.MinZ!=0.f||vp.MaxZ!=1.f)return;
+ ldgf_depth::Ref<IDirect3DSurface9> ds;
+ if(FAILED(device->GetDepthStencilSurface(ds.put()))||!ds.p)return;
+ DepthCandidate candidate{};
+ if(preflight(ds.p,c.width,c.height,candidate)||candidate.image!=old.sourceImage||uint32_t(candidate.info.format)!=old.format)return;
+ ++s.phaseCompareAttempts;s.phaseCompareBurst=s.gpuBursts;
+ try{
+  ldgf_depth::Push push{};push.flags[1]=1;
+  const auto result=s.gpu->run(device,ds.p,c.width,c.height,push);
+  const auto& e=result.evidence;
+  std::fprintf(logFile,"LDGF_DEPTH_COMPARE view=%u burst=%u early_uid=%u late_uid=%u early_phase=%u,%u,%08x late_phase=%u,%u,%08x samples=%u finite_both=%u late_nonclear=%u both_nonclear=%u depth_equal=%u depth_changed=%u late_nearer=%u late_new=%u late_cleared=%u same_source=1 same_camera=1 certified=0 source_wait_ms=%.3f submit_fence_ms=%.3f restore_wait_ms=%.3f\n",
+    c.view,s.gpuBursts,old.uid,uid,old.kind,old.call,old.flags,c.kind,c.call,c.flags,e.samples,e.finiteDepth,e.nonclear,e.projected,e.depthMatch,e.disoccluded,e.moving,e.minBits,e.maxBits,result.sourceMs,result.submitMs,result.restoreMs);
+ }catch(const std::exception& e){std::fprintf(logFile,"LDGF_DEPTH_COMPARE_REFUSED view=%u reason=%s\n",c.view,e.what());s.gpuDisabled=true;retireGpu(s);}
+ catch(...){std::fprintf(logFile,"LDGF_DEPTH_COMPARE_REFUSED view=%u reason=unknown\n",c.view);s.gpuDisabled=true;retireGpu(s);}
 }
 // Lock a phase only after a nonempty, finite GPU capture. A different
 // kind/call/flags can never consume history from another phase or cohort.
@@ -262,7 +289,7 @@ void gpuProbe(State& s,const ldgf_bridge::Camera& c,IDirect3DDevice9* device,uin
   }
   if(result.history)std::memcpy(old.priorClip,old.clip,64);
   old.view=c.view;old.frame=s.frames+1;old.width=c.width;old.height=c.height;old.format=result.format;old.kind=c.kind;old.call=c.call;old.flags=c.flags;old.uid=uid;
-  old.temporal=result.history;old.projected=e.projected;old.matched=e.depthMatch;old.moving=e.moving;old.viewDelta=viewDelta;old.clipDelta=clipDelta;
+  old.sourceImage=candidate.image;old.temporal=result.history;old.projected=e.projected;old.matched=e.depthMatch;old.moving=e.moving;old.viewDelta=viewDelta;old.clipDelta=clipDelta;
   std::memcpy(old.clip,c.clip,64);std::memcpy(old.worldView,c.worldView,64);
  }catch(const std::exception& e){
   std::fprintf(logFile,"LDGF_GPU_REFUSED uid=%u view=%u reason=%s fatal=1\n",uid,c.view,e.what());s.gpuDisabled=true;retireGpu(s);
@@ -295,6 +322,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   s->view=c.view;++s->cameras;++s->cameraSince;
   inspectDepth(*s,m->device);
   std::fprintf(logFile,"LDGF_DEPTH_MARKER view=%u uid=%u kind=%u call=%u flags=%08x available=%u extent=%u,%u format=%u\n",c.view,m->uid,c.kind,c.call,c.flags,s->depthOk,s->depthWidth,s->depthHeight,s->depthFormat);
+  phaseCompare(*s,c,m->device,m->uid);
   gpuProbe(*s,c,m->device,m->uid);
   report("camera",*s,m->uid);
  }else if(m->type==ldgf_bridge::PoseType){

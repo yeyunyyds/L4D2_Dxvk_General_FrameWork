@@ -19,6 +19,7 @@ on:
       - 'scripts/semantic_geometry_probe.py'
       - 'scripts/semantic_native_scene.py'
       - 'tests/test_semantic_geometry_probe.py'
+      - 'tests/test_live_model_refresh.py'
       - 'scripts/semantic_game_probe.py'
       - 'scripts/run_semantic_game_probe.ps1'
       - 'scripts/rt_game_probe.py'
@@ -139,6 +140,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -p test_semantic_geometry_probe.py -v
+      - run: python -m unittest discover -s tests -p test_live_model_refresh.py -v
       - run: python -m unittest discover -s tests -p test_semantic_game_probe.py -v
       - run: python -m unittest discover -s tests -p test_rt_game_probe.py -v
       - uses: actions/upload-artifact@v4
