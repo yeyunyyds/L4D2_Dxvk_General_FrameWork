@@ -506,6 +506,12 @@ def run(game, log, cache_dir=None):
     evidence = {}
     assets, samples = read_log(log,evidence)
     require(assets, "no RESOURCE rows in log")
+    return run_assets(game, assets, samples, evidence, cache_dir)
+
+def run_assets(game, assets, samples, evidence, cache_dir=None):
+    if cache_dir is not None:
+        cache_dir.mkdir(parents=True,exist_ok=True)
+    require(assets, "no exact model requests")
     names = set()
     for name,ck in assets:
         for candidate in model_candidates(name):

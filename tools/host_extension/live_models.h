@@ -51,17 +51,22 @@ class Models {
  std::map<Key,bool> refused;
  geo::Cache cache{64u*1024*1024};
  bool attempted=false;
+ std::filesystem::file_time_type indexTime{};
 public:
  size_t loadIndex(HMODULE module){
-  if(attempted)return entries.size();attempted=true;
-  wchar_t path[32768]{};DWORD n=GetModuleFileNameW(module,path,32768);
-  if(!n||n>=32768)return 0;
-  root=std::filesystem::path(path).parent_path()/L"LDGFModels";
+  if(root.empty()){
+   wchar_t path[32768]{};DWORD n=GetModuleFileNameW(module,path,32768);
+   if(!n||n>=32768)return entries.size();
+   root=std::filesystem::path(path).parent_path()/L"LDGFModels";
+  }
+  std::error_code ec;const auto stamp=std::filesystem::last_write_time(root/L"index.tsv",ec);
+  if(ec||(attempted&&stamp==indexTime))return entries.size();
   std::ifstream f(root/L"index.tsv",std::ios::binary|std::ios::ate);
-  auto size=f.tellg();if(size<=0||size>256*1024)return 0;
+  auto size=f.tellg();if(size<=0||size>256*1024)return entries.size();
   f.seekg(0);std::string line;
-  if(!std::getline(f,line)||line!="LDGF_MODELS_1")return 0;
-  while(std::getline(f,line)&&entries.size()<256){
+  if(!std::getline(f,line)||line!="LDGF_MODELS_1")return entries.size();
+  std::map<Key,Entry> next;std::map<Key,bool> ambiguous;
+  while(std::getline(f,line)&&next.size()<256){
    std::istringstream row(line);std::string name,ck,bones,digest,revision,extra;
    if(!(row>>name>>ck>>bones>>digest>>revision)||(row>>extra))continue;
    uint8_t checksum[4]{},sha[32]{};Entry e{};
@@ -70,10 +75,13 @@ public:
    uint32_t c=(uint32_t(checksum[0])<<24)|(uint32_t(checksum[1])<<16)|(uint32_t(checksum[2])<<8)|checksum[3];
    if(!c||!b||b>256)continue;e.digest=digest;
    name=canonicalModelName(name.data(),name.size());if(name.empty())continue;
-   Key k{name,c,b};auto it=entries.find(k);
-   if(it!=entries.end()){if(it->second.digest!=e.digest||it->second.revision!=e.revision)refused[k]=true;}
-   else entries.emplace(k,e);
+   Key k{name,c,b};auto it=next.find(k);
+   if(it!=next.end()){if(it->second.digest!=e.digest||it->second.revision!=e.revision)ambiguous[k]=true;}
+   else next.emplace(k,e);
   }
+  if(f.bad())return entries.size();
+  // Published atomically by helper; never mix old and new manifests.
+  entries.swap(next);refused.swap(ambiguous);cache.reset();indexTime=stamp;attempted=true;
   return entries.size();
  }
  std::shared_ptr<const geo::Mesh> find(const ldgf_bridge::Pose& p,const char*& reason){

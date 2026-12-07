@@ -12,7 +12,7 @@ namespace {
 HMODULE module=nullptr;
 FILE* logFile=nullptr;
 ldgf_live::Models models;
-bool modelIndexReported=false;
+size_t reportedModelEntries=size_t(-1);
 // Include the startup cohort as a control; every later cohort gets an
 // independent phase selection. GPU submissions remain strictly bounded.
 constexpr uint32_t BurstFrames=8, MaxBursts=6, MaxAttempts=BurstFrames*MaxBursts;
@@ -67,8 +67,7 @@ void rasterAccepted(State& s,uint32_t presentUid){
     s.currentPose.view!=g.view||s.previousPose.frame+1!=s.frames)return;
  try{
   const auto n=models.loadIndex(module);
-  if(!modelIndexReported){std::fprintf(logFile,"LDGF_RASTER_CACHE entries=%zu required=1\n",n);modelIndexReported=true;}
-  if(!n){s.rasterDisabled=true;return;}
+  if(reportedModelEntries!=n){std::fprintf(logFile,"LDGF_RASTER_CACHE entries=%zu required=1 reloadable=1\n",n);reportedModelEntries=n;}
   std::vector<ldgf_live::DrawInput> batch;size_t vertices=0,indices=0,bones=0;
   for(uint32_t i=0;i<s.currentPose.count&&batch.size()<4;++i)for(uint32_t j=0;j<s.previousPose.count;++j){
    const auto& a=s.currentPose.items[i];const auto& b=s.previousPose.items[j];
