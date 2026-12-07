@@ -9,3 +9,11 @@ b=a.spv.read_bytes()
 if len(b)%4 or len(b)<20 or b[:4]!=b"\x03\x02\x23\x07":raise RuntimeError("bad SPIR-V")
 words=struct.unpack("<"+"I"*(len(b)//4),b)
 (a.out/"host_depth_spirv.h").write_text("#pragma once\n#include <cstdint>\nstatic constexpr uint32_t hostDepthSpirv[]={"+",".join(hex(w) for w in words)+"};\n")
+
+parts=["#pragma once\n#include <cstdint>\n"]
+for filename,symbol in (("vert.spv","hostMotionVertSpirv"),("frag.spv","hostMotionFragSpirv")):
+    b=(a.spv.parent/filename).read_bytes()
+    if len(b)%4 or len(b)<20 or b[:4]!=b"\x03\x02\x23\x07":raise RuntimeError("bad motion SPIR-V")
+    words=struct.unpack("<"+"I"*(len(b)//4),b)
+    parts.append("static constexpr uint32_t "+symbol+"[]={"+",".join(hex(w) for w in words)+"};\n")
+(a.out/"host_motion_spirv.h").write_text("".join(parts))

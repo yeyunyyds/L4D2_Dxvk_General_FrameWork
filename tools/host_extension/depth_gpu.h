@@ -6,6 +6,9 @@
 #include "dxvk_interop.h"
 #include "host_depth_spirv.h"
 #include "depth_math.h"
+#include "../../integration/host_extension/diagnostic_wire.h"
+#include "live_models.h"
+#include "host_motion_spirv.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -29,7 +32,7 @@ class Probe {
  VkBuffer stats{};VkDeviceMemory statsMemory{};void* mapped=nullptr;
  struct Image{VkImage image{};VkDeviceMemory mem{};VkImageView view{};};
  Image sourceCopy,depth[2],motion;
- bool pending=false,initialized=false;
+ bool pending=false,initialized=false,graphicsQueue=false;
  uint32_t write=0,width=0,height=0;VkFormat format=VK_FORMAT_UNDEFINED;
 #define FN(n) PFN_##n n=nullptr
  FN(vkCreateCommandPool);FN(vkDestroyCommandPool);FN(vkResetCommandPool);FN(vkAllocateCommandBuffers);FN(vkBeginCommandBuffer);FN(vkEndCommandBuffer);
@@ -73,7 +76,7 @@ class Probe {
   auto getFamilies=reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(gipa(instance,"vkGetPhysicalDeviceQueueFamilyProperties"));
   auto getFormats=reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(gipa(instance,"vkGetPhysicalDeviceFormatProperties"));
   require(gdpa&&getMemory&&getFamilies&&getFormats,"Vulkan query functions");
-  getMemory(physical,&memory);uint32_t count=0;getFamilies(physical,&count,nullptr);require(count&&count<=256,"queue family count");std::vector<VkQueueFamilyProperties> families(count);getFamilies(physical,&count,families.data());require(family<count&&(families[family].queueFlags&VK_QUEUE_COMPUTE_BIT),"graphics queue lacks compute");
+  getMemory(physical,&memory);uint32_t count=0;getFamilies(physical,&count,nullptr);require(count&&count<=256,"queue family count");std::vector<VkQueueFamilyProperties> families(count);getFamilies(physical,&count,families.data());require(family<count&&(families[family].queueFlags&VK_QUEUE_COMPUTE_BIT),"graphics queue lacks compute");graphicsQueue=(families[family].queueFlags&VK_QUEUE_GRAPHICS_BIT)!=0;
   VkFormatProperties f{};getFormats(physical,fmt,&f);require((f.optimalTilingFeatures&(VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT))==(VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT|VK_FORMAT_FEATURE_TRANSFER_DST_BIT),"depth snapshot format unsupported");
   for(auto format:{VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32B32A32_SFLOAT}){getFormats(physical,format,&f);require(f.optimalTilingFeatures&VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT,"storage format unsupported");}
 #define LOAD(n) n=reinterpret_cast<PFN_##n>(gdpa(device,#n));require(n!=nullptr,#n)
@@ -117,6 +120,7 @@ public:
   drop(motion);drop(depth[0]);drop(depth[1]);drop(sourceCopy);
  }
  void drain() noexcept{if(pending){interop->LockSubmissionQueue();vkQueueWaitIdle(queue);interop->ReleaseSubmissionQueue();pending=false;}}
+ #include "live_raster.inc"
  struct Result{Evidence evidence{};uint32_t width=0,height=0,format=0;bool history=false;};
  Result run(IDirect3DDevice9* d,IDirect3DSurface9* ds,uint32_t w,uint32_t h,Push push){
   Ref<ID3D9VkInteropTexture> tex;

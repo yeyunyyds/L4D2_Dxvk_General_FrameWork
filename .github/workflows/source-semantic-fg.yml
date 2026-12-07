@@ -201,7 +201,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force host-package/HostPlugins | Out-Null
           Copy-Item build/host-extension/Release/LDBHostExtension.dll host-package/HostPlugins/
-          Copy-Item tools/host_extension/README.txt host-package/
+          Copy-Item tools/host_extension/README.txt,tools/host_extension/prepare_live_models.py host-package/
+          Copy-Item scripts/semantic_geometry_probe.py host-package/
       - uses: actions/upload-artifact@v4
         with:
           name: ldgf-ldb-host-x64
