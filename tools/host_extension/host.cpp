@@ -11,12 +11,18 @@
 namespace {
 HMODULE module=nullptr;
 FILE* logFile=nullptr;
-// Five bounded cohorts, never a continuous synchronous GPU path.
-constexpr uint32_t BurstFrames=8, MaxBursts=5, MaxAttempts=BurstFrames*MaxBursts;
+// Include the startup cohort as a control; every later cohort gets an
+// independent phase selection. GPU submissions remain strictly bounded.
+constexpr uint32_t BurstFrames=8, MaxBursts=6, MaxAttempts=BurstFrames*MaxBursts;
+constexpr uint32_t MaxChecksPerBurst=48, MaxGpuAttemptsPerView=3;
+constexpr bool samePhase(uint32_t aKind,uint32_t aCall,uint32_t aFlags,uint32_t bKind,uint32_t bCall,uint32_t bFlags){
+ return aKind==bKind&&aCall==bCall&&aFlags==bFlags;
+}
+static_assert(samePhase(2,1,1,2,1,1)&&!samePhase(2,1,1,0,1,1)&&!samePhase(0,24,0,0,24,8),"exact phase");
 constexpr bool inBurst(uint32_t view,uint32_t base){return base&&view>=base&&view-base<BurstFrames;}
 static_assert(inBurst(121,121)&&inBurst(128,121)&&!inBurst(129,121)&&!inBurst(120,121)&&!inBurst(1,0),"burst limits");
 struct GpuHistory {
- uint32_t view=0,frame=0,width=0,height=0,kind=0,call=0,flags=0,uid=0;
+ uint32_t view=0,frame=0,width=0,height=0,format=0,kind=0,call=0,flags=0,uid=0;
  uint32_t projected=0,matched=0,moving=0;
  bool temporal=false;
  float viewDelta=0,clipDelta=0,clip[16]{},worldView[16]{};
@@ -27,7 +33,8 @@ struct State {
  bool before=false;
  bool gpuDisabled=false;
  uint32_t gpuBase=0,gpuAttempts=0,gpuCompleted=0,gpuBursts=0,gpuBurstAttempts=0,gpuLastAttemptView=0,gpuAccepted=0;
- uint32_t gpuFirstView=0,gpuPhaseCall=0,gpuPhaseFlags=0;
+ uint32_t gpuPhaseKind=0,gpuPhaseCall=0,gpuPhaseFlags=0,gpuChecks=0,gpuViewAttempts=0;
+ uint32_t gpuSkipped=0,gpuEmpty=0;
  GpuHistory gpuHistory{};
  ldgf_depth::Probe* gpu=nullptr; // explicitly retired on dispatcher, never in DllMain
  ldgf_host_pose::Frame currentPose{},previousPose{};
@@ -60,13 +67,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
  switch(e->kind){
  case ldb_host::DeviceCreated:report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
-  std::fprintf(logFile,"LDGF_GPU_SUMMARY device=%u bursts=%u attempted=%u completed=%u accepted=%u disabled=%u\n",s->id,s->gpuBursts,s->gpuAttempts,s->gpuCompleted,s->gpuAccepted,unsigned(s->gpuDisabled));
+  std::fprintf(logFile,"LDGF_GPU_SUMMARY device=%u bursts=%u attempted=%u completed=%u accepted=%u skipped=%u empty=%u disabled=%u\n",s->id,s->gpuBursts,s->gpuAttempts,s->gpuCompleted,s->gpuAccepted,s->gpuSkipped,s->gpuEmpty,unsigned(s->gpuDisabled));
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
   report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;clearHistory(*s);
   // Keep session-wide attempt and burst caps across Reset; a new generation
   // cannot reuse a previous view/phase/texture.
-  s->gpuBase=s->gpuBurstAttempts=s->gpuLastAttemptView=s->gpuFirstView=s->gpuPhaseCall=s->gpuPhaseFlags=0;break;
+  s->gpuBase=s->gpuBurstAttempts=s->gpuLastAttemptView=s->gpuPhaseKind=s->gpuPhaseCall=s->gpuPhaseFlags=s->gpuChecks=s->gpuViewAttempts=0;break;
  case ldb_host::AfterReset:report("after_reset",*s,e->uid,e->result);break;
  case ldb_host::BeforePresent:
   if(!primary(*e))break;
@@ -113,27 +120,62 @@ void inspectDepth(State& s,IDirect3DDevice9* device){
   depth->Release();
  }
 }
-// Use the exact successful schema-3 phase (kind1/call1/flags2), not a
-// guessed ordinal. Start a new bounded burst at each later sampled cohort.
+// Read-only preflight. Only failures before allocation/transition/submission
+// can be skipped. Any failure inside Probe::run still disables GPU diagnostics.
+struct DepthCandidate {
+ VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+ VkImageLayout layout=VK_IMAGE_LAYOUT_UNDEFINED;
+};
+const char* preflight(IDirect3DSurface9* ds,uint32_t w,uint32_t h,DepthCandidate& out){
+ ldgf_depth::Ref<ID3D9VkInteropTexture> tex;
+ if(FAILED(ds->QueryInterface(__uuidof(ID3D9VkInteropTexture),reinterpret_cast<void**>(tex.put())))||!tex.p)return "texture_interop";
+ VkImage image{};
+ if(FAILED(tex->GetVulkanImageInfo(&image,&out.layout,&out.info))||!image)return "native_image";
+ const auto& ci=out.info;
+ if(ci.extent.width!=w||ci.extent.height!=h||ci.extent.depth!=1)return "extent";
+ if(ci.imageType!=VK_IMAGE_TYPE_2D||ci.mipLevels!=1||ci.arrayLayers!=1)return "image_shape";
+ if(ci.samples!=VK_SAMPLE_COUNT_1_BIT)return "samples";
+ if(!(ci.usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))return "transfer_src_usage";
+ if(out.layout==VK_IMAGE_LAYOUT_UNDEFINED)return "undefined_layout";
+ if(ci.format!=VK_FORMAT_D24_UNORM_S8_UINT&&ci.format!=VK_FORMAT_D32_SFLOAT_S8_UINT&&ci.format!=VK_FORMAT_D32_SFLOAT)return "format";
+ return nullptr;
+}
+void skipCandidate(State& s,const ldgf_bridge::Camera& c,uint32_t uid,const char* why,const DepthCandidate& d=DepthCandidate{}){
+ ++s.gpuSkipped;
+ std::fprintf(logFile,"LDGF_GPU_SKIP device=%u generation=%u burst=%u uid=%u view=%u phase=%u,%u,%08x reason=%s d3d_extent=%u,%u vk_extent=%u,%u,%u vk_type=%u vk_samples=%u vk_mips=%u vk_layers=%u vk_usage=%08x vk_layout=%u vk_format=%u\n",
+  s.id,s.generation,s.gpuBursts,uid,c.view,c.kind,c.call,c.flags,why,s.depthWidth,s.depthHeight,d.info.extent.width,d.info.extent.height,d.info.extent.depth,unsigned(d.info.imageType),unsigned(d.info.samples),d.info.mipLevels,d.info.arrayLayers,unsigned(d.info.usage),unsigned(d.layout),unsigned(d.info.format));
+}
+// Lock a phase only after a nonempty, finite GPU capture. A different
+// kind/call/flags can never consume history from another phase or cohort.
 void gpuProbe(State& s,const ldgf_bridge::Camera& c,IDirect3DDevice9* device,uint32_t uid){
- if(!s.gpuFirstView)s.gpuFirstView=c.view;
- if(s.gpuDisabled||s.gpuAttempts>=MaxAttempts||c.view<s.gpuFirstView||c.view-s.gpuFirstView<120||c.kind!=1||c.call!=1||c.flags!=2)return;
- if(!s.depthOk||s.depthWidth!=c.width||s.depthHeight!=c.height||c.width>4096||c.height>4096)return;
- D3DVIEWPORT9 vp{};
- if(FAILED(device->GetViewport(&vp))||vp.X||vp.Y||vp.Width!=c.width||vp.Height!=c.height||vp.MinZ!=0.f||vp.MaxZ!=1.f)return;
- if(c.view==s.gpuLastAttemptView)return;
+ if(s.gpuDisabled||s.gpuAttempts>=MaxAttempts||!c.call)return;
  const bool newBurst=!inBurst(c.view,s.gpuBase);
- if(newBurst&&s.gpuBursts>=MaxBursts)return;
- if(!newBurst&&(s.gpuBurstAttempts>=BurstFrames||s.gpuPhaseCall!=c.call||s.gpuPhaseFlags!=c.flags))return;
- ldgf_depth::Ref<IDirect3DSurface9> ds;
- if(FAILED(device->GetDepthStencilSurface(ds.put()))||!ds.p)return;
  if(newBurst){
-  retireGpu(s);s.gpuBase=c.view;++s.gpuBursts;s.gpuBurstAttempts=0;s.gpuPhaseCall=c.call;s.gpuPhaseFlags=c.flags;
-  std::fprintf(logFile,"LDGF_GPU_BURST device=%u generation=%u burst=%u base_view=%u phase=%u,%u,%08x max_attempts=%u\n",s.id,s.generation,s.gpuBursts,c.view,c.kind,c.call,c.flags,BurstFrames);
+  if(s.gpuBursts>=MaxBursts)return;
+  retireGpu(s);s.gpuBase=c.view;++s.gpuBursts;
+  s.gpuBurstAttempts=s.gpuPhaseKind=s.gpuPhaseCall=s.gpuPhaseFlags=s.gpuChecks=s.gpuLastAttemptView=s.gpuViewAttempts=0;
+  std::fprintf(logFile,"LDGF_GPU_BURST device=%u generation=%u burst=%u base_view=%u phase=dynamic max_attempts=%u\n",s.id,s.generation,s.gpuBursts,c.view,BurstFrames);
  }
+ if(s.gpuBurstAttempts>=BurstFrames||s.gpuChecks>=MaxChecksPerBurst)return;
+ const bool locked=s.gpuPhaseCall!=0;
+ if(locked&&!samePhase(c.kind,c.call,c.flags,s.gpuPhaseKind,s.gpuPhaseCall,s.gpuPhaseFlags))return;
+ if(s.gpuLastAttemptView!=c.view){s.gpuLastAttemptView=c.view;s.gpuViewAttempts=0;}
+ if(s.gpuViewAttempts>=(locked?1u:MaxGpuAttemptsPerView)||s.gpuHistory.view==c.view)return;
+ ++s.gpuChecks;
+ if(!s.depthOk||s.depthWidth!=c.width||s.depthHeight!=c.height||c.width>4096||c.height>4096){
+  skipCandidate(s,c,uid,"d3d_extent_or_missing");return;
+ }
+ D3DVIEWPORT9 vp{};
+ if(FAILED(device->GetViewport(&vp))||vp.X||vp.Y||vp.Width!=c.width||vp.Height!=c.height||vp.MinZ!=0.f||vp.MaxZ!=1.f){
+  skipCandidate(s,c,uid,"viewport");return;
+ }
+ ldgf_depth::Ref<IDirect3DSurface9> ds;
+ if(FAILED(device->GetDepthStencilSurface(ds.put()))||!ds.p){skipCandidate(s,c,uid,"surface");return;}
+ DepthCandidate candidate{};
+ if(const char* reason=preflight(ds.p,c.width,c.height,candidate)){skipCandidate(s,c,uid,reason,candidate);return;}
  auto& old=s.gpuHistory;
- if(old.view&&(old.width!=c.width||old.height!=c.height))retireGpu(s);
- ++s.gpuAttempts;++s.gpuBurstAttempts;s.gpuLastAttemptView=c.view;
+ if(old.view&&(old.width!=c.width||old.height!=c.height||old.format!=uint32_t(candidate.info.format)))retireGpu(s);
+ ++s.gpuAttempts;++s.gpuBurstAttempts;++s.gpuViewAttempts;
  ldgf_depth::Push push{};float projectionDelta=0,viewDelta=0,clipDelta=0;const char* history="first";
  if(old.view)for(unsigned i=0;i<16;++i){
   const float vd=std::abs(c.worldView[i]-old.worldView[i]),cd=std::abs(c.clip[i]-old.clip[i]);
@@ -152,12 +194,23 @@ void gpuProbe(State& s,const ldgf_bridge::Camera& c,IDirect3DDevice9* device,uin
   const double probeMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
   const auto& e=result.evidence;++s.gpuCompleted;
   std::fprintf(logFile,"LDGF_GPU device=%u generation=%u uid=%u view=%u frame=%u kind=%u call=%u flags=%08x extent=%u,%u vk_format=%u samples=%u finite=%u nonclear=%u min=%.9g max=%.9g history=%u history_reason=%s projection_delta=%.9g projected=%u depth_match=%u depth_rejected=%u moving=%u max_motion_px=%.9g gpu_copy_completed=1 camera_only=1 double_buffered=1 burst=%u attempt=%u view_delta=%.9g clip_delta=%.9g probe_ms=%.3f\n",s.id,s.generation,uid,c.view,s.frames+1,c.kind,c.call,c.flags,result.width,result.height,result.format,e.samples,e.finiteDepth,e.nonclear,double(ldgf_depth::asFloat(e.minBits)),double(ldgf_depth::asFloat(e.maxBits)),unsigned(result.history),history,double(projectionDelta),e.projected,e.depthMatch,e.disoccluded,e.moving,double(ldgf_depth::asFloat(e.maxMotionBits)),s.gpuBursts,s.gpuBurstAttempts,double(viewDelta),double(clipDelta),probeMs);
-  old.view=c.view;old.frame=s.frames+1;old.width=c.width;old.height=c.height;old.kind=c.kind;old.call=c.call;old.flags=c.flags;old.uid=uid;
+  // Reject an empty or numerically invalid capture as a phase candidate.
+  // The copy finished and layout has been restored, so a later phase may
+  // be tried in this view while the selection budget remains.
+  if(!e.samples||e.finiteDepth!=e.samples||!e.nonclear){
+   ++s.gpuEmpty;skipCandidate(s,c,uid,"empty_or_nonfinite_depth",candidate);
+   retireGpu(s);std::fflush(logFile);return;
+  }
+  if(!locked){
+   s.gpuPhaseKind=c.kind;s.gpuPhaseCall=c.call;s.gpuPhaseFlags=c.flags;
+   std::fprintf(logFile,"LDGF_GPU_PHASE device=%u generation=%u burst=%u view=%u kind=%u call=%u flags=%08x selected=1 world_depth_verified=0\n",s.id,s.generation,s.gpuBursts,c.view,c.kind,c.call,c.flags);
+  }
+  old.view=c.view;old.frame=s.frames+1;old.width=c.width;old.height=c.height;old.format=result.format;old.kind=c.kind;old.call=c.call;old.flags=c.flags;old.uid=uid;
   old.temporal=result.history;old.projected=e.projected;old.matched=e.depthMatch;old.moving=e.moving;old.viewDelta=viewDelta;old.clipDelta=clipDelta;
   std::memcpy(old.clip,c.clip,64);std::memcpy(old.worldView,c.worldView,64);
  }catch(const std::exception& e){
-  std::fprintf(logFile,"LDGF_GPU_REFUSED uid=%u view=%u reason=%s\n",uid,c.view,e.what());s.gpuDisabled=true;retireGpu(s);
- }catch(...){std::fprintf(logFile,"LDGF_GPU_REFUSED uid=%u view=%u reason=unknown\n",uid,c.view);s.gpuDisabled=true;retireGpu(s);}
+  std::fprintf(logFile,"LDGF_GPU_REFUSED uid=%u view=%u reason=%s fatal=1\n",uid,c.view,e.what());s.gpuDisabled=true;retireGpu(s);
+ }catch(...){std::fprintf(logFile,"LDGF_GPU_REFUSED uid=%u view=%u reason=unknown fatal=1\n",uid,c.view);s.gpuDisabled=true;retireGpu(s);}
  std::fflush(logFile);
 }
 
@@ -168,7 +221,7 @@ bool openLog(){
  wchar_t* tail=wcsrchr(path,L'\\');
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
  if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
- std::fprintf(logFile,"LDGF_HOST schema=4 x64 diagnostic_only=1 gpu_baseline_dxvk=2.6.1_expected max_bursts=5 max_attempts=40 phase=1,1,2\n");std::fflush(logFile);return true;
+ std::fprintf(logFile,"LDGF_HOST schema=5 x64 diagnostic_only=1 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=per_burst_dynamic world_depth_verified=0\n");std::fflush(logFile);return true;
 }
 }
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV1(uint32_t version,ldb_host::Api* out){
