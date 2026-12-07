@@ -11,6 +11,8 @@ on:
       - 'tools/studio_observer/**'
       - 'tools/host_extension/**'
       - 'integration/host_extension/**'
+      - 'shaders/host_depth_probe.comp'
+      - 'scripts/prepare_host_depth.py'
       - 'shaders/semantic_motion.*'
       - 'tests/semantic_*_cases.cpp'
       - 'tests/test_semantic_game_probe.py'
@@ -68,6 +70,10 @@ jobs:
           glslangValidator -V --target-env vulkan1.1 -l shaders/semantic_motion.vert shaders/semantic_motion.frag
           spirv-val --target-env vulkan1.1 vert.spv
           spirv-val --target-env vulkan1.1 frag.spv
+          glslangValidator -V --target-env vulkan1.1 shaders/host_depth_probe.comp -o host-depth.spv
+          spirv-val --target-env vulkan1.1 host-depth.spv
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Itools/host_extension tools/host_extension/depth_math_test.cpp -o /tmp/host-depth-math
+          /tmp/host-depth-math
       - name: Execute real graphics pipeline on headless Vulkan
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Iintegration/semantic tools/semantic_motion_smoke.cpp -lvulkan -o /tmp/semantic-motion-smoke
@@ -86,6 +92,7 @@ jobs:
           path: |
             vert.spv
             frag.spv
+            host-depth.spv
   motion-replay-windows:
     needs: shaders
     runs-on: windows-2022
@@ -164,10 +171,26 @@ jobs:
           if-no-files-found: error
 
   host-extension:
+    needs: shaders
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
-      - run: cmake -S tools/host_extension -B build/host-extension -A x64
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+      - uses: actions/download-artifact@v4
+        with:
+          name: ldgf-semantic-motion-spirv
+          path: build/host-deps
+      - run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --out build/host-deps
+      - run: cmake -S tools/host_extension -B build/host-extension -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps"
       - run: cmake --build build/host-extension --config Release --parallel
       - name: Verify native DLL load, exports and bounded message decoding
         shell: pwsh

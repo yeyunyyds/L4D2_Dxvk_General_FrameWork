@@ -1,0 +1,11 @@
+"""Generate pinned interop declarations and SPIR-V array for Host probe."""
+import argparse, pathlib, struct, sys
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parent))
+from build_host_capture import generate_interop
+p=argparse.ArgumentParser();p.add_argument("--dxvk",type=pathlib.Path,required=True);p.add_argument("--spv",type=pathlib.Path,required=True);p.add_argument("--out",type=pathlib.Path,required=True);a=p.parse_args()
+a.out.mkdir(parents=True,exist_ok=True)
+generate_interop(a.dxvk,a.out/"dxvk_interop.h")
+b=a.spv.read_bytes()
+if len(b)%4 or len(b)<20 or b[:4]!=b"\x03\x02\x23\x07":raise RuntimeError("bad SPIR-V")
+words=struct.unpack("<"+"I"*(len(b)//4),b)
+(a.out/"host_depth_spirv.h").write_text("#pragma once\n#include <cstdint>\nstatic constexpr uint32_t hostDepthSpirv[]={"+",".join(hex(w) for w in words)+"};\n")
