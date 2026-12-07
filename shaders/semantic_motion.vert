@@ -18,10 +18,16 @@ layout(push_constant) uniform Draw {
 layout(location=0) out vec4 prevClip;
 layout(location=1) out float historyOK;
 layout(location=2) out float currentOK;
+#ifdef LDGF_HOST_DIAGNOSTIC
+layout(location=3) out vec4 cameraOnlyClip;
+#endif
 bool finite4(vec4 v){return !any(isnan(v))&&!any(isinf(v));}
 vec4 project(vec4 r[4],vec4 p){return vec4(dot(r[0],p),dot(r[1],p),dot(r[2],p),dot(r[3],p));}
 void main(){
   gl_Position=vec4(2,2,2,1);prevClip=vec4(0);historyOK=0;currentOK=0;
+#ifdef LDGF_HOST_DIAGNOSTIC
+  cameraOnlyClip=vec4(0);
+#endif
   if(draw.count==0u||draw.currentBase>camera.limits.x||draw.count>camera.limits.x-draw.currentBase||
      camera.limits.x>uint(now.rows.length())/3u)return;
   bool previousAvailable=draw.historyValid==1u&&draw.previousBase<=camera.limits.y&&
@@ -43,5 +49,8 @@ void main(){
   vec4 clip=project(camera.currentRows,vec4(c,1));
   if(!finite4(clip))return;
   gl_Position=vec4(clip.x,-clip.y,clip.z,clip.w);currentOK=1;
+#ifdef LDGF_HOST_DIAGNOSTIC
+  cameraOnlyClip=project(camera.previousRows,vec4(c,1));
+#endif
   if(previousAvailable){prevClip=project(camera.previousRows,vec4(p,1));historyOK=finite4(prevClip)?1:0;}
 }

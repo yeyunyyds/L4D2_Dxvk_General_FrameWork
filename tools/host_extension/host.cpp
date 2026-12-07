@@ -17,6 +17,7 @@ bool modelIndexReported=false;
 // independent phase selection. GPU submissions remain strictly bounded.
 constexpr uint32_t BurstFrames=8, MaxBursts=6, MaxAttempts=BurstFrames*MaxBursts;
 constexpr uint32_t MaxChecksPerBurst=48, MaxGpuAttemptsPerView=3;
+constexpr uint32_t RasterPerBurst=2,MaxRasterAttempts=MaxBursts*RasterPerBurst;
 constexpr bool samePhase(uint32_t aKind,uint32_t aCall,uint32_t aFlags,uint32_t bKind,uint32_t bCall,uint32_t bFlags){
  return aKind==bKind&&aCall==bCall&&aFlags==bFlags;
 }
@@ -36,7 +37,7 @@ struct State {
  bool gpuDisabled=false;
  uint32_t gpuBase=0,gpuAttempts=0,gpuCompleted=0,gpuBursts=0,gpuBurstAttempts=0,gpuLastAttemptView=0,gpuAccepted=0;
  uint32_t gpuPhaseKind=0,gpuPhaseCall=0,gpuPhaseFlags=0,gpuChecks=0,gpuViewAttempts=0;
- uint32_t gpuSkipped=0,gpuEmpty=0,rasterBurst=0,rasterAttempts=0,rasterCompleted=0;
+ uint32_t gpuSkipped=0,gpuEmpty=0,rasterBurst=0,rasterBurstAttempts=0,rasterAttempts=0,rasterCompleted=0;
  bool rasterDisabled=false;
  GpuHistory gpuHistory{};
  ldgf_depth::Probe* gpu=nullptr; // explicitly retired on dispatcher, never in DllMain
@@ -60,7 +61,8 @@ void report(const char* event,const State& s,uint32_t uid,int32_t result=0){
 // The exact adjacent Present pair is still intact here, before promotion.
 void rasterAccepted(State& s,uint32_t presentUid){
  const auto& g=s.gpuHistory;
- if(s.rasterDisabled||s.rasterBurst==s.gpuBursts||s.rasterAttempts>=6||!s.gpu||!g.temporal||
+ if(s.rasterBurst!=s.gpuBursts)s.rasterBurstAttempts=0;
+ if(s.rasterDisabled||s.rasterBurstAttempts>=RasterPerBurst||s.rasterAttempts>=MaxRasterAttempts||!s.gpu||!g.temporal||
     g.view!=s.view||g.frame!=s.frames||g.kind!=2||s.previousPose.view+1!=s.currentPose.view||
     s.currentPose.view!=g.view||s.previousPose.frame+1!=s.frames)return;
  try{
@@ -80,13 +82,14 @@ void rasterAccepted(State& s,uint32_t presentUid){
     std::fprintf(logFile,"LDGF_RASTER_CANDIDATE_SKIP view=%u kind=%u checksum=%08x bones=%u model=%s reason=%s\n",g.view,a.p.h.kind,a.p.h.checksum,a.p.h.bones,name.empty()?"unsupported":name.c_str(),reason);
     continue;
    }
-   ++s.rasterAttempts;s.rasterBurst=s.gpuBursts;
+   ++s.rasterAttempts;++s.rasterBurstAttempts;s.rasterBurst=s.gpuBursts;
    const auto begin=std::chrono::steady_clock::now();
    const auto result=s.gpu->raster(input,g.clip,g.priorClip);
    const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count();
    ++s.rasterCompleted;
    std::fprintf(logFile,"LDGF_RASTER device=%u generation=%u burst=%u view=%u frame=%u present_uid=%u phase=%u,%u,%08x identity=%08x checksum=%08x model=%s bones=%u triangles=%zu covered=%u valid=%u moving=%u invalid=%u max_motion_px=%.9g raster_ms=%.3f gpu_draw_completed=1 native_depth_candidate=1 coverage_verified=0 candidate_identity=1\n",
     s.id,s.generation,s.gpuBursts,g.view,g.frame,presentUid,g.kind,g.call,g.flags,a.p.h.identity,a.p.h.checksum,ldgf_live::modelName(a.p).c_str(),a.p.h.bones,input.indices.size()/3,result.covered,result.valid,result.moving,result.invalid,double(result.maxMotion),ms);
+   std::fprintf(logFile,"LDGF_RASTER_EVIDENCE view=%u burst=%u projected=%u covered=%u valid=%u decomposed=%u camera_moving=%u bone_moving=%u max_camera_px=%.9g max_bone_px=%.9g view_delta=%.9g clip_delta=%.9g pipeline_reused=%u geometry_reused=%u readback_bytes=44\n",g.view,s.gpuBursts,result.projected,result.covered,result.valid,result.decomposed,result.cameraMoving,result.boneMoving,double(result.maxCamera),double(result.maxBone),double(g.viewDelta),double(g.clipDelta),unsigned(result.pipelineReused),unsigned(result.geometryReused));
    return;
   }
   std::fprintf(logFile,"LDGF_RASTER_SKIP view=%u frame=%u reason=no_eligible_cached_moving_pair\n",g.view,g.frame);
@@ -267,7 +270,7 @@ bool openLog(){
  wchar_t* tail=wcsrchr(path,L'\\');
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
  if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
- std::fprintf(logFile,"LDGF_HOST schema=7 x64 diagnostic_only=1 live_raster_candidate=1 max_raster_attempts=6 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=per_burst_dynamic world_depth_verified=0\n");std::fflush(logFile);return true;
+ std::fprintf(logFile,"LDGF_HOST schema=8 x64 diagnostic_only=1 live_raster_candidate=1 max_raster_attempts=12 gpu_stats=1 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=per_burst_dynamic world_depth_verified=0\n");std::fflush(logFile);return true;
 }
 }
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV1(uint32_t version,ldb_host::Api* out){

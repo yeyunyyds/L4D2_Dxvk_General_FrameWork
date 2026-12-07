@@ -70,6 +70,12 @@ jobs:
           glslangValidator -V --target-env vulkan1.1 -l shaders/semantic_motion.vert shaders/semantic_motion.frag
           spirv-val --target-env vulkan1.1 vert.spv
           spirv-val --target-env vulkan1.1 frag.spv
+          glslangValidator -V --target-env vulkan1.1 -DLDGF_HOST_DIAGNOSTIC=1 shaders/semantic_motion.vert -o host-vert.spv
+          glslangValidator -V --target-env vulkan1.1 -DLDGF_HOST_DIAGNOSTIC=1 shaders/semantic_motion.frag -o host-frag.spv
+          glslangValidator -V --target-env vulkan1.1 shaders/semantic_motion_stats.comp -o host-stats.spv
+          spirv-val --target-env vulkan1.1 host-vert.spv
+          spirv-val --target-env vulkan1.1 host-frag.spv
+          spirv-val --target-env vulkan1.1 host-stats.spv
           glslangValidator -V --target-env vulkan1.1 shaders/host_depth_probe.comp -o host-depth.spv
           spirv-val --target-env vulkan1.1 host-depth.spv
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Itools/host_extension tools/host_extension/depth_math_test.cpp -o /tmp/host-depth-math
@@ -93,6 +99,9 @@ jobs:
             vert.spv
             frag.spv
             host-depth.spv
+            host-vert.spv
+            host-frag.spv
+            host-stats.spv
   motion-replay-windows:
     needs: shaders
     runs-on: windows-2022

@@ -1,0 +1,56 @@
+#version 450
+// Host diagnostic reduction. One pass measures unique projected pixels,
+// the other measures native-depth accepted motion and its counterfactual split.
+layout(local_size_x=16,local_size_y=16) in;
+layout(binding=0) uniform sampler2D motion;
+layout(binding=1) uniform usampler2D mask;
+layout(std430,binding=2) buffer Stats {
+ uint projected,covered,valid,moving,invalid,decomposed,cameraMoving,boneMoving;
+ uint maxMotion,maxCamera,maxBone;
+} stats;
+layout(push_constant) uniform Mode {uint mode;} pass;
+shared uint sums[11];
+void main(){
+ uint lane=gl_LocalInvocationIndex;
+ if(lane<11u)sums[lane]=0u;
+ barrier();
+ ivec2 q=ivec2(gl_GlobalInvocationID.xy),size=textureSize(mask,0);
+ if(all(lessThan(q,size))){
+  uint m=texelFetch(mask,q,0).r;
+  if(pass.mode==0u){if(m==1u)atomicAdd(sums[0],1u);else if(m!=0u)atomicAdd(sums[4],1u);}
+  else if(m!=0u){
+   vec4 v=texelFetch(motion,q,0);
+   if(m>2u||any(isnan(v))||any(isinf(v)))atomicAdd(sums[4],1u);
+   else{
+    atomicAdd(sums[1],1u);
+    if(m==2u){
+     atomicAdd(sums[2],1u);
+     float full=length(v.xy);
+     if(full>.01)atomicAdd(sums[3],1u);
+     atomicMax(sums[8],floatBitsToUint(full));
+     if(all(lessThan(abs(v.zw),vec2(1e8)))){
+      float camera=length(v.zw),bone=length(v.xy-v.zw);
+      atomicAdd(sums[5],1u);
+      if(camera>.01)atomicAdd(sums[6],1u);
+      if(bone>.01)atomicAdd(sums[7],1u);
+      atomicMax(sums[9],floatBitsToUint(camera));atomicMax(sums[10],floatBitsToUint(bone));
+     }
+    }
+   }
+  }
+ }
+ barrier();
+ if(lane==0u){
+  if(sums[0]!=0u)atomicAdd(stats.projected,sums[0]);
+  if(sums[1]!=0u)atomicAdd(stats.covered,sums[1]);
+  if(sums[2]!=0u)atomicAdd(stats.valid,sums[2]);
+  if(sums[3]!=0u)atomicAdd(stats.moving,sums[3]);
+  if(sums[4]!=0u)atomicAdd(stats.invalid,sums[4]);
+  if(sums[5]!=0u)atomicAdd(stats.decomposed,sums[5]);
+  if(sums[6]!=0u)atomicAdd(stats.cameraMoving,sums[6]);
+  if(sums[7]!=0u)atomicAdd(stats.boneMoving,sums[7]);
+  if(sums[8]!=0u)atomicMax(stats.maxMotion,sums[8]);
+  if(sums[9]!=0u)atomicMax(stats.maxCamera,sums[9]);
+  if(sums[10]!=0u)atomicMax(stats.maxBone,sums[10]);
+ }
+}

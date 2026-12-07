@@ -113,7 +113,7 @@ public:
  Probe()=default;Probe(const Probe&)=delete;
  ~Probe(){
   if(!device)return;
-  drain();
+  drain();destroyRaster();
   if(mapped)vkUnmapMemory(device,statsMemory);if(fence)vkDestroyFence(device,fence,nullptr);if(pool)vkDestroyCommandPool(device,pool,nullptr);
   if(descriptors)vkDestroyDescriptorPool(device,descriptors,nullptr);if(pipeline)vkDestroyPipeline(device,pipeline,nullptr);if(pipeLayout)vkDestroyPipelineLayout(device,pipeLayout,nullptr);if(setLayout)vkDestroyDescriptorSetLayout(device,setLayout,nullptr);if(module)vkDestroyShaderModule(device,module,nullptr);
   if(sampler)vkDestroySampler(device,sampler,nullptr);if(stats)vkDestroyBuffer(device,stats,nullptr);if(statsMemory)vkFreeMemory(device,statsMemory,nullptr);

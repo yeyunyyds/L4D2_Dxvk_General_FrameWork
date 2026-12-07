@@ -10,17 +10,31 @@ layout(binding=4) uniform sampler2D previousDepth;
 layout(location=0) in vec4 prevClip;
 layout(location=1) in float historyOK;
 layout(location=2) in float currentOK;
+#ifdef LDGF_HOST_DIAGNOSTIC
+layout(location=3) in vec4 cameraOnlyClip;
+layout(push_constant) uniform Draw {uint currentBase;uint previousBase;uint count;uint historyValid;uint mode;} draw;
+layout(location=0) out vec4 velocity;
+#else
 layout(location=0) out vec2 velocity;
+#endif
 layout(location=1) out uint coverage;
 bool finite4(vec4 v){return !any(isnan(v))&&!any(isinf(v));}
 void main(){
   ivec2 size=ivec2(camera.limits.zw),q=ivec2(gl_FragCoord.xy);
   if(currentOK<0.999999||any(lessThan(q,ivec2(0)))||any(greaterThanEqual(q,size))||
      any(notEqual(textureSize(currentDepth,0),size)))discard;
+#ifdef LDGF_HOST_DIAGNOSTIC
+  if(draw.mode==0u){velocity=vec4(0);coverage=1u;return;}
+#endif
   float z=texelFetch(currentDepth,q,0).r;
   float tol=camera.policy.x;
   if(isnan(z)||isinf(z)||z<0||z>1||isnan(tol)||isinf(tol)||tol<0||abs(gl_FragCoord.z-z)>tol)discard;
-  velocity=vec2(0);coverage=1u;
+#ifdef LDGF_HOST_DIAGNOSTIC
+  velocity=vec4(0);
+#else
+  velocity=vec2(0);
+#endif
+  coverage=1u;
   if(historyOK<0.999999||!finite4(prevClip)||prevClip.w<=1e-8||
      any(notEqual(textureSize(previousDepth,0),size)))return;
   vec3 ndc=prevClip.xyz/prevClip.w;
@@ -29,5 +43,15 @@ void main(){
   if(any(lessThan(p,vec2(0)))||any(greaterThanEqual(p,vec2(size))))return;
   float old=texelFetch(previousDepth,ivec2(p),0).r;tol=camera.policy.y;
   if(isnan(old)||isinf(old)||old<0||old>1||isnan(tol)||isinf(tol)||tol<0||abs(old-ndc.z)>tol)return;
-  velocity=p-gl_FragCoord.xy;coverage=2u;
+#ifdef LDGF_HOST_DIAGNOSTIC
+  vec2 cameraMotion=vec2(1e20);
+  if(finite4(cameraOnlyClip)&&cameraOnlyClip.w>1e-8){
+    vec2 uv=vec2(cameraOnlyClip.x/cameraOnlyClip.w+1,1-cameraOnlyClip.y/cameraOnlyClip.w)*.5*vec2(size);
+    if(!any(isnan(uv))&&!any(isinf(uv))&&all(lessThan(abs(uv),vec2(1e8))))cameraMotion=uv-gl_FragCoord.xy;
+  }
+  velocity=vec4(p-gl_FragCoord.xy,cameraMotion);
+#else
+  velocity=p-gl_FragCoord.xy;
+#endif
+  coverage=2u;
 }
