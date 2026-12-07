@@ -33,3 +33,5 @@ Additional evidence in Schema 8: whether the bound depth surface has a texture c
 Schema 9 optionally calls the standalone LDGF DXVK explicit depth marker once per eligible cohort view, only if the backend export is uniquely found on L4N device creation and the guarded camera/device checks pass. It does not replace DXVK or install Present hooks. Send observer and DXVK logs. With stock DXVK there is no marker call.
 
 Observer 0.2.0 schema 10: on matching LDB bridge proxy, sends bounded camera and full ordinary bone palettes to x64 Host using optional extension QI. Same producer thread only; activation once per device, borrowed COM ref released each call. BRIDGE mode: 0 unknown, 1 accepted, 2 interface absent, 3 refused/failed; sent means IPC publication. Host plugin required. Stock/standalone DXVK path retained if extension absent. No FSR or extra game hooks. See LDGF Host package README.
+
+0.2.1 / schema 11: camera wire V2 adds exact Studio call and flags. Host schema 3 required for GPU capture. Pose wire V1 unchanged; no additional hooks. Match LDB extension built from latest final v1.3.6.

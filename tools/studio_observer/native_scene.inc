@@ -156,7 +156,7 @@ struct BridgeLease {
 bool bridgeCamera(NativeScene& n){
  BridgeLease lease;
  if(!lease.open(n.device,n.tid))return false;
- ldgf_bridge::Camera c{};c.view=n.view;c.kind=n.kind;c.width=n.width;c.height=n.height;
+ ldgf_bridge::Camera c{};c.view=n.view;c.kind=n.kind;c.width=n.width;c.height=n.height;c.call=n.call;c.flags=n.flags;
  std::memcpy(c.clip,n.clip,64);std::memcpy(c.worldView,n.viewMatrix,64);
  return lease.send(ldgf_bridge::CameraType,&c,sizeof(c));
 }

@@ -2,6 +2,7 @@
 #include "../../integration/host_extension/host_extension_api.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "depth_gpu.h"
+#include "pose_candidate.h"
 #include <cstdio>
 #include <array>
 #include <cwchar>
@@ -9,16 +10,20 @@
 namespace {
 HMODULE module=nullptr;
 FILE* logFile=nullptr;
-struct GpuHistory {uint32_t view=0,width=0,height=0;float clip[16]{};};
+struct GpuHistory {uint32_t view=0,frame=0,width=0,height=0,kind=0,call=0,flags=0;float clip[16]{},worldView[16]{};};
 struct State {
  uint32_t id=0,generation=1,view=0,frames=0,cameras=0,poses=0,rejected=0,orphan=0;
  uint32_t cameraSince=0,poseSince=0,lastBefore=0,depthOk=0,depthWidth=0,depthHeight=0,depthFormat=0;
  bool before=false;
  bool gpuDisabled=false;
- uint32_t gpuBase=0,gpuView=0,gpuOrdinal=0,gpuAttempts=0,gpuCompleted=0;
- std::array<GpuHistory,6> gpuHistory{};
+ uint32_t gpuBase=0,gpuAttempts=0,gpuCompleted=0;
+ GpuHistory gpuHistory{};
+ ldgf_depth::Probe* gpu=nullptr; // explicitly retired on dispatcher, never in DllMain
+ ldgf_host_pose::Frame currentPose{},previousPose{};
 };
 std::array<State,8> states{};
+void retireGpu(State& s){delete s.gpu;s.gpu=nullptr;s.gpuHistory={};}
+void clearHistory(State& s){retireGpu(s);s.currentPose.clear();s.previousPose.clear();}
 State* find(uint32_t id,bool create=false){
  if(!id)return nullptr;
  for(auto& s:states)if(s.id==id)return &s;
@@ -43,9 +48,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
  auto* s=find(e->deviceId,e->kind==ldb_host::DeviceCreated);if(!s)return;
  switch(e->kind){
  case ldb_host::DeviceCreated:report("created",*s,e->uid);break;
- case ldb_host::DeviceDestroy:report("destroy",*s,e->uid);*s=State{};break;
+ case ldb_host::DeviceDestroy:report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
-  report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;s->gpuHistory={};s->gpuView=0;s->gpuBase=0;break;
+  report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;clearHistory(*s);s->gpuBase=0;break;
  case ldb_host::AfterReset:report("after_reset",*s,e->uid,e->result);break;
  case ldb_host::BeforePresent:
   if(!primary(*e))break;
@@ -55,7 +60,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(!primary(*e))break;
   if(!s->before||s->lastBefore!=e->uid)++s->orphan;
   s->before=false;
-  if(e->result==S_OK)++s->frames;
+  if(e->result==S_OK){
+   ++s->frames;
+   if(s->currentPose.count&&s->currentPose.view==s->view&&s->poseSince){
+    const auto pairs=ldgf_host_pose::pairs(s->currentPose,s->previousPose,s->frames);
+    if(pairs.pairs)std::fprintf(logFile,"LDGF_POSE_PAIRS view=%u frame=%u pairs=%u bones=%u moving_pairs=%u candidate_identity=1\n",s->view,s->frames,pairs.pairs,pairs.bones,pairs.moving);
+    s->currentPose.frame=s->frames;s->previousPose=s->currentPose;s->currentPose.clear();
+   }else{s->currentPose.clear();s->previousPose.clear();}
+  }else{clearHistory(*s);}
+  if(s->gpuAttempts>=8||s->gpuBase&&s->view>=s->gpuBase+7)retireGpu(*s);
   if(s->cameraSince||s->poseSince||s->frames<=3||(s->frames%120)==0||e->result!=S_OK)
    report("present",*s,e->uid,e->result);
   s->cameraSince=s->poseSince=0;break;
@@ -72,34 +85,40 @@ void inspectDepth(State& s,IDirect3DDevice9* device){
   depth->Release();
  }
 }
-// Host-only bounded experiment. No persistent Vulkan resources, no full-image
-// readback, no extra game hooks. Each probe fully retires before returning.
-void gpuProbe(State& s,const ldgf_bridge::Camera& camera,IDirect3DDevice9* device,uint32_t uid){
- // Pair same ordinal in the first two adjacent eligible view scopes.
- // Capture a bounded set of candidates, including early vs late attachments.
- if(s.gpuDisabled)return;
- if(!s.gpuBase)s.gpuBase=camera.view;
- if(camera.view<s.gpuBase||camera.view-s.gpuBase>1||s.gpuAttempts>=12)return;
- if(s.gpuView!=camera.view){s.gpuView=camera.view;s.gpuOrdinal=0;}
- const uint32_t ordinal=s.gpuOrdinal++;
- if(ordinal>=6)return;
- if(!s.depthOk||s.depthWidth!=camera.width||s.depthHeight!=camera.height)return;
+// Capture exactly one fixed kind/call/flags phase per sampled view. Wait
+// until the second cohort (view>=121) to avoid first-map projection startup.
+// Only retain resources through a short diagnostic burst, not a production path.
+void gpuProbe(State& s,const ldgf_bridge::Camera& c,IDirect3DDevice9* device,uint32_t uid){
+ if(s.gpuDisabled||s.gpuAttempts>=8||c.view<121||c.kind!=1||!c.call)return;
+ if(s.gpuBase&&c.view>s.gpuBase+7){retireGpu(s);s.gpuDisabled=true;return;}
+ if(!s.depthOk||s.depthWidth!=c.width||s.depthHeight!=c.height||c.width>4096||c.height>4096)return;
+ D3DVIEWPORT9 vp{};
+ if(FAILED(device->GetViewport(&vp))||vp.X||vp.Y||vp.Width!=c.width||vp.Height!=c.height||vp.MinZ!=0.f||vp.MaxZ!=1.f)return;
+ auto& old=s.gpuHistory;
+ if(old.view==c.view)return;
+ // Exact call + flags prevents ordinal mismatch between render paths.
+ if(old.view&&(old.kind!=c.kind||old.call!=c.call||old.flags!=c.flags))return;
+ if(!s.gpuBase)s.gpuBase=c.view;
+ if(old.view&&(old.width!=c.width||old.height!=c.height))retireGpu(s);
  ldgf_depth::Ref<IDirect3DSurface9> ds;
  if(FAILED(device->GetDepthStencilSurface(ds.put()))||!ds.p)return;
  ++s.gpuAttempts;
- auto& old=s.gpuHistory[ordinal];ldgf_depth::Push push{};
- if(old.view+1==camera.view&&old.width==camera.width&&old.height==camera.height&&ldgf_depth::transform(camera.clip,old.clip,push.rows))push.flags[0]=1;
+ ldgf_depth::Push push{};float projectionDelta=0;const char* history="first";
+ if(old.view){
+  if(old.view+1!=c.view||old.frame!=s.frames)history="discontinuous";
+  else if(!ldgf_depth::projectionCompatible(c.clip,c.worldView,old.clip,old.worldView,projectionDelta))history="projection_changed";
+  else if(ldgf_depth::transform(c.clip,old.clip,push.rows)){push.flags[0]=1;history="adjacent";}
+  else history="invalid_matrix";
+ }
  try{
-  D3DVIEWPORT9 vp{};const auto viewportHr=device->GetViewport(&vp);
-  ldgf_depth::Probe probe;const auto result=probe.run(device,ds.p,camera.width,camera.height,push);
-  const auto& e=result.evidence;
-  ++s.gpuCompleted;
-  std::fprintf(logFile,"LDGF_GPU device=%u generation=%u uid=%u view=%u ordinal=%u kind=%u extent=%u,%u vk_format=%u samples=%u finite=%u nonclear=%u min=%.9g max=%.9g history=%u projected=%u moving=%u max_motion_px=%.9g viewport_hr=%08x viewport=%u,%u,%u,%u,%.9g,%.9g gpu_copy_completed=1 camera_only=1\n",s.id,s.generation,uid,camera.view,ordinal,camera.kind,result.width,result.height,result.format,e.samples,e.finiteDepth,e.nonclear,double(ldgf_depth::asFloat(e.minBits)),double(ldgf_depth::asFloat(e.maxBits)),unsigned(result.history),e.projected,e.moving,double(ldgf_depth::asFloat(e.maxMotionBits)),uint32_t(viewportHr),vp.X,vp.Y,vp.Width,vp.Height,double(vp.MinZ),double(vp.MaxZ));
-  old.view=camera.view;old.width=camera.width;old.height=camera.height;std::memcpy(old.clip,camera.clip,64);
+  if(!s.gpu)s.gpu=new ldgf_depth::Probe;
+  const auto result=s.gpu->run(device,ds.p,c.width,c.height,push);
+  const auto& e=result.evidence;++s.gpuCompleted;
+  std::fprintf(logFile,"LDGF_GPU device=%u generation=%u uid=%u view=%u frame=%u kind=%u call=%u flags=%08x extent=%u,%u vk_format=%u samples=%u finite=%u nonclear=%u min=%.9g max=%.9g history=%u history_reason=%s projection_delta=%.9g projected=%u depth_match=%u depth_rejected=%u moving=%u max_motion_px=%.9g gpu_copy_completed=1 camera_only=1 double_buffered=1\n",s.id,s.generation,uid,c.view,s.frames+1,c.kind,c.call,c.flags,result.width,result.height,result.format,e.samples,e.finiteDepth,e.nonclear,double(ldgf_depth::asFloat(e.minBits)),double(ldgf_depth::asFloat(e.maxBits)),unsigned(result.history),history,double(projectionDelta),e.projected,e.depthMatch,e.disoccluded,e.moving,double(ldgf_depth::asFloat(e.maxMotionBits)));
+  old.view=c.view;old.frame=s.frames+1;old.width=c.width;old.height=c.height;old.kind=c.kind;old.call=c.call;old.flags=c.flags;std::memcpy(old.clip,c.clip,64);std::memcpy(old.worldView,c.worldView,64);
  }catch(const std::exception& e){
-  std::fprintf(logFile,"LDGF_GPU_REFUSED uid=%u view=%u ordinal=%u reason=%s\n",uid,camera.view,ordinal,e.what());
-  s.gpuDisabled=true;
- }catch(...){std::fprintf(logFile,"LDGF_GPU_REFUSED uid=%u view=%u reason=unknown\n",uid,camera.view);s.gpuDisabled=true;}
+  std::fprintf(logFile,"LDGF_GPU_REFUSED uid=%u view=%u reason=%s\n",uid,c.view,e.what());s.gpuDisabled=true;retireGpu(s);
+ }catch(...){std::fprintf(logFile,"LDGF_GPU_REFUSED uid=%u view=%u reason=unknown\n",uid,c.view);s.gpuDisabled=true;retireGpu(s);}
  std::fflush(logFile);
 }
 
@@ -110,7 +129,7 @@ bool openLog(){
  wchar_t* tail=wcsrchr(path,L'\\');
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
  if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
- std::fprintf(logFile,"LDGF_HOST schema=2 x64 diagnostic_only=1\n");std::fflush(logFile);return true;
+ std::fprintf(logFile,"LDGF_HOST schema=3 x64 diagnostic_only=1\n");std::fflush(logFile);return true;
 }
 }
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV1(uint32_t version,ldb_host::Api* out){
@@ -124,6 +143,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
  if(m->type==ldgf_bridge::CameraType){
   ldgf_bridge::Camera c{};
   if(!ldgf_bridge::camera(m->data,m->bytes,c)||c.view<s->view){++s->rejected;return;}
+  if(s->view!=c.view)s->currentPose.clear();
   s->view=c.view;++s->cameras;++s->cameraSince;
   inspectDepth(*s,m->device);
   gpuProbe(*s,c,m->device,m->uid);
@@ -132,6 +152,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   ldgf_bridge::Pose p{};
   if(!ldgf_bridge::pose(m->data,m->bytes,p)||p.h.view!=s->view){++s->rejected;return;}
   ++s->poses;++s->poseSince;
+  s->currentPose.add(p);
   std::fprintf(logFile,"LDGF_POSE device=%u generation=%u uid=%u view=%u kind=%u identity=%08x checksum=%08x bones=%u bytes=%u\n",
    s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,p.h.checksum,p.h.bones,m->bytes);
  }else ++s->rejected;

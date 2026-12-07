@@ -19,4 +19,18 @@ inline bool transform(const float* now,const float* prev,float* out) {
  for(unsigned i=0;i<4;++i)for(unsigned j=0;j<4;++j){double x=0;for(unsigned k=0;k<4;++k)x+=double(prev[i*4+k])*a[k][4+j];if(!std::isfinite(x)||std::abs(x)>1e8)return false;out[4*i+j]=float(x);}
  return true;
 }
+
+// P = VP * inverse(V). Normalized projection comparison (translation/rotation
+// of a rigid view cancels); reject FOV/aspect/near/far changes, not camera moves.
+inline bool projectionCompatible(const float* nowVP,const float* nowV,const float* prevVP,const float* prevV,float& difference) {
+ float a[16]{},b[16]{};
+ difference=1e9f;
+ if(!transform(nowV,nowVP,a)||!transform(prevV,prevVP,b))return false;
+ float scaleA=0,scaleB=0;
+ for(unsigned i=0;i<16;++i){scaleA=std::max(scaleA,std::abs(a[i]));scaleB=std::max(scaleB,std::abs(b[i]));}
+ if(scaleA<1e-8f||scaleB<1e-8f)return false;
+ difference=0;
+ for(unsigned i=0;i<16;++i)difference=std::max(difference,std::abs(a[i]/scaleA-b[i]/scaleB));
+ return difference<=0.002f;
+}
 }

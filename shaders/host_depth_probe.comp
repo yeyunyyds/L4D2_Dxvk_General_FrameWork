@@ -1,12 +1,13 @@
 #version 450
 // Full-size GPU depth conversion and candidate static-camera motion.
-// Motion.xy = previous pixel - current pixel; .z = projection valid,
-// .w = 1 (camera-only candidate, not object motion or occlusion validation).
+// Motion.xy = previous pixel - current pixel; .z = prior-depth agreement,
+// .w = projected (camera-only candidate; approximate occlusion test).
 layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0) uniform sampler2D sourceDepth;
 layout(r32f,binding=1) uniform writeonly image2D depthOut;
 layout(rgba32f,binding=2) uniform writeonly image2D motionOut;
-layout(std430,binding=3) buffer Evidence { uint samples;uint finiteDepth;uint nonclear;uint projected;uint moving;uint minBits;uint maxBits;uint maxMotionBits; } evidence;
+layout(r32f,binding=4) uniform readonly image2D previousDepth;
+layout(std430,binding=3) buffer Evidence { uint samples;uint finiteDepth;uint nonclear;uint projected;uint moving;uint minBits;uint maxBits;uint maxMotionBits;uint depthMatch;uint disoccluded; } evidence;
 layout(push_constant) uniform Params { vec4 rows[4];uvec4 flags; } p;
 void main(){
  ivec2 q=ivec2(gl_GlobalInvocationID.xy),size=imageSize(depthOut);
@@ -15,7 +16,7 @@ void main(){
  bool valid=!isnan(z)&&!isinf(z)&&z>=0.0&&z<=1.0;
  bool scene=valid&&z<0.999999;
  imageStore(depthOut,q,vec4(valid?z:1.0));
- vec2 pixel=vec2(q)+0.5,vel=vec2(0);bool projected=false;
+ vec2 pixel=vec2(q)+0.5,vel=vec2(0);bool projected=false,matched=false;
  if(scene&&p.flags.x!=0u){
   vec2 ndc=pixel/vec2(size)*2.0-1.0;
   vec4 v=vec4(ndc.x,-ndc.y,z,1.0);
@@ -24,16 +25,24 @@ void main(){
    vec3 d=h.xyz/h.w;
    if(d.z>=0.0&&d.z<=1.0&&all(lessThanEqual(abs(d.xy),vec2(1)))){
     vec2 prev=vec2(d.x+1,1-d.y)*0.5*vec2(size);
-    vel=prev-pixel;projected=true;
+    projected=true;
+    ivec2 oldPixel=ivec2(floor(prev));
+    if(all(greaterThanEqual(oldPixel,ivec2(0)))&&all(lessThan(oldPixel,size))){
+     float old=imageLoad(previousDepth,oldPixel).r;
+     matched=!isnan(old)&&!isinf(old)&&old>=0&&old<0.999999&&abs(old-d.z)<=0.003;
+     if(matched)vel=prev-pixel;
+    }
    }
   }
  }
- imageStore(motionOut,q,vec4(vel,projected?1.0:0.0,projected?1.0:0.0));
+ imageStore(motionOut,q,vec4(vel,matched?1.0:0.0,projected?1.0:0.0));
  // Sample just 1/256 of pixels to keep GPU readback tiny and atomics bounded.
  if((q.x&15)==8&&(q.y&15)==8){
   atomicAdd(evidence.samples,1);
   if(valid){atomicAdd(evidence.finiteDepth,1);atomicMin(evidence.minBits,floatBitsToUint(z));atomicMax(evidence.maxBits,floatBitsToUint(z));}
   if(scene)atomicAdd(evidence.nonclear,1);
-  if(projected){atomicAdd(evidence.projected,1);float m=length(vel);if(m>0.01)atomicAdd(evidence.moving,1);atomicMax(evidence.maxMotionBits,floatBitsToUint(m));}
+  if(projected)atomicAdd(evidence.projected,1);
+  if(matched){atomicAdd(evidence.depthMatch,1);float m=length(vel);if(m>0.01)atomicAdd(evidence.moving,1);atomicMax(evidence.maxMotionBits,floatBitsToUint(m));}
+  else if(projected)atomicAdd(evidence.disoccluded,1);
  }
 }
