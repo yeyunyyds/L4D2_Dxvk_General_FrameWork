@@ -40,6 +40,25 @@ def vec(text, count):
         raise ValueError('invalid palette values')
     return numbers
 
+def palette_motion(old, new, bones):
+    """Unprojected palette-space motion; not world/pixel or native-frame proof."""
+    translations = []
+    moved = 0
+    largest_element = 0.0
+    for bone in range(bones):
+        offset = bone * 12
+        before, after = old[offset:offset+12], new[offset:offset+12]
+        delta = max(abs(x-y) for x, y in zip(before, after))
+        largest_element = max(largest_element, delta)
+        moved += delta > 1.e-5
+        translations.append(math.dist(
+            (before[3], before[7], before[11]),
+            (after[3], after[7], after[11])))
+    return {"changed_bones":moved,
+            "max_palette_translation_delta":max(translations),
+            "max_palette_element_delta":largest_element}
+
+
 def analyze(lines, kind=2):
     headers = [l for l in lines if l.startswith('LDGF_STUDIO_OBSERVER ')]
     if len(headers) != 1:
@@ -89,7 +108,7 @@ def analyze(lines, kind=2):
             palette = vec(matrix, bones * 12)
             sig = tuple(kv[k] for k in ('client_class', 'checksum', 'header', 'hardware',
                                          'lod', 'body', 'skin', 'bones', 'name_hex'))
-            if (view not in views or raw == 0xffffffff or raw & 0xfff == 0 or
+            if (view not in views or raw == 0xffffffff or raw > 0xffffffff or raw & 0xfff == 0 or
                 raw & 0xfff != entry or raw >> 12 != serial or klass <= 0 or
                 bones <= 0 or bones > 256 or count != bones):
                 invalid += 1
@@ -107,6 +126,7 @@ def analyze(lines, kind=2):
     for view, raw in ambiguous:
         byview[view].pop(raw, None)
     matches = changes = root_moving = conflicts = 0
+    ranked = []
     matched_handles = set()
     for view, snap in byview.items():
         nxt = byview.get(view+1)
@@ -119,9 +139,28 @@ def analyze(lines, kind=2):
                 continue
             matches += 1
             matched_handles.add(raw)
-            changes += a[2] != b[2]
+            changed = a[2] != b[2]
+            changes += changed
             root_moving += math.dist((a[1][3], a[1][7], a[1][11]),
                                      (b[1][3], b[1][7], b[1][11])) > 1.e-4
+            if changed:
+                sig = a[0]
+                try:
+                    name = bytes.fromhex(sig[8]).split(b"\\0", 1)[0].decode("ascii")
+                except (ValueError, UnicodeError):
+                    name = "<invalid-name>"
+                motion = palette_motion(a[2], b[2], int(sig[7]))
+                ranked.append({"view_start":view, "view_end":view+1,
+                               "handle":f"{raw:08x}", "model":name,
+                               "checksum":sig[1], "lod":int(sig[4]),
+                               "body":int(sig[5]), "skin":int(sig[6]),
+                               "bones":int(sig[7]), **motion})
+    # A larger palette delta is only a candidate-search hint, not screen
+    # motion. Prefer usable LOD0 pairs without silently substituting LODs.
+    ranked.sort(key=lambda r:(-r["max_palette_translation_delta"],
+                              -r["changed_bones"], r["view_start"], r["handle"]))
+    lod0 = [row for row in ranked if row["lod"] == 0]
+    other_lods = [row for row in ranked if row["lod"] != 0]
     return {
         'schema': int(schema),
         'kind': kind,
@@ -138,6 +177,9 @@ def analyze(lines, kind=2):
         'adjacent_full_palette_changed': changes,
         'adjacent_root_translation_changed': root_moving,
         'adjacent_model_revision_conflicts': conflicts,
+        'unprojected_motion_candidates_lod0': lod0[:12],
+        'unprojected_motion_candidates_other_lod': other_lods[:6],
+        'unprojected_motion_scope': 'palette-space candidate priority only; no projected model pixels',
         'source_model_assets_verified': False,
         'depth_visibility_verified': False,
         'native_present_verified': False,
