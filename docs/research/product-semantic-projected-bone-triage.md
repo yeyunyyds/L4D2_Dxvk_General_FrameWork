@@ -56,3 +56,23 @@ LDG1 geometry and perform pixel coverage/motion A/B with exact
 source camera and LOD. Require visible model pixels, world depth,
 accepted original Present and sound resource lifetimes before
 enabling optional output. Keep existing FG untouched otherwise.
+
+## P5 pre-capture qualification hardening (December 8, 2026)
+
+The offline Schema15 triage now compares COHORT GetTickCount timestamps in
+unsigned 32-bit arithmetic. A genuine 0xffffffff -> 0 rollover can
+still produce a qualified 1..100 ms pair; zero-ms intervals and long
+gaps remain rejected. Inputs outside unsigned 32-bit tick range fail
+closed rather than being interpreted as frame intervals.
+
+It also rejects duplicate native cameras and duplicate pose identities
+within the same view/handle even when one duplicate has malformed
+numeric, screen or palette fields. The rejection is independent of
+which observation came first, avoiding a false candidate promoted from
+a valid record alongside a corrupt record. Synthetic tests cover valid
+rollover, zero/backward ticks, malformed-first and malformed-last
+repetitions and out-of-domain ticks.
+
+These changes only harden candidate selection. They are **not** a new
+qualified visible-motion capture, do not certify native Present, and
+do not authorize FG replacement or a release.
