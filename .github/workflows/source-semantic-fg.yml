@@ -62,6 +62,8 @@ on:
       - 'tests/semantic_fsr_host_receipt_cases.cpp'
       - 'tools/host_extension/CMakeLists.txt'
       - 'tools/ldgf_fsr_trial_gate.h'
+      - 'tools/ldgf_fsr_trial_resources.h'
+      - 'tests/semantic_fsr_resource_contract_cases.cpp'
       - 'tools/ldgf_fsr_trial_api.h'
       - 'tests/semantic_fsr_trial_gate_cases.cpp'
       - 'tools/fsr_backend.cpp'
@@ -238,6 +240,11 @@ jobs:
           if grep -Eq 'OpAtomic|OpTypeRuntimeArray' fsr-camera-inputs.spvasm; then echo 'Unexpected unsafe shader resource'; exit 1; fi
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_camera_inputs_smoke.cpp -lvulkan -o /tmp/fsr-camera-inputs-smoke
           /tmp/fsr-camera-inputs-smoke fsr-camera-inputs.spv
+      - name: Validate official FSR3 nine-resource trial frame admission
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_resource_contract_cases.cpp -o /tmp/semantic-fsr-resource-contract
+          /tmp/semantic-fsr-resource-contract
       - name: Compile standalone motion stages
         if: needs.changes.outputs.replay == 'true'
         run: |
