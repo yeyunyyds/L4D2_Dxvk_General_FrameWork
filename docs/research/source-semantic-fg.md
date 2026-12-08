@@ -263,3 +263,30 @@ history persistence and robust ownership/Present scheduling. The generated
 interpolated frame is not written or installed. No claim of actual in-game
 FG quality is made. Windows opt-in feature-on compile is covered by CI;
 game-side execution and GPU validation are **not** yet verified.
+
+
+## P8-A bounded adjacent GPU snapshot history (experimental)
+
+The optional Vulkan GPU snapshot pilot can now hold **at most two**
+independently fenced, fully restored private color/depth snapshots from
+consecutive observed `RenderView` identifiers in one device generation.
+`fsr_gpu_pair.h` rejects duplicate/skipped views, nonincreasing event
+identifiers, mismatched extent or native formats, partial/failed copies,
+and generation changes. On failure or exhausted budget the experiment
+does not retry. Device destruction and Reset retire both private GPU
+snapshots. This is still a synchronous and opt-in test-only path,
+not a perpetual FPS runtime.
+
+`LDGF_FSR_GPU_PAIR state=2` means adjacent copies both completed and
+their original D3D9 resources were restored. It **does not** mean
+scene-world depth was authenticated, converted R32F depth/motion exists,
+FSR3 is consuming them, or native Present has been replaced. Both
+snapshots remain Host-owned; no borrowed Vulkan image identity is used
+as a cross-device lease. Because the original scene boundary remains a
+candidate, runtime verification is required before any promotion.
+
+Windows MSVC CI caught Vulkan's `VkImageAspectFlags` initializer
+narrowing after adding combined depth/stencil aspect handling. The
+copy subresource now uses an explicitly typed aspect flag, retaining
+both depth and stencil in DXVK layout transition/restoration while
+copying the depth plane only. CI must be green before any game test.
