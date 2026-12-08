@@ -30,6 +30,9 @@ class Router(unittest.TestCase):
     def test_handle_cohort_analyzer(self):
         self.assertEqual(select(["scripts/semantic_handle_cohort.py",
                                  "tests/test_semantic_handle_cohort.py"]),{"native"})
+    def test_pixel_effect_gate(self):
+        self.assertEqual(select(["scripts/semantic_pixel_gate.py",
+                                 "tests/test_semantic_pixel_gate.py"]),{"native"})
     def test_docs(self):
         self.assertEqual(select(["docs/research/example.md"]),set())
 if __name__=="__main__":unittest.main()
