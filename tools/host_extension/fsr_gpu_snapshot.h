@@ -72,6 +72,9 @@ class Snapshot {
       (depth?isDepth(i.format):isColor(i.format)),
       "snapshot source extent/format/usage rejected");
   VkImageAspectFlags a=depth?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT;
+  // Combined depth/stencil layouts require both aspects during DXVK
+  // transition and restoration. The copy command itself uses depth only.
+  if(depth&&i.format!=VK_FORMAT_D32_SFLOAT)a|=VK_IMAGE_ASPECT_STENCIL_BIT;
   src.range={a,0,1,0,1};
  }
  void load(IDirect3DDevice9* d) {
@@ -167,7 +170,8 @@ class Snapshot {
  void copy(const Source& src,const Private& dst) {
   barrier(dst.image,dst.aspects);
   VkImageCopy copy{};
-  copy.srcSubresource={src.range.aspectMask,0,0,1};
+  copy.srcSubresource={dst.aspects&VK_IMAGE_ASPECT_DEPTH_BIT
+                       ?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
   copy.dstSubresource=copy.srcSubresource;
   copy.extent=src.info.extent;
   vkCmdCopyImage(cmd,src.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
