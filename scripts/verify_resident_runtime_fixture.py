@@ -36,7 +36,7 @@ def verify(root, direct):
         assert not gates, "unexpected opt-in gate"
     stderr=(root/"stderr.log").read_text(encoding="utf-8",errors="replace")
     assert "VUID-" not in stderr and "Validation Error" not in stderr, "Vulkan validation error"
-    assert \'Insert instance layer "VK_LAYER_KHRONOS_validation"\' in stderr, "validation activation not observed"
+    assert 'Insert instance layer "VK_LAYER_KHRONOS_validation"' in stderr, "validation activation not observed"
     print(json.dumps({"mode":"direct" if direct else "control","frames":8,
         "generated":6,"original":8,"direct_enabled_frames":[i for i,e in gates.items() if e["direct_enabled"]],
         "pixel_oracle":"passed","reset":"passed","game_capture":"unrun"},sort_keys=True))

@@ -222,6 +222,8 @@ jobs:
           repository: KhronosGroup/Vulkan-Headers
           ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
           path: vulkan-headers
+      - name: Validate Python runtime acceptance script before costly builds
+        run: python -m py_compile scripts/verify_resident_runtime_fixture.py
       - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix glslang-tools spirv-tools libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
       - name: Compile actual custom FG caller with feature off and on
         run: |
