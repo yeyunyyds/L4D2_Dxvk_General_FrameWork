@@ -48,9 +48,14 @@ int main() {
   // A rejection must not promote or mutate previously accepted history.
   assert(gate.inspect(valid(1,12,102)) == Decision::Continue);
   gate.reset();
-  assert(gate.inspect(valid(2,1,1)) == Decision::Reset);
+  assert(gate.inspect(valid(2,1,1)) == Decision::Reject);
+  assert(gate.inspect(valid(1,12,102)) == Decision::Reset);
+  // Reset within one generation is allowed but old borrowed Vulkan image
+  // handles must never be silently bound to a new swapchain generation.
+  Gate freshBackend;
+  assert(freshBackend.inspect(valid(2,1,1)) == Decision::Reset);
   auto fresh = valid(2,1,1);
-  gate.commit(fresh);
-  assert(gate.inspect(valid(2,2,2)) == Decision::Continue);
+  freshBackend.commit(fresh);
+  assert(freshBackend.inspect(valid(2,2,2)) == Decision::Continue);
   return 0;
 }
