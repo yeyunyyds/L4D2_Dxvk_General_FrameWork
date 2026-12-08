@@ -65,7 +65,7 @@ bool gpuSnapshotPilot=false;
 bool requestedGpuSnapshotPilot() noexcept {
  wchar_t v[3]{};
  DWORD n=GetEnvironmentVariableW(L"LDGF_HOST_FSR_GPU_SNAPSHOT",v,3);
- return n==1u&&v[0]==L'1'&&v[1]==L'\\0';
+ return n==1u&&v[0]==L'1'&&v[1]==L'\0';
 }
 void retireTrialSnapshot(State& s) noexcept {
  delete s.trialSnapshot;s.trialSnapshot=nullptr;
@@ -88,17 +88,17 @@ void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
   s.trialSnapshot=new ldgf_fsr_snapshot::Snapshot();
   const auto r=s.trialSnapshot->once(d,color.p,depth.p,c.width,c.height);
   std::fprintf(logFile,
-   "LDGF_FSR_GPU_COPY device=%u generation=%u uid=%u view=%u extent=%u,%u color_format=%u depth_format=%u fence_complete=%u elapsed_ms=%.3f source_qualified=0 fsr_inputs_ready=0 sdk_dispatch=0\\n",
+   "LDGF_FSR_GPU_COPY device=%u generation=%u uid=%u view=%u extent=%u,%u color_format=%u depth_format=%u fence_complete=%u elapsed_ms=%.3f source_qualified=0 fsr_inputs_ready=0 sdk_dispatch=0\n",
    s.id,s.generation,uid,c.view,r.width,r.height,r.colorFormat,
    r.depthFormat,unsigned(r.privateGpuComplete),r.elapsedMs);
  }catch(const std::exception& e){
   std::fprintf(logFile,
-   "LDGF_FSR_GPU_COPY_REFUSED device=%u uid=%u view=%u reason=%s permanent=1\\n",
+   "LDGF_FSR_GPU_COPY_REFUSED device=%u uid=%u view=%u reason=%s permanent=1\n",
    s.id,uid,c.view,e.what());
   retireTrialSnapshot(s);
  }catch(...){
   std::fprintf(logFile,
-   "LDGF_FSR_GPU_COPY_REFUSED device=%u uid=%u view=%u reason=unknown permanent=1\\n",
+   "LDGF_FSR_GPU_COPY_REFUSED device=%u uid=%u view=%u reason=unknown permanent=1\n",
    s.id,uid,c.view);
   retireTrialSnapshot(s);
  }
