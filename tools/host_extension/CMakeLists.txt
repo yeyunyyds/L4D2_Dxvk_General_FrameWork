@@ -28,6 +28,11 @@ target_compile_definitions(host_extension_test PRIVATE NOMINMAX WIN32_LEAN_AND_M
 set_property(TARGET host_extension_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 if(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  add_executable(fsr_sdk_context_probe_test fsr_sdk_context_probe_test.cpp)
+  target_include_directories(fsr_sdk_context_probe_test PRIVATE "${VULKAN_HEADERS}/include" "${HOST_GENERATED}")
+  target_compile_features(fsr_sdk_context_probe_test PRIVATE cxx_std_17)
+  target_compile_definitions(fsr_sdk_context_probe_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  set_property(TARGET fsr_sdk_context_probe_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   add_executable(fsr_trial_stage_test fsr_trial_stage_test.cpp)
   target_include_directories(fsr_trial_stage_test PRIVATE "${VULKAN_HEADERS}/include" "${HOST_GENERATED}")
   target_compile_features(fsr_trial_stage_test PRIVATE cxx_std_17)
