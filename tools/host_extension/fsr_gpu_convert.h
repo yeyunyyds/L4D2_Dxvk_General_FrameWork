@@ -66,13 +66,13 @@ class Converter {
   ldgf_depth::check(vkCreateImageView(device,&ci,nullptr,&out),"FSR input view");
   return out;
  }
- void make(Image& o,VkFormat fmt) {
+ void make(Image& o,VkFormat fmt,bool readOnly=false) {
   VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   ci.imageType=VK_IMAGE_TYPE_2D;ci.format=fmt;ci.extent={width,height,1};
   ci.mipLevels=1;ci.arrayLayers=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;
   ci.tiling=VK_IMAGE_TILING_OPTIMAL;
-  ci.usage=VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|
-           VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  ci.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
+           (readOnly?0u:VK_IMAGE_USAGE_STORAGE_BIT);
   ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
   ldgf_depth::check(vkCreateImage(device,&ci,nullptr,&o.image),"FSR input image");
   VkMemoryRequirements req{};
@@ -163,7 +163,7 @@ class Converter {
     "FSR input raw depth cannot be sampled");
   getMemory(physical,&memory);
   for(VkFormat format:{VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,
-                       VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R16G16B16A16_SFLOAT}){
+                       VK_FORMAT_R8G8B8A8_UNORM}){
    VkFormatProperties props{};getFormats(physical,format,&props);
    ldgf_depth::require(
     (props.optimalTilingFeatures&
@@ -171,6 +171,11 @@ class Converter {
      (VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT),
     "FSR input float storage format unsupported");
   }
+  VkFormatProperties neutralProps{};
+  getFormats(physical,VK_FORMAT_R16G16B16A16_SFLOAT,&neutralProps);
+  ldgf_depth::require(
+   (neutralProps.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)!=0,
+   "FSR disabled near HDR16F sampling unsupported");
   VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   poolInfo.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   poolInfo.queueFamilyIndex=family;
@@ -186,8 +191,8 @@ class Converter {
   make(motion,VK_FORMAT_R32G32_SFLOAT);
   make(output,VK_FORMAT_R8G8B8A8_UNORM);
   make(overlayMask,VK_FORMAT_R8G8B8A8_UNORM);
-  make(neutralNearBefore,VK_FORMAT_R16G16B16A16_SFLOAT);
-  make(neutralNearAfter,VK_FORMAT_R16G16B16A16_SFLOAT);
+  make(neutralNearBefore,VK_FORMAT_R16G16B16A16_SFLOAT,true);
+  make(neutralNearAfter,VK_FORMAT_R16G16B16A16_SFLOAT,true);
   sourcePrevious=makeView(old.depth,old.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
   sourceCurrent=makeView(now.depth,now.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
   sourceCameraColor=makeView(now.color,now.colorFormat,VK_IMAGE_ASPECT_COLOR_BIT);
