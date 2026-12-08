@@ -11,6 +11,7 @@
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
 #include "fsr_trial_stage.h"
+#include "fsr_sdk_context_probe.h"
 #include "fsr_near_contract.h"
 #endif
 #endif
@@ -64,6 +65,7 @@ struct State {
  ldgf_fsr_convert::Converter* trialConverter=nullptr;
  float trialPreviousClip[16]{},trialPendingClip[16]{};
  bool trialPendingValid=false;
+ bool trialContextAttempted=false;
  ldgf_fsr_near::Gate trialNear;
 #endif
 #endif
@@ -324,6 +326,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->trialPair.reset();
   s->trialNear.reset();
   s->trialSnapshotAttempts=s->trialSnapshotLastView=0;
+  s->trialContextAttempted=false;
 #endif
   report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;clearHistory(*s);
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
@@ -398,6 +401,21 @@ void WINAPI onEvent(const ldb_host::Event* e){
          unsigned(handoff.nearProtectionDisabled),unsigned(handoff.sameDevice),
          unsigned(handoff.conversionFenced),unsigned(handoff.projection),
          unsigned(handoff.sdkReady()));
+        // Distinct manual opt-in. This tests SDK context creation only;
+        // no trialDispatch, no command buffer, and no generated Present.
+        if(handoff.sameDevice&&!s->trialContextAttempted&&
+           ldgf_fsr_context::requested()){
+          s->trialContextAttempted=true;
+          const auto owner=s->trialSnapshot->resources();
+          const auto init=ldgf_fsr_context::once(owner.device,owner.physical,
+                                                  handoff.frame.width,
+                                                  handoff.frame.height);
+          std::fprintf(logFile,
+           "LDGF_FSR_SDK_CONTEXT device=%u generation=%u dll=%u legacy_abi=%u trial_abi=%u create=%u destroy=%u detail=%s sdk_dispatch=0 present_override=0\n",
+           s->id,s->generation,unsigned(init.dllLoaded),
+           unsigned(init.legacyAbi),unsigned(init.trialAbi),
+           unsigned(init.created),unsigned(init.destroyed),init.detail);
+        }
        }catch(const std::exception& err){
         std::fprintf(logFile,
          "LDGF_FSR_GPU_CONVERT_REFUSED generation=%u view=%u reason=%s sdk_dispatch=0\n",
