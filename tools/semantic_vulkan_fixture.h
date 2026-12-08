@@ -38,7 +38,7 @@ struct Driver {
   VkCommandPool pool{};
   VkCommandBuffer cmd{};
   std::string name;
-  explicit Driver(bool validate=true,bool compute=false) {
+  explicit Driver(bool validate=true,bool compute=false,int deviceIndex=-1) {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "LDGF semantic motion raster test";
     app.apiVersion = VK_API_VERSION_1_1;
@@ -77,7 +77,14 @@ struct Driver {
     std::vector<VkPhysicalDevice> devices(count);
     vkcheck(vkEnumeratePhysicalDevices(instance, &count, devices.data()),
             "Devices");
-    physical = devices.front();
+    if(deviceIndex>=0){
+      if(static_cast<size_t>(deviceIndex)>=devices.size())throw std::runtime_error("physical device index out of range");
+      physical=devices[static_cast<size_t>(deviceIndex)];
+    }else if(compute){
+      physical=devices.front();
+      for(auto candidate:devices){VkPhysicalDeviceProperties p{};vkGetPhysicalDeviceProperties(candidate,&p);if(p.deviceType==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU){physical=candidate;break;}}
+    }else physical=devices.front();
+    if(compute){for(size_t i=0;i<devices.size();++i){VkPhysicalDeviceProperties p{};vkGetPhysicalDeviceProperties(devices[i],&p);std::cout<<"adapter="<<i<<" selected="<<(devices[i]==physical?1:0)<<" name="<<p.deviceName<<'\n';}}
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(physical, &props);
     name = props.deviceName;

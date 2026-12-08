@@ -8,6 +8,8 @@ on:
       - 'tools/semantic_vulkan_fixture.h'
       - 'tools/semantic_interval_smoke.cpp'
       - 'tools/semantic_depth_ablation.cpp'
+      - 'tools/semantic_motion_replay/Run-depth-benchmark.cmd'
+      - 'tools/semantic_motion_replay/DEPTH-BENCHMARK.txt'
       - 'scripts/prepare_semantic_depth_ablation.py'
       - 'scripts/semantic_hud_capture_audit.py'
       - 'tests/test_semantic_hud_capture_audit.py'
@@ -103,6 +105,7 @@ jobs:
           python scripts/prepare_semantic_depth_ablation.py --source shaders/host_depth_probe.comp --out depth-ablation
           for f in depth-ablation/*.comp; do glslangValidator -V --target-env vulkan1.1 "$f" -o "${f%.comp}.spv"; spirv-val --target-env vulkan1.1 "${f%.comp}.spv"; done
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/semantic_depth_ablation.cpp -lvulkan -o /tmp/semantic-depth-ablation
+          /tmp/semantic-depth-ablation depth-ablation --quick --validate
           /tmp/semantic-depth-ablation depth-ablation --quick
       - name: Execute interval mask on headless Vulkan
         run: |
@@ -158,6 +161,22 @@ jobs:
         with:
           name: ldgf-semantic-motion-replay-win64
           path: replay-package/
+          if-no-files-found: error
+      - name: Package independent depth benchmark
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force depth-benchmark/depth-ablation | Out-Null
+          Copy-Item build/motion-replay/Release/semantic-depth-ablation.exe depth-benchmark/
+          Copy-Item tools/semantic_motion_replay/Run-depth-benchmark.cmd,tools/semantic_motion_replay/DEPTH-BENCHMARK.txt depth-benchmark/
+          foreach ($name in @('baseline','no_stats','depth_only','motion_only','sparse_stats')) {
+            $matches = @(Get-ChildItem replay-package -Recurse -File -Filter "$name.spv")
+            if ($matches.Count -ne 1) { throw "Expected exactly one shader: $name" }
+            Copy-Item $matches[0].FullName depth-benchmark/depth-ablation/
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldgf-depth-benchmark-win64
+          path: depth-benchmark/
           if-no-files-found: error
   engine-evidence:
     strategy:

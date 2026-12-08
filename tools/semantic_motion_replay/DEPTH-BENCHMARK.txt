@@ -1,0 +1,13 @@
+LDGF independent depth benchmark (Windows x64)
+
+Close the game and GPU-heavy applications. Extract the entire ZIP outside the game.
+Double-click Run-depth-benchmark.cmd. Send LDGF-depth-benchmark.log.
+The test runs at 1920x1200 and 1920x1080, defaults to a discrete GPU if available,
+and prints all adapter names and the selected one. It uses the installed Vulkan
+driver. No Vulkan SDK, game files, LDB, Python, or installation required.
+If an undesired adapter is selected, open cmd in this folder and use
+Run-depth-benchmark.cmd --device 1 (replace 1 with the printed adapter index).
+Optional --validate requires installed Vulkan validation layers; default is off.
+If the device lacks required features or timestamp support the test fails explicitly.
+Synthetic R32F only; numbers are not equivalent to real game or DXVK workload.
+Do not place any file from this package in game directories.

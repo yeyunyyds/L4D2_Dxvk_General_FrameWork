@@ -59,9 +59,9 @@ struct Workload{
   return double((t[1]-t[0])&mask)*period/1e6;
  }
 };
-void run(const std::filesystem::path& path,bool quick){
- W=quick?320:1920;H=quick?240:1200;
- size_t pixels=size_t(W)*H;Driver d(true,true);
+void run(const std::filesystem::path& path,uint32_t width,uint32_t height,bool validate,int device){
+ W=width;H=height;
+ size_t pixels=size_t(W)*H;Driver d(validate,true,device);
  // Identical R32F synthetic depth inputs for all variants; no native D24/D32
  // conversion, game queue contention, or real-scene occupancy is reproduced.
  Image src(d,VK_FORMAT_R32_SFLOAT,VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
@@ -78,7 +78,7 @@ void run(const std::filesystem::path& path,bool quick){
  std::array<const char*,5> names{"baseline","no_stats","depth_only","motion_only","sparse_stats"};
  std::array<VkPipeline,5> pipelines{};
  for(size_t i=0;i<names.size();++i)pipelines[i]=work.pipeline(path/(std::string(names[i])+".spv"));
- std::cout<<"device="<<d.name<<" extent="<<W<<"x"<<H<<" synthetic_r32f=1\n";
+ std::cout<<"device="<<d.name<<" extent="<<W<<"x"<<H<<" synthetic_r32f=1 validation="<<(validate?1:0)<<"\n";
  for(uint32_t history:{0u,1u}){
   Push params{};params.rows[0]=params.rows[5]=params.rows[10]=params.rows[15]=1;params.rows[3]=8.f/float(W);params.flags[0]=history;
   std::array<std::vector<double>,5> times;
@@ -98,4 +98,22 @@ void run(const std::filesystem::path& path,bool quick){
  if(validationErrors.load())throw std::runtime_error("Vulkan validation errors");
 }
 }
-int main(int argc,char** argv){try{if(argc<2||argc>3)throw std::runtime_error("usage: semantic-depth-ablation <SPIR-V directory> [--quick]");run(argv[1],argc==3&&std::string(argv[2])=="--quick");return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(int argc,char** argv){
+ try{
+  if(argc<2)throw std::runtime_error("usage: semantic-depth-ablation <SPIR-V directory> [--quick|--1080p] [--validate] [--device N]");
+  uint32_t w=1920,h=1200;bool validate=false,extentSet=false;int device=-1;
+  for(int i=2;i<argc;++i){
+   std::string arg=argv[i];
+   if(arg=="--validate")validate=true;
+   else if(arg=="--quick"||arg=="--1080p"){
+    if(extentSet)throw std::runtime_error("choose one extent");
+    extentSet=true;w=arg=="--quick"?320:1920;h=arg=="--quick"?240:1080;
+   }else if(arg=="--device"&&i+1<argc){
+    std::string n=argv[++i];size_t used=0;
+    if(n.empty()||n.find_first_not_of("0123456789")!=std::string::npos)throw std::runtime_error("invalid device index");
+    device=std::stoi(n,&used);if(used!=n.size()||device<0)throw std::runtime_error("invalid device index");
+   }else throw std::runtime_error("unknown or incomplete argument: "+arg);
+  }
+  run(argv[1],w,h,validate,device);return 0;
+ }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}
