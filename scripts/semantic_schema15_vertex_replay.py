@@ -4,7 +4,6 @@ This deliberately consumes only pairs admitted by the existing Schema15
 qualifier. Vertex projections are hints, not rendered visible pixels.
 """
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -16,9 +15,9 @@ from semantic_surface_vertex_probe import load_ldg1, replay_vertices
 MAX_BUNDLE_BYTES = 96 * 1024 * 1024
 MAX_MODEL_BYTES = 32 * 1024 * 1024
 INDEX_BYTES = 256 * 1024
-NAME = re.compile(r'models/[a-z0-9_./-]+\\.mdl\\Z')
-HEX8 = re.compile(r'[a-f0-9]{8}\\Z')
-HEX64 = re.compile(r'[a-f0-9]{64}\\Z')
+NAME = re.compile(r'models/[a-z0-9_./-]+\.mdl\Z')
+HEX8 = re.compile(r'[a-f0-9]{8}\Z')
+HEX64 = re.compile(r'[a-f0-9]{64}\Z')
 
 def model_index(bundle):
     """Index exact source revisions; reject duplicate/ambiguous identifiers."""
@@ -33,7 +32,7 @@ def model_index(bundle):
         raise ValueError('invalid model index version')
     entries, ambiguous = {}, set()
     for line in lines[1:257]:
-        row = line.split('\\t')
+        row = line.split('\t')
         if len(row) != 5:
             raise ValueError('malformed model index row')
         name, ck, bones_text, digest, revisions = row
@@ -97,8 +96,6 @@ def execute(lines, bundle, limit=12, max_vertices=20000):
     candidates = qualifier['candidates'][:limit]
     model_cache = {}
     for item in candidates:
-        key = (item['model'], item['checksum'],
-               None)
         v0, v1 = item['previous_view'], item['current_view']
         handle = int(item['handle'],16)
         prev = poses.get((v0,handle))
@@ -164,7 +161,7 @@ def main():
     lines=read_observer(args.observer)
     with zipfile.ZipFile(args.model_bundle) as bundle:
         report=execute(lines,bundle,args.limit,args.max_vertices)
-    args.output.write_text(json.dumps(report,indent=2)+'\\n',encoding='utf-8')
+    args.output.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
     print(json.dumps({k:v for k,v in report.items() if k!='results'},indent=2))
 
 if __name__ == '__main__':
