@@ -141,3 +141,24 @@ The trial is disabled in ordinary builds and does not replace old FG.
 The earlier P7 log/cache integration CI found pose tuple unpacking and
 malformed-cache skip errors; both were corrected before treating P7 as
 reliable. Test and trial CI must be green before further integration.
+
+
+## P8-A follow-up: resource lifetime and Host source receipts
+
+The opt-in FSR3 entry refuses cross-generation backend reuse even after an
+explicit history reset: borrowed Vulkan image views and FFX resources require
+context recreation after GPU retirement. An SDK dispatch exception poisons
+the experimental context permanently; the caller must abandon the command
+buffer and recreate the backend. Standard FSR exports remain unchanged.
+
+Opt-in Host builds with LDGF_HOST_FSR_SOURCE_RECEIPT=ON record matched
+observed camera message and successfully ordered primary Present UID as
+LDGF_FSR_RECEIPT. This is read-only, deliberately advertises gpu_inputs=0,
+world_depth_certified=0, source_qualified=0, sdk_dispatch=0, and must
+never be used by itself to authorize official FSR3 dispatch.
+
+A separate GitHub workflow builds a pinned FidelityFX x64 trial DLL and
+checks both legacy and trial export symbols. Its first run failed on the
+Ubuntu runner's missing Debian apt signing keys before SDK compilation;
+the workflow now uses the runner's signed Ubuntu compiler repositories.
+Build and game validation remain pending until actual CI success.
