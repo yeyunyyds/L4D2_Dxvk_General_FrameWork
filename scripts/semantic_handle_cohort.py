@@ -1,0 +1,149 @@
+"""Offline, fail-closed Schema 13 Studio cohort evidence. No game process access."""
+import argparse
+from collections import Counter, defaultdict
+import json
+import math
+from pathlib import Path
+import re
+import zipfile
+
+LIMIT = 128 * 1024 * 1024
+
+def read_lines(path):
+    path = Path(path)
+    if path.suffix.lower() == '.zip':
+        with zipfile.ZipFile(path) as arc:
+            found = [x for x in arc.infolist() if x.filename.lower().endswith('.log')]
+            if len(found) != 1 or found[0].file_size > LIMIT:
+                raise ValueError('expected one bounded log')
+            raw = arc.read(found[0])
+    else:
+        if path.stat().st_size > LIMIT:
+            raise ValueError('oversized log')
+        raw = path.read_bytes()
+    if len(raw) > LIMIT:
+        raise ValueError('oversized data')
+    return raw.decode('ascii', errors='replace').splitlines()
+
+def fields(line):
+    return dict(re.findall(r'(?:^| )(\w+)=([^ ]*)', line))
+
+def numeric(t, name, base=10):
+    return int(t[name], base)
+
+def vec(text, count):
+    values = text.rstrip(',').split(',')
+    if len(values) != count:
+        raise ValueError('incomplete palette')
+    numbers = tuple(float(v) for v in values)
+    if not all(math.isfinite(x) and abs(x) <= 1.e8 for x in numbers):
+        raise ValueError('invalid palette values')
+    return numbers
+
+def analyze(lines):
+    headers = [l for l in lines if l.startswith('LDGF_STUDIO_OBSERVER ')]
+    if len(headers) != 1 or fields(headers[0]).get('schema') != '13':
+        raise ValueError('requires exactly one Schema 13 header')
+    views = {}
+    for line in lines:
+        if not line.startswith('COHORT_VIEW '):
+            continue
+        kv = fields(line)
+        try:
+            view, tid, tick = (numeric(kv, k) for k in ('view', 'thread', 'tick'))
+        except (ValueError, KeyError) as exc:
+            raise ValueError('invalid view metadata') from exc
+        if view <= 0 or tid <= 0 or view in views:
+            raise ValueError('duplicate or invalid cohort view')
+        views[view] = (tid, tick)
+    status = Counter()
+    accepted = 0
+    duplicates = 0
+    invalid = 0
+    byview = defaultdict(dict)
+    ambiguous = set()
+    observed_handles = set()
+    for line in lines:
+        if not line.startswith('COHORT '):
+            continue
+        kv = fields(line.split(' matrix=', 1)[0])
+        if kv.get('kind') != '2':
+            continue
+        status[kv.get('handle_status', '?')] += 1
+        if kv.get('status') != '5' or kv.get('handle_status') != '6':
+            continue
+        try:
+            view = numeric(kv, 'view')
+            raw = numeric(kv, 'ref_handle', 16)
+            entry = numeric(kv, 'ref_entry')
+            serial = numeric(kv, 'ref_serial')
+            klass = numeric(kv, 'client_class')
+            bones = numeric(kv, 'bones')
+            count = numeric(kv, 'matrix_count')
+            tail = line.split(' root=', 1)[1]
+            root, matrix = tail.split(' matrix=', 1)
+            root = vec(root.split(' tick=', 1)[0], 12)
+            palette = vec(matrix, bones * 12)
+            sig = tuple(kv[k] for k in ('client_class', 'checksum', 'header', 'hardware',
+                                         'lod', 'body', 'skin', 'bones', 'name_hex'))
+            if (view not in views or raw == 0xffffffff or raw & 0xfff == 0 or
+                raw & 0xfff != entry or raw >> 12 != serial or klass <= 0 or
+                bones <= 0 or bones > 256 or count != bones):
+                invalid += 1
+                continue
+        except (KeyError, ValueError, IndexError):
+            invalid += 1
+            continue
+        accepted += 1
+        observed_handles.add(raw)
+        if raw in byview[view]:
+            duplicates += 1
+            ambiguous.add((view, raw))
+        else:
+            byview[view][raw] = (sig, root, palette)
+    for view, raw in ambiguous:
+        byview[view].pop(raw, None)
+    matches = changes = root_moving = conflicts = 0
+    matched_handles = set()
+    for view, snap in byview.items():
+        nxt = byview.get(view+1)
+        if not nxt or view+1 not in views or views[view][0] != views[view+1][0] or views[view][1] > views[view+1][1]:
+            continue
+        for raw in snap.keys() & nxt.keys():
+            a, b = snap[raw], nxt[raw]
+            if a[0] != b[0]:
+                conflicts += 1
+                continue
+            matches += 1
+            matched_handles.add(raw)
+            changes += a[2] != b[2]
+            root_moving += math.dist((a[1][3], a[1][7], a[1][11]),
+                                     (b[1][3], b[1][7], b[1][11])) > 1.e-4
+    return {
+        'schema': 13,
+        'scope': 'consecutive_RenderView_observation_not_accepted_Present',
+        'cohort_view_count': len(views),
+        'array2_records': sum(status.values()),
+        'handle_status': dict(sorted(status.items())),
+        'valid_handle_records': accepted,
+        'distinct_valid_handles': len(observed_handles),
+        'ambiguous_same_view_handles': duplicates,
+        'invalid_status6_rows': invalid,
+        'adjacent_view_identity_pairs': matches,
+        'adjacent_pair_distinct_handles': len(matched_handles),
+        'adjacent_full_palette_changed': changes,
+        'adjacent_root_translation_changed': root_moving,
+        'adjacent_model_revision_conflicts': conflicts,
+        'source_model_assets_verified': False,
+        'depth_visibility_verified': False,
+        'native_present_verified': False,
+    }
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument('path', type=Path)
+    args = p.parse_args()
+    print(json.dumps(analyze(read_lines(args.path)), indent=2, sort_keys=True))
+
+if __name__ == '__main__':
+    main()

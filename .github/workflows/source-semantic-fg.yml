@@ -41,6 +41,8 @@ on:
       - 'scripts/route_semantic_ci.py'
       - 'scripts/native_model_pe_attest.py'
       - 'tests/test_native_model_pe_attest.py'
+      - 'scripts/semantic_handle_cohort.py'
+      - 'tests/test_semantic_handle_cohort.py'
       - 'tests/test_route_semantic_ci.py'
       - 'tests/semantic_*_cases.cpp'
       - 'tests/test_semantic_game_probe.py'
@@ -93,6 +95,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Validate offline native-model binary preflight (synthetic PE only)
         run: python -m unittest discover -s tests -p test_native_model_pe_attest.py -v
+      - name: Validate bounded adjacent-view handle replay (synthetic log)
+        run: python -m unittest discover -s tests -p test_semantic_handle_cohort.py -v
       - name: Strict C++17 build and execution
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_cases
