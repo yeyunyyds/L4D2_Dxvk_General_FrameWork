@@ -55,6 +55,8 @@ struct State {
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  ldgf_fsr_snapshot::Snapshot* trialSnapshot=nullptr;
  ldgf_fsr_snapshot::Snapshot* trialPreviousSnapshot=nullptr;
+ ldgf_fsr_snapshot::Snapshot* trialPresentColor=nullptr;
+ ldgf_fsr_snapshot::Snapshot* trialPreviousPresentColor=nullptr;
  ldgf_fsr_pair::Gate trialPair;
  uint32_t trialSnapshotAttempts=0,trialSnapshotLastView=0;
  ldgf_fsr_pair::SnapshotReceipt trialPending{};
@@ -80,6 +82,48 @@ void retireTrialSnapshot(State& s) noexcept {
  delete s.trialConverter;s.trialConverter=nullptr;
  delete s.trialSnapshot;s.trialSnapshot=nullptr;
  delete s.trialPreviousSnapshot;s.trialPreviousSnapshot=nullptr;
+ delete s.trialPresentColor;s.trialPresentColor=nullptr;
+ delete s.trialPreviousPresentColor;s.trialPreviousPresentColor=nullptr;
+}
+// Present-time color must come from the primary swapchain's backbuffer,
+// not from whichever render target happened to remain bound after a camera
+// callback. A private color copy survives the original Present and is fenced.
+void captureTrialPresentColor(State& s,IDirect3DDevice9* device,
+                              uint32_t presentUid) {
+ if(!gpuSnapshotPilot||!s.trialPendingValid||!device||
+    s.trialPair.exhausted()||s.trialSnapshotAttempts>2)return;
+ try{
+  ldgf_depth::Ref<IDirect3DSurface9> backbuffer;
+  ldgf_depth::require(SUCCEEDED(device->GetBackBuffer(
+      0,0,D3DBACKBUFFER_TYPE_MONO,backbuffer.put()))&&backbuffer.p,
+      "FSR present backbuffer unavailable");
+  D3DSURFACE_DESC desc{};
+  ldgf_depth::require(SUCCEEDED(backbuffer.p->GetDesc(&desc))&&
+      desc.Width==s.trialPending.width&&
+      desc.Height==s.trialPending.height&&
+      desc.MultiSampleType==D3DMULTISAMPLE_NONE,
+      "FSR primary backbuffer extent/MSAA mismatch");
+  auto* fresh=new ldgf_fsr_snapshot::Snapshot;
+  try{
+   const auto copy=fresh->once(device,backbuffer.p,nullptr,
+      desc.Width,desc.Height,true);
+   ldgf_depth::require(copy.privateGpuComplete,
+                       "FSR present GPU color copy incomplete");
+  }catch(...){delete fresh;throw;}
+  delete s.trialPreviousPresentColor;
+  s.trialPreviousPresentColor=s.trialPresentColor;
+  s.trialPresentColor=fresh;
+  std::fprintf(logFile,
+    "LDGF_FSR_PRESENT_COLOR generation=%u view=%u present_uid=%u copied=1 gpu_fenced=1 authoritative_preui=0 sdk_dispatch=0\n",
+    s.generation,s.trialPending.view,presentUid);
+ }catch(const std::exception& e){
+  std::fprintf(logFile,
+    "LDGF_FSR_PRESENT_COLOR_REFUSED generation=%u view=%u present_uid=%u reason=%s sdk_dispatch=0\n",
+    s.generation,s.trialPending.view,presentUid,e.what());
+  retireTrialSnapshot(s);
+  s.trialSnapshotAttempts=2;
+  s.trialPendingValid=false;
+ }
 }
 void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
                           IDirect3DDevice9* d,uint32_t uid) {
@@ -294,6 +338,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.before(e->uid);
   trialGpuReadOnly(*s,e->device,e->uid,false,s->view);
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  captureTrialPresentColor(*s,e->device,e->uid);
+#endif
 #endif
   break;
  case ldb_host::AfterPresent:{
@@ -322,8 +369,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
        // Inputs are PRIVATE GPU copies, already fenced and restored.
        // This executes real R32F/RG32F compute but NOT official FSR3.
        try{
-        ldgf_depth::require(s->trialPreviousSnapshot&&s->trialSnapshot,
-                            "FSR input pair images missing");
+        ldgf_depth::require(s->trialPreviousSnapshot&&s->trialSnapshot&&
+                            s->trialPreviousPresentColor&&s->trialPresentColor,
+                            "FSR input scene/present color owners missing");
         s->trialConverter=new ldgf_fsr_convert::Converter;
         auto converted=s->trialConverter->run(e->device,
           s->trialPreviousSnapshot->resources(),
@@ -336,6 +384,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
          unsigned(converted.shaderCompleted),unsigned(converted.historyUsed));
         const auto handoff=ldgf_fsr_stage::examine(
          s->trialPreviousSnapshot->resources(),s->trialSnapshot->resources(),
+         s->trialPreviousPresentColor->resources(),s->trialPresentColor->resources(),
          s->trialConverter->outputs(),receipt.presentUid,s->generation,
          s->trialPreviousClip,s->trialPendingClip);
         std::fprintf(logFile,
