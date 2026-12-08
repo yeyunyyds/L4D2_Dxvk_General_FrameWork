@@ -1156,8 +1156,17 @@ struct State {
            (config().fastInputs && !config().viewmodel)) && gpu) {
         hr(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, back.put()),
            "FG final backbuffer");
-        if (!providerOnly || !config().mergeSubmissions)
+        if (!providerOnly || !config().mergeSubmissions) {
           transfer(back.get(), ResidentFg::CurrentFinal);
+          // Custom FG reads CurrentUi when the observed HUD mask is enabled.
+          // Previously only the provider path populated this resident slot,
+          // making its cleared contents a false full-screen foreground.
+          if (!providerOnly && uiCopied) {
+            if (!hudSnapshot.get())
+              throw std::runtime_error("FG HUD snapshot missing");
+            transfer(hudSnapshot.get(), ResidentFg::CurrentUi);
+          }
+        }
         ready = true;
         bool providerGpuInputsReady = false;
         bool nativeFrameAccepted = false;
@@ -1528,6 +1537,10 @@ struct State {
                       ",\"total_pixels\":" + std::to_string(quality.total) +
                       ",\"foreground_pixels\":" +
                       std::to_string(quality.foreground) +
+                      ",\"near_colour_pixels\":" + std::to_string(quality.nearColour) +
+                      ",\"near_depth_pixels\":" + std::to_string(quality.nearDepth) +
+                      ",\"ui_pixels\":" + std::to_string(quality.ui) +
+                      ",\"reprojected_pixels\":" + std::to_string(quality.reprojected) +
                       ",\"original_restored\":true,\"presented\":false");
             }
             if (!generatedOnly && !qualityRejected) {
