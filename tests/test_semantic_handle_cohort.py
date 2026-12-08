@@ -4,7 +4,7 @@ import sys
 import tempfile
 import zipfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
-from semantic_handle_cohort import analyze, read_lines
+from semantic_handle_cohort import analyze, read_lines, palette_motion
 
 ROOT = '1,0,0,0,0,1,0,0,0,0,1,0,'
 MOVE = '1,0,0,2,0,1,0,0,0,0,1,0,'
@@ -37,6 +37,33 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(a['adjacent_root_translation_changed'],1)
         self.assertEqual(a['distinct_valid_handles'],1)
         self.assertFalse(a['native_present_verified'])
+        self.assertEqual(len(a['unprojected_motion_candidates_lod0']),1)
+        candidate=a['unprojected_motion_candidates_lod0'][0]
+        self.assertEqual(candidate['view_start'],1)
+        self.assertEqual(candidate['view_end'],2)
+        self.assertEqual(candidate['handle'],'0000102a')
+        self.assertEqual(candidate['max_palette_translation_delta'],2.0)
+        self.assertEqual(candidate['changed_bones'],1)
+    def test_motion_is_not_pixel_evidence(self):
+        old=(1,0,0,0,0,1,0,0,0,0,1,0)
+        rot=(0,-1,0,0,1,0,0,0,0,0,1,0)
+        m=palette_motion(old,rot,1)
+        self.assertEqual(m['max_palette_translation_delta'],0)
+        self.assertGreater(m['max_palette_element_delta'],0)
+        self.assertEqual(m['changed_bones'],1)
+        a=analyze(sample([row(1),row(2,matrix=','.join(map(str,rot))+',')]))
+        self.assertEqual(a['unprojected_motion_candidates_lod0'][0]['max_palette_translation_delta'],0)
+        self.assertFalse(a['native_present_verified'])
+        self.assertFalse(a['depth_visibility_verified'])
+    def test_nonzero_lod_not_silently_lod0(self):
+        old=row(1).replace('lod=0','lod=3')
+        new=row(2,matrix=MOVE).replace('lod=0','lod=3')
+        a=analyze(sample([old,new]))
+        self.assertEqual(a['unprojected_motion_candidates_lod0'],[])
+        self.assertEqual(a['unprojected_motion_candidates_other_lod'][0]['lod'],3)
+    def test_duplicate_excluded_from_rankings(self):
+        a=analyze(sample([row(1),row(1,matrix=MOVE),row(2,matrix=MOVE)]))
+        self.assertEqual(a['unprojected_motion_candidates_lod0'],[])
     def test_skip_untrusted_and_mismatched_serial(self):
         a=analyze(sample([row(1,status='1'),row(2),row(3,handle='0000202a',serial='2')]))
         self.assertEqual(a['adjacent_view_identity_pairs'],0)
