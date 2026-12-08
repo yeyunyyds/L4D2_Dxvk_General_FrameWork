@@ -51,10 +51,9 @@ class Snapshot {
   return f==VK_FORMAT_D24_UNORM_S8_UINT||
          f==VK_FORMAT_D32_SFLOAT_S8_UINT||f==VK_FORMAT_D32_SFLOAT;
  }
- static Source get(IDirect3DSurface9* surface,bool depth,
+ static void get(Source& src,IDirect3DSurface9* surface,bool depth,
                    uint32_t width,uint32_t height) {
   ldgf_depth::require(surface!=nullptr,"snapshot missing D3D surface");
-  Source src{};
   src.surface=surface;
   ldgf_depth::require(SUCCEEDED(surface->QueryInterface(
       __uuidof(ID3D9VkInteropTexture),
@@ -74,7 +73,6 @@ class Snapshot {
       "snapshot source extent/format/usage rejected");
   VkImageAspectFlags a=depth?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT;
   src.range={a,0,1,0,1};
-  return src;
  }
  void load(IDirect3DDevice9* d) {
   ldgf_depth::require(SUCCEEDED(d->QueryInterface(
@@ -219,8 +217,9 @@ public:
   ldgf_depth::require(!device,"snapshot is one-shot per device generation");
   ldgf_depth::require(width>=64&&height>=64&&width<=2560&&height<=1440,
                       "snapshot bounded dimensions");
-  Source a=get(color,false,width,height);
-  Source b=get(depth,true,width,height);
+  Source a{},b{};
+  get(a,color,false,width,height);
+  get(b,depth,true,width,height);
   ldgf_depth::require(a.image!=b.image,"snapshot aliased sources");
   load(d);
   make(privateColor,a);make(privateDepth,b);
