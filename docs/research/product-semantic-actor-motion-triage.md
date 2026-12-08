@@ -7,7 +7,12 @@ It is **not** an accepted native Present identity.
 `scripts/semantic_handle_cohort.py` now emits up to twelve LOD0
 model/handle/view pairs and six nonzero-LOD pairs. Changed-bone counts,
 maximum matrix-element change and maximum translation change are
-computed from matching complete finite palettes. Model checksum,
+computed from matching complete finite palettes. To avoid treating a
+one-second pause as ordinary FG motion, ranked candidates require a
+positive GetTickCount interval of at most 100 ms. Zero-ms pairs may
+be valid fast frames but cannot be time-qualified by this coarse clock;
+long pauses are preserved as identity evidence but not promoted.
+Model checksum,
 body, skin, LOD, bone count and same-view identity are required to
 agree; same-view duplicate handles, serial mismatches and revision
 conflicts are excluded. No untrusted pointer hash is used.
@@ -36,3 +41,29 @@ resource ownership still require independent proof. Old FG remains
 the runtime fallback.
 
 No runtime hook, binary, graphics dispatch or bridge code changed.
+
+## Real Schema15 sample findings
+
+On the uploaded 2026-12-08 Schema15 Observer capture, the first two
+COHORT views were 1000 ms apart, unlike the usual 15/16/31 ms
+intervals. Thus the first view pair is not a valid ordinary-FG
+comparison. A model-pixel replay using the actual uploaded
+HostPlugins/LDGFModels cache and exact view3-to-view4 pair found:
+
+* Spitter checksum `6a9ebbf7`: 48 self-depth-covered pixels
+  at 480x300, 0.22977 native-resolution px bone residual p95,
+  zero fraction of coverage above 0.5 native px.
+* Charger checksum `c51c3376`: 47 self-depth-covered pixels
+  at 480x300, 0.10140 native-resolution px bone residual p95,
+  zero fraction above 0.5 native px.
+
+Both fail the project's >=100 covered-pixel minimum and >=0.5-px p95
+threshold; these runs are a **negative** visual-qualification result.
+They are NOT generated frame comparisons, and still lack real
+world-depth/Present certification and any FG output substitution.
+
+The next capture should deliberately include *on-screen, actively
+moving* special infected or survivors at a supported exact model LOD
+during a continuous known-performance period. After acquiring that
+evidence, validate model coverage and screen-pixel residual on
+same-input source frames before implementing experimental output.
