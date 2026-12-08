@@ -218,3 +218,48 @@ completed GPU copy, scene-world depth, HUD separation, safe FSR input,
 native Present ownership or generated FG output.
 No new image lease, GPU submission, image transfer or FSR dispatch
 is performed by this work; the executable normal Host remains unmodified.
+
+
+## P8-A one-shot GPU-owned color/depth snapshot (experimental)
+
+In `tools/host_extension/fsr_gpu_snapshot.h` the Host has an **optional**
+single-shot, same-Vulkan-device color+depth GPU copy at the previously
+observed camera phase (`kind=2,call=1,flags=1`). This is the first actual
+GPU image-copy producer attempt in the new FSR3 Host route, not merely a
+read-only resource-identity inspection. The candidate phase is **not yet**
+an authoritative final scene boundary.
+
+This feature requires BOTH an experimental Host compilation with:
+
+    -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON
+
+and explicit runtime environment opt-in:
+
+    LDGF_HOST_FSR_GPU_SNAPSHOT=1
+
+It remains disabled in all ordinary Host builds. The optional preexisting
+synchronous depth pilot and this snapshot are mutually exclusive at
+runtime. A single attempt is made per device generation; exceptions disable
+retry until Reset. The source color format must be RGBA8/BGRA8 UNORM, the
+source depth D24S8/D32S8/D32, 1 sample, full viewport, with transfer-source
+usage, non-undefined layout, max 2560x1440. The two sources must not alias.
+
+The implementation obtains Vulkan handles through DXVK interop, allocates
+separate device-local images, records both `vkCmdCopyImage` operations,
+transitions and flushes both original D3D9 textures through DXVK,
+waits on the source resource dependencies, submits on DXVK's locked queue,
+waits for its 5-second GPU fence, then restores original source layouts
+and flushes the restoration. It never reads pixels into CPU memory.
+The private snapshots remain owned by the Host until Reset/DeviceDestroy.
+The entire experimental path is bounded but **synchronous**, therefore
+it is for controlled diagnosis only, not gameplay/performance operation.
+
+The log `LDGF_FSR_GPU_COPY` can prove a private GPU copy was fenced and
+source restoration attempted, but `source_qualified=0`,
+`fsr_inputs_ready=0`, and `sdk_dispatch=0` deliberately remain false.
+The source snapshots have native formats and still require depth conversion
+to R32F, camera+geometry motion to RG32F, SDK-required input composition,
+history persistence and robust ownership/Present scheduling. The generated
+interpolated frame is not written or installed. No claim of actual in-game
+FG quality is made. Windows opt-in feature-on compile is covered by CI;
+game-side execution and GPU validation are **not** yet verified.
