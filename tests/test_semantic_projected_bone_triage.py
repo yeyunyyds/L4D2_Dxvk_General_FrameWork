@@ -2,7 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
-from semantic_projected_bone_triage import analyze, percentile95, project
+from semantic_projected_bone_triage import analyze, percentile95, project, tick_gap
 
 IDENTITY='1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1,'
 BONE='1,0,0,0,0,1,0,0,0,0,1,.5,'
@@ -40,6 +40,28 @@ class Cases(unittest.TestCase):
  def test_duplicate_missing_camera(self):
   self.assertEqual(analyze(sample(repeat=True))['matching_view_model_pairs_screen_qualified'],0)
   self.assertEqual(analyze(sample(cam=False))['matching_view_model_pairs_screen_qualified'],0)
+ def test_gettickcount_rollover(self):
+  self.assertEqual(tick_gap(0xfffffffa, 10), 16)
+  self.assertEqual(tick_gap(100, 100), 0)
+  self.assertEqual(tick_gap(100, 99), 0xffffffff)
+  a=sample()
+  a[1]='COHORT_VIEW view=1 thread=7 tick=4294967290'
+  a[2]='COHORT_VIEW view=2 thread=7 tick=10'
+  r=analyze(a)
+  self.assertEqual(r['positive_bone_origin_candidates'],1)
+ def test_malformed_duplicate_camera_fails_closed(self):
+  a=sample()
+  a.insert(5,'NATIVE_SCENE view=1 kind=0 call=1 camera=4 screen=bad clip=bad thread=7')
+  self.assertEqual(analyze(a)['matching_view_model_pairs_screen_qualified'],0)
+ def test_malformed_duplicate_pose_fails_closed(self):
+  a=sample()
+  a.append(a[-1].replace('matrix='+MOVED,'matrix=invalid'))
+  self.assertEqual(analyze(a)['matching_view_model_pairs_screen_qualified'],0)
+ def test_out_of_range_tick_rejected(self):
+  a=sample()
+  a[2]='COHORT_VIEW view=2 thread=7 tick=4294967296'
+  with self.assertRaises(ValueError):
+   analyze(a)
  def test_manifest_miss(self):
   self.assertEqual(analyze(sample(), {('models/abc.mdl','deadbeef',1)})['matching_view_model_pairs_screen_qualified'],0)
  def test_projection_clip(self):
