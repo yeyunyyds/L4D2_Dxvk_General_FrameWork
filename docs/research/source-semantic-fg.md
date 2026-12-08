@@ -357,3 +357,45 @@ HUD mask and near histories, all input/output layouts, real scene
 boundary authentication, consumer queue/command identity and
 synchronized generated Present with fallback. Do not install this
 experimental Host or claim generated game frames based on CI alone.
+
+
+## P8-A candidate pre-UI / primary Present source split and GPU HUD-risk mask
+
+The opt-in Host pilot now separates *candidate* scene-phase color from
+**primary swapchain backbuffer** color. At each of the two observed
+camera frames, it retains the existing fenced color+depth candidate
+snapshot. Before that frame's primary Present, it additionally takes
+a separately owned, color-only, fence-completed Vulkan snapshot from
+D3D9 device swapchain-0 backbuffer-0. Neither is read back to the CPU,
+and both images must survive through successful matched AfterPresent.
+A mismatch, unsupported native backbuffer transfer usage or failed
+copy refuses the trial and never substitutes a camera snapshot as final
+color. These are intentionally synchronous, four small diagnostic
+captures across two frames, off by default.
+
+This provides real distinct sources for legacy SDK raw color slots
+2 (current final), 3 (previous final) and candidate slot 4 (current
+pre-UI). The camera marker still cannot prove a true HUD-free final
+world pass. The independent Vulkan compute shader
+shaders/fsr_overlay_candidate.comp calculates full-resolution
+per-pixel differences between privately fenced camera-phase and
+backbuffer colors. Differences above a conservative 0.125 normalized
+channel threshold are marked yellow in a separately owned RGBA8 mask.
+The synthetic Vulkan test verifies exact mask pixels; the Host converter
+records a third fenced GPU submission for this output. The mask's
+semantic meaning is merely a **candidate overlay risk**, not
+authoritative HUD localization; real scene or viewmodel changes can
+generate false positives, and HUD appearing in the candidate phase
+creates false negatives.
+
+Thus the experiment can now physically source 7/9 non-aliased SDK
+image roles: 0/1 raw current/previous depth, 2/3 separately captured
+primary Present colors, 4 candidate Pre-UI scene color, 5 candidate
+risk mask, and 6 private output. Roles 7/8 still require genuine
+near-field before/after history and cannot be fabricated or
+filled by aliasing another color image. The source phase,
+mask and Present timing are still **not certified**. sdk_ready
+remains false unconditionally and no FidelityFX dispatch occurs.
+Windows Host CI compilation and real-game runtime validation
+must be checked separately; do not distribute this experiment as
+a production FG package.
