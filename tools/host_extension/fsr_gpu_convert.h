@@ -17,7 +17,7 @@ class Converter {
  VkDescriptorSetLayout setLayout{};VkPipelineLayout layout{};
  VkPipeline pipeline{};VkDescriptorPool descriptorPool{};VkDescriptorSet descriptor{};
  struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};};
- Image depthPrevious,depthCurrent,motion,output,overlayMask;
+ Image depthPrevious,depthCurrent,motion,output,overlayMask,neutralNearBefore,neutralNearAfter;
  VkImageView sourcePrevious{},sourceCurrent{},sourceCameraColor{},sourcePresentColor{};
  VkDescriptorSetLayout overlaySetLayout{};
  VkPipelineLayout overlayLayout{};
@@ -42,7 +42,7 @@ class Converter {
  CVT_FN(vkCreateComputePipelines);CVT_FN(vkDestroyPipeline);
  CVT_FN(vkCreateDescriptorPool);CVT_FN(vkDestroyDescriptorPool);
  CVT_FN(vkAllocateDescriptorSets);CVT_FN(vkUpdateDescriptorSets);
- CVT_FN(vkCmdPipelineBarrier);CVT_FN(vkCmdBindPipeline);
+ CVT_FN(vkCmdPipelineBarrier);CVT_FN(vkCmdClearColorImage);CVT_FN(vkCmdBindPipeline);
  CVT_FN(vkCmdBindDescriptorSets);CVT_FN(vkCmdPushConstants);CVT_FN(vkCmdDispatch);
 #undef CVT_FN
  VkPhysicalDeviceMemoryProperties memory{};
@@ -71,7 +71,8 @@ class Converter {
   ci.imageType=VK_IMAGE_TYPE_2D;ci.format=fmt;ci.extent={width,height,1};
   ci.mipLevels=1;ci.arrayLayers=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;
   ci.tiling=VK_IMAGE_TILING_OPTIMAL;
-  ci.usage=VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+  ci.usage=VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|
+           VK_IMAGE_USAGE_TRANSFER_DST_BIT;
   ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
   ldgf_depth::check(vkCreateImage(device,&ci,nullptr,&o.image),"FSR input image");
   VkMemoryRequirements req{};
@@ -136,7 +137,8 @@ class Converter {
   CVT_LOAD(vkCreateComputePipelines);CVT_LOAD(vkDestroyPipeline);
   CVT_LOAD(vkCreateDescriptorPool);CVT_LOAD(vkDestroyDescriptorPool);
   CVT_LOAD(vkAllocateDescriptorSets);CVT_LOAD(vkUpdateDescriptorSets);
-  CVT_LOAD(vkCmdPipelineBarrier);CVT_LOAD(vkCmdBindPipeline);
+  CVT_LOAD(vkCmdPipelineBarrier);CVT_LOAD(vkCmdClearColorImage);
+  CVT_LOAD(vkCmdBindPipeline);
   CVT_LOAD(vkCmdBindDescriptorSets);CVT_LOAD(vkCmdPushConstants);CVT_LOAD(vkCmdDispatch);
 #undef CVT_LOAD
   auto getMemory=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
@@ -160,7 +162,8 @@ class Converter {
     (depthProps.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)!=0,
     "FSR input raw depth cannot be sampled");
   getMemory(physical,&memory);
-  for(VkFormat format:{VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R8G8B8A8_UNORM}){
+  for(VkFormat format:{VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,
+                       VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R16G16B16A16_SFLOAT}){
    VkFormatProperties props{};getFormats(physical,format,&props);
    ldgf_depth::require(
     (props.optimalTilingFeatures&
@@ -183,6 +186,8 @@ class Converter {
   make(motion,VK_FORMAT_R32G32_SFLOAT);
   make(output,VK_FORMAT_R8G8B8A8_UNORM);
   make(overlayMask,VK_FORMAT_R8G8B8A8_UNORM);
+  make(neutralNearBefore,VK_FORMAT_R16G16B16A16_SFLOAT);
+  make(neutralNearAfter,VK_FORMAT_R16G16B16A16_SFLOAT);
   sourcePrevious=makeView(old.depth,old.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
   sourceCurrent=makeView(now.depth,now.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
   sourceCameraColor=makeView(now.color,now.colorFormat,VK_IMAGE_ASPECT_COLOR_BIT);
@@ -296,6 +301,29 @@ class Converter {
   struct OverlayPush{uint32_t width,height;float threshold;uint32_t reserved;};
   static_assert(sizeof(OverlayPush)==16,"overlay push constant ABI");
   const OverlayPush p{width,height,.125f,0};
+  // Explicit near-protection-OFF compatibility resources only. Each is a
+  // distinct, initialized RGBA16F texture. Do not claim world/viewmodel
+  // before/after evidence or ever set the near-protection flag from these.
+  VkClearColorValue black{};
+  for(VkImage n:{neutralNearBefore.image,neutralNearAfter.image}){
+   VkImageMemoryBarrier before{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+   before.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+   before.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+   before.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+   before.srcQueueFamilyIndex=before.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   before.image=n;
+   before.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&before);
+   vkCmdClearColorImage(cmd,n,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                        &black,1,&before.subresourceRange);
+   before.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+   before.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   before.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+   before.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&before);
+  }
   vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,overlayPipeline);
   vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,
     overlayLayout,0,1,&overlayDescriptor,0,nullptr);
@@ -415,6 +443,7 @@ public:
   if(overlaySetLayout&&vkDestroyDescriptorSetLayout)vkDestroyDescriptorSetLayout(device,overlaySetLayout,nullptr);
   if(sourceCameraColor&&vkDestroyImageView)vkDestroyImageView(device,sourceCameraColor,nullptr);
   if(sourcePresentColor&&vkDestroyImageView)vkDestroyImageView(device,sourcePresentColor,nullptr);
+  drop(neutralNearAfter);drop(neutralNearBefore);
   drop(overlayMask);drop(output);drop(motion);drop(depthCurrent);drop(depthPrevious);
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
   if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
@@ -427,6 +456,8 @@ public:
   VkDevice device{};
   VkQueue queue{};
   VkImage previousDepth{},currentDepth{},motion{},output{},mask{};
+  VkImage neutralBefore{},neutralAfter{};
+  bool neutralNearProtectedOff=false;
   VkImageLayout layout=VK_IMAGE_LAYOUT_GENERAL;
   uint32_t width=0,height=0;
   bool fenceComplete=false,historyUsed=false;
@@ -434,6 +465,7 @@ public:
  PrivateOutputs outputs() const noexcept {
   return {device,queue,depthPrevious.image,depthCurrent.image,
           motion.image,output.image,overlayMask.image,
+          neutralNearBefore.image,neutralNearAfter.image,completed,
           VK_IMAGE_LAYOUT_GENERAL,width,height,completed,usedHistory};
  }
  Result run(IDirect3DDevice9* d,const Resources& previous,
