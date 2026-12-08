@@ -38,7 +38,8 @@ class Snapshot {
   VkFormat format=VK_FORMAT_UNDEFINED;
   VkImageAspectFlags aspects=0;
  } privateColor,privateDepth;
- bool pending=false;
+ bool pending=false, completed=false;
+ uint32_t snapshotWidth=0,snapshotHeight=0;
 #define SNAP_FN(n) PFN_##n n=nullptr
  SNAP_FN(vkCreateCommandPool);SNAP_FN(vkDestroyCommandPool);
  SNAP_FN(vkAllocateCommandBuffers);SNAP_FN(vkBeginCommandBuffer);
@@ -206,6 +207,18 @@ class Snapshot {
   p={};
  }
 public:
+ struct Resources {
+  VkDevice device{};VkPhysicalDevice physical{};VkQueue queue{};
+  uint32_t family=0,width=0,height=0;
+  VkImage color{},depth{};
+  VkFormat colorFormat=VK_FORMAT_UNDEFINED,depthFormat=VK_FORMAT_UNDEFINED;
+  bool complete=false;
+ };
+ Resources resources() const noexcept {
+  return {device,physical,queue,family,snapshotWidth,snapshotHeight,
+          privateColor.image,privateDepth.image,
+          privateColor.format,privateDepth.format,completed};
+ }
  Snapshot()=default;
  Snapshot(const Snapshot&)=delete;
  Snapshot& operator=(const Snapshot&)=delete;
@@ -282,6 +295,7 @@ public:
   }
   const double ms=std::chrono::duration<double,std::milli>(
      std::chrono::steady_clock::now()-started).count();
+  snapshotWidth=width;snapshotHeight=height;completed=true;
   return {width,height,uint32_t(privateColor.format),
           uint32_t(privateDepth.format),ms,true};
  }
