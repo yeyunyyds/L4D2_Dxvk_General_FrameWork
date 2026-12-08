@@ -116,8 +116,7 @@ def execute(lines, bundle, limit=12, max_vertices=20000):
                 skipped['missing_cache'] = skipped.get('missing_cache',0)+1
                 continue
             if not 124 <= info.file_size <= MAX_MODEL_BYTES:
-                skipped['oversized_cache'] = skipped.get('oversized_cache',0)+1
-                continue
+                raise ValueError('invalid claimed LDG1 cache length')
             raw = bundle.read(info)
             model_cache[digest] = load_ldg1(raw, digest,
                                             int(item['checksum'],16),
