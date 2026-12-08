@@ -50,7 +50,7 @@ def build(target, ldgf_trial=False):
         names.add('vkGetDeviceProcAddr')
         definition=out/'vulkan.def';definition.write_text('LIBRARY vulkan-1.dll\nEXPORTS\n'+'\n'.join(sorted(names))+'\n')
         imp=out/'libvulkan-1.a'
-        subprocess.run([str(tools/'x86_64-w64-mingw32-dlltool'),'-d',str(definition),'-l',str(imp)],env=env,check=True)
+        subprocess.run([str(tools/'x86_64-w64-mingw32-dlltool'),'-S',str(tools/'x86_64-w64-mingw32-as'),'-d',str(definition),'-l',str(imp)],env=env,check=True)
         libs=['-static',str(imp)];filename='LDGFFsrTrial64.dll' if ldgf_trial else 'LDBFsrBackend64.dll'
     dll=out/filename
     subprocess.run([compiler,'-shared',*map(str,objects),*libs,'-o',str(dll)],env=env,check=True)
