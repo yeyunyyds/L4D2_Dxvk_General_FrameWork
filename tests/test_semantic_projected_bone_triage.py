@@ -57,6 +57,13 @@ class Cases(unittest.TestCase):
   a=sample()
   a.append(a[-1].replace('matrix='+MOVED,'matrix=invalid'))
   self.assertEqual(analyze(a)['matching_view_model_pairs_screen_qualified'],0)
+ def test_malformed_first_observations_fail_closed(self):
+  a=sample()
+  a.insert(3,'NATIVE_SCENE view=1 kind=0 call=1 camera=4 screen=bad clip=bad thread=7')
+  self.assertEqual(analyze(a)['matching_view_model_pairs_screen_qualified'],0)
+  b=sample()
+  b.insert(5,b[5].replace('matrix='+BONE,'matrix=invalid'))
+  self.assertEqual(analyze(b)['matching_view_model_pairs_screen_qualified'],0)
  def test_out_of_range_tick_rejected(self):
   a=sample()
   a[2]='COHORT_VIEW view=2 thread=7 tick=4294967296'
