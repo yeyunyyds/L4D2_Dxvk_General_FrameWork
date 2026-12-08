@@ -10,6 +10,7 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
+#include "fsr_trial_stage.h"
 #endif
 #endif
 #include <cstdio>
@@ -333,6 +334,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
          s->generation,receipt.view,unsigned(converted.depthFormat),
          unsigned(converted.motionFormat),converted.width,converted.height,
          unsigned(converted.shaderCompleted),unsigned(converted.historyUsed));
+        const auto handoff=ldgf_fsr_stage::examine(
+         s->trialPreviousSnapshot->resources(),s->trialSnapshot->resources(),
+         s->trialConverter->outputs(),receipt.presentUid,s->generation,
+         s->trialPreviousClip,s->trialPendingClip);
+        std::fprintf(logFile,
+         "LDGF_FSR_HANDOFF generation=%u view=%u present_uid=%u known=%02x missing=%03x same_device=%u conversion_fenced=%u projected=%u sdk_ready=%u sdk_dispatch=0\n",
+         s->generation,receipt.view,receipt.presentUid,
+         handoff.known,handoff.missing,unsigned(handoff.sameDevice),
+         unsigned(handoff.conversionFenced),unsigned(handoff.projection),
+         unsigned(handoff.sdkReady()));
        }catch(const std::exception& err){
         std::fprintf(logFile,
          "LDGF_FSR_GPU_CONVERT_REFUSED generation=%u view=%u reason=%s sdk_dispatch=0\n",
