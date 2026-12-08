@@ -76,3 +76,24 @@ repetitions and out-of-domain ticks.
 These changes only harden candidate selection. They are **not** a new
 qualified visible-motion capture, do not certify native Present, and
 do not authorize FG replacement or a release.
+
+## P5 rotation-only triage (December 8, 2026)
+
+The same strict Schema15 qualified pair now exposes a **separate**
+`rotation_diagnostic_candidate` when the p95 change of the three
+normalized bone-affine basis directions reaches 2 degrees. This can
+identify plausible rotating skins whose bone origins barely move.
+The check requires all basis vectors on all bones to be non-degenerate;
+scale-only affine changes do not count as rotation. Because arbitrary
+scaled/sheared bone transforms do not define a single physical angle,
+these are **basis-direction hints**, not verified rigid rotations.
+
+`rotation_only_diagnostic_candidates` is reported separately from
+`positive_bone_origin_candidates`; the latter retains the original
+>=0.5px requirement. Rotational hints are prioritized for later exact
+LOD0 geometry raster replay but never pass the existing strict pixel
+gate, certify model coverage or claim a quality win. Projection and
+model geometry, actual world depth, native Present order and GPU
+resource ownership remain mandatory downstream. Synthetic tests cover
+90-degree stationary-origin rotation, scale-only changes, degenerate
+basis matrices, wrong LOD and long view gaps. Old FG is untouched.
