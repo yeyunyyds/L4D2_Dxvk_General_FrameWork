@@ -13,6 +13,8 @@ namespace ldgf_fsr_stage {
 struct Status {
   LdbFsrFrame frame{};
   uint32_t known=0,missing=0x1ffu;
+  uint32_t semanticUncertified=0x1b0u;
+  bool nearProtectionDisabled=false;
   bool sameDevice=false,conversionFenced=false,projection=false;
   bool sdkReady() const noexcept {
     // A caller must additionally attest source phase, queue ordering,
@@ -50,6 +52,10 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
     old.colorFormat==now.colorFormat&&old.depthFormat==now.depthFormat&&
     old.color&&now.color&&old.depth&&now.depth&&
     out.currentDepth&&out.previousDepth&&out.motion&&out.output&&out.mask&&
+    out.neutralBefore&&out.neutralAfter&&out.neutralNearProtectedOff&&
+    out.neutralBefore!=out.neutralAfter&&
+    out.neutralBefore!=out.output&&out.neutralAfter!=out.output&&
+    out.neutralBefore!=out.mask&&out.neutralAfter!=out.mask&&
     out.mask!=out.output&&out.mask!=oldPresent.color&&
     out.mask!=nowPresent.color&&out.mask!=now.color&&out.mask!=old.color&&
     out.mask!=out.currentDepth&&out.mask!=out.previousDepth&&
@@ -79,8 +85,15 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
   s.frame.images[4]=now.color; // candidate pre-UI; not engine-certified
   s.frame.images[5]=out.mask; // GPU-derived risk mask, not authoritative HUD
   s.frame.images[6]=out.output;
-  s.known=0x07fu;
-  s.missing=0x180u; // 7,8=near histories; pre-UI/mask remain uncertified
+  s.frame.images[7]=out.neutralBefore;
+  s.frame.images[8]=out.neutralAfter;
+  // These are neutral compatibility images, NOT captured near history.
+  // Bit 2 (0x4) remains unset so compose never enables near-protection.
+  s.frame.flags&=~4u;
+  s.nearProtectionDisabled=true;
+  s.known=0x1ffu;
+  s.missing=0;
+  s.semanticUncertified=0x1b0u; // candidate pre-UI, HUD, neutral near pair
   // Candidate scene color is not yet a certified HUD-free draw phase.
   // Converted depth and camera motion are physically owned by Converter,
   // but they do NOT substitute for any missing legacy adapter slots.
