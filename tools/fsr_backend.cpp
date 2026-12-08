@@ -1,6 +1,7 @@
 #include "fsr_backend_api.h"
 #if defined(LDGF_FSR_TRIAL_ENABLED)
 #include "ldgf_fsr_trial_api.h"
+#include "ldgf_fsr_trial_resources.h"
 #endif
 #include "fsr_component_backend.h"
 #include "fsr_compose_spirv.h"
@@ -73,6 +74,8 @@ struct Backend {
       throw std::runtime_error("LDGF trial poisoned; retire and recreate backend");
     if (f.frame != evidence.frameId)
       throw std::runtime_error("LDGF trial frame identity mismatch");
+    if (!ldgf_fsr_trial::validFrameShape(f))
+      throw std::runtime_error("LDGF trial missing or aliased SDK resources");
     auto decision = trialGate.inspect(evidence);
     if (decision == ldgf_fsr_trial::Decision::Reject)
       throw std::runtime_error("LDGF trial source/queue/lease not qualified");
