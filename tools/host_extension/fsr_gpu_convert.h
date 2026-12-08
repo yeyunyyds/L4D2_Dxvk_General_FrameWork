@@ -220,7 +220,13 @@ class Converter {
   VkCommandBufferBeginInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   ci.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   ldgf_depth::check(vkBeginCommandBuffer(cmd,&ci),"FSR input begin");
-  for(auto* out:{&depthOut,&motion}){
+  // First pass initializes ALL descriptor-bound writable images,
+  // including depthCurrent which is only a history placeholder initially.
+  // Second pass keeps completed previous depth in GENERAL for imageLoad.
+  Image* targets[]={&depthPrevious,&depthCurrent,&motion};
+  for(unsigned i=0;i<3;++i){
+   if(!first&&i==0)continue; // previous depth is read-only on second pass
+   Image* out=targets[i];
    VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
    bar.oldLayout=first?VK_IMAGE_LAYOUT_UNDEFINED:VK_IMAGE_LAYOUT_GENERAL;
    bar.newLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -230,6 +236,17 @@ class Converter {
    bar.image=out->image;bar.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
    vkCmdPipelineBarrier(cmd,first?VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT:VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&bar);
+  }
+  if(!first){
+   VkImageMemoryBarrier history{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+   history.oldLayout=history.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+   history.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+   history.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+   history.srcQueueFamilyIndex=history.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   history.image=previousDepth.image;
+   history.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&history);
   }
   vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
   vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&descriptor,0,nullptr);
