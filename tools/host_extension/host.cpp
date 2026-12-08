@@ -40,6 +40,15 @@ struct State {
  ldgf_host_pose::Frame currentPose{},previousPose{};
 };
 std::array<State,8> states{};
+// The previous GPU depth diagnostic waits synchronously for Vulkan/D3D9
+// fences. It can be enabled explicitly for controlled profiling, but
+// must not contaminate the next baseline-vs-semantic FG comparison.
+bool syncDepthPilot=false;
+bool requestedSyncDepthPilot() noexcept {
+ wchar_t value[3]{};
+ const DWORD n=GetEnvironmentVariableW(L"LDGF_HOST_SYNC_DEPTH_PILOT",value,3);
+ return n==1u && value[0]==L'1' && value[1]==L'\0';
+}
 void retireGpu(State& s){delete s.gpu;s.gpu=nullptr;s.gpuHistory={};}
 void clearHistory(State& s){retireGpu(s);s.currentPose.clear();s.previousPose.clear();}
 State* find(uint32_t id,bool create=false){
@@ -151,6 +160,7 @@ void skipCandidate(State& s,const ldgf_bridge::Camera& c,uint32_t uid,const char
 // A later marker is not automatically final world depth.
 // Fixed previously observed candidate phase; no statistical depth certification.
 void gpuProbe(State& s,const ldgf_bridge::Camera& c,IDirect3DDevice9* device,uint32_t uid){
+ if(!syncDepthPilot)return;
  // Previously observed Studio candidate, not an authoritative render boundary.
  if(s.gpuDisabled||s.gpuAttempts>=MaxAttempts||!samePhase(c.kind,c.call,c.flags,2,1,1))return;
  const bool newBurst=!inBurst(c.view,s.gpuBase);
@@ -222,7 +232,8 @@ bool openLog(){
  wchar_t* tail=wcsrchr(path,L'\\');
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
  if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
- std::fprintf(logFile,"LDGF_HOST schema=12 x64 diagnostic_only=1 camera_core=1 live_raster_candidate=0 gpu_stats=0 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=2,1,1 world_depth_verified=0\n");std::fflush(logFile);return true;
+ syncDepthPilot=requestedSyncDepthPilot();
+ std::fprintf(logFile,"LDGF_HOST schema=12 x64 diagnostic_only=1 camera_core=1 live_raster_candidate=0 gpu_stats=0 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=2,1,1 world_depth_verified=0 sync_depth_pilot=%u\n",unsigned(syncDepthPilot));std::fflush(logFile);return true;
 }
 }
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV1(uint32_t version,ldb_host::Api* out){
@@ -238,7 +249,9 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   if(!ldgf_bridge::camera(m->data,m->bytes,c)||c.view<s->view){++s->rejected;return;}
   if(s->view!=c.view)s->currentPose.clear();
   s->view=c.view;++s->cameras;++s->cameraSince;
-  inspectDepth(*s,m->device);
+  // The only expensive GPU diagnostic remains explicitly opt-in.
+  // Camera and EHANDLE message parsing are unchanged in baseline mode.
+  if(syncDepthPilot)inspectDepth(*s,m->device);
   std::fprintf(logFile,"LDGF_DEPTH_MARKER view=%u uid=%u kind=%u call=%u flags=%08x available=%u extent=%u,%u format=%u\n",c.view,m->uid,c.kind,c.call,c.flags,s->depthOk,s->depthWidth,s->depthHeight,s->depthFormat);
   gpuProbe(*s,c,m->device,m->uid);
   report("camera",*s,m->uid);

@@ -35,3 +35,15 @@ Present or depth visibility. Logs LDGF_POSE_EHANDLE with stored and
 explicit native_present_verified=0. Camera-only GPU behavior is
 unchanged. Install alongside Observer 0.2.5 in a local offline
 session; restore both prior DLLs to roll back.
+
+Performance baseline mode (default starting from this change):
+the old synchronous 48-sample depth-GPU pilot is OFF unless the exact
+process environment variable LDGF_HOST_SYNC_DEPTH_PILOT=1 is set before
+game/Host startup. Startup log prints sync_depth_pilot=0/1. With 0,
+no GPU depth copy, wait or Vulkan submission is triggered by this
+diagnostic extension. EHANDLE transport, camera messages, frame
+ordering and pose pairing continue normally. With 1, the same previous
+bounded 48-sample depth probe and timing logs are available; no
+rendered pixels are changed in either mode. Do not compare previous
+GPU-probe-on frame times with a new baseline as if both were the
+same workload. Restore the old Host DLL to roll back completely.
