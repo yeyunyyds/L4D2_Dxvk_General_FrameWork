@@ -392,9 +392,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
          s->trialConverter->outputs(),receipt.presentUid,s->generation,
          s->trialPreviousClip,s->trialPendingClip);
         std::fprintf(logFile,
-         "LDGF_FSR_HANDOFF generation=%u view=%u present_uid=%u known=%02x missing=%03x same_device=%u conversion_fenced=%u projected=%u sdk_ready=%u sdk_dispatch=0\n",
+         "LDGF_FSR_HANDOFF generation=%u view=%u present_uid=%u known=%03x missing=%03x semantic_uncertified=%03x neutral_near_disabled=%u same_device=%u conversion_fenced=%u projected=%u sdk_ready=%u sdk_dispatch=0\n",
          s->generation,receipt.view,receipt.presentUid,
-         handoff.known,handoff.missing,unsigned(handoff.sameDevice),
+         handoff.known,handoff.missing,handoff.semanticUncertified,
+         unsigned(handoff.nearProtectionDisabled),unsigned(handoff.sameDevice),
          unsigned(handoff.conversionFenced),unsigned(handoff.projection),
          unsigned(handoff.sdkReady()));
        }catch(const std::exception& err){
