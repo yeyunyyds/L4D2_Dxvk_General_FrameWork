@@ -1,0 +1,56 @@
+name: LDGF isolated official FSR3 trial build
+on:
+  push:
+    branches: [research/source-semantic-fg]
+    paths:
+      - 'tools/ldgf_fsr_trial_*.h'
+      - 'tools/fsr_backend.cpp'
+      - 'tools/fsr_component_backend.h'
+      - 'tools/fsr_sdk_support.cpp'
+      - 'scripts/build_fsr_backend.py'
+      - 'scripts/build_fsr_vulkan.py'
+      - 'scripts/setup_windows_cross_tools.sh'
+      - 'scripts/setup_research_tools.sh'
+      - 'research/sources.lock.json'
+      - '.github/workflows/ldgf-fsr-trial.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native Vulkan compile prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libvulkan-dev git python3
+      - name: Prepare pinned shader and Windows cross-build tools
+        run: |
+          bash scripts/setup_research_tools.sh
+          bash scripts/setup_windows_cross_tools.sh
+      - name: Fetch exact FidelityFX and Vulkan header revisions
+        run: python3 scripts/prepare_research.py --only fidelityfx vulkan_headers
+      - name: Build pinned SDK components and shader blobs
+        run: python3 scripts/build_fsr_vulkan.py
+      - name: Cross-build isolated official LDGF trial DLL
+        run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
+      - name: Verify PE64 DLL and distinct experimental exports
+        run: |
+          set -euo pipefail
+          dll=".research/fsr-backend/windows-ldgf-trial/LDGFFsrTrial64.dll"
+          test -s "$dll"
+          cross=".research/windows-tools/root/usr/bin"
+          "$cross/x86_64-w64-mingw32-objdump" -f "$dll" | grep -q 'pei-x86-64'
+          "$cross/x86_64-w64-mingw32-objdump" -p "$dll" > /tmp/ldgf-fsr-exports.txt
+          grep -q 'LdgfFsrGetTrialInterface' /tmp/ldgf-fsr-exports.txt
+          grep -q 'LdbFsrGetInterface' /tmp/ldgf-fsr-exports.txt
+          sha256sum "$dll"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldgf-fsr3-experimental-x64-not-for-installation
+          path: |
+            .research/fsr-backend/windows-ldgf-trial/LDGFFsrTrial64.dll
+            .research/fsr-backend/windows-ldgf-trial/build.json
+          if-no-files-found: error
