@@ -25,6 +25,8 @@ on:
       - 'shaders/semantic_interval_mask.comp'
       - 'shaders/semantic_motion_stats.comp'
       - 'shaders/semantic_camera_core.comp'
+      - 'shaders/fsr_camera_inputs.comp'
+      - 'tools/fsr_camera_inputs_smoke.cpp'
       - 'shaders/semantic_camera_snapshot.comp'
       - 'tools/semantic_camera_snapshot_smoke.cpp'
       - 'tools/resident_frame_generator.h'
@@ -225,6 +227,15 @@ jobs:
           if grep -Eq 'OpAtomic|OpTypeRuntimeArray' camera-snapshot.spvasm; then exit 1; fi
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/semantic_camera_snapshot_smoke.cpp -lvulkan -o /tmp/semantic-camera-snapshot-smoke
           /tmp/semantic-camera-snapshot-smoke camera-snapshot.spv
+      - name: Verify FSR3-facing depth and RG32F camera motion on Vulkan
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          glslangValidator -V --target-env vulkan1.1 shaders/fsr_camera_inputs.comp -o fsr-camera-inputs.spv
+          spirv-val --target-env vulkan1.1 fsr-camera-inputs.spv
+          spirv-dis fsr-camera-inputs.spv -o fsr-camera-inputs.spvasm
+          if grep -Eq 'OpAtomic|OpTypeRuntimeArray' fsr-camera-inputs.spvasm; then echo 'Unexpected unsafe shader resource'; exit 1; fi
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_camera_inputs_smoke.cpp -lvulkan -o /tmp/fsr-camera-inputs-smoke
+          /tmp/fsr-camera-inputs-smoke fsr-camera-inputs.spv
       - name: Compile standalone motion stages
         if: needs.changes.outputs.replay == 'true'
         run: |
