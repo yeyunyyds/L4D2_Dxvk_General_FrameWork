@@ -3,6 +3,7 @@
 // Positive-only CPU upload recipe for the already tested semantic motion pass.
 // This is NOT native render-pass authority, Vulkan GPU ownership, or a mask.
 #include "geometry_cache.h"
+#include "native_model_identity.h"
 #include <memory>
 #include <vector>
 #include <utility>
@@ -114,5 +115,25 @@ inline Status prepare(const Frame& current,const Frame& prior,const Proof& proof
   candidate.previousDepth=prior.depth;
   out=std::move(candidate);
   return Status::Prepared;
+}
+// Source route: derives entity/model identity from the canonical handle and
+// verified bytes, never from the diagnostic pointer hash. Native frame
+// boundary, opaque depth visibility, palette space, and GPU lease proofs
+// remain separate obligations of the actual renderer/Host adapter.
+inline Status prepareNative(const Frame& current,const Frame& prior,
+                            const native_model::Observation& observed,
+                            Proof proof,const geometry::Cache& cache,
+                            const pose::History& poses,Batch& out) {
+  out={};
+  pose::Identity identity{};
+  if(native_model::identity(observed,identity)!=native_model::Status::Accepted)
+    return Status::UnverifiedSource;
+  proof.identity=identity;
+  proof.revision=observed.revision;
+  proof.entityIncarnationVerified=true;
+  proof.hardwareRevisionVerified=true;
+  // An opaque-only source request does NOT certify actual current-depth
+  // coverage, shader alpha/decal effects, phase, or GPU lifetime.
+  return prepare(current,prior,proof,cache,poses,out);
 }
 } // namespace ldgf::semantic::submission

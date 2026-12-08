@@ -21,6 +21,9 @@ class Router(unittest.TestCase):
         self.assertEqual(select(["integration/semantic/geometry_submission.h",
                                  "tests/semantic_geometry_submission_cases.cpp",
                                  ".github/workflows/source-semantic-fg.yml"]),{"native"})
+    def test_native_model_identity(self):
+        self.assertEqual(select(["integration/semantic/native_model_identity.h",
+                                 "tests/semantic_native_model_identity_cases.cpp"]),{"native"})
     def test_docs(self):
         self.assertEqual(select(["docs/research/example.md"]),set())
 if __name__=="__main__":unittest.main()
