@@ -53,6 +53,8 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
     old.color&&now.color&&old.depth&&now.depth&&
     out.currentDepth&&out.previousDepth&&out.motion&&out.output&&out.mask&&
     out.neutralBefore&&out.neutralAfter&&out.neutralNearProtectedOff&&
+    out.neutralFormat==VK_FORMAT_R16G16B16A16_SFLOAT&&
+    out.neutralLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
     out.neutralBefore!=out.neutralAfter&&
     out.neutralBefore!=out.output&&out.neutralAfter!=out.output&&
     out.neutralBefore!=out.mask&&out.neutralAfter!=out.mask&&
