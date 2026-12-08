@@ -13,10 +13,10 @@ words=struct.unpack("<"+"I"*(len(b)//4),b)
 
 if a.fsr_spv:
     fsr_bytes=a.fsr_spv.read_bytes()
-    if len(fsr_bytes)<20 or len(fsr_bytes)%4 or fsr_bytes[:4]!=b"\\x03\\x02\\x23\\x07":
+    if len(fsr_bytes)<20 or len(fsr_bytes)%4 or fsr_bytes[:4]!=b"\x03\x02\x23\x07":
         raise RuntimeError("invalid FSR input SPIR-V")
     fsr_words=struct.unpack("<"+"I"*(len(fsr_bytes)//4),fsr_bytes)
     (a.out/"host_fsr_inputs_spirv.h").write_text(
-        "#pragma once\\n#include <cstdint>\\n"
+        "#pragma once\n#include <cstdint>\n"
         "static constexpr uint32_t hostFsrInputsSpirv[]={"
-        +",".join(hex(w) for w in fsr_words)+"};\\n")
+        +",".join(hex(w) for w in fsr_words)+"};\n")
