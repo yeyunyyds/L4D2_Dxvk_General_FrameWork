@@ -11,6 +11,7 @@
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
 #include "fsr_trial_stage.h"
+#include "fsr_near_contract.h"
 #endif
 #endif
 #include <cstdio>
@@ -63,6 +64,7 @@ struct State {
  ldgf_fsr_convert::Converter* trialConverter=nullptr;
  float trialPreviousClip[16]{},trialPendingClip[16]{};
  bool trialPendingValid=false;
+ ldgf_fsr_near::Gate trialNear;
 #endif
 #endif
 };
@@ -320,6 +322,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
   retireTrialSnapshot(*s);
   s->trialPendingValid=false;
   s->trialPair.reset();
+  s->trialNear.reset();
+  s->trialNear.reset();
   s->trialSnapshotAttempts=s->trialSnapshotLastView=0;
 #endif
   report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;clearHistory(*s);
@@ -598,7 +602,29 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   std::fprintf(logFile,"LDGF_DEPTH_MARKER view=%u uid=%u kind=%u call=%u flags=%08x available=%u extent=%u,%u format=%u\n",c.view,m->uid,c.kind,c.call,c.flags,s->depthOk,s->depthWidth,s->depthHeight,s->depthFormat);
   gpuProbe(*s,c,m->device,m->uid);
   report("camera",*s,m->uid);
- }else if(m->type==ldgf_bridge::PoseType||
+ }
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+ else if(m->type==ldgf_bridge::NearPhaseType){
+  ldgf_bridge::NearPhase w{};
+  if(!ldgf_bridge::nearPhase(m->data,m->bytes,w)||
+     w.generation!=s->generation||w.view!=s->view||
+     !gpuSnapshotPilot){
+   ++s->rejected;return;
+  }
+  ldgf_fsr_near::Marker marker{};
+  marker.version=w.version;marker.phase=w.phase;marker.view=w.view;
+  marker.generation=w.generation;marker.width=w.width;
+  marker.height=w.height;marker.format=w.format;marker.reserved=w.reserved;
+  marker.renderUid=w.renderUid;marker.commandUid=w.commandUid;
+  marker.producer=w.producer;
+  const auto status=s->trialNear.observe(marker);
+  std::fprintf(logFile,
+   "LDGF_FSR_NEAR_WITNESS generation=%u view=%u message_uid=%u phase=%u state=%u producer_claimed=1 producer_authenticated=0 gpu_images=0 source_qualified=0 sdk_dispatch=0\n",
+   s->generation,s->view,m->uid,w.phase,unsigned(status));
+  std::fflush(logFile);
+ }
+#endif
+ else if(m->type==ldgf_bridge::PoseType||
           m->type==ldgf_bridge::VerifiedPoseType){
   ldgf_bridge::Pose p{};
   const bool verified=m->type==ldgf_bridge::VerifiedPoseType;
