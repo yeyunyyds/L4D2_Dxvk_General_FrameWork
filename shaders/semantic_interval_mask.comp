@@ -1,0 +1,27 @@
+#version 450
+// Research-only positive color-difference candidate, not certified coverage.
+// The adapter must validate each interval before enabling the corresponding bit.
+// Both sampled image pairs use the same encoding/extent within each pair.
+// Bind valid dummy views for disabled categories. Zero means unknown, not clear.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D hudBefore;
+layout(binding=1) uniform sampler2D hudAfter;
+layout(binding=2) uniform sampler2D vmBefore;
+layout(binding=3) uniform sampler2D vmAfter;
+layout(r8ui,binding=4) uniform writeonly uimage2D candidateMask;
+layout(push_constant) uniform Params{uint enabled;float hudEpsilon;float vmEpsilon;} p;
+bool difference(sampler2D a,sampler2D b,ivec2 q,ivec2 size,float epsilon){
+ if(any(notEqual(textureSize(a,0),size))||any(notEqual(textureSize(b,0),size))||
+    isnan(epsilon)||isinf(epsilon)||epsilon<0)return false;
+ vec3 x=texelFetch(a,q,0).rgb,y=texelFetch(b,q,0).rgb;
+ if(any(isnan(x))||any(isinf(x))||any(isnan(y))||any(isinf(y)))return false;
+ return any(greaterThan(abs(x-y),vec3(epsilon)));
+}
+void main(){
+ ivec2 q=ivec2(gl_GlobalInvocationID.xy),size=imageSize(candidateMask);
+ if(any(greaterThanEqual(q,size)))return;
+ uint mask=0u;
+ if((p.enabled&1u)!=0u&&difference(hudBefore,hudAfter,q,size,p.hudEpsilon))mask|=1u;
+ if((p.enabled&2u)!=0u&&difference(vmBefore,vmAfter,q,size,p.vmEpsilon))mask|=2u;
+ imageStore(candidateMask,q,uvec4(mask,0,0,0));
+}

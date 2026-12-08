@@ -14,6 +14,7 @@ on:
       - 'shaders/host_depth_probe.comp'
       - 'scripts/prepare_host_depth.py'
       - 'shaders/semantic_motion.*'
+      - 'shaders/semantic_interval_mask.comp'
       - 'tests/semantic_*_cases.cpp'
       - 'tests/test_semantic_game_probe.py'
       - 'scripts/semantic_geometry_probe.py'
@@ -51,6 +52,8 @@ jobs:
           /tmp/semantic_geometry_cache_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_protection_cases.cpp -o /tmp/semantic_protection_cases
           /tmp/semantic_protection_cases
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_interval_cases.cpp -o /tmp/semantic_interval_cases
+          /tmp/semantic_interval_cases
       - name: Sanitizer build and execution
         run: |
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_sanitized
@@ -65,6 +68,8 @@ jobs:
           /tmp/semantic_pose_sanitized
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_protection_cases.cpp -o /tmp/semantic_protection_sanitized
           /tmp/semantic_protection_sanitized
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_interval_cases.cpp -o /tmp/semantic_interval_sanitized
+          /tmp/semantic_interval_sanitized
   shaders:
     runs-on: ubuntu-latest
     steps:
@@ -83,6 +88,8 @@ jobs:
           spirv-val --target-env vulkan1.1 host-stats.spv
           glslangValidator -V --target-env vulkan1.1 shaders/host_depth_probe.comp -o host-depth.spv
           spirv-val --target-env vulkan1.1 host-depth.spv
+          glslangValidator -V --target-env vulkan1.1 shaders/semantic_interval_mask.comp -o semantic-interval-mask.spv
+          spirv-val --target-env vulkan1.1 semantic-interval-mask.spv
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Itools/host_extension tools/host_extension/depth_math_test.cpp -o /tmp/host-depth-math
           /tmp/host-depth-math
       - name: Execute real graphics pipeline on headless Vulkan
