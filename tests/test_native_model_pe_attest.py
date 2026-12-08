@@ -9,7 +9,7 @@ probe=importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(probe)
 
 def make_pe():
-    b=bytearray(0x3000)
+    b=bytearray(0x4000)
     b[:2]=b"MZ"
     struct.pack_into("<I",b,0x3c,0x80)
     b[0x80:0x84]=b"PE\0\0"
