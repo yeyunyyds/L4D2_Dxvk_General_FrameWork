@@ -34,7 +34,11 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
     now.width==out.width&&now.height==out.height&&
     old.colorFormat==now.colorFormat&&old.depthFormat==now.depthFormat&&
     old.color&&now.color&&old.depth&&now.depth&&
-    out.currentDepth&&out.previousDepth&&out.motion&&
+    out.currentDepth&&out.previousDepth&&out.motion&&out.output&&
+    out.output!=now.color&&out.output!=old.color&&
+    out.output!=now.depth&&out.output!=old.depth&&
+    out.output!=out.motion&&out.output!=out.currentDepth&&
+    out.output!=out.previousDepth&&
     out.layout==VK_IMAGE_LAYOUT_GENERAL&&
     old.color!=now.color&&old.depth!=now.depth&&
     out.currentDepth!=out.previousDepth&&
@@ -50,8 +54,9 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
   s.frame.images[1]=old.depth;
   s.frame.images[2]=now.color;
   s.frame.images[3]=old.color;
-  s.known=0x0fu;
-  s.missing=0x1f0u; // 4=preUI 5=mask 6=output 7,8=near histories
+  s.frame.images[6]=out.output;
+  s.known=0x04fu;
+  s.missing=0x1b0u; // 4=preUI 5=mask 7,8=near histories
   // Converted depth and camera motion are physically owned by Converter,
   // but they do NOT substitute for any missing legacy adapter slots.
   return s;
