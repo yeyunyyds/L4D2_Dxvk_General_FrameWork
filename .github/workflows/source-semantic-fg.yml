@@ -7,6 +7,8 @@ on:
       - 'tools/semantic_motion_smoke.cpp'
       - 'tools/semantic_vulkan_fixture.h'
       - 'tools/semantic_interval_smoke.cpp'
+      - 'tools/semantic_depth_ablation.cpp'
+      - 'scripts/prepare_semantic_depth_ablation.py'
       - 'scripts/semantic_hud_capture_audit.py'
       - 'tests/test_semantic_hud_capture_audit.py'
       - 'tools/semantic_motion_replay/**'
@@ -96,6 +98,12 @@ jobs:
           spirv-val --target-env vulkan1.1 semantic-interval-mask.spv
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Itools/host_extension tools/host_extension/depth_math_test.cpp -o /tmp/host-depth-math
           /tmp/host-depth-math
+      - name: Isolated depth ablation (software Vulkan correctness, not performance gate)
+        run: |
+          python scripts/prepare_semantic_depth_ablation.py --source shaders/host_depth_probe.comp --out depth-ablation
+          for f in depth-ablation/*.comp; do glslangValidator -V --target-env vulkan1.1 "$f" -o "${f%.comp}.spv"; spirv-val --target-env vulkan1.1 "${f%.comp}.spv"; done
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/semantic_depth_ablation.cpp -lvulkan -o /tmp/semantic-depth-ablation
+          /tmp/semantic-depth-ablation depth-ablation --quick
       - name: Execute interval mask on headless Vulkan
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Iintegration/semantic tools/semantic_interval_smoke.cpp -lvulkan -o /tmp/semantic-interval-smoke
@@ -123,6 +131,7 @@ jobs:
             host-frag.spv
             host-stats.spv
             semantic-interval-mask.spv
+            depth-ablation/*.spv
   motion-replay-windows:
     needs: shaders
     runs-on: windows-2022
@@ -142,6 +151,7 @@ jobs:
       - shell: pwsh
         run: |
           Copy-Item build/motion-replay/Release/semantic-motion-replay.exe replay-package/
+          Copy-Item build/motion-replay/Release/semantic-depth-ablation.exe replay-package/
           Copy-Item scripts/semantic_motion_replay.py,scripts/semantic_geometry_probe.py replay-package/
           Copy-Item tools/semantic_motion_replay/README.txt replay-package/
       - uses: actions/upload-artifact@v4

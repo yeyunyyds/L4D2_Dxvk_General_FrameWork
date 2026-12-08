@@ -62,3 +62,11 @@ EXPORTS
  vkResetCommandPool
  vkUnmapMemory
  vkUpdateDescriptorSets
+ vkGetPhysicalDeviceFeatures
+ vkCmdDispatch
+ vkCmdResetQueryPool
+ vkCmdWriteTimestamp
+ vkCreateComputePipelines
+ vkCreateQueryPool
+ vkDestroyQueryPool
+ vkGetQueryPoolResults
