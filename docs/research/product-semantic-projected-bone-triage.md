@@ -125,3 +125,28 @@ accepted native Present, or an FG quality win. Hints cannot authorize
 output substitution. The module provides an isolated reference API;
 automatic vetted-pair + mesh invocation and real pixel rasterization
 remain separate tasks. Existing FG and main remain unchanged.
+
+## P7 automated source-verified replay (December 8, 2026)
+
+`scripts/semantic_schema15_vertex_replay.py` now joins a Schema15 Observer
+log to the *user's own* `HostPlugins.zip` LDGFModels directory. It does
+not inspect a running process or install hooks. Run from the repository root:
+
+    python scripts/semantic_schema15_vertex_replay.py --observer "LDGF-Studio-Observer.zip" --model-bundle "HostPlugins.zip" --output "ldgf-p7-vertices.json"
+
+The pipeline reuses the strict source-camera/handle/time/LOD0 qualifier;
+reads only those approved adjacent poses and camera matrices; and checks
+the model index, SHA-256 cache digest, checksum, bone count, exact source
+revision hashes and LDG1 structure before computing skinned vertex motion.
+The index is capped and duplicate identities are excluded. Corrupt cache
+content fails closed, unsupported geometry is reported as a skip, and all
+results explicitly forbid output promotion. A run with zero positive
+results is useful evidence about the *captured sample*, not a broad proof
+that the technique cannot improve frames.
+
+This is a deterministic vertex-projection triage and does not yet rasterize
+triangles or validate scene depth, final color, accepted native Present or
+actual FG A/B quality. It does not claim the currently available previous
+game capture has newly qualified motion. The next meaningful stage is
+real sample replay followed by true per-pixel self-depth coverage on exact
+opaque LOD0 triangles. Keep legacy FG as fallback.
