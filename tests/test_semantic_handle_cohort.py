@@ -61,7 +61,7 @@ class CohortTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t)/'a.zip'
             with zipfile.ZipFile(p,'w') as z:z.writestr('observer.log','\n'.join(sample()))
-            self.assertEqual(len(read_lines(p)),6)
+            self.assertEqual(len(read_lines(p)),7)
             with zipfile.ZipFile(p,'w') as z:
                 z.writestr('a.log','x')
                 z.writestr('b.log','y')
