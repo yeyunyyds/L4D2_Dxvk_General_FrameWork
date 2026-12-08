@@ -5,6 +5,7 @@
 #include "pose_candidate.h"
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
 #include "fsr_trial_receipt.h"
+#include "fsr_surface_identity.h"
 #endif
 #include <cstdio>
 #include <array>
@@ -44,6 +45,7 @@ struct State {
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
  ldgf_fsr_receipt::Tracker trialSource;
  uint32_t trialGpuChecks=0;
+ ldgf_fsr_surface::Tracker trialSurfaces;
 #endif
 };
 std::array<State,8> states{};
@@ -88,8 +90,12 @@ bool trialImage(IDirect3DSurface9* surface, uint32_t width, uint32_t height,
                   info.format==VK_FORMAT_D32_SFLOAT)
                : info.format!=VK_FORMAT_UNDEFINED);
 }
-void trialGpuReadOnly(State& s, IDirect3DDevice9* device, uint32_t uid) {
- if(s.trialGpuChecks>=12 || !device || !logFile)return;
+void trialGpuReadOnly(State& s, IDirect3DDevice9* device, uint32_t uid,
+                      bool cameraPhase, uint32_t view) {
+ if(s.trialGpuChecks>=24 || !device || !logFile){
+  if(cameraPhase)s.trialSurfaces.clear();
+  return;
+ }
  ++s.trialGpuChecks;
  ldgf_depth::Ref<IDirect3DSurface9> color,depth;
  D3DVIEWPORT9 vp{};
@@ -107,6 +113,33 @@ void trialGpuReadOnly(State& s, IDirect3DDevice9* device, uint32_t uid) {
                                           false,cImage,cLayout,cInfo);
  bool dOk=viewport&&gotDepth&&trialImage(depth.p,vp.Width,vp.Height,
                                           true,dImage,dLayout,dInfo);
+ // Borrowed Vulkan handles are compared for this frame only; never
+ // transferred to the FSR3 backend and never printed as raw identifiers.
+ auto toId=[](VkImage h) -> uint64_t {
+  static_assert(sizeof(VkImage)<=sizeof(uint64_t),"opaque VkImage size");
+  uint64_t id=0;std::memcpy(&id,&h,sizeof(h));return id;
+ };
+ auto describe=[&](VkImage image,const VkImageCreateInfo& ci,
+                   VkImageLayout layout,bool ok) {
+  ldgf_fsr_surface::Image out{};
+  out.id=ok?toId(image):0;out.format=unsigned(ci.format);
+  out.layout=unsigned(layout);out.width=ci.extent.width;
+  out.height=ci.extent.height;out.valid=ok;return out;
+ };
+ const auto colorIdentity=describe(cImage,cInfo,cLayout,cOk);
+ const auto depthIdentity=describe(dImage,dInfo,dLayout,dOk);
+ if(cameraPhase){
+  s.trialSurfaces.capture({colorIdentity,depthIdentity,s.generation,view,uid});
+ }else{
+  const auto match=s.trialSurfaces.compare(s.generation,view,uid,
+                                          colorIdentity,depthIdentity);
+  std::fprintf(logFile,
+   "LDGF_FSR_PHASE_MATCH generation=%u view=%u present_uid=%u compared=%u same_color=%u same_depth=%u same_extent=%u same_formats=%u same_layouts=%u source_qualified=0 gpu_leased=0\\n",
+   s.generation,view,uid,unsigned(match.qualifiedObservation),
+   unsigned(match.sameColor),unsigned(match.sameDepth),
+   unsigned(match.sameExtent),unsigned(match.sameFormats),
+   unsigned(match.sameLayouts));
+ }
  // Final Present-bound RT can contain HUD, and currently bound depth can
  // be stale or absent: neither is proof of the authoritative scene phase.
  std::fprintf(logFile,
@@ -139,6 +172,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.reset(s->generation);
   s->trialGpuChecks=0;
+  s->trialSurfaces.clear();
 #endif
   report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
@@ -148,6 +182,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;clearHistory(*s);
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.reset(s->generation);
+  s->trialSurfaces.clear();
 #endif
   // Keep session-wide attempt and burst caps across Reset; a new generation
   // cannot reuse a previous view/phase/texture.
@@ -159,7 +194,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->before=true;s->lastBefore=e->uid;
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.before(e->uid);
-  trialGpuReadOnly(*s,e->device,e->uid);
+  trialGpuReadOnly(*s,e->device,e->uid,false,s->view);
 #endif
   break;
  case ldb_host::AfterPresent:{
@@ -332,6 +367,9 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   s->view=c.view;++s->cameras;++s->cameraSince;
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.camera(s->generation,c.view,m->uid,c.width,c.height,c.kind,c.call,c.flags);
+  if(samePhase(c.kind,c.call,c.flags,2,1,1))
+   trialGpuReadOnly(*s,m->device,m->uid,true,c.view);
+  else s->trialSurfaces.clear();
 #endif
   // The only expensive GPU diagnostic remains explicitly opt-in.
   // Camera and EHANDLE message parsing are unchanged in baseline mode.
