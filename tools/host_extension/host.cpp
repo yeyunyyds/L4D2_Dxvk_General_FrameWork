@@ -110,7 +110,7 @@ void trialGpuReadOnly(State& s, IDirect3DDevice9* device, uint32_t uid) {
  // Final Present-bound RT can contain HUD, and currently bound depth can
  // be stale or absent: neither is proof of the authoritative scene phase.
  std::fprintf(logFile,
-  "LDGF_FSR_SURFACE uid=%u generation=%u viewport=%u,%u valid_viewport=%u color=%u depth=%u image_pair=%u color_format=%u depth_format=%u color_layout=%u depth_layout=%u source_qualified=0 gpu_owned=0 color_pixels=0 world_depth_certified=0\\n",
+  "LDGF_FSR_SURFACE uid=%u generation=%u viewport=%u,%u valid_viewport=%u color=%u depth=%u image_pair=%u color_format=%u depth_format=%u color_layout=%u depth_layout=%u source_qualified=0 gpu_owned=0 color_pixels=0 world_depth_certified=0\n",
   uid,s.generation,vp.Width,vp.Height,unsigned(viewport),unsigned(cOk),
   unsigned(dOk),unsigned(cOk&&dOk&&cImage!=dImage),
   unsigned(cInfo.format),unsigned(dInfo.format),
