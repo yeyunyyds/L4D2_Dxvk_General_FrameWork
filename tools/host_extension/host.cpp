@@ -376,6 +376,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
         auto converted=s->trialConverter->run(e->device,
           s->trialPreviousSnapshot->resources(),
           s->trialSnapshot->resources(),
+          s->trialPresentColor->resources(),
           s->trialPreviousClip,s->trialPendingClip);
         std::fprintf(logFile,
          "LDGF_FSR_GPU_CONVERT generation=%u view=%u depth_format=%u motion_format=%u extent=%u,%u fence_complete=%u history=%u authoritative_scene=0 sdk_dispatch=0\n",
