@@ -26,8 +26,8 @@ def verify(root, direct):
     assert [e["frame"] for e in generated]==[1,2,3,5,6,7], "generated frame sequence"
     assert all(e["near_colour_mask_valid"] for e in generated), "near mask validity"
     # The merged D3D9 color transition must not add a second submission for
-    # the valid HUD snapshot; the old FG budget was eight on generated frames.
-    assert all(e["gpu_submissions"]==8 for e in generated), "HUD batch added extra GPU submissions"
+    # the valid HUD snapshot; legacy separate copies used eight, batch uses seven.
+    assert all(e["gpu_submissions"]==7 for e in generated), "HUD batch did not retain seven-submit budget"
     gates={e["frame"]:e for e in log if e["event"]=="direct_camera_gate"}
     if direct:
         assert set(gates)=={1,2,3,5,6,7}, f"gate observations: {gates}"
@@ -42,7 +42,7 @@ def verify(root, direct):
     assert 'Insert instance layer "VK_LAYER_KHRONOS_validation"' in stderr, "validation activation not observed"
     print(json.dumps({"mode":"direct" if direct else "control","frames":8,
         "generated":6,"original":8,"direct_enabled_frames":[i for i,e in gates.items() if e["direct_enabled"]],
-        "pixel_oracle":"passed","reset":"passed","game_capture":"unrun"},sort_keys=True))
+        "pixel_oracle":"passed","reset":"passed","generated_gpu_submissions":sorted(set(e["gpu_submissions"] for e in generated)),"game_capture":"unrun"},sort_keys=True))
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()

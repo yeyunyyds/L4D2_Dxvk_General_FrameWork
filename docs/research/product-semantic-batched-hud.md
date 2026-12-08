@@ -24,3 +24,18 @@ Reset, fallback and validation gates. The target improvement is one
 fewer GPU submission and transition/flush round-trip compared with
 7ce0e94, not an invented FPS uplift or saved full-scene copy.
 No FSR3, main, Observer, or Host changes. Game/B580 not yet tested.
+
+## 3-mode runtime result and corrected budget assertion
+
+e4215a3 CI 47975427661: all three linked DXVK/llvmpipe programs exited
+successfully, rendering all 8 originals and 6 generated frames and passing
+their actual-backbuffer checks, Reset and Vulkan validation. Only the
+over-specific per-frame submission assertion failed: it required exactly
+8, but measured **7** on generated frames for all three programs.
+The immediately prior 1636616 CI 47974694993 logged **8**
+submissions for each generated frame under separate HUD/final transfers.
+The new batching therefore *really removed one submission* without
+adding any textures or waits; the expectation was one too high. Warmup
+frame after Reset also decreased 7 -> 6. Enforce seven in this exact
+fixture, print observed count in the success summary, and retain all
+other acceptance gates. No shader, runtime algorithm, API, or FSR3 change.
