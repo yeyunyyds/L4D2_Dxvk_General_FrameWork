@@ -8,6 +8,7 @@
 #include "fsr_surface_identity.h"
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #include "fsr_gpu_snapshot.h"
+#include "fsr_gpu_pair.h"
 #endif
 #endif
 #include <cstdio>
@@ -51,7 +52,9 @@ struct State {
  ldgf_fsr_surface::Tracker trialSurfaces;
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  ldgf_fsr_snapshot::Snapshot* trialSnapshot=nullptr;
- bool trialSnapshotAttempted=false;
+ ldgf_fsr_snapshot::Snapshot* trialPreviousSnapshot=nullptr;
+ ldgf_fsr_pair::Gate trialPair;
+ uint32_t trialSnapshotAttempts=0,trialSnapshotLastView=0;
 #endif
 #endif
 };
@@ -69,12 +72,16 @@ bool requestedGpuSnapshotPilot() noexcept {
 }
 void retireTrialSnapshot(State& s) noexcept {
  delete s.trialSnapshot;s.trialSnapshot=nullptr;
+ delete s.trialPreviousSnapshot;s.trialPreviousSnapshot=nullptr;
 }
 void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
                           IDirect3DDevice9* d,uint32_t uid) {
- if(!gpuSnapshotPilot||s.trialSnapshotAttempted||!d)return;
+ if(!gpuSnapshotPilot||s.trialPair.exhausted()||
+    s.trialSnapshotAttempts>=2||!d)return;
  if(!samePhase(c.kind,c.call,c.flags,2,1,1))return;
- s.trialSnapshotAttempted=true; // No retry after a partial Vulkan failure.
+ if(c.view==s.trialSnapshotLastView)return;
+ ++s.trialSnapshotAttempts;
+ s.trialSnapshotLastView=c.view; // Never retry a partial Vulkan submission.
  ldgf_depth::Ref<IDirect3DSurface9> color,depth;
  try {
   ldgf_depth::require(SUCCEEDED(d->GetRenderTarget(0,color.put()))&&color.p,
@@ -85,8 +92,21 @@ void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
   ldgf_depth::require(SUCCEEDED(d->GetViewport(&vp))&&
     vp.X==0&&vp.Y==0&&vp.MinZ==0.f&&vp.MaxZ==1.f&&
     vp.Width==c.width&&vp.Height==c.height,"snapshot viewport mismatch");
+  // Hold the two completed GPU images until both have been observed.
+  // They are NOT exposed to FidelityFX and have no producer/consumer lease.
+  if(s.trialSnapshot){
+   delete s.trialPreviousSnapshot;
+   s.trialPreviousSnapshot=s.trialSnapshot;
+   s.trialSnapshot=nullptr;
+  }
   s.trialSnapshot=new ldgf_fsr_snapshot::Snapshot();
   const auto r=s.trialSnapshot->once(d,color.p,depth.p,c.width,c.height);
+  const auto state=s.trialPair.accept({s.generation,c.view,uid,
+    r.width,r.height,r.colorFormat,r.depthFormat,
+    r.privateGpuComplete,r.privateGpuComplete});
+  std::fprintf(logFile,
+   "LDGF_FSR_GPU_PAIR device=%u generation=%u view=%u uid=%u state=%u private_copies=%u source_qualified=0 motion_converted=0 sdk_dispatch=0\\n",
+   s.id,s.generation,c.view,uid,unsigned(state),s.trialSnapshotAttempts);
   std::fprintf(logFile,
    "LDGF_FSR_GPU_COPY device=%u generation=%u uid=%u view=%u extent=%u,%u color_format=%u depth_format=%u fence_complete=%u elapsed_ms=%.3f source_qualified=0 fsr_inputs_ready=0 sdk_dispatch=0\n",
    s.id,s.generation,uid,c.view,r.width,r.height,r.colorFormat,
@@ -96,11 +116,13 @@ void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
    "LDGF_FSR_GPU_COPY_REFUSED device=%u uid=%u view=%u reason=%s permanent=1\n",
    s.id,uid,c.view,e.what());
   retireTrialSnapshot(s);
+  s.trialSnapshotAttempts=2;
  }catch(...){
   std::fprintf(logFile,
    "LDGF_FSR_GPU_COPY_REFUSED device=%u uid=%u view=%u reason=unknown permanent=1\n",
    s.id,uid,c.view);
   retireTrialSnapshot(s);
+  s.trialSnapshotAttempts=2;
  }
  std::fflush(logFile);
 }
@@ -236,7 +258,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
  case ldb_host::BeforeReset:
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   retireTrialSnapshot(*s);
-  s->trialSnapshotAttempted=false;
+  s->trialPair.reset();
+  s->trialSnapshotAttempts=s->trialSnapshotLastView=0;
 #endif
   report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;clearHistory(*s);
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
