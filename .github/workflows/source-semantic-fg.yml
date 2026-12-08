@@ -52,6 +52,8 @@ on:
       - 'scripts/semantic_schema15_vertex_replay.py'
       - 'tests/test_semantic_schema15_vertex_replay.py'
       - 'tools/host_extension/fsr_trial_receipt.h'
+      - 'tools/host_extension/fsr_surface_identity.h'
+      - 'tests/semantic_fsr_surface_identity_cases.cpp'
       - 'tests/semantic_fsr_host_receipt_cases.cpp'
       - 'tools/host_extension/CMakeLists.txt'
       - 'tools/ldgf_fsr_trial_gate.h'
@@ -129,6 +131,10 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_host_receipt_cases.cpp -o /tmp/semantic_fsr_host_receipt
           /tmp/semantic_fsr_host_receipt
+      - name: LDGF scene-to-Present borrowed Vulkan image identity (C++17)
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_surface_identity_cases.cpp -o /tmp/semantic_fsr_surface_identity
+          /tmp/semantic_fsr_surface_identity
       - name: Strict C++17 build and execution
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_cases
