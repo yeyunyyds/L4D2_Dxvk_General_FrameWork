@@ -70,6 +70,18 @@ int main(){
   check(!matchPinnedRenderableClass(base,base+cls.renderableRva+1));
  }
  check(!matchPinnedRenderableClass(base,0x0e806d2cu));
+ // SHA-pinned client RTTI: both actors have renderable +4,
+ // modelRenderable +0x638 and primary IClientUnknown +0.
+ // Primary vtable slot2 -> RVA 0x42110, GetRefEHandle +0x178.
+ const auto* survivor=matchPinnedRenderableClass(base,base+0x5d88ecu);
+ check(survivor&&survivor->id==8&&survivor->modelRenderableRva==0x5d889cu
+       &&survivor->primaryRva==0x5d89a4u);
+ const auto* terror=matchPinnedRenderableClass(base,base+0x5b63e4u);
+ check(terror&&terror->id==9&&terror->modelRenderableRva==0x5b6390u
+       &&terror->primaryRva==0x5b649cu);
+ check(!matchPinnedRenderableClass(base,base+0x54b81cu)); // weapon clone
+ check(!matchPinnedRenderableClass(base,base+0x5c0a94u)); // viewmodel attachment
+
 
  check(clientModelRenderableThisOffset==0x638u);
  check(sameClientCompleteObject(0x41ed7e04u,0x41ed8438u));

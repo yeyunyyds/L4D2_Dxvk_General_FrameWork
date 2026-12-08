@@ -85,11 +85,13 @@ inline bool inVerifiedClientRdata(uint32_t vptr,uint32_t begin,uint32_t end) noe
 // Pinned client(6).dll x86 RTTI, re-derived offline from the original
 // file (SHA 4d01ed9f...35d52d): exact IClientRenderable (COL offset 4)
 // and primary IClientUnknown (COL offset 0) vtables for *observed* classes.
+// Actor types 8/9 independently verified against the exact binary;
+// this is an observer gate, not permission for GF model motion.
 // No CBaseHandle inference is authorized from a foreign or unknown vtable.
 struct ClientClass {
  uint32_t id=0,renderableRva=0,modelRenderableRva=0,primaryRva=0;
 };
-constexpr std::array<ClientClass,7> verifiedClientClasses{{
+constexpr std::array<ClientClass,9> verifiedClientClasses{{
  {1,0x559dd4u,0x559d80u,0x559e8cu}, // C_DynamicProp
  {2,0x5436dcu,0x543688u,0x543794u}, // C_BaseCombatCharacter
  {3,0x5b22a4u,0x5b2250u,0x5b235cu}, // C_WeaponSpawn
@@ -97,6 +99,8 @@ constexpr std::array<ClientClass,7> verifiedClientClasses{{
  {5,0x580bacu,0x580b5cu,0x580c64u}, // C_ServerRagdoll
  {6,0x54197cu,0x541928u,0x541a34u}, // C_BaseAnimating
  {7,0x60c574u,0x60c520u,0x60c62cu}, // C_Witch
+ {8,0x5d88ecu,0x5d889cu,0x5d89a4u}, // C_SurvivorBot
+ {9,0x5b63e4u,0x5b6390u,0x5b649cu}, // C_TerrorPlayer
 }};
 inline const ClientClass* matchPinnedClientClass(uint32_t loadedBase,
  uint32_t renderableVptr,uint32_t modelRenderableVptr) noexcept {
