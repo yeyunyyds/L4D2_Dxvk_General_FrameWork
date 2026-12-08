@@ -1157,15 +1157,23 @@ struct State {
         hr(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, back.put()),
            "FG final backbuffer");
         if (!providerOnly || !config().mergeSubmissions) {
-          transfer(back.get(), ResidentFg::CurrentFinal);
-          // Custom FG reads CurrentUi when the observed HUD mask is enabled.
-          // Previously only the provider path populated this resident slot,
-          // making its cleared contents a false full-screen foreground.
           if (!providerOnly && uiCopied) {
             if (!hudSnapshot.get())
               throw std::runtime_error("FG HUD snapshot missing");
-            transfer(hudSnapshot.get(), ResidentFg::CurrentUi);
-          }
+            // Both existing D3D9 sources share one layout transition and
+            // one ResidentFg command-buffer submission. copyInto(...,true)
+            // records the first copy; the second records and submits both
+            // before either D3D9 source layout is restored.
+            withTransferredColorSources<2>(
+                {back.get(), hudSnapshot.get()},
+                [&](const auto &infos) {
+                  gpu->copyInto(infos[0], ResidentFg::CurrentFinal,
+                                VK_IMAGE_ASPECT_COLOR_BIT, true);
+                  gpu->copyInto(infos[1], ResidentFg::CurrentUi,
+                                VK_IMAGE_ASPECT_COLOR_BIT);
+                });
+          } else
+            transfer(back.get(), ResidentFg::CurrentFinal);
         }
         ready = true;
         bool providerGpuInputsReady = false;

@@ -25,6 +25,9 @@ def verify(root, direct):
     generated=[e for e in metrics if e["generated"]]
     assert [e["frame"] for e in generated]==[1,2,3,5,6,7], "generated frame sequence"
     assert all(e["near_colour_mask_valid"] for e in generated), "near mask validity"
+    # The merged D3D9 color transition must not add a second submission for
+    # the valid HUD snapshot; the old FG budget was eight on generated frames.
+    assert all(e["gpu_submissions"]==8 for e in generated), "HUD batch added extra GPU submissions"
     gates={e["frame"]:e for e in log if e["event"]=="direct_camera_gate"}
     if direct:
         assert set(gates)=={1,2,3,5,6,7}, f"gate observations: {gates}"
