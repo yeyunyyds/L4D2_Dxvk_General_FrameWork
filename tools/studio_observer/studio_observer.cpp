@@ -331,6 +331,9 @@ void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD
   if(v.used[kind]>=cohortCap)return;
   auto& out=v.records[kind][v.used[kind]++];
   RecordSample tmp;tmp.kind=kind;tmp.count=c;tmp.stride=stride;tmp.flags=flags;
+  // COHORT runs inside the same-thread outer RenderView. The shared
+  // fail-closed tail gate requires this scope; default zero rejects all.
+  tmp.depth=viewDepth;tmp.view=viewSerial;
   captureSample(tmp,a,singlePose,d,0,false,g,i);
   if(kind==2)inspectClientTail(tmp,caller);
   out.handleStatus=tmp.handleStatus;out.clientClass=tmp.clientClass;
