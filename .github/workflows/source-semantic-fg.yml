@@ -212,6 +212,8 @@ jobs:
           spirv-val --target-env vulkan1.1 host-depth.spv
           glslangValidator -V --target-env vulkan1.1 shaders/fsr_camera_inputs.comp -o host-fsr-inputs.spv
           spirv-val --target-env vulkan1.1 host-fsr-inputs.spv
+          glslangValidator -V --target-env vulkan1.1 shaders/fsr_overlay_candidate.comp -o host-fsr-overlay.spv
+          spirv-val --target-env vulkan1.1 host-fsr-overlay.spv
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Itools/host_extension tools/host_extension/depth_math_test.cpp -o /tmp/host-depth-math
           /tmp/host-depth-math
       - uses: actions/upload-artifact@v4
@@ -530,7 +532,7 @@ jobs:
         with:
           name: ldgf-host-build-inputs
           path: build/host-deps
-      - run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --out build/host-deps
+      - run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
       - run: cmake -S tools/host_extension -B build/host-extension -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps"
       - run: cmake --build build/host-extension --config Release --parallel
       - name: Cross-check opt-in Host receipt variant compile
