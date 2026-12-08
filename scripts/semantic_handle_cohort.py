@@ -133,6 +133,7 @@ def analyze(lines, kind=2):
         byview[view].pop(raw, None)
     matches = changes = root_moving = conflicts = 0
     ranked = []
+    skipped_ambiguous_interval = 0
     matched_handles = set()
     for view, snap in byview.items():
         nxt = byview.get(view+1)
@@ -150,6 +151,14 @@ def analyze(lines, kind=2):
             root_moving += math.dist((a[1][3], a[1][7], a[1][11]),
                                      (b[1][3], b[1][7], b[1][11])) > 1.e-4
             if changed:
+                # GetTickCount may return the same millisecond for two
+                # RenderView scopes; long stalls are not a typical FG pair.
+                # Preserve identity counts above, but refuse either timing
+                # ambiguity as a visual-motion candidate.
+                interval_ms = views[view+1][1] - views[view][1]
+                if not 1 <= interval_ms <= 100:
+                    skipped_ambiguous_interval += 1
+                    continue
                 sig = a[0]
                 try:
                     name = bytes.fromhex(sig[8]).split(bytes([0]), 1)[0].decode("ascii")
@@ -157,7 +166,7 @@ def analyze(lines, kind=2):
                     name = "<invalid-name>"
                 motion = palette_motion(a[2], b[2], int(sig[7]))
                 ranked.append({"view_start":view, "view_end":view+1,
-                               "handle":f"{raw:08x}", "model":name,
+                               "view_interval_ms":interval_ms, "handle":f"{raw:08x}", "model":name,
                                "checksum":sig[1], "lod":int(sig[4]),
                                "body":int(sig[5]), "skin":int(sig[6]),
                                "bones":int(sig[7]), **motion})
@@ -183,6 +192,7 @@ def analyze(lines, kind=2):
         'adjacent_full_palette_changed': changes,
         'adjacent_root_translation_changed': root_moving,
         'adjacent_model_revision_conflicts': conflicts,
+        'changed_pairs_with_unqualified_view_interval': skipped_ambiguous_interval,
         'unprojected_motion_candidates_lod0': lod0[:12],
         'unprojected_motion_candidates_other_lod': other_lods[:6],
         'unprojected_motion_scope': 'palette-space candidate priority only; no projected model pixels',
