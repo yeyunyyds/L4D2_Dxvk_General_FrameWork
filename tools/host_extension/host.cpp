@@ -81,6 +81,13 @@ void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
  if(!gpuSnapshotPilot||s.trialPair.exhausted()||
     s.trialSnapshotAttempts>=2||!d)return;
  if(!samePhase(c.kind,c.call,c.flags,2,1,1))return;
+ if(s.trialPendingValid){
+  // Refuse overlapping scenes before the preceding Present completes.
+  s.trialSnapshotAttempts=2;
+  s.trialPendingValid=false;
+  retireTrialSnapshot(s);
+  return;
+ }
  if(c.view==s.trialSnapshotLastView)return;
  ++s.trialSnapshotAttempts;
  s.trialSnapshotLastView=c.view; // Never retry a partial Vulkan submission.
@@ -299,7 +306,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
     if(admitted){
       const auto state=s->trialPair.accept(s->trialPending);
       std::fprintf(logFile,
-       "LDGF_FSR_GPU_PAIR device=%u generation=%u view=%u present_uid=%u state=%u private_copies=%u source_qualified=0 motion_converted=0 sdk_dispatch=0\\n",
+       "LDGF_FSR_GPU_PAIR device=%u generation=%u view=%u present_uid=%u state=%u private_copies=%u source_qualified=0 motion_converted=0 sdk_dispatch=0\n",
        s->id,s->generation,receipt.view,receipt.presentUid,
        unsigned(state),s->trialSnapshotAttempts);
       if(state==ldgf_fsr_pair::Result::Reject){
@@ -309,7 +316,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
       s->trialSnapshotAttempts=2;
       retireTrialSnapshot(*s);
       std::fprintf(logFile,
-       "LDGF_FSR_GPU_PAIR_REFUSED device=%u generation=%u uid=%u reason=unmatched_present source_qualified=0\\n",
+       "LDGF_FSR_GPU_PAIR_REFUSED device=%u generation=%u uid=%u reason=unmatched_present source_qualified=0\n",
        s->id,s->generation,e->uid);
     }
     s->trialPendingValid=false;
