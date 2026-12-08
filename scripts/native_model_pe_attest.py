@@ -15,7 +15,7 @@ import struct
 KNOWN = {
     "client": {
         "sha256": "4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d",
-        "timestamp": 0x691cf22b,
+        "timestamp": 0x6afcccab,
         "vtable_rva": 0x577bf4,
         "draw_models_rva": 0x144ac0,
         "interface_offset": 12,
@@ -146,11 +146,11 @@ def attest(role,path):
                        b"studio_queue_mode\0",b".?AVCStudioRenderContext@@\0"):
             if not pe.matches(".rdata",marker):
                 raise UntrustedBinary("pinned Studio source marker missing")
-        out["verified_static_entry"]=True
+        out["verified_static_markers"]=True
     else:
         if b"Release\\engine.pdb\0" not in raw:
             raise UntrustedBinary("pinned engine debug marker missing")
-        out["verified_static_entry"]=True
+        out["verified_static_markers"]=True
     # Deliberately never promote these to true from static file inspection.
     out["live_entity_chain_verified"]=False
     out["real_palette_provenance_verified"]=False
