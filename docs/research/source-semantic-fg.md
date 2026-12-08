@@ -104,3 +104,40 @@ Keep LDB 1.3.6 extension and Observer 0.2.0 unchanged. Reuse pinned DXVK 2.6.1 p
 
 ## Final LDB 1.3.6 migration + temporal native GPU inputs
 LDB main 8e6629e471fe7c2eca5c99fd80367a873940be86 includes R3 dedup/R4 inline shader batching, and intentionally excludes Host extension. Experimental branch 9d2e1a62bf336a5a12a039bfcc43c89b4fe8b089 restores tested ABI and adds R4 extension-boundary packet ordering fixture. No official main modification. Observer 0.2.1 camera wire V2 adds call/flags, old camera wire accepted metadata-only. Host schema3 selects full viewport kind1 exact call+flags after first cohort; retains two R32F GPU depths over at most eight sampled views; projection P=VP*inverse(V) consistency, contiguous accepted Present, and previous depth test gate camera-only vectors. 40-byte stats; no full image readback. Synchronous GPU diagnostic; no raster/FSR integration claimed yet. Host collects actual adjacent accepted pose candidates with exact identity/checksum/name/lod/body/skin/flags/bone count and conflict rejection. No claim of incarnation or material/pass equivalence; future raster uses verified LDG1 geometry and these candidates, not raw bone-to-world as skinning. No process-wide resource shutdown in DLL detach.
+
+
+## P8-A: independent official FSR3 opt-in dispatch seam (December 8, 2026)
+
+The pinned SDK FI/Optical Flow Vulkan components and legacy
+`LdbFsrGetInterface` remain unchanged in normal builds. An isolated
+`LDGF_FSR_TRIAL_ENABLED` build now optionally exposes
+`LdgfFsrGetTrialInterface(V1)`, passing an accepted LDGF evidence frame to
+the **real existing** SDK-backed `Backend::dispatch`. This is not a stub
+frame generator. Build it separately after the existing pinned SDK toolchain:
+
+    python scripts/build_fsr_backend.py --target windows --ldgf-trial
+
+The output is `.research/fsr-backend/windows-ldgf-trial/LDGFFsrTrial64.dll`,
+so it cannot overwrite the ordinary LDB FSR backend. A source-built research
+Host must explicitly query the extra API to opt in. No new hooks, LDB ABI
+change, game DLL, installer or replacement output path was added.
+
+`tools/ldgf_fsr_trial_gate.h` requires one generation and one frame ID for
+color/depth/motion, exact producer/consumer queue and command identifiers,
+unique increasing ticket, and caller-provided same-RenderView/qualified
+source/owned-lease/recorded-producer assertions. A new generation resets
+SDK history. Repeated, out-of-order or missing frames **reject** rather than
+invent an eligible previous frame. A successful SDK command recording
+commits the admission history; failures do not promote it. The caller must
+discard partially recorded command buffers on failure.
+
+These are **caller assertions**, not independent proof of real native scene
+phase, queue ownership, completed GPU fences, accepted Present or image
+visibility. The real game-side producer and ordered queue/fence/Present
+handoff remain to be implemented and measured; the function only records
+commands in a caller-owned command buffer and cannot present by itself.
+The trial is disabled in ordinary builds and does not replace old FG.
+
+The earlier P7 log/cache integration CI found pose tuple unpacking and
+malformed-cache skip errors; both were corrected before treating P7 as
+reliable. Test and trial CI must be green before further integration.
