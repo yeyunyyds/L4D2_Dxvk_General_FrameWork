@@ -3,6 +3,11 @@
 // Explicitly opt-in, single-shot same-device GPU color+depth snapshot.
 // The output remains private GPU memory and is NOT an FSR3 input lease.
 #include "depth_gpu.h"
+#include "host_fsr_inputs_spirv.h"
+// Input-stage SPIR-V is embedded in the isolated pilot binary. The private
+// snapshot alone does not execute this shader or establish FSR3 input leases.
+static_assert(sizeof(hostFsrInputsSpirv)>=20u,
+              "FSR3 camera input SPIR-V must be embedded");
 #include <chrono>
 namespace ldgf_fsr_snapshot {
 class Snapshot {
