@@ -3,7 +3,7 @@ sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"scripts"))
 from route_semantic_ci import MODULES,select
 class Router(unittest.TestCase):
     def test_core(self):
-        self.assertEqual(select(["shaders/semantic_camera_core.comp",".github/workflows/source-semantic-fg.yml"]),{"core"})
+        self.assertEqual(select(["shaders/semantic_camera_core.comp",".github/workflows/source-semantic-fg.yml"]),{"core","host"})
     def test_host(self):
         self.assertEqual(select(["tools/host_extension/host.cpp"]),{"host"})
     def test_wire(self):

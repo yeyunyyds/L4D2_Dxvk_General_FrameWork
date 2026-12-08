@@ -119,14 +119,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
-      - name: Host-only SPIR-V
+      - name: Host-only camera core SPIR-V
         if: needs.changes.outputs.host == 'true'
         run: |
-          glslangValidator -V --target-env vulkan1.1 -DLDGF_HOST_DIAGNOSTIC=1 shaders/semantic_motion.vert -o host-vert.spv
-          glslangValidator -V --target-env vulkan1.1 -DLDGF_HOST_DIAGNOSTIC=1 shaders/semantic_motion.frag -o host-frag.spv
-          glslangValidator -V --target-env vulkan1.1 shaders/semantic_motion_stats.comp -o host-stats.spv
-          glslangValidator -V --target-env vulkan1.1 shaders/host_depth_probe.comp -o host-depth.spv
-          for f in host-*.spv; do spirv-val --target-env vulkan1.1 "$f"; done
+          glslangValidator -V --target-env vulkan1.1 shaders/semantic_camera_core.comp -o host-depth.spv
+          spirv-val --target-env vulkan1.1 host-depth.spv
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Itools/host_extension tools/host_extension/depth_math_test.cpp -o /tmp/host-depth-math
           /tmp/host-depth-math
       - uses: actions/upload-artifact@v4
@@ -340,8 +337,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force host-package/HostPlugins | Out-Null
           Copy-Item build/host-extension/Release/LDBHostExtension.dll host-package/HostPlugins/
-          Copy-Item tools/host_extension/README.txt,tools/host_extension/prepare_live_models.py,tools/host_extension/refresh_live_models.py host-package/
-          Copy-Item scripts/semantic_geometry_probe.py host-package/
+          Copy-Item tools/host_extension/README.txt host-package/
       - uses: actions/upload-artifact@v4
         with:
           name: ldgf-ldb-host-x64

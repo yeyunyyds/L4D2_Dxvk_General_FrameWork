@@ -8,7 +8,7 @@ import subprocess
 MODULES=("native","host","observer","replay","benchmark","interval","core","geometry","game","audit")
 RULES={
  "native":("integration/semantic/*","tests/semantic_*_cases.cpp","tools/studio_observer/*"),
- "host":("tools/host_extension/*","integration/host_extension/*","integration/semantic/geometry_cache.h","integration/semantic/semantic_motion.h","shaders/host_depth_probe.comp","shaders/semantic_motion.vert","shaders/semantic_motion.frag","shaders/semantic_motion_stats.comp","scripts/prepare_host_depth.py","scripts/semantic_geometry_probe.py"),
+ "host":("tools/host_extension/*","integration/host_extension/*","integration/semantic/geometry_cache.h","integration/semantic/semantic_motion.h","shaders/semantic_camera_core.comp","scripts/prepare_host_depth.py"),
  "observer":("tools/studio_observer/*","integration/host_extension/*","scripts/semantic_native_scene.py"),
  "replay":("tools/semantic_motion_smoke.cpp","tools/semantic_vulkan_fixture.h","tools/semantic_motion_replay/CMakeLists.txt","tools/semantic_motion_replay/vulkan-1.def","tools/semantic_motion_replay/README.txt","scripts/semantic_motion_replay.py","scripts/semantic_geometry_probe.py","tests/semantic_replay_fixture.py","integration/semantic/geometry_cache.h","integration/semantic/semantic_motion.h","shaders/semantic_motion.vert","shaders/semantic_motion.frag"),
  "benchmark":("tools/semantic_depth_ablation.cpp","tools/semantic_vulkan_fixture.h","tools/semantic_motion_replay/CMakeLists.txt","tools/semantic_motion_replay/vulkan-1.def","tools/semantic_motion_replay/Run-depth-benchmark.cmd","tools/semantic_motion_replay/DEPTH-BENCHMARK.txt","scripts/prepare_semantic_depth_ablation.py","shaders/host_depth_probe.comp"),

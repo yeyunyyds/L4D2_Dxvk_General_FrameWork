@@ -1,24 +1,26 @@
-LDGF LDB integration diagnostic — not frame generation.
-Requires matching LDB 1.3.6 host-extension Client+Host build with ordered messages, x64 Host, server.plugins=True.
-Copy LDBHostExtension.dll into HostPlugins beside L4D2Bridge64.exe.
-Install matching Observer 0.2.0 in bin/neko/plugins. Do not install the standalone experimental DXVK x86.
-Local/offline only. Send LDGFHost.log (beside Host plugin), LDGF-Studio-Observer.log and LDB session logs.
-Host plugin records bounded camera and pose receipt, exact dispatcher UID, Present/Reset lifecycle, and bound depth description. No image copy, generated frames, or stable engine-frame claim. No public release.
+LDGF Camera Core live pilot — Host schema 11 (diagnostic only)
 
-Schema 2: replace only Host DLL, keep matching LDB and Observer 0.2.0. Stock DXVK 2.6.1 interop. First two sampled adjacent views only, at most 12 attempts, up to six candidate ordinals per view. GPU copies single-sample depth into private sampled image, converts full-size R32F depth and computes RGBA32F camera-only motion with prior same-ordinal camera. Only 32-byte GPU statistics mapped to CPU, not scene pixels. Each diagnostic attempt waits, restores layout and retires resources; may visibly hitch briefly, never production per-frame path. Logs LDGF_GPU / LDGF_GPU_REFUSED. No generated frames, no verified world-depth/occlusion or model motion yet. Send both logs. Do not change DXVK or LDB.
+This is a single-file replacement for the existing experimental Host extension.
+It reuses the existing ordered observer and native depth snapshot path; no
+new hook, LDB change, FSR3, geometry cache or model raster. The shader is the
+verified no-statistics semantic_camera_core.comp. No per-pixel statistics
+buffer, atomic operations, or image readback. Timestamp queries are retained.
+The copy/restore and compute waits are still synchronous. This is a bounded
+performance and ordered-frame test, not a production frame generation release.
 
-Schema 3 requires Observer 0.2.1 (camera wire V2 carries exact Studio call and flags). V1 cameras are parsed for logging only, never GPU history. Tested base is now final LDB 1.3.6 main 8e6629e plus ordered extension 9d2e1a6; install matching extension three-binary patch, not stock release alone. After view 121, one exact kind1/full-viewport stage per view, bounded 8 attempted frames; persistent ping-pong R32F depth and camera-motion image, prior-depth consistency check and projection-change invalidation. 40-byte statistics; retains actual previous GPU depth, not only CPU matrix. Still uses synchronous diagnostic fences; resources explicitly retire after burst, Reset or Destroy. Host logs candidate adjacent accepted pose pairs (not stable entity incarnation/true raster). No generated frames. If the selected phase does not recur, history remains unavailable; send logs.
+Requirements: same working ordered LDB 1.3.6 extension, existing Observer,
+DXVK 2.6.1 expected. Keep your currently working game configuration.
+Exit game and Host fully, back up HostPlugins/LDBHostExtension.dll, replace
+only that DLL. Do not replace any other components or prepare models.
+Play normally for the usual observation session. Upload HostPlugins/LDGFHost.log.
+First line must contain schema=11 camera_core=1 gpu_stats=0.
+LDGF_DEPTH_SPLIT and LDGF_DEPTH_TIMING measure real copy/restore/private costs.
+LDGF_CORE and LDGF_CORE_ACCEPT report ordered candidate frame/history.
+Only previously observed Studio phase 2,1,1 is sampled (max 48 captures).
+No depth content validation or motion correctness assertion from this pilot.
+A missing phase means no sample, not a failure of the core. History is
+discontinued on source image change, discontinuity, projection change, reset,
+or failed Present. No generated frames or game output modification.
+Rollback: restore the backed-up DLL after exiting game and Host.
 
-Schema 6: Schema 5 depth capture unchanged. Candidate live model raster after matching successful Present, only exact kind2 adjacent pose pairs with verified local LDG1 cache, ordinary selected body geometry, max one GPU raster per cohort/six per device. Use prepare_live_models.py --report <geometry report> --cache <LDG1 folder> --out <HostPlugins/LDGFModels>. If needed regenerate a geometry report/cache with packaged semantic_geometry_probe.py --game <game> --log <Observer zip> --cache-dir <folder> --out <report>. Use current installed model assets; do not distribute them. Missing cache leaves camera diagnostics working. Existing LDB ordered extension and Observer 0.2.1 remain unchanged. Shared DXVK Vulkan device, private current/previous depth textures, existing semantic motion shaders, private motion/coverage outputs. Bounded synchronous diagnostic with full private output readback (max 4M pixels), no backbuffer writes, no production FSR3 path. Candidate coverage/identity and actual world-depth equivalence are NOT verified. Send both logs. Logs LDGF_RASTER_CACHE, LDGF_RASTER, LDGF_RASTER_SKIP, LDGF_RASTER_REFUSED.
-
-Schema 7: normalize runtime model names and manifest names (models/ prefix, ASCII lowercase and slash separators), preserve exact alias, checksum and bone count. Reject traversal and unsupported types. New LDGF_RASTER_CANDIDATE_SKIP gives specific lookup or geometry rejection. Same cache bundle, shaders, LDB and Observer; replace only Host DLL. Host fixture tests normalization and invalid paths.
-
-Schema 8: bounded two accepted model pairs per cohort (12 max per device), private diagnostic projected-silhouette pass and native-depth pass, GPU reduction to 44 bytes, decomposition of full motion into camera-only counterfactual (current pose with previous camera) and residual pose/geometry motion. Persistent within-cohort pipeline, buffers, attachments and one mesh/index selection; no full raster readback. LDGF_RASTER_EVIDENCE reports coverage, decomposition and reuse. The host-only RGBA diagnostic attachment contains full XY and camera-only XY; standalone motion shaders retain their existing ABI. Counterfactual split is not an independent ground truth; native world-depth/material equivalence remains uncertified. Same cache, LDB and Observer. No new hook. Keep game camera still while nearby infected move, then rotate and move camera. Runtime engine geometry acquisition is separate; cache is still required.
-
-Schema 9: same-device extent/format resource persistence across cohorts; history cleared on gaps and reset. Bounded batch (up to 4 exact pairs, 500k vertices, 3M indices, 1024 matrices), nearest private D32 depth and union footprint, depth mismatch classification, private full-screen provenance composite (model candidate/camera candidate/model invalid/unknown; NOT certified). 80-byte stats only. Existing marker metadata and source/fence/restore waits separately timed; no unsafe removal of DXVK synchronization. Cache still required. No LDB, Observer or FSR3 changes.
-
-Schema 9 optional local cache resolver: run refresh_live_models.py --game <game root> --host-log <HostPlugins/LDGFHost.log> --out <HostPlugins/LDGFModels>. Add --watch to keep the explicitly launched terminal process polling every 15s. It consumes exact name/checksum/bones from index_miss diagnostics, resolves installed assets using the existing validated parser, prioritizes new requests within 64 MiB manifest budget, rejects ambiguous revisions and atomically publishes the manifest. Host reloads changed index on eligible samples; no automatic process launch, no game-memory geometry access, no network, no new hook. Unsupported resources still fall back. Stop watcher with Ctrl+C; it does not retry an unresolved key within one invocation. Existing unused LDG files are retained (256 MiB store cap).
-
-Same-frame depth phase comparison: at most one later marker per burst, six total. Requires exact same view, camera, native depth image, dimensions, format and viewport. LDGF_DEPTH_COMPARE counts equal/changed/nearer/new/cleared depth samples. Uses existing private snapshot and never writes temporal depth or camera motion during comparison. Not a final-world-depth guarantee. Source transition and restore waits remain required on stock DXVK. Next async gate: separate native snapshot copy/restore from private GPU compute, retain ordered per-view fence ownership, poll evidence at accepted Present, skip incomplete work rather than promote unready data. Do not remove the native ownership waits without an explicit backend synchronization contract. Schema 9 measures these stages but does not yet implement asynchronous capture.
-
-Schema 10: split native copy/restore and private compute into independent submissions, still waits for both; optional Vulkan timestamp queries report GPU durations (-1 unsupported). The private late snapshot is sampled against exactly the same nearest model silhouette as early depth in the same raster pass, LDGF_COVERAGE_AB records gained/lost and five late categories. Early temporal path retained; late only for A/B. Four independently resident mesh/index slots survive batch changes, exact immutable mesh and selected topology matching, bounded by four slots. Raster stats 108 bytes. No FSR3, LDB or Observer modifications. Native synchronization retained; private compute async polling not enabled yet.
+Schema 10 remains frozen at 8bdd694af28833ca301067aee302e805c480dd12.
