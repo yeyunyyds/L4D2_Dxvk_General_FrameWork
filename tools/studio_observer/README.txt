@@ -1,4 +1,4 @@
-LDGF Studio observer 0.1.9 (L4N x86 plugin)
+LDGF Studio observer 0.2.2 (L4N x86 plugin)
 ================================================
 Extract bin/ into the Left 4 Dead 2 game root, the folder containing
 left4dead2.exe. Install path: bin/neko/plugins/LDGFStudioObserver.dll.
@@ -36,4 +36,4 @@ Observer 0.2.0 schema 10: on matching LDB bridge proxy, sends bounded camera and
 
 0.2.1 / schema 11: camera wire V2 adds exact Studio call and flags. Host schema 3 required for GPU capture. Pose wire V1 unchanged; no additional hooks. Match LDB extension built from latest final v1.3.6.
 
-Schema 11 follow-up research branch: SAMPLE kind=2 now also logs handle_status, client_class, primary_vptr, ref_handle, ref_entry and ref_serial. handle_status=6 means a bounded CBaseHandle DWORD was read at C_BaseEntity complete object+0x178 after exact SHA+in-memory method bytes and pinned primary/renderable vtable pairs were checked; it is NOT independent verification of the entity-list registry, native Present, model resource revision or visible depth pixels. Unrecognized foreign class pointers are rejected. Do not enable GF model motion from this diagnostic alone.
+Schema 12 (0.2.2) research branch: SAMPLE kind=2 now also logs handle_status, client_class, primary_vptr, ref_handle, ref_entry and ref_serial. handle_status=6 means a bounded CBaseHandle DWORD was read at C_BaseEntity complete object+0x178 after exact SHA+in-memory method bytes and pinned primary/renderable vtable pairs were checked; it is NOT independent verification of the entity-list registry, native Present, model resource revision or visible depth pixels. Unrecognized foreign class pointers are rejected. Do not enable GF model motion from this diagnostic alone.
