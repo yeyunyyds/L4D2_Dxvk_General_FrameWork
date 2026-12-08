@@ -134,7 +134,7 @@ void trialGpuReadOnly(State& s, IDirect3DDevice9* device, uint32_t uid,
   const auto match=s.trialSurfaces.compare(s.generation,view,uid,
                                           colorIdentity,depthIdentity);
   std::fprintf(logFile,
-   "LDGF_FSR_PHASE_MATCH generation=%u view=%u present_uid=%u compared=%u same_color=%u same_depth=%u same_extent=%u same_formats=%u same_layouts=%u source_qualified=0 gpu_leased=0\\n",
+   "LDGF_FSR_PHASE_MATCH generation=%u view=%u present_uid=%u compared=%u same_color=%u same_depth=%u same_extent=%u same_formats=%u same_layouts=%u source_qualified=0 gpu_leased=0\n",
    s.generation,view,uid,unsigned(match.qualifiedObservation),
    unsigned(match.sameColor),unsigned(match.sameDepth),
    unsigned(match.sameExtent),unsigned(match.sameFormats),
