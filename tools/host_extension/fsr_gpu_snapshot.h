@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Explicitly opt-in, single-shot same-device GPU color+depth snapshot.
+// The output remains private GPU memory and is NOT an FSR3 input lease.
+#include "depth_gpu.h"
+#include <chrono>
+namespace ldgf_fsr_snapshot {
+class Snapshot {
+ using RefSurface=ldgf_depth::Ref<IDirect3DSurface9>;
+ using RefTexture=ldgf_depth::Ref<ID3D9VkInteropTexture>;
+ using RefDevice=ldgf_depth::Ref<ID3D9VkInteropDevice>;
+ struct Source {
+  RefTexture interop;
+  IDirect3DSurface9* surface=nullptr;
+  VkImage image{};
+  VkImageLayout layout=VK_IMAGE_LAYOUT_UNDEFINED;
+  VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  VkImageSubresourceRange range{};
+  bool transitioned=false;
+ };
+ RefDevice dxvk;
+ VkInstance instance{};
+ VkPhysicalDevice physical{};
+ VkDevice device{};
+ VkQueue queue{};
+ uint32_t family=0;
+ VkCommandPool pool{};
+ VkCommandBuffer cmd{};
+ VkFence fence{};
+ struct Private {
+  VkImage image{};
+  VkDeviceMemory memory{};
+  VkFormat format=VK_FORMAT_UNDEFINED;
+  VkImageAspectFlags aspects=0;
+ } privateColor,privateDepth;
+ bool pending=false;
+#define SNAP_FN(n) PFN_##n n=nullptr
+ SNAP_FN(vkCreateCommandPool);SNAP_FN(vkDestroyCommandPool);
+ SNAP_FN(vkAllocateCommandBuffers);SNAP_FN(vkBeginCommandBuffer);
+ SNAP_FN(vkEndCommandBuffer);SNAP_FN(vkCreateFence);SNAP_FN(vkDestroyFence);
+ SNAP_FN(vkWaitForFences);SNAP_FN(vkQueueWaitIdle);SNAP_FN(vkQueueSubmit);
+ SNAP_FN(vkCreateImage);SNAP_FN(vkDestroyImage);
+ SNAP_FN(vkGetImageMemoryRequirements);SNAP_FN(vkAllocateMemory);
+ SNAP_FN(vkFreeMemory);SNAP_FN(vkBindImageMemory);
+ SNAP_FN(vkCmdPipelineBarrier);SNAP_FN(vkCmdCopyImage);
+#undef SNAP_FN
+ static bool isColor(VkFormat f) noexcept {
+  return f==VK_FORMAT_B8G8R8A8_UNORM||f==VK_FORMAT_R8G8B8A8_UNORM;
+ }
+ static bool isDepth(VkFormat f) noexcept {
+  return f==VK_FORMAT_D24_UNORM_S8_UINT||
+         f==VK_FORMAT_D32_SFLOAT_S8_UINT||f==VK_FORMAT_D32_SFLOAT;
+ }
+ static Source get(IDirect3DSurface9* surface,bool depth,
+                   uint32_t width,uint32_t height) {
+  ldgf_depth::require(surface!=nullptr,"snapshot missing D3D surface");
+  Source src{};
+  src.surface=surface;
+  ldgf_depth::require(SUCCEEDED(surface->QueryInterface(
+      __uuidof(ID3D9VkInteropTexture),
+      reinterpret_cast<void**>(src.interop.put())))&&src.interop.p,
+      "snapshot image interop unsupported");
+  ldgf_depth::require(SUCCEEDED(src.interop->GetVulkanImageInfo(
+      &src.image,&src.layout,&src.info))&&src.image,
+      "snapshot missing native image");
+  auto& i=src.info;
+  ldgf_depth::require(i.imageType==VK_IMAGE_TYPE_2D&&
+      i.extent.width==width&&i.extent.height==height&&i.extent.depth==1&&
+      i.mipLevels==1&&i.arrayLayers==1&&
+      i.samples==VK_SAMPLE_COUNT_1_BIT&&
+      (i.usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)&&
+      src.layout!=VK_IMAGE_LAYOUT_UNDEFINED&&
+      (depth?isDepth(i.format):isColor(i.format)),
+      "snapshot source extent/format/usage rejected");
+  VkImageAspectFlags a=depth?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT;
+  src.range={a,0,1,0,1};
+  return src;
+ }
+ void load(IDirect3DDevice9* d) {
+  ldgf_depth::require(SUCCEEDED(d->QueryInterface(
+      __uuidof(ID3D9VkInteropDevice),
+      reinterpret_cast<void**>(dxvk.put())))&&dxvk.p,
+      "snapshot device interop missing");
+  dxvk->GetVulkanHandles(&instance,&physical,&device);
+  dxvk->GetSubmissionQueue(&queue,nullptr,&family);
+  ldgf_depth::require(instance&&physical&&device&&queue,
+                      "snapshot invalid native device");
+  HMODULE loader=GetModuleHandleW(L"vulkan-1.dll");
+  ldgf_depth::require(loader!=nullptr,"snapshot Vulkan loader absent");
+  auto gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+    GetProcAddress(loader,"vkGetInstanceProcAddr"));
+  ldgf_depth::require(gipa!=nullptr,"snapshot Vulkan loader entry absent");
+  auto gdpa=reinterpret_cast<PFN_vkGetDeviceProcAddr>(
+    gipa(instance,"vkGetDeviceProcAddr"));
+  ldgf_depth::require(gdpa!=nullptr,"snapshot device dispatch unavailable");
+#define SNAP_LOAD(n) n=reinterpret_cast<PFN_##n>(gdpa(device,#n));ldgf_depth::require(n!=nullptr,#n)
+  SNAP_LOAD(vkCreateCommandPool);SNAP_LOAD(vkDestroyCommandPool);
+  SNAP_LOAD(vkAllocateCommandBuffers);SNAP_LOAD(vkBeginCommandBuffer);
+  SNAP_LOAD(vkEndCommandBuffer);SNAP_LOAD(vkCreateFence);
+  SNAP_LOAD(vkDestroyFence);SNAP_LOAD(vkWaitForFences);
+  SNAP_LOAD(vkQueueWaitIdle);SNAP_LOAD(vkQueueSubmit);
+  SNAP_LOAD(vkCreateImage);SNAP_LOAD(vkDestroyImage);
+  SNAP_LOAD(vkGetImageMemoryRequirements);SNAP_LOAD(vkAllocateMemory);
+  SNAP_LOAD(vkFreeMemory);SNAP_LOAD(vkBindImageMemory);
+  SNAP_LOAD(vkCmdPipelineBarrier);SNAP_LOAD(vkCmdCopyImage);
+#undef SNAP_LOAD
+  VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pi.queueFamilyIndex=family;
+  ldgf_depth::check(vkCreateCommandPool(device,&pi,nullptr,&pool),
+                    "snapshot command pool");
+  VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  ai.commandPool=pool;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  ai.commandBufferCount=1;
+  ldgf_depth::check(vkAllocateCommandBuffers(device,&ai,&cmd),
+                    "snapshot command buffer");
+  VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  ldgf_depth::check(vkCreateFence(device,&fi,nullptr,&fence),
+                    "snapshot fence");
+ }
+ void make(Private& out,const Source& src) {
+  out.format=src.info.format;
+  out.aspects=src.range.aspectMask;
+  VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  ci.imageType=VK_IMAGE_TYPE_2D;ci.format=src.info.format;
+  ci.extent=src.info.extent;ci.mipLevels=1;ci.arrayLayers=1;
+  ci.samples=VK_SAMPLE_COUNT_1_BIT;ci.tiling=VK_IMAGE_TILING_OPTIMAL;
+  ci.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|
+           VK_IMAGE_USAGE_SAMPLED_BIT;
+  ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  ldgf_depth::check(vkCreateImage(device,&ci,nullptr,&out.image),
+                    "snapshot private image");
+  VkMemoryRequirements r{};
+  vkGetImageMemoryRequirements(device,out.image,&r);
+  auto getMemory=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+    vkGetInstanceProcAddrFromInstance());
+  ldgf_depth::require(getMemory!=nullptr,"snapshot memory properties");
+  VkPhysicalDeviceMemoryProperties memory{};
+  getMemory(physical,&memory);
+  uint32_t type=memory.memoryTypeCount;
+  for(uint32_t j=0;j<memory.memoryTypeCount;++j)
+   if((r.memoryTypeBits&(1u<<j))&&
+      (memory.memoryTypes[j].propertyFlags&VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)){
+    type=j;break;
+   }
+  ldgf_depth::require(type<memory.memoryTypeCount,"snapshot device memory type");
+  VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  alloc.allocationSize=r.size;alloc.memoryTypeIndex=type;
+  ldgf_depth::check(vkAllocateMemory(device,&alloc,nullptr,&out.memory),
+                    "snapshot memory");
+  ldgf_depth::check(vkBindImageMemory(device,out.image,out.memory,0),
+                    "snapshot image binding");
+ }
+ PFN_vkVoidFunction vkGetInstanceProcAddrFromInstance() const noexcept {
+  HMODULE loader=GetModuleHandleW(L"vulkan-1.dll");
+  auto gipa=loader?reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+      GetProcAddress(loader,"vkGetInstanceProcAddr")):nullptr;
+  return gipa?gipa(instance,"vkGetPhysicalDeviceMemoryProperties"):nullptr;
+ }
+ void barrier(VkImage i,VkImageAspectFlags aspect) {
+  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+  b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+  b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+  b.image=i;b.subresourceRange={aspect,0,1,0,1};
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+ }
+ void copy(const Source& src,const Private& dst) {
+  barrier(dst.image,dst.aspects);
+  VkImageCopy copy{};
+  copy.srcSubresource={src.range.aspectMask,0,0,1};
+  copy.dstSubresource=copy.srcSubresource;
+  copy.extent=src.info.extent;
+  vkCmdCopyImage(cmd,src.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                 dst.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
+  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  b.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+  b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+  b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+  b.image=dst.image;b.subresourceRange={dst.aspects,0,1,0,1};
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
+ }
+ void restore(Source& s) noexcept {
+  if(!s.transitioned||!dxvk.p)return;
+  dxvk->TransitionTextureLayout(s.interop.p,&s.range,
+       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,s.layout);
+  s.transitioned=false;
+ }
+ void free(Private& p) noexcept {
+  if(p.image&&vkDestroyImage)vkDestroyImage(device,p.image,nullptr);
+  if(p.memory&&vkFreeMemory)vkFreeMemory(device,p.memory,nullptr);
+  p={};
+ }
+public:
+ Snapshot()=default;
+ Snapshot(const Snapshot&)=delete;
+ Snapshot& operator=(const Snapshot&)=delete;
+ ~Snapshot(){
+  if(!device)return;
+  if(pending&&dxvk.p&&vkQueueWaitIdle){
+   dxvk->LockSubmissionQueue();vkQueueWaitIdle(queue);
+   dxvk->ReleaseSubmissionQueue();
+  }
+  free(privateDepth);free(privateColor);
+  if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
+  if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
+ }
+ struct Result {
+  uint32_t width=0,height=0,colorFormat=0,depthFormat=0;
+  double elapsedMs=0;
+  bool privateGpuComplete=false;
+ };
+ Result once(IDirect3DDevice9* d,IDirect3DSurface9* color,
+             IDirect3DSurface9* depth,uint32_t width,uint32_t height) {
+  ldgf_depth::require(!device,"snapshot is one-shot per device generation");
+  ldgf_depth::require(width>=64&&height>=64&&width<=2560&&height<=1440,
+                      "snapshot bounded dimensions");
+  Source a=get(color,false,width,height);
+  Source b=get(depth,true,width,height);
+  ldgf_depth::require(a.image!=b.image,"snapshot aliased sources");
+  load(d);
+  make(privateColor,a);make(privateDepth,b);
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  ldgf_depth::check(vkBeginCommandBuffer(cmd,&bi),"snapshot begin");
+  copy(a,privateColor);copy(b,privateDepth);
+  ldgf_depth::check(vkEndCommandBuffer(cmd),"snapshot end");
+  auto started=std::chrono::steady_clock::now();
+  try {
+   // Wait until DXVK transitions and previous writes are visible. The
+   // private copies are submitted only after both sources are ready.
+   dxvk->TransitionTextureLayout(a.interop.p,&a.range,a.layout,
+                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+   a.transitioned=true;
+   dxvk->TransitionTextureLayout(b.interop.p,&b.range,b.layout,
+                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+   b.transitioned=true;
+   dxvk->FlushRenderingCommands();
+   ldgf_depth::require(dxvk->WaitForResource(a.surface,0),
+                       "snapshot color wait");
+   ldgf_depth::require(dxvk->WaitForResource(b.surface,0),
+                       "snapshot depth wait");
+   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
+   dxvk->LockSubmissionQueue();
+   VkResult status=vkQueueSubmit(queue,1,&submit,fence);
+   dxvk->ReleaseSubmissionQueue();
+   ldgf_depth::check(status,"snapshot submit");
+   pending=true;
+   ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),
+                     "snapshot GPU fence");
+   pending=false;
+   restore(b);restore(a);
+   dxvk->FlushRenderingCommands();
+   ldgf_depth::require(dxvk->WaitForResource(a.surface,0),
+                       "snapshot restored color wait");
+   ldgf_depth::require(dxvk->WaitForResource(b.surface,0),
+                       "snapshot restored depth wait");
+  }catch(...){
+   if(pending){
+    dxvk->LockSubmissionQueue();vkQueueWaitIdle(queue);
+    dxvk->ReleaseSubmissionQueue();pending=false;
+   }
+   restore(b);restore(a);
+   dxvk->FlushRenderingCommands();
+   throw;
+  }
+  const double ms=std::chrono::duration<double,std::milli>(
+     std::chrono::steady_clock::now()-started).count();
+  return {width,height,uint32_t(privateColor.format),
+          uint32_t(privateDepth.format),ms,true};
+ }
+};
+} // namespace ldgf_fsr_snapshot
