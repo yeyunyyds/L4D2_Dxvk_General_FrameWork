@@ -102,7 +102,7 @@ def execute(lines, bundle, limit=12, max_vertices=20000):
         now = poses.get((v1,handle))
         if not prev or not now or v0 not in cameras or v1 not in cameras:
             raise ValueError('qualified evidence not retrievable')
-        old, new = prev
+        old, new = prev, now
         bones = len(old[1])
         model_key = (item['model'],item['checksum'],bones)
         if model_key not in index or old[0]['body'] != new[0]['body']:
