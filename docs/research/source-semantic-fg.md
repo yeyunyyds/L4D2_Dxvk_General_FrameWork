@@ -438,3 +438,35 @@ near images or that this fallback is visually acceptable. The next
 requirement is a genuinely ordered engine render-boundary sender and
 two independent GPU snapshots of near-before/after content, plus
 scene/HUD semantic certification and safe output scheduling.
+
+
+## P8-B isolated official FSR3 SDK context-init Host probe
+
+The isolated Windows x64 Host GPU-pilot build now includes
+`tools/host_extension/fsr_sdk_context_probe.h`. It is an explicitly
+**two-step opt-in**, requiring that the experimental GPU snapshot Host
+build be compiled and the user manually configure BOTH:
+`LDGF_HOST_FSR_CONTEXT_PROBE=1` and
+`LDGF_HOST_FSR_TRIAL_DLL=<absolute local path to separately built
+official experimental x64 FSR DLL>`.
+
+The probe runs only after the Host has completed its two-frame
+GPU snapshot/compute conversion and inspected the current Vulkan device.
+It loads only an explicit absolute local-drive DLL path (no searched
+basename or network path), verifies both the legacy V2 and separate
+LDGF experimental V1 API exports, then invokes the backend's
+`create(VkDevice,VkPhysicalDevice,width,height)` and `destroy`
+once. The log `LDGF_FSR_SDK_CONTEXT` reports
+`dll,legacy_abi,trial_abi,create,destroy,detail`; it always reports
+`sdk_dispatch=0,present_override=0`.
+
+**This is a context initialization experiment, NOT frame generation**:
+no `trialDispatch`, Vulkan command-buffer recording/submission,
+generated frame Present, or modifications of LDB production modules.
+The Host resource admission still reports `sdk_ready=0`. SDK create
+may allocate Vulkan resources; never enable this during ordinary
+gameplay. The CI test exercises only the default-off/no-device path;
+it cannot establish that real-game context creation succeeded or
+that the DLL is installed. User game testing is unnecessary until
+the native game resource source and command queue conditions are
+independently verified.
