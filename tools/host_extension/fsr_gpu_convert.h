@@ -226,8 +226,99 @@ class Converter {
   ldgf_depth::check(vkAllocateDescriptorSets(device,&ai,&descriptor),"FSR input descriptor");
   setupOverlay();
  }
- void setupOverlay();
- void recordOverlay();
+ void setupOverlay(){
+  VkDescriptorSetLayoutBinding bindings[]={
+   {0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
+   {1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
+   {2,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}};
+  VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  li.bindingCount=3;li.pBindings=bindings;
+  ldgf_depth::check(vkCreateDescriptorSetLayout(device,&li,nullptr,&overlaySetLayout),
+                    "FSR overlay set layout");
+  VkPushConstantRange pc{VK_SHADER_STAGE_COMPUTE_BIT,0,16};
+  VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  pl.setLayoutCount=1;pl.pSetLayouts=&overlaySetLayout;
+  pl.pushConstantRangeCount=1;pl.pPushConstantRanges=&pc;
+  ldgf_depth::check(vkCreatePipelineLayout(device,&pl,nullptr,&overlayLayout),
+                    "FSR overlay pipeline layout");
+  VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+  sm.codeSize=sizeof(hostFsrOverlaySpirv);sm.pCode=hostFsrOverlaySpirv;
+  VkShaderModule shader{};
+  ldgf_depth::check(vkCreateShaderModule(device,&sm,nullptr,&shader),
+                    "FSR overlay shader module");
+  VkComputePipelineCreateInfo cp{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+  cp.layout=overlayLayout;cp.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+  cp.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;cp.stage.module=shader;cp.stage.pName="main";
+  const VkResult status=vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&cp,
+                                                 nullptr,&overlayPipeline);
+  vkDestroyShaderModule(device,shader,nullptr);
+  ldgf_depth::check(status,"FSR overlay pipeline");
+  VkDescriptorPoolSize sizes[]={
+   {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,2},
+   {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1}};
+  VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  poolInfo.maxSets=1;poolInfo.poolSizeCount=2;poolInfo.pPoolSizes=sizes;
+  ldgf_depth::check(vkCreateDescriptorPool(device,&poolInfo,nullptr,&overlayDescriptorPool),
+                    "FSR overlay descriptor pool");
+  VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  ai.descriptorPool=overlayDescriptorPool;ai.descriptorSetCount=1;
+  ai.pSetLayouts=&overlaySetLayout;
+  ldgf_depth::check(vkAllocateDescriptorSets(device,&ai,&overlayDescriptor),
+                    "FSR overlay descriptor");
+  VkDescriptorImageInfo infos[]={
+   {sampler,sourceCameraColor,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+   {sampler,sourcePresentColor,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+   {VK_NULL_HANDLE,overlayMask.view,VK_IMAGE_LAYOUT_GENERAL}};
+  VkWriteDescriptorSet writes[3]{};
+  for(uint32_t i=0;i<3;++i){
+   writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+   writes[i].dstSet=overlayDescriptor;
+   writes[i].dstBinding=i;writes[i].descriptorCount=1;
+   writes[i].descriptorType=bindings[i].descriptorType;
+   writes[i].pImageInfo=&infos[i];
+  }
+  vkUpdateDescriptorSets(device,3,writes,0,nullptr);
+ }
+ void recordOverlay(){
+  ldgf_depth::check(vkResetCommandPool(device,pool,0),"FSR overlay reset pool");
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  ldgf_depth::check(vkBeginCommandBuffer(cmd,&bi),"FSR overlay begin");
+  VkImageMemoryBarrier image{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  image.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+  image.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+  image.dstAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+  image.srcQueueFamilyIndex=image.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+  image.image=overlayMask.image;
+  image.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&image);
+  struct OverlayPush{uint32_t width,height;float threshold;uint32_t reserved;};
+  static_assert(sizeof(OverlayPush)==16,"overlay push constant ABI");
+  const OverlayPush p{width,height,.125f,0};
+  vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,overlayPipeline);
+  vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,
+    overlayLayout,0,1,&overlayDescriptor,0,nullptr);
+  vkCmdPushConstants(cmd,overlayLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(p),&p);
+  vkCmdDispatch(cmd,(width+7)/8,(height+7)/8,1);
+  image.oldLayout=image.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+  image.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+  image.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&image);
+  ldgf_depth::check(vkEndCommandBuffer(cmd),"FSR overlay end");
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount=1;si.pCommandBuffers=&cmd;
+  interop->LockSubmissionQueue();
+  const VkResult submitted=vkQueueSubmit(queue,1,&si,fence);
+  interop->ReleaseSubmissionQueue();
+  ldgf_depth::check(submitted,"FSR overlay submit");
+  pending=true;
+  ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),
+                    "FSR overlay fence");
+  pending=false;
+  ldgf_depth::check(vkResetFences(device,1,&fence),"FSR overlay fence reset");
+ }
  void record(bool first,VkImageView source,Image& depthOut,
              Image& previousDepth,const ldgf_depth::Push& push){
   ldgf_depth::check(vkResetCommandPool(device,pool,0),"FSR input pool reset");
