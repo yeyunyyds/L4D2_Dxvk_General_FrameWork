@@ -231,20 +231,20 @@ jobs:
           spirv-val --target-env vulkan1.1 generated-resident/generate.spv
           python scripts/embed_spirv.py generated-resident/generate.spv generated-resident/semantic_generate_spirv.h --symbol semanticGenerateSpirv --provenance shaders/frame_generate.comp
           for feature in "" "-DLDGF_RESIDENT_SOURCE_SHADER=1"; do
-            x86_64-w64-mingw32-g++-posix -std=c++17 -DNOMINMAX -fsyntax-only $feature -Itools -Iintegration/ldb -Iintegration/fg -Igenerated-resident -Ivulkan-headers/include tests/semantic_resident_compile.cpp
+            x86_64-w64-mingw32-g++-posix -std=c++17 -DNOMINMAX -Wall -Wextra -Werror -Wno-cast-function-type -fsyntax-only $feature -Itools -Iintegration/ldb -Iintegration/fg -Igenerated-resident -Ivulkan-headers/include tests/semantic_resident_compile.cpp
           done
-      - name: Full GF shader output parity
-        run: |
-          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/semantic_generate_parity.cpp -lvulkan -o /tmp/semantic-generate-parity
-          glslangValidator -V --target-env vulkan1.1 -DLDGF_DIRECT_CAMERA_TEST=1 shaders/frame_generate.comp -o generated-resident/direct-test.spv
-          spirv-val --target-env vulkan1.1 generated-resident/direct-test.spv
-          /tmp/semantic-generate-parity generated-resident/generate.spv generated-resident/direct-test.spv
       - name: Build actual FG backbuffer fixture (source shader)
         env:
           LDGF_FIXTURE_COMPILER: /usr/bin/x86_64-w64-mingw32-g++-posix
           LDGF_FIXTURE_SOURCE_SHADER: '1'
           LDGF_FIXTURE_INCLUDES: generated-resident:vulkan-headers/include
         run: python scripts/build_frame_generation_fixture.py
+      - name: Full GF shader output parity
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/semantic_generate_parity.cpp -lvulkan -o /tmp/semantic-generate-parity
+          glslangValidator -V --target-env vulkan1.1 -DLDGF_DIRECT_CAMERA_TEST=1 shaders/frame_generate.comp -o generated-resident/direct-test.spv
+          spirv-val --target-env vulkan1.1 generated-resident/direct-test.spv
+          /tmp/semantic-generate-parity generated-resident/generate.spv generated-resident/direct-test.spv
       - name: Execute existing D3D9/DXVK fixture, control and direct
         timeout-minutes: 12
         shell: bash

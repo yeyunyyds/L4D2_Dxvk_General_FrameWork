@@ -20,5 +20,11 @@ constexpr ldb_camera::SceneCapture unorderedCapture{8,10,11,2,101,101,true,true}
 static_assert(!genericCapture.eligible(8,2,102,10,11,10,1,true));
 static_assert(!lateCapture.eligible(8,2,102,10,11,10,1,true));
 static_assert(!unorderedCapture.eligible(8,2,102,10,11,10,1,true));
+// Never silently truncate the producer's 64-bit ordering value.
+constexpr ldb_camera::SceneCapture wideCapture{8,10,11,2,0x100000001ull,0x100000002ull,true,true};
+static_assert(wideCapture.eligible(8,2,0x100000003ull,10,11,10,1,true));
+static_assert(!wideCapture.eligible(8,2,3,10,11,10,1,true));
+constexpr ldb_camera::SceneCapture wrappedCapture{8,10,11,2,0xffffffffull,0,true,true};
+static_assert(!wrappedCapture.eligible(8,2,1,10,11,10,1,true));
 }
 #endif
