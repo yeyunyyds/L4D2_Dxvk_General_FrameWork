@@ -47,7 +47,11 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
     now.width==out.width&&now.height==out.height&&
     old.colorFormat==now.colorFormat&&old.depthFormat==now.depthFormat&&
     old.color&&now.color&&old.depth&&now.depth&&
-    out.currentDepth&&out.previousDepth&&out.motion&&out.output&&
+    out.currentDepth&&out.previousDepth&&out.motion&&out.output&&out.mask&&
+    out.mask!=out.output&&out.mask!=oldPresent.color&&
+    out.mask!=nowPresent.color&&out.mask!=now.color&&out.mask!=old.color&&
+    out.mask!=out.currentDepth&&out.mask!=out.previousDepth&&
+    out.mask!=out.motion&&
     out.output!=now.color&&out.output!=old.color&&
     out.output!=oldPresent.color&&out.output!=nowPresent.color&&
     out.output!=now.depth&&out.output!=old.depth&&
@@ -71,9 +75,10 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
   s.frame.images[2]=nowPresent.color;
   s.frame.images[3]=oldPresent.color;
   s.frame.images[4]=now.color; // candidate pre-UI; not engine-certified
+  s.frame.images[5]=out.mask; // GPU-derived risk mask, not authoritative HUD
   s.frame.images[6]=out.output;
-  s.known=0x05fu;
-  s.missing=0x1a0u; // 5=HUD mask 7,8=near histories
+  s.known=0x07fu;
+  s.missing=0x180u; // 7,8=near histories; pre-UI/mask remain uncertified
   // Candidate scene color is not yet a certified HUD-free draw phase.
   // Converted depth and camera motion are physically owned by Converter,
   // but they do NOT substitute for any missing legacy adapter slots.
