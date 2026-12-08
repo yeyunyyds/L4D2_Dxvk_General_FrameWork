@@ -9,7 +9,7 @@ model/handle/view pairs and six nonzero-LOD pairs. Changed-bone counts,
 maximum matrix-element change and maximum translation change are
 computed from matching complete finite palettes. Model checksum,
 body, skin, LOD, bone count and same-view identity are required to
-agree; same-view duplicate handles, reused serials and revision
+agree; same-view duplicate handles, serial mismatches and revision
 conflicts are excluded. No untrusted pointer hash is used.
 
 Run on a locally captured Observer 0.2.5 log:
