@@ -35,5 +35,24 @@ int main(){
  check(!inVerifiedClientRdata(0x10528ffc,0x10529000,0x106bbbee));
  check(!inVerifiedClientRdata(0x106bbbf0,0x10529000,0x106bbbee));
  check(!inVerifiedClientRdata(0,0,0));
+
+ const uint32_t base=0x27320000u;
+ for(const auto& cls:verifiedClientClasses){
+  check(matchPinnedClientClass(base,base+cls.renderableRva,
+        base+cls.modelRenderableRva)==&cls);
+  check(!matchPinnedClientClass(base,base+cls.renderableRva,
+        base+cls.modelRenderableRva+4));
+  check(!matchPinnedClientClass(base,base+cls.renderableRva+4,
+        base+cls.modelRenderableRva));
+  check(cls.primaryRva!=cls.renderableRva);
+ }
+ check(!matchPinnedClientClass(0x27330000u,0x27879dd4u,0x27879d80u));
+ check(!matchPinnedClientClass(0,0x27879dd4u,0x27879d80u));
+ check(!matchPinnedClientClass(base,0x0e806d2cu,0x0e806cd0u));
+ check(validClientRefHandle((7u<<12)|42u));
+ check(validClientRefHandle(42u)); // zero serial is legal
+ check(!validClientRefHandle(0xffffffffu));
+ check(!validClientRefHandle((1u<<12)|0u)); // reject world slot
+ check(clientRefEHandleFieldOffset==0x178u&&clientRenderableThisOffset==4u);
  std::cout<<"Studio layout fixture passed\n";
 }

@@ -27,6 +27,7 @@ constexpr DWORD preferredBase=0x10000000;
 constexpr DWORD imageSize=0x453000;
 DWORD studioBase=0;
 std::atomic<DWORD> clientRdataBegin{0},clientRdataEnd{0};
+std::atomic<DWORD> trustedClientBase{0}; // exact SHA plus in-memory method bytes
 struct Entry {DWORD rva; const char* hex; std::array<int,2> reloc;};
 constexpr Entry entries[]={
  {0x63080,"558bec51a1ec200b1083783000568bf10f851a0200008b4d",{5,-1}},
@@ -70,6 +71,8 @@ struct RecordSample {
  DWORD lod=0,body=0,skin=0,checksum=0,version=0,bones=0,matrixCount=0,status=0;
  DWORD tick=0,groupIndex=0,instanceIndex=0,modelRenderable=0,instanceWord=0,invalidMatrices=0,view=0,depth=0;
  DWORD tailStatus=0,renderableVptr=0,modelRenderableVptr=0,clientVptrPair=0;
+ DWORD handleStatus=0,clientClass=0,primaryVptr=0,observedRefHandle=0,
+       observedRefEntry=0,observedRefSerial=0;
  std::array<unsigned char,96> data{};
  std::array<unsigned char,240> resourceHeader{};
  std::array<unsigned char,64> modelName{};
@@ -185,6 +188,47 @@ void sample(unsigned kind,DWORD info,DWORD context,DWORD count,DWORD record,DWOR
       studio_probe::inVerifiedClientRdata(s.renderableVptr,begin,end)&&
       studio_probe::inVerifiedClientRdata(s.modelRenderableVptr,begin,end))
       s.clientVptrPair=1;
+   // Only the seven offline RTTI-confirmed client classes qualify.
+   // A read within the correct DLL's .rdata is not sufficient to prove
+   // C_BaseEntity layout. Never invoke any native vtable method.
+   if(s.clientVptrPair){
+    const DWORD base=trustedClientBase.load(std::memory_order_acquire);
+    const auto* cls=studio_probe::matchPinnedClientClass(
+        base,s.renderableVptr,s.modelRenderableVptr);
+    s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::WrongClass);
+    if(cls){
+     s.clientClass=cls->id;
+     const uint64_t object=uint64_t(c.renderable)-
+                                  studio_probe::clientRenderableThisOffset;
+     const uint64_t field=object+studio_probe::clientRefEHandleFieldOffset;
+     s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::BadObjectAddress);
+     if(object>=0x10000u&&field<=0xfffffffbu&&
+        studio_probe::pointer(DWORD(object),4)&&
+        studio_probe::pointer(DWORD(field),4)&&
+        readBounded(DWORD(object),&s.primaryVptr,4)){
+      s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::PrimaryVptrMismatch);
+      if(uint64_t(base)+cls->primaryRva==s.primaryVptr){
+       DWORD getUnknown=0,getHandle=0;
+       s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::MethodTableMismatch);
+       if(studio_probe::pointer(s.primaryVptr+8u,4)&&
+          readBounded(s.renderableVptr,&getUnknown,4)&&
+          readBounded(s.primaryVptr+8u,&getHandle,4)&&
+          uint64_t(base)+studio_probe::clientGetUnknownRva==getUnknown&&
+          uint64_t(base)+studio_probe::clientGetHandleRva==getHandle){
+        DWORD raw=0xffffffffu;
+        s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::BadHandle);
+        if(readBounded(DWORD(field),&raw,4)&&
+           studio_probe::validClientRefHandle(raw)){
+         s.observedRefHandle=raw;
+         s.observedRefEntry=raw&0xfffu;
+         s.observedRefSerial=raw>>12;
+         s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::FieldObserved);
+        }
+       }
+      }
+     }
+    }
+   }
   }
  }
  if(s.status!=5)sampleRejected[kind].fetch_add(1,std::memory_order_relaxed);
@@ -198,7 +242,7 @@ void dumpSamples(FILE* f){
    emitted[k][i]=true;
    std::fprintf(f,"SAMPLE kind=%lu index=%u status=%lu count=%lu group_count=%lu stride=%lu flags=%08lx header=%08lx hardware=%08lx outer=%08lx record=%08lx pose=%08lx entity=%08lx lod=%lu body=%lu skin=%lu checksum=%08lx version=%lu bones=%lu bytes=%lu data=",s.kind,i,s.status,s.count,s.groupCount,s.stride,s.flags,s.header,s.hardware,s.outer,s.record,s.pose,s.entity,s.lod,s.body,s.skin,s.checksum,s.version,s.bones,s.bytes);
    for(DWORD j=0;j<s.bytes;++j)std::fprintf(f,"%02x",unsigned(s.data[j]));
-   std::fprintf(f," view=%lu view_depth=%lu tick=%lu group_index=%lu instance_index=%lu model_renderable=%08lx instance_word=%08lx invalid_matrices=%lu matrix_space=%s matrix_count=%lu tail_status=%lu client_vptr_pair=%lu renderable_vptr=%08lx model_renderable_vptr=%08lx identity_verified=0 matrix=",s.view,s.depth,s.tick,s.groupIndex,s.instanceIndex,s.modelRenderable,s.instanceWord,s.invalidMatrices,s.kind?"pose_to_world_candidate":"bone_to_world_candidate",s.matrixCount,s.tailStatus,s.clientVptrPair,s.renderableVptr,s.modelRenderableVptr);
+   std::fprintf(f," view=%lu view_depth=%lu tick=%lu group_index=%lu instance_index=%lu model_renderable=%08lx instance_word=%08lx invalid_matrices=%lu matrix_space=%s matrix_count=%lu tail_status=%lu client_vptr_pair=%lu renderable_vptr=%08lx model_renderable_vptr=%08lx identity_verified=0 handle_status=%lu client_class=%lu primary_vptr=%08lx ref_handle=%08lx ref_entry=%lu ref_serial=%lu matrix=",s.view,s.depth,s.tick,s.groupIndex,s.instanceIndex,s.modelRenderable,s.instanceWord,s.invalidMatrices,s.kind?"pose_to_world_candidate":"bone_to_world_candidate",s.matrixCount,s.tailStatus,s.clientVptrPair,s.renderableVptr,s.modelRenderableVptr,s.handleStatus,s.clientClass,s.primaryVptr,s.observedRefHandle,s.observedRefEntry,s.observedRefSerial);
    for(DWORD j=0;j<s.matrixCount*12;++j)std::fprintf(f,"%.7g,",double(s.matrices[j]));
    std::fprintf(f,"\n");
    std::fprintf(f,"RESOURCE kind=%u index=%u checksum=%08lx header_bytes=%lu header=",k,i,s.checksum,s.resourceBytes);
@@ -499,6 +543,19 @@ DWORD WINAPI worker(void*){
   if(b+0x529000ull+0x192beeull<=0xffffffffull){
    clientRdataEnd.store(DWORD(b+0x529000ull+0x192beeull),std::memory_order_release);
    clientRdataBegin.store(DWORD(b+0x529000ull),std::memory_order_release);
+   // Pin exact in-memory code of the two methods before ever reading
+   // CBaseHandle layout from a sampled object. A detour fails closed.
+   constexpr unsigned char unknownCode[]={0x8d,0x41,0xfc,0xc3};
+   constexpr unsigned char handleCode[]={0x8d,0x81,0x78,0x01,0,0,0xc3};
+   unsigned char actualUnknown[sizeof(unknownCode)]{};
+   unsigned char actualHandle[sizeof(handleCode)]{};
+   if(readBounded(DWORD(b+studio_probe::clientGetUnknownRva),
+                  actualUnknown,DWORD(sizeof(actualUnknown)))&&
+      readBounded(DWORD(b+studio_probe::clientGetHandleRva),
+                  actualHandle,DWORD(sizeof(actualHandle)))&&
+      !std::memcmp(actualUnknown,unknownCode,sizeof(unknownCode))&&
+      !std::memcmp(actualHandle,handleCode,sizeof(handleCode)))
+     trustedClientBase.store(DWORD(b),std::memory_order_release);
   }
  }
  if(clientShaMatched&&checkEntry(viewEntry,reinterpret_cast<DWORD>(client))){
@@ -507,8 +564,8 @@ DWORD WINAPI worker(void*){
   if(vs==MH_OK&&checkEntry(viewEntry,reinterpret_cast<DWORD>(client)))vs=MH_EnableHook(target);
   else if(vs==MH_OK)vs=MH_ERROR_UNSUPPORTED_FUNCTION;
   viewReady=vs==MH_OK;
-  std::fprintf(f,"VIEW_BIND status=%d enabled=%d\n",int(vs),int(viewReady));
- }else std::fprintf(f,"VIEW_BIND refused=1\n");
+  std::fprintf(f,"VIEW_BIND status=%d enabled=%d client_handle_code_match=%d\n",int(vs),int(viewReady),trustedClientBase.load()!=0);
+ }else std::fprintf(f,"VIEW_BIND refused=1 client_handle_code_match=%d\n",trustedClientBase.load()!=0);
  HMODULE engine=GetModuleHandleW(L"engine.dll");
  if(engine&&GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"engine.dll",&engine)&&checkFile(engine,"d451800729322f25bfc65d58a408edb4f4243a8ea8c26fabccbba4bc7ecc1db3"))nativeEngine.store(reinterpret_cast<DWORD>(engine),std::memory_order_release);
  std::fprintf(f,"NATIVE_BIND engine_sha_match=%d\n",nativeEngine.load()!=0);

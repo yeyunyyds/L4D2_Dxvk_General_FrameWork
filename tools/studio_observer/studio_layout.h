@@ -70,4 +70,50 @@ inline TailCandidate classifyArray2Tail(uint32_t kind,uint32_t stride,
 inline bool inVerifiedClientRdata(uint32_t vptr,uint32_t begin,uint32_t end) noexcept {
  return begin>=0x10000u&&end>begin&&vptr>=begin&&vptr<end&&(vptr&3u)==0;
 }
+
+// Pinned client(6).dll x86 RTTI, re-derived offline from the original
+// file (SHA 4d01ed9f...35d52d): exact IClientRenderable (COL offset 4)
+// and primary IClientUnknown (COL offset 0) vtables for *observed* classes.
+// No CBaseHandle inference is authorized from a foreign or unknown vtable.
+struct ClientClass {
+ uint32_t id=0,renderableRva=0,modelRenderableRva=0,primaryRva=0;
+};
+constexpr std::array<ClientClass,7> verifiedClientClasses{{
+ {1,0x559dd4u,0x559d80u,0x559e8cu}, // C_DynamicProp
+ {2,0x5436dcu,0x543688u,0x543794u}, // C_BaseCombatCharacter
+ {3,0x5b22a4u,0x5b2250u,0x5b235cu}, // C_WeaponSpawn
+ {4,0x60bb7cu,0x60bb28u,0x60bc34u}, // C_Infected
+ {5,0x580bacu,0x580b58u,0x580c64u}, // C_ServerRagdoll
+ {6,0x54197cu,0x541928u,0x541a34u}, // C_BaseAnimating
+ {7,0x60c574u,0x60c520u,0x60c62cu}, // C_Witch
+}};
+inline const ClientClass* matchPinnedClientClass(uint32_t loadedBase,
+ uint32_t renderableVptr,uint32_t modelRenderableVptr) noexcept {
+ if(!loadedBase || (loadedBase&0xffffu) || loadedBase>0xff000000u)return nullptr;
+ for(const auto& cls:verifiedClientClasses) {
+  if(uint64_t(loadedBase)+cls.renderableRva==renderableVptr &&
+     uint64_t(loadedBase)+cls.modelRenderableRva==modelRenderableVptr)
+   return &cls;
+ }
+ return nullptr;
+}
+constexpr uint32_t clientRenderableThisOffset=4u;
+constexpr uint32_t clientRefEHandleFieldOffset=0x178u;
+// Exact uploaded client's two virtual bodies:
+// GetIClientUnknown (IClientRenderable vtable slot 0) RVA 0x194c0:
+//   lea eax,[ecx-4]; ret
+// GetRefEHandle (IClientUnknown vtable slot 2) RVA 0x42110:
+//   lea eax,[ecx+0x178]; ret
+// This contract is valid only while the in-memory code bytes and both
+// method slots still match the SHA-pinned image. We never CALL them.
+constexpr uint32_t clientGetUnknownRva=0x194c0u;
+constexpr uint32_t clientGetHandleRva=0x42110u;
+inline bool validClientRefHandle(uint32_t value) noexcept {
+ return value!=0xffffffffu && (value&0xfffu)!=0u;
+}
+enum class ClientHandleStatus : uint32_t {
+ NotObserved=0,WrongClass=1,BadObjectAddress=2,
+ PrimaryVptrMismatch=3,MethodTableMismatch=4,
+ BadHandle=5,FieldObserved=6
+};
 }
