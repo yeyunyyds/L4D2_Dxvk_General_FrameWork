@@ -1,4 +1,7 @@
 #include "fsr_backend_api.h"
+#if defined(LDGF_FSR_TRIAL_ENABLED)
+#include "ldgf_fsr_trial_api.h"
+#endif
 #include "fsr_component_backend.h"
 #include "fsr_compose_spirv.h"
 #include "fsr_inputs_spirv.h"
@@ -54,6 +57,29 @@ struct Backend {
   bool initialized = false, history = false;
   uint64_t lastFrame = 0;
   uint32_t lastFlags = 0;
+#if defined(LDGF_FSR_TRIAL_ENABLED)
+  ldgf_fsr_trial::Gate trialGate;
+  void resetTrial() noexcept {
+    trialGate.reset();
+    history = false;
+  }
+  int trialDispatch(VkCommandBuffer cmd, const LdbFsrFrame &f,
+                    const ldgf_fsr_trial::Frame &evidence) {
+    if (f.frame != evidence.frameId)
+      throw std::runtime_error("LDGF trial frame identity mismatch");
+    auto decision = trialGate.inspect(evidence);
+    if (decision == ldgf_fsr_trial::Decision::Reject)
+      throw std::runtime_error("LDGF trial source/queue/lease not qualified");
+    if (decision == ldgf_fsr_trial::Decision::Reset)
+      history = false;
+    // Produces only commands inside the caller-owned command buffer. This
+    // records SDK work; presentation, queue ordering and fence retirement
+    // remain explicit caller responsibilities, not facts proven here.
+    int result = dispatch(cmd, f);
+    trialGate.commit(evidence);
+    return result;
+  }
+#endif
   Backend(VkDevice d, VkPhysicalDevice p, uint32_t w, uint32_t h)
       : device(d), physical(p), width(w), height(h) {
     sdk = std::make_unique<ldb_fsr::Components>(d, p, w, h);
@@ -414,6 +440,26 @@ int dispatch(void *context, VkCommandBuffer cmd, const LdbFsrFrame *frame,
     return -1;
   }
 }
+#if defined(LDGF_FSR_TRIAL_ENABLED)
+int trialDispatch(void *context, VkCommandBuffer cmd, const LdbFsrFrame *frame,
+                  const ldgf_fsr_trial::Frame *evidence,
+                  char *message, size_t size) {
+  try {
+    if (!context || !frame || !evidence || !cmd)
+      throw std::runtime_error("LDGF trial requires context, frame, evidence and command");
+    return static_cast<Backend *>(context)->trialDispatch(cmd, *frame, *evidence);
+  } catch (const std::exception &e) {
+    error(message, size, e.what());
+    return -1;
+  }
+}
+void trialReset(void *context) {
+  if (context) static_cast<Backend *>(context)->resetTrial();
+}
+const ldgf_fsr_trial::Api trialApi{ldgf_fsr_trial::Version,
+                                 sizeof(ldgf_fsr_trial::Api),
+                                 trialDispatch, trialReset};
+#endif
 void destroy(void *context) { delete static_cast<Backend *>(context); }
 const LdbFsrApi api{LDB_FSR_API_VERSION, sizeof(LdbFsrApi), create, dispatch,
                     destroy};
@@ -426,3 +472,10 @@ const LdbFsrApi api{LDB_FSR_API_VERSION, sizeof(LdbFsrApi), create, dispatch,
 extern "C" FSR_EXPORT const LdbFsrApi *LdbFsrGetInterface(uint32_t version) {
   return version == LDB_FSR_API_VERSION ? &api : nullptr;
 }
+
+#if defined(LDGF_FSR_TRIAL_ENABLED)
+extern "C" FSR_EXPORT const ldgf_fsr_trial::Api *
+LdgfFsrGetTrialInterface(uint32_t version) {
+  return version == ldgf_fsr_trial::Version ? &trialApi : nullptr;
+}
+#endif
