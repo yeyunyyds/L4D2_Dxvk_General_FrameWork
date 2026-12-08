@@ -10,6 +10,10 @@ constexpr uint32_t Channel=0x4647444cu,Version=1,CameraType=1,PoseType=2,MaxBone
 // Legacy Type2 carries a pointer hash. Type3 carries a checked EHANDLE.
 // Type3 never changes the LDB channel, GPU path, or the original V1 ABI.
 constexpr uint32_t VerifiedPoseType=3,VerifiedPoseVersion=2;
+// Reserved opt-in near-phase proposal. No L4D2 or bridge producer emits
+// this yet; consumers must NOT infer engine-authoritative capture from it.
+constexpr uint32_t NearPhaseType=4,NearPhaseVersion=1;
+enum NearPhaseKind:uint32_t { NearBefore=1,NearAfter=2 };
 #pragma pack(push,4)
 constexpr uint32_t CameraVersion=2;
 struct Camera {
@@ -17,6 +21,12 @@ struct Camera {
  float clip[16]{},worldView[16]{};
  uint32_t call=0,flags=0;
 };
+struct NearPhase {
+ uint32_t version=NearPhaseVersion,phase=0,view=0,generation=0;
+ uint32_t width=0,height=0,format=0,reserved=0;
+ uint64_t renderUid=0,commandUid=0,producer=0;
+};
+static_assert(sizeof(NearPhase)==56,"near witness wire ABI");
 struct PoseHeader {
  uint32_t version=Version,view=0,kind=0,identity=0,checksum=0,lod=0,body=0,skin=0,bones=0,flags=0;
  unsigned char modelName[64]{};
@@ -41,6 +51,19 @@ static_assert(offsetof(VerifiedPoseHeader,refEHandle)==offsetof(PoseHeader,ident
  && offsetof(VerifiedPoseHeader,checksum)==offsetof(PoseHeader,checksum)
  && offsetof(VerifiedPoseHeader,modelName)==offsetof(PoseHeader,modelName),
  "LDGF V2 layout");
+// Strict packet syntax only. The producing engine phase, ordering
+// relative to draws and actual VkImage ownership remain unproven.
+inline bool nearPhase(const void* bytes,size_t n,NearPhase& out) noexcept {
+ out={};
+ if(!bytes||n!=sizeof(NearPhase))return false;
+ std::memcpy(&out,bytes,n);
+ return out.version==NearPhaseVersion&&out.reserved==0&&
+  (out.phase==NearBefore||out.phase==NearAfter)&&
+  out.generation&&out.view&&out.renderUid&&out.commandUid&&out.producer&&
+  out.width>=64&&out.height>=64&&
+  out.width<=4096&&out.height<=4096&&
+  out.format==97u; // VkFormat R16G16B16A16_SFLOAT
+}
 inline bool validRefEHandle(uint32_t raw) {
  // The lower 12 bits are the entry; the upper 20 are the serial.
  // Zero serials are allowed. World slot zero and all-ones are not.
