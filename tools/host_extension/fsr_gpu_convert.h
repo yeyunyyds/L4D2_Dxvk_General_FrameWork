@@ -16,7 +16,7 @@ class Converter {
  VkSampler sampler{};VkShaderModule module{};
  VkDescriptorSetLayout setLayout{};VkPipelineLayout layout{};
  VkPipeline pipeline{};VkDescriptorPool descriptorPool{};VkDescriptorSet descriptor{};
- struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};};
+ struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};VkFormat format=VK_FORMAT_UNDEFINED;};
  Image depthPrevious,depthCurrent,motion,output,overlayMask,neutralNearBefore,neutralNearAfter;
  VkImageView sourcePrevious{},sourceCurrent{},sourceCameraColor{},sourcePresentColor{};
  VkDescriptorSetLayout overlaySetLayout{};
@@ -67,6 +67,7 @@ class Converter {
   return out;
  }
  void make(Image& o,VkFormat fmt,bool readOnly=false) {
+  o.format=fmt;
   VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   ci.imageType=VK_IMAGE_TYPE_2D;ci.format=fmt;ci.extent={width,height,1};
   ci.mipLevels=1;ci.arrayLayers=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;
