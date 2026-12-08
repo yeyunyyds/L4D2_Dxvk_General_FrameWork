@@ -106,5 +106,37 @@ int main(){
  check(hist.capture(frame(3,103,203).key,id,&current,1)==pose::Result::Accepted,"next capture");
  check(hist.seal(frame(3,103,203).key),"next seal");
  check(prepare(now,prior,e,cache,hist,batch)==Status::MissingHistory,"old frame not accepted");
+ // Exercise the native handle contract through the real CPU upload plan;
+ // these records must come from a verified high-level client producer.
+ pose::History canonical(8,32);
+ Frame oldNative=frame(21,1201,2201),newNative=frame(22,1202,2202);
+ native_model::Observation obs{};
+ obs.refEHandle=0x0150003au;obs.renderMode=0;obs.studioFlags=1;
+ obs.revision=mesh->revision;
+ obs.clientAbiVerified=obs.clientEntityChainVerified=true;
+ obs.liveAssetRevisionVerified=obs.paletteCapturedAtDraw=true;
+ obs.synchronousWorldView=true;
+ pose::Identity stable{};
+ check(native_model::identity(obs,stable)==native_model::Status::Accepted,"native handle");
+ check(canonical.begin(oldNative.key),"canonical old begin");
+ check(canonical.capture(oldNative.key,stable,&older,1)==pose::Result::Accepted,"canonical old capture");
+ check(canonical.seal(oldNative.key)&&canonical.finish(oldNative.key,true),"canonical old present");
+ check(canonical.begin(newNative.key),"canonical now begin");
+ check(canonical.capture(newNative.key,stable,&current,1)==pose::Result::Accepted,"canonical now capture");
+ check(canonical.seal(newNative.key),"canonical now seal");
+ auto nativeProof=proof(newNative,oldNative,*mesh,stable);
+ Batch nativeBatch{};
+ check(prepareNative(newNative,oldNative,obs,nativeProof,cache,canonical,nativeBatch)==Status::Prepared
+       &&nativeBatch.valid(),"native handle matched palette and geometry");
+ nativeProof.opaqueDepthWriteVerified=false;
+ check(prepareNative(newNative,oldNative,obs,nativeProof,cache,canonical,nativeBatch)==Status::UnverifiedSource
+       &&!nativeBatch.valid(),"opaque request is not depth coverage");
+ nativeProof.opaqueDepthWriteVerified=true;
+ obs.clientEntityChainVerified=false;
+ check(prepareNative(newNative,oldNative,obs,nativeProof,cache,canonical,nativeBatch)==Status::UnverifiedSource
+       &&!nativeBatch.valid(),"Studio hash cannot impersonate client handle");
+ obs.clientEntityChainVerified=true;obs.refEHandle+=(1u<<12);
+ check(prepareNative(newNative,oldNative,obs,nativeProof,cache,canonical,nativeBatch)==Status::MissingHistory
+       &&!nativeBatch.valid(),"recycled entity slot cannot pair bone history");
  std::cout<<"native geometry-pose submission gate: passed\n";
 }

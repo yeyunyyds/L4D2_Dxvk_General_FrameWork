@@ -52,6 +52,7 @@ int main(){
  invalid=valid();invalid.revision={};
  check(identity(invalid,out)==Status::UnknownRevision,"empty revision");
  check(id.valid(),"valid original retained locally");
- check(fingerprint(v.revision)!=fingerprint(different.revision),"different source hashes");
+ auto changedAsset=valid();changedAsset.revision.hashes[2]^=0x80;
+ check(fingerprint(v.revision)!=fingerprint(changedAsset.revision),"different source hashes");
  std::cout<<"native source entity handle identity: passed\n";
 }
