@@ -15,6 +15,7 @@ import zipfile
 LIMIT = 80 * 1024 * 1024
 PAIR_GAP_MS = 100
 UINT32_MODULUS = 1 << 32
+ROTATION_HINT_DEGREES = 2.0  # diagnostic only; never qualifies rendered pixels
 
 
 def tick_gap(previous, current):
@@ -91,6 +92,24 @@ def project(origin, clip, wh):
     if not (-1 <= px <= 1 and -1 <= py <= 1 and 0 <= pz <= 1):
         return None
     return ((px + 1) * wh[0] * .5, (1 - py) * wh[1] * .5)
+
+
+def rotation_basis_delta_degrees(previous, current):
+    """Largest normalized basis-direction change; not a rigid-angle proof.
+
+    Scale/shear and non-orthogonal bone matrices make this a diagnostic hint,
+    not a measured surface displacement. Degenerate matrices fail closed.
+    """
+    changes = []
+    for axis in range(3):
+        before = tuple(previous[4 * row + axis] for row in range(3))
+        after = tuple(current[4 * row + axis] for row in range(3))
+        l0, l1 = math.hypot(*before), math.hypot(*after)
+        if not (1e-5 <= l0 <= 1e5 and 1e-5 <= l1 <= 1e5):
+            return None
+        dot = sum(x * y for x, y in zip(before, after)) / (l0 * l1)
+        changes.append(math.degrees(math.acos(max(-1., min(1., dot)))))
+    return max(changes)
 
 
 def percentile95(values):
@@ -215,8 +234,16 @@ def analyze(lines, manifest=None):
             reasons['cache_manifest_miss'] += 1
             continue
         deltas = []
+        rotational_hints = []
+        invalid_basis_bones = 0
         old = other[1]
         for i in range(bones):
+            angle = rotation_basis_delta_degrees(old[12*i:12*i+12],
+                                                 now[12*i:12*i+12])
+            if angle is None:
+                invalid_basis_bones += 1
+            else:
+                rotational_hints.append(angle)
             p0 = (old[12*i+3], old[12*i+7], old[12*i+11])
             p1 = (now[12*i+3], now[12*i+7], now[12*i+11])
             # Three projections: current point/camera, old camera/current
@@ -230,21 +257,37 @@ def analyze(lines, manifest=None):
             reasons['bones_offscreen'] += 1
             continue
         p95 = percentile95(deltas)
+        rotation_p95 = percentile95(rotational_hints)
+        rotation_candidate = (invalid_basis_bones == 0 and
+                              len(rotational_hints) == bones and
+                              rotation_p95 >= ROTATION_HINT_DEGREES)
         above = sum(z >= .5 for z in deltas)
         output.append({'model': name, 'checksum': ck, 'handle': f'{raw:08x}',
                        'previous_view': v-1, 'current_view': v, 'view_interval_ms': dt,
                        'native_screen': list(now_wh), 'visible_bone_origins': len(deltas),
                        'bone_origin_motion_p95_px': round(p95, 6),
                        'bone_origins_above_half_px': above,
+                       'basis_direction_change_p95_degrees': round(rotation_p95, 6),
+                       'rotation_diagnostic_candidate': rotation_candidate,
+                       'invalid_basis_bones': invalid_basis_bones,
                        'bone_origin_fraction_above_half_px': round(above/len(deltas), 6),
                        'candidate_for_surface_pixel_replay': p95 >= .5 and above >= 1})
-    output.sort(key=lambda x: (-x['bone_origin_motion_p95_px'], -x['visible_bone_origins'], x['current_view']))
-    return {'scope': 'Schema15 projected bone-origin triage; not model surface pixel evidence',
+    # Keep the old visible-origin ranking first. Rotation-only hints must
+    # stay discoverable even when all bone origins remain stationary.
+    output.sort(key=lambda x: (-int(x['candidate_for_surface_pixel_replay']),
+                               -int(x['rotation_diagnostic_candidate']),
+                               -x['bone_origin_motion_p95_px'],
+                               -x['basis_direction_change_p95_degrees'],
+                               x['current_view'], x['handle']))
+    return {'scope': 'Schema15 bone origins and basis-direction diagnostic; not model surface pixels',
             'native_present_verified': False, 'world_depth_verified': False,
             'model_surface_pixel_improvement_verified': False,
             'views': len(views), 'camera_views': len(cameras),
             'matching_view_model_pairs_screen_qualified': len(output),
             'positive_bone_origin_candidates': sum(r['candidate_for_surface_pixel_replay'] for r in output),
+            'rotation_only_diagnostic_candidates': sum(
+                r['rotation_diagnostic_candidate'] and
+                not r['candidate_for_surface_pixel_replay'] for r in output),
             'skips': dict(sorted(reasons.items())), 'candidates': output[:20]}
 
 
