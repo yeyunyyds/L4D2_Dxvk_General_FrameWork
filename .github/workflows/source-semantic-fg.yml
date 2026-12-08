@@ -47,6 +47,8 @@ on:
       - 'tests/test_semantic_pixel_gate.py'
       - 'scripts/semantic_projected_bone_triage.py'
       - 'tests/test_semantic_projected_bone_triage.py'
+      - 'scripts/semantic_surface_vertex_probe.py'
+      - 'tests/test_semantic_surface_vertex_probe.py'
       - 'tests/test_route_semantic_ci.py'
       - 'tests/semantic_*_cases.cpp'
       - 'tests/test_semantic_game_probe.py'
@@ -105,6 +107,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_semantic_pixel_gate.py -v
       - name: Check Schema15 camera-projected bone-motion triage (synthetic)
         run: python -m unittest discover -s tests -p test_semantic_projected_bone_triage.py -v
+      - name: Check exact LDG1 surface-vertex rotation projection (synthetic)
+        run: python -m unittest discover -s tests -p test_semantic_surface_vertex_probe.py -v
       - name: Strict C++17 build and execution
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_cases
