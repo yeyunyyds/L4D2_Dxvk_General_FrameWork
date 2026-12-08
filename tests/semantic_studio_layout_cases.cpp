@@ -13,5 +13,27 @@ int main(){
  std::array<unsigned char,160> h{};put(h.data(),0x54534449);put(h.data()+4,48);put(h.data()+8,123);put(h.data()+76,1000);put(h.data()+156,128);
  Header v;check(header(h,v)&&v.bones==128);put(h.data()+156,257);check(!header(h,v));put(h.data()+156,1);put(h.data(),0);check(!header(h,v));
  float m[12]={1,0,0,1,0,1,0,2,0,0,1,3};check(finiteMatrices(m,1));m[1]=std::numeric_limits<float>::quiet_NaN();check(!finiteMatrices(m,1));check(!finiteMatrices(m,0));std::array<float,256*12> all{};check(finiteMatrices(all.data(),256));check(!finiteMatrices(all.data(),257));
+
+ std::array<unsigned char,96> t{};
+ put(t.data()+72,0x09e3190c);put(t.data()+76,0x09e31914);put(t.data()+84,7);
+ auto tail=classifyArray2Tail(2,96,1,0x6a7a1,1,t.data(),96);
+ check(tail.status==TailStatus::DirectCandidate&&tail.renderable==0x09e3190c&&tail.modelRenderable==0x09e31914&&tail.modelInstance==7);
+ check(classifyArray2Tail(2,96,1,0x681ce,1,t.data(),96).status==TailStatus::Queued);
+ check(classifyArray2Tail(2,96,1,0x12345,1,t.data(),96).status==TailStatus::UnknownCaller);
+ check(classifyArray2Tail(2,96,1,0x6a7a1,0,t.data(),96).status==TailStatus::WrongView);
+ check(classifyArray2Tail(2,96,1,0x6a7a1,2,t.data(),96).status==TailStatus::WrongView);
+ check(classifyArray2Tail(2,96,3,0x6a7a1,1,t.data(),96).status==TailStatus::WrongFlags);
+ check(classifyArray2Tail(2,96,1,0x6a7a1,1,t.data(),72).status==TailStatus::Incomplete);
+ check(classifyArray2Tail(2,72,1,0x6a7a1,1,t.data(),72).status==TailStatus::NotArray2);
+ check(classifyArray2Tail(1,96,1,0x6a7a1,1,t.data(),96).status==TailStatus::NotArray2);
+ check(classifyArray2Tail(2,96,1,0x6a7a1,1,nullptr,96).status==TailStatus::Incomplete);
+ put(t.data()+72,0);
+ check(classifyArray2Tail(2,96,1,0x6a7a1,1,t.data(),96).status==TailStatus::BadPointers);
+ put(t.data()+72,0x09e3190c);put(t.data()+76,0x09e31915);
+ check(classifyArray2Tail(2,96,1,0x6a7a1,1,t.data(),96).status==TailStatus::BadPointers);
+ check(inVerifiedClientRdata(0x10529000,0x10529000,0x106bbbee));
+ check(!inVerifiedClientRdata(0x10528ffc,0x10529000,0x106bbbee));
+ check(!inVerifiedClientRdata(0x106bbbf0,0x10529000,0x106bbbee));
+ check(!inVerifiedClientRdata(0,0,0));
  std::cout<<"Studio layout fixture passed\n";
 }

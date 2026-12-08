@@ -36,4 +36,38 @@ inline bool finiteMatrices(const float* p,unsigned count) noexcept{
  for(unsigned i=0;i<count*12;++i)if(!std::isfinite(p[i])||std::abs(p[i])>1e8f)return false;
  return true;
 }
+
+// This 96-byte source fastpath tail is not a CBaseHandle or identity.
+// The queued StudioArrayInstanceData_t is only 72 bytes.
+enum class TailStatus : uint32_t {
+ NotArray2=0,Queued=1,UnknownCaller=2,WrongView=3,
+ WrongFlags=4,Incomplete=5,BadPointers=6,DirectCandidate=7
+};
+struct TailCandidate {
+ TailStatus status=TailStatus::NotArray2;
+ uint32_t renderable=0,modelRenderable=0,modelInstance=0;
+};
+inline TailCandidate classifyArray2Tail(uint32_t kind,uint32_t stride,
+ uint32_t flags,uint32_t callerRva,uint32_t viewDepth,
+ const unsigned char* data,uint32_t bytes) noexcept {
+ TailCandidate c{};
+ if(kind!=2||stride!=96)return c;
+ if(callerRva==0x681ceu){c.status=TailStatus::Queued;return c;}
+ if(callerRva!=0x6a7a1u){c.status=TailStatus::UnknownCaller;return c;}
+ if(viewDepth!=1u){c.status=TailStatus::WrongView;return c;}
+ if(flags!=1u){c.status=TailStatus::WrongFlags;return c;}
+ if(!data||bytes!=96u){c.status=TailStatus::Incomplete;return c;}
+ c.renderable=word(data+72);c.modelRenderable=word(data+76);
+ c.modelInstance=word(data+84);
+ if(!pointer(c.renderable,4)||!pointer(c.modelRenderable,4)){
+  c={};c.status=TailStatus::BadPointers;return c;
+ }
+ c.status=TailStatus::DirectCandidate;return c;
+}
+// Exact uploaded client(6).dll .rdata span, checked only after full
+// disk SHA-256 attestation. A vptr in this range does NOT prove class
+// type, valid entity serial, palette ownership or depth visibility.
+inline bool inVerifiedClientRdata(uint32_t vptr,uint32_t begin,uint32_t end) noexcept {
+ return begin>=0x10000u&&end>begin&&vptr>=begin&&vptr<end&&(vptr&3u)==0;
+}
 }

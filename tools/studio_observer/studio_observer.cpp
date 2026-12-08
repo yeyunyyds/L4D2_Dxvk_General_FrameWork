@@ -25,6 +25,8 @@ namespace {
 constexpr char expectedHash[]="a7efe8304d0e0bb5cfa87193d234670ea59ead1323d43a10da60b2fbd6f65d14";
 constexpr DWORD preferredBase=0x10000000;
 constexpr DWORD imageSize=0x453000;
+DWORD studioBase=0;
+std::atomic<DWORD> clientRdataBegin{0},clientRdataEnd{0};
 struct Entry {DWORD rva; const char* hex; std::array<int,2> reloc;};
 constexpr Entry entries[]={
  {0x63080,"558bec51a1ec200b1083783000568bf10f851a0200008b4d",{5,-1}},
@@ -67,6 +69,7 @@ struct RecordSample {
  DWORD outer=0,groupCount=0,header=0,hardware=0,pose=0,entity=0;
  DWORD lod=0,body=0,skin=0,checksum=0,version=0,bones=0,matrixCount=0,status=0;
  DWORD tick=0,groupIndex=0,instanceIndex=0,modelRenderable=0,instanceWord=0,invalidMatrices=0,view=0,depth=0;
+ DWORD tailStatus=0,renderableVptr=0,modelRenderableVptr=0,clientVptrPair=0;
  std::array<unsigned char,96> data{};
  std::array<unsigned char,240> resourceHeader{};
  std::array<unsigned char,64> modelName{};
@@ -169,6 +172,21 @@ void sample(unsigned kind,DWORD info,DWORD context,DWORD count,DWORD record,DWOR
  auto& s=samples[kind][index];s.kind=kind;s.count=count;s.stride=stride;s.flags=flags;
  s.caller=reinterpret_cast<DWORD>(caller);s.info=info;s.context=context;s.record=record;
  s.tick=now;s.view=viewSerial;s.depth=viewDepth;captureSample(s,info,singlePose,record,index,true);
+ if(kind==2){
+  const DWORD at=reinterpret_cast<DWORD>(caller);
+  const DWORD callsite=at>=studioBase&&at-studioBase<imageSize?at-studioBase:0xffffffffu;
+  const auto c=studio_probe::classifyArray2Tail(kind,stride,flags,callsite,s.depth,s.data.data(),s.bytes);
+  s.tailStatus=static_cast<DWORD>(c.status);
+  if(c.status==studio_probe::TailStatus::DirectCandidate){
+   const DWORD begin=clientRdataBegin.load(std::memory_order_acquire);
+   const DWORD end=clientRdataEnd.load(std::memory_order_acquire);
+   if(begin&&end&&readBounded(c.renderable,&s.renderableVptr,4)&&
+      readBounded(c.modelRenderable,&s.modelRenderableVptr,4)&&
+      studio_probe::inVerifiedClientRdata(s.renderableVptr,begin,end)&&
+      studio_probe::inVerifiedClientRdata(s.modelRenderableVptr,begin,end))
+      s.clientVptrPair=1;
+  }
+ }
  if(s.status!=5)sampleRejected[kind].fetch_add(1,std::memory_order_relaxed);
  s.ready.store(true,std::memory_order_release);
 }
@@ -180,7 +198,7 @@ void dumpSamples(FILE* f){
    emitted[k][i]=true;
    std::fprintf(f,"SAMPLE kind=%lu index=%u status=%lu count=%lu group_count=%lu stride=%lu flags=%08lx header=%08lx hardware=%08lx outer=%08lx record=%08lx pose=%08lx entity=%08lx lod=%lu body=%lu skin=%lu checksum=%08lx version=%lu bones=%lu bytes=%lu data=",s.kind,i,s.status,s.count,s.groupCount,s.stride,s.flags,s.header,s.hardware,s.outer,s.record,s.pose,s.entity,s.lod,s.body,s.skin,s.checksum,s.version,s.bones,s.bytes);
    for(DWORD j=0;j<s.bytes;++j)std::fprintf(f,"%02x",unsigned(s.data[j]));
-   std::fprintf(f," view=%lu view_depth=%lu tick=%lu group_index=%lu instance_index=%lu model_renderable=%08lx instance_word=%08lx invalid_matrices=%lu matrix_space=%s matrix_count=%lu matrix=",s.view,s.depth,s.tick,s.groupIndex,s.instanceIndex,s.modelRenderable,s.instanceWord,s.invalidMatrices,s.kind?"pose_to_world_candidate":"bone_to_world_candidate",s.matrixCount);
+   std::fprintf(f," view=%lu view_depth=%lu tick=%lu group_index=%lu instance_index=%lu model_renderable=%08lx instance_word=%08lx invalid_matrices=%lu matrix_space=%s matrix_count=%lu tail_status=%lu client_vptr_pair=%lu renderable_vptr=%08lx model_renderable_vptr=%08lx identity_verified=0 matrix=",s.view,s.depth,s.tick,s.groupIndex,s.instanceIndex,s.modelRenderable,s.instanceWord,s.invalidMatrices,s.kind?"pose_to_world_candidate":"bone_to_world_candidate",s.matrixCount,s.tailStatus,s.clientVptrPair,s.renderableVptr,s.modelRenderableVptr);
    for(DWORD j=0;j<s.matrixCount*12;++j)std::fprintf(f,"%.7g,",double(s.matrices[j]));
    std::fprintf(f,"\n");
    std::fprintf(f,"RESOURCE kind=%u index=%u checksum=%08lx header_bytes=%lu header=",k,i,s.checksum,s.resourceBytes);
@@ -311,7 +329,6 @@ void dumpCohorts(FILE* f){
  std::fflush(f);
 }
 
-DWORD studioBase=0;
 HMODULE self=nullptr;
 std::atomic<bool> started{false};
 using Single=void(__thiscall*)(void*,DWORD,DWORD,DWORD,DWORD,DWORD);
@@ -473,9 +490,18 @@ DWORD WINAPI worker(void*){
  HMODULE client=nullptr;
  for(unsigned n=0;n<60&&!client;++n){client=GetModuleHandleW(L"client.dll");if(!client)Sleep(500);}
  bool viewReady=false;
- if(client&&GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"client.dll",&client)&&
-    checkFile(client,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d")&&
-    checkEntry(viewEntry,reinterpret_cast<DWORD>(client))){
+ const bool clientShaMatched=client&&
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"client.dll",&client)&&
+    checkFile(client,"4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d");
+ if(clientShaMatched){
+  // SHA-locked client PE32 .rdata RVA/virtual length; no virtual calls.
+  const uint64_t b=static_cast<uint32_t>(reinterpret_cast<DWORD>(client));
+  if(b+0x529000ull+0x192beeull<=0xffffffffull){
+   clientRdataEnd.store(DWORD(b+0x529000ull+0x192beeull),std::memory_order_release);
+   clientRdataBegin.store(DWORD(b+0x529000ull),std::memory_order_release);
+  }
+ }
+ if(clientShaMatched&&checkEntry(viewEntry,reinterpret_cast<DWORD>(client))){
   void* target=reinterpret_cast<void*>(reinterpret_cast<DWORD>(client)+viewEntry.rva);
   auto vs=MH_CreateHook(target,reinterpret_cast<void*>(&renderView),reinterpret_cast<void**>(&originalView));
   if(vs==MH_OK&&checkEntry(viewEntry,reinterpret_cast<DWORD>(client)))vs=MH_EnableHook(target);
