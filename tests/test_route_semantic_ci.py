@@ -24,6 +24,9 @@ class Router(unittest.TestCase):
     def test_native_model_identity(self):
         self.assertEqual(select(["integration/semantic/native_model_identity.h",
                                  "tests/semantic_native_model_identity_cases.cpp"]),{"native"})
+    def test_pe_binary_preflight(self):
+        self.assertEqual(select(["scripts/native_model_pe_attest.py",
+                                 "tests/test_native_model_pe_attest.py"]),{"native"})
     def test_docs(self):
         self.assertEqual(select(["docs/research/example.md"]),set())
 if __name__=="__main__":unittest.main()

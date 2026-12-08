@@ -39,6 +39,8 @@ on:
       - 'tests/semantic_resident_compile.cpp'
       - 'tools/semantic_camera_core_smoke.cpp'
       - 'scripts/route_semantic_ci.py'
+      - 'scripts/native_model_pe_attest.py'
+      - 'tests/test_native_model_pe_attest.py'
       - 'tests/test_route_semantic_ci.py'
       - 'tests/semantic_*_cases.cpp'
       - 'tests/test_semantic_game_probe.py'

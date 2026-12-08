@@ -44,3 +44,33 @@ only after confirming the game's binary interface + ownership lifetime.
 Actual entity incarnation, bone allocation lease, material opacity,
 frame phase and pixel-level depth evidence still require game/runtime
 validation. Never enable model motion solely from this offline report.
+
+## Observed Studio Array2 lower-level record
+
+Existing open-source Studio Observer already reads `kind=2` grouped
+instance records only when `stride==96`. Its read-only diagnostic
+record extracts raw dword +72 (`m_Entry.m_pRenderable` candidate), +76
+(`m_Entry.m_pModelRenderable` candidate) and +84
+(`m_hInstance` candidate). Previously uploaded unmodified logs
+LDGF-Studio-Observer (2)(6).zip and LDGF-Studio-Observer (4).zip show
+real kind-2 records with stride=96, flags=1, consistent with source
+RenderModelInfo_t extensions beyond the 72-byte StudioArrayInstanceData_t.
+One sample has +72=0x09e3190c, +76=0x09e31914,
++84=0x7. **+72 is an IClientRenderable pointer candidate,
+not a serialized CBaseHandle**. Do NOT reuse it as a stable entity handle
+or dereference outside the synchronous source-owned call.
+
+This may allow reusing the existing Studio hook rather than adding
+another client Hook, but only after proving the exact higher-level
+renderable pointer belongs to the same unqueued native draw call and
+can be safely resolved using a version-checked client interface.
+Queued DrawModelArray2 and direct alternative callers can preserve
+the Studio base data while destroying the client-specific tail
+identity; the observed stride alone cannot certify ownership.
+`CModelRenderSystem::DrawModels` also skips the fastpath when
+`cl_skipfastpath` is enabled; it is not whole-scene model coverage.
+
+Important: uploaded client/studiorender/engine binaries have different
+COFF build timestamps. A SHA/RTTI match for each module does not prove
+they were loaded together in the same game process or correspond
+exactly to the pinned source revision.
