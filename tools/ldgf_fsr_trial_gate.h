@@ -30,7 +30,7 @@ struct Frame {
 enum class Decision : uint32_t { Reject = 0, Reset = 1, Continue = 2 };
 
 class Gate {
-  bool valid_ = false;
+  bool valid_ = false, bound_ = false;
   uint64_t generation_ = 0, frame_ = 0, ticket_ = 0;
 public:
   Decision inspect(const Frame &f) const noexcept {
@@ -44,6 +44,8 @@ public:
         f.colorFrame != f.frameId ||
         f.depthFrame != f.frameId ||
         f.motionFrame != f.frameId)
+      return Decision::Reject;
+    if (bound_ && f.generation != generation_)
       return Decision::Reject;
     if (!valid_)
       return Decision::Reset;
@@ -61,13 +63,16 @@ public:
   }
   void commit(const Frame &f) noexcept {
     valid_ = true;
+    bound_ = true;
     generation_ = f.generation;
     frame_ = f.frameId;
     ticket_ = f.presentTicket;
   }
   void reset() noexcept {
     valid_ = false;
-    generation_ = frame_ = ticket_ = 0;
+    // Preserve first-seen generation even after explicit reset. A fresh
+    // backend Gate object is necessary to accept a new resource lifetime.
+    frame_ = ticket_ = 0;
   }
 };
 } // namespace ldgf_fsr_trial
