@@ -9,11 +9,11 @@ import struct
 import subprocess
 from prepare_research import ROOT,require_source
 
-def build(target):
+def build(target, ldgf_trial=False):
     source=ROOT/'.research/sources/fidelityfx'
     lock=json.loads((ROOT/'research/sources.lock.json').read_text())
     require_source(source,lock['sources']['fidelityfx']['commit'])
-    out=ROOT/'.research/fsr-backend'/target;out.mkdir(parents=True,exist_ok=True)
+    out=ROOT/'.research/fsr-backend'/(target+'-ldgf-trial' if ldgf_trial else target);out.mkdir(parents=True,exist_ok=True)
     gpu=ROOT/'.research/tools/root/usr/bin'
     for name,symbol in [('fsr_inputs','fsrInputsSpirv'),('fsr_compose','fsrComposeSpirv')]:
         spv=out/(name+'.spv')
@@ -33,6 +33,7 @@ def build(target):
     if target!='windows':include.insert(0,native/'include')
     common=[compiler,'-std=c++17','-O2','-DFFX_GCC','-D_DEBUG','-DNOMINMAX','-include',str(ROOT/'tools/fsr_sdk_portability.h'),*[f'-I{p}' for p in include]]
     if target!='windows':common+=['-fPIC']
+    if ldgf_trial:common+=['-DLDGF_FSR_TRIAL_ENABLED=1']
     objects=[]
     for src in sources:
         obj=out/(src.stem+'.o');cmd=common+[str(src),'-c','-o',str(obj)]
@@ -41,7 +42,7 @@ def build(target):
         if r.returncode:raise RuntimeError(f'Compile failed: {src}; see {out/(src.stem+".log")}')
         objects.append(obj)
     libs=['-Wl,-l:libvulkan.so.1']
-    filename='libLDBFsrBackend64.so'
+    filename='libLDGFFsrTrial64.so' if ldgf_trial else 'libLDBFsrBackend64.so'
     if target=='windows':
         names=set()
         for src in [*sources,ROOT/'tools/fsr_component_backend.h']:
@@ -50,15 +51,17 @@ def build(target):
         definition=out/'vulkan.def';definition.write_text('LIBRARY vulkan-1.dll\nEXPORTS\n'+'\n'.join(sorted(names))+'\n')
         imp=out/'libvulkan-1.a'
         subprocess.run([str(tools/'x86_64-w64-mingw32-dlltool'),'-d',str(definition),'-l',str(imp)],env=env,check=True)
-        libs=['-static',str(imp)];filename='LDBFsrBackend64.dll'
+        libs=['-static',str(imp)];filename='LDGFFsrTrial64.dll' if ldgf_trial else 'LDBFsrBackend64.dll'
     dll=out/filename
     subprocess.run([compiler,'-shared',*map(str,objects),*libs,'-o',str(dll)],env=env,check=True)
     (out/'build.json').write_text(json.dumps({'sdk_commit':lock['sources']['fidelityfx']['commit'],
-       'target':target,'dll_sha256':hashlib.sha256(dll.read_bytes()).hexdigest(),
+       'target':target,'ldgf_trial_enabled':ldgf_trial,'dll_sha256':hashlib.sha256(dll.read_bytes()).hexdigest(),
        'source_hashes':{str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sources},
        'motion_source':'camera_plus_bounded_patch; not engine motion vectors'},indent=2)+'\n')
     print(dll)
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--target',choices=['windows','native'],default='windows')
-    build(p.parse_args().target)
+    p.add_argument('--ldgf-trial',action='store_true',help='Build separate experimental LDGF FSR3 admission ABI; never overwrite normal backend')
+    a=p.parse_args()
+    build(a.target,a.ldgf_trial)
