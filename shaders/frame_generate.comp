@@ -11,7 +11,7 @@ layout(set=0,binding=5) uniform sampler2D previousUi;
 layout(set=0,binding=6) uniform sampler2D currentFinal;
 layout(set=0,binding=7) uniform sampler2D previousFinal;
 layout(set=0,binding=8,rgba8) writeonly uniform image2D generated;
-layout(set=0,binding=9,std140) uniform Parameters { vec4 rows[24];uvec4 flags;vec4 thresholds; } p;
+layout(set=0,binding=9,std140) uniform Parameters { vec4 rows[24];uvec4 flags;vec4 thresholds;vec4 directRows[8]; } p;
 layout(set=0,binding=10,rgba8) writeonly uniform image2D classification;
 layout(set=0,binding=11) uniform sampler2D currentNearBefore;
 layout(set=0,binding=12) uniform sampler2D currentNearAfter;
@@ -130,7 +130,29 @@ bool gatherDepth(vec2 screen,bool previous,out vec2 source,out float midZ) {
 vec3 sourceColour(vec2 xy,bool previous) {
  return previous?sampleAt(previousFinal,xy).rgb:sampleAt(currentFinal,xy).rgb;
 }
+// Direct full-frame camera transform, in the existing custom FG coordinate
+// convention (integer pixel lattice, not the standalone half-pixel ABI).
+// This only seeds patch matching; depth agreement is NOT object motion.
+bool directCameraOther(vec2 source,bool previous,out vec2 other,out float z) {
+ if(!inside(source))return false;
+ float depth=sourceDepth(source,previous);
+ if(!sceneDepth(depth))return false;
+ vec4 v=clipAt(source,depth);
+ uint m=previous?4u:0u;
+ vec4 h=vec4(dot(p.directRows[m],v),dot(p.directRows[m+1u],v),dot(p.directRows[m+2u],v),dot(p.directRows[m+3u],v));
+ if(any(isnan(h))||any(isinf(h))||h.w<=1e-8)return false;
+ vec3 ndc=h.xyz/h.w;
+ if(any(isnan(ndc))||any(isinf(ndc))||ndc.z<0||ndc.z>1)return false;
+ vec2 extent=vec2(p.flags.xy);
+ vec2 projected=vec2((ndc.x+1)*extent.x*.5,(1-ndc.y)*extent.y*.5);
+ if(any(lessThan(projected,vec2(-.5)))||any(greaterThanEqual(projected,extent-vec2(.5))))return false;
+ other=projected;z=ndc.z;return true;
+}
 bool cameraOther(vec2 source,bool previous,out vec2 other,out float z) {
+ // Only opt-in custom FG. On an unsupported direct projection the old
+ // motion-search seed remains available; every subsequent patch/occlusion
+ // and round-trip check is unchanged.
+ if(p.thresholds.z<=.5&&(p.flags.z&64u)!=0u&&directCameraOther(source,previous,other,z))return true;
  vec4 mid=project(previous?5u:2u,clipAt(source,sourceDepth(source,previous)));
  return locate(previous?0u:1u,mid,other,z);
 }
@@ -219,6 +241,12 @@ void main() {
  }
  imageStore(hostDepth,xy,vec4(exportedDepth,0,0,0));
  imageStore(hostMotion,xy,vec4(exportedMotion,0,0));
+#if defined(LDGF_DIRECT_CAMERA_TEST)
+ // Test-only output of the exact compiled helper, never in product SPIR-V.
+ vec2 probeOther;float probeZ;
+ bool probeOk=directCameraOther(screen,(p.flags.w&64u)!=0u,probeOther,probeZ);
+ imageStore(hostMotion,xy,vec4(probeOk?probeOther-screen:vec2(-999),0,0));
+#endif
  bool providerExport=p.thresholds.z>.5;
  bool providerDynamicProtected=false;
  if(providerExport) {

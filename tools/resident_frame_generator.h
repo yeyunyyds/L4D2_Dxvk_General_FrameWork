@@ -12,9 +12,6 @@
 #include "fsr_presenter_api.h"
 #include "fpb_projection.h"
 #include "HudCompositeSpirv.h"
-#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
-#include "semantic_camera_snapshot_spirv.h"
-#endif
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -59,7 +56,15 @@ public:
     std::array<float, 96> rows{};
     std::array<uint32_t, 4> flags{};
     std::array<float, 4> thresholds{.0002f, .16f, 0, 0};
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+    std::array<float,32> directRows{};
+#endif
   };
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+  static_assert(sizeof(Params)==544,"source GF uniform ABI");
+#else
+  static_assert(sizeof(Params)==416,"legacy GF uniform ABI");
+#endif
 
 private:
   Capture c;
@@ -118,16 +123,8 @@ private:
   }
 
   bool recording = false, queryPending = false;
-#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
-  // Private, never exported. Same owner, command pool and completion fence.
-  OwnedImage cameraCandidate{};
-  VkDescriptorSetLayout candidateSetLayout{};
-  VkPipelineLayout candidatePipelineLayout{};
-  VkPipeline candidatePipeline{};
-  VkDescriptorPool candidatePool{};
-  VkDescriptorSet candidateSet{};
-  PFN_vkCmdPushConstants candidatePush=nullptr;
-  bool candidateUnavailable=false, candidateRecorded=false, candidateHistory=false;
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+  bool candidateHistory=false;
   uint64_t candidatePreviousFrame=0;
 #endif
   VkQueryPool timestamps{};
@@ -322,92 +319,6 @@ private:
     if (wait)
       waitPending();
   }
-#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
-  void destroyCameraCandidate() noexcept {
-    if(candidatePipeline) vkDestroyPipeline(c.device,candidatePipeline,nullptr);
-    if(candidatePool) vkDestroyDescriptorPool(c.device,candidatePool,nullptr);
-    if(candidatePipelineLayout) vkDestroyPipelineLayout(c.device,candidatePipelineLayout,nullptr);
-    if(candidateSetLayout) vkDestroyDescriptorSetLayout(c.device,candidateSetLayout,nullptr);
-    if(cameraCandidate.view) vkDestroyImageView(c.device,cameraCandidate.view,nullptr);
-    if(cameraCandidate.image) c.vkDestroyImage(c.device,cameraCandidate.image,nullptr);
-    if(cameraCandidate.memory) c.vkFreeMemory(c.device,cameraCandidate.memory,nullptr);
-    cameraCandidate={};candidatePipeline={};candidatePool={};candidatePipelineLayout={};candidateSetLayout={};candidateSet={};
-  }
-  bool ensureCameraCandidate() {
-    if(candidateUnavailable)return false;
-    if(candidatePipeline)return true;
-    // Called after the existing waitPending (or begin of merged recording).
-    // A failure is local to the optional stage, never disables legacy GF.
-    VkShaderModule module{};
-    try {
-      if(!candidatePush||!width||!height)throw std::runtime_error("candidate unavailable");
-      auto gi=reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(GetModuleHandleW(L"vulkan-1.dll"),"vkGetInstanceProcAddr"));
-      auto props=gi?reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(gi(c.instance,"vkGetPhysicalDeviceFormatProperties")):nullptr;
-      VkFormatProperties fp{};
-      if(!props)throw std::runtime_error("candidate format query");
-      props(c.physical,VK_FORMAT_R32G32B32A32_SFLOAT,&fp);
-      if(!(fp.optimalTilingFeatures&VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT))throw std::runtime_error("candidate format");
-      cameraCandidate.format=VK_FORMAT_R32G32B32A32_SFLOAT;
-      VkImageCreateInfo im{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-      im.imageType=VK_IMAGE_TYPE_2D;im.format=cameraCandidate.format;im.extent={width,height,1};
-      im.mipLevels=im.arrayLayers=1;im.samples=VK_SAMPLE_COUNT_1_BIT;im.tiling=VK_IMAGE_TILING_OPTIMAL;
-      im.usage=VK_IMAGE_USAGE_STORAGE_BIT;im.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
-      vkcheck(c.vkCreateImage(c.device,&im,nullptr,&cameraCandidate.image),"candidate image");
-      VkMemoryRequirements req{};c.vkGetImageMemoryRequirements(c.device,cameraCandidate.image,&req);
-      cameraCandidate.memory=c.allocate(req,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-      vkcheck(c.vkBindImageMemory(c.device,cameraCandidate.image,cameraCandidate.memory,0),"candidate bind");
-      VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};vi.image=cameraCandidate.image;
-      vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=im.format;vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-      vkcheck(vkCreateImageView(c.device,&vi,nullptr,&cameraCandidate.view),"candidate view");
-      const VkDescriptorSetLayoutBinding bindings[]={{0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},{2,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},{4,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}};
-      VkDescriptorSetLayoutCreateInfo sl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};sl.bindingCount=3;sl.pBindings=bindings;
-      vkcheck(vkCreateDescriptorSetLayout(c.device,&sl,nullptr,&candidateSetLayout),"candidate set layout");
-      VkPushConstantRange pc{VK_SHADER_STAGE_COMPUTE_BIT,0,80};
-      VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};pl.setLayoutCount=1;pl.pSetLayouts=&candidateSetLayout;pl.pushConstantRangeCount=1;pl.pPushConstantRanges=&pc;
-      vkcheck(vkCreatePipelineLayout(c.device,&pl,nullptr,&candidatePipelineLayout),"candidate pipeline layout");
-      VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,2},{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1}};
-      VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};dp.maxSets=1;dp.poolSizeCount=2;dp.pPoolSizes=sizes;
-      vkcheck(vkCreateDescriptorPool(c.device,&dp,nullptr,&candidatePool),"candidate pool");
-      VkDescriptorSetAllocateInfo da{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};da.descriptorPool=candidatePool;da.descriptorSetCount=1;da.pSetLayouts=&candidateSetLayout;
-      vkcheck(vkAllocateDescriptorSets(c.device,&da,&candidateSet),"candidate descriptor");
-      VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-      sm.codeSize=sizeof(semanticCameraSnapshotSpirv);sm.pCode=semanticCameraSnapshotSpirv;
-      vkcheck(vkCreateShaderModule(c.device,&sm,nullptr,&module),"candidate shader");
-      VkComputePipelineCreateInfo cp{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};cp.layout=candidatePipelineLayout;
-      cp.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;cp.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;cp.stage.module=module;cp.stage.pName="main";
-      vkcheck(vkCreateComputePipelines(c.device,VK_NULL_HANDLE,1,&cp,nullptr,&candidatePipeline),"candidate pipeline");
-      vkDestroyShaderModule(c.device,module,nullptr);
-      return true;
-    }catch(...){
-      if(module)vkDestroyShaderModule(c.device,module,nullptr);
-      destroyCameraCandidate();candidateUnavailable=true;return false;
-    }
-  }
-  void recordCameraCandidate(const ldb_camera::Matrix& transform) {
-    if(!recording||c.pending)return;
-    const auto &current=images[CurrentDepth],&previous=images[PreviousDepth];
-    if(!current.view||!previous.view||current.image==previous.image||
-       current.format!=depthFormat||previous.format!=depthFormat||
-       current.layout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL||
-       previous.layout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)return;
-    for(float value:transform)if(!std::isfinite(value))return;
-    if(!ensureCameraCandidate())return;
-    const VkDescriptorImageInfo infos[]={{sampler,current.view,current.layout},{VK_NULL_HANDLE,cameraCandidate.view,VK_IMAGE_LAYOUT_GENERAL},{sampler,previous.view,previous.layout}};
-    const uint32_t bindings[]={0,2,4};
-    VkWriteDescriptorSet writes[3]{};
-    for(uint32_t i=0;i<3;++i){auto& w=writes[i];w.sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;w.dstSet=candidateSet;w.dstBinding=bindings[i];w.descriptorCount=1;w.descriptorType=i==1?VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;w.pImageInfo=&infos[i];}
-    vkUpdateDescriptorSets(c.device,3,writes,0,nullptr);
-    transition(cameraCandidate,VK_IMAGE_LAYOUT_GENERAL);
-    struct Push{float rows[16];uint32_t flags[4];} push{};
-    static_assert(sizeof(Push)==80,"camera candidate push ABI");
-    std::copy(transform.begin(),transform.end(),push.rows);push.flags[0]=1;
-    vkCmdBindPipeline(c.command,VK_PIPELINE_BIND_POINT_COMPUTE,candidatePipeline);
-    vkCmdBindDescriptorSets(c.command,VK_PIPELINE_BIND_POINT_COMPUTE,candidatePipelineLayout,0,1,&candidateSet,0,nullptr);
-    candidatePush(c.command,candidatePipelineLayout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
-    vkCmdDispatch(c.command,(width+7)/8,(height+7)/8,1);
-    candidateRecorded=true;
-  }
-#endif
   void buffer(VkBuffer &buffer, VkDeviceMemory &memory, void *&mapped,
               VkDeviceSize bytes, VkBufferUsageFlags usage) {
     VkBufferCreateInfo b{};
@@ -485,9 +396,6 @@ public:
     LOAD(vkCmdBindDescriptorSets);
     LOAD(vkCmdDispatch);
     LOAD(vkFlushMappedMemoryRanges);
-#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
-    candidatePush=reinterpret_cast<PFN_vkCmdPushConstants>(get(c.device,"vkCmdPushConstants"));
-#endif
 #undef LOAD
   }
   ~ResidentFg() {
@@ -497,9 +405,6 @@ public:
       c.interop->ReleaseSubmissionQueue();
       c.pending = false;
     }
-#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
-    destroyCameraCandidate();
-#endif
     fsr.reset(); // Borrowed image views must die before their Host histories.
     if (projectionPipeline) vkDestroyPipeline(c.device, projectionPipeline, nullptr);
     if (projectionDescriptorPool) vkDestroyDescriptorPool(c.device, projectionDescriptorPool, nullptr);
@@ -1027,21 +932,16 @@ public:
     counters = {};
     return result;
   }
-#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
   bool cameraHistoryAdjacent(uint64_t frame) const noexcept {
     return candidateHistory&&frame>candidatePreviousFrame&&frame-candidatePreviousFrame==1;
   }
   void noteCameraHistory(uint64_t frame,bool accepted) noexcept { candidateHistory=accepted;candidatePreviousFrame=frame; }
-  bool cameraCandidateRecorded() const noexcept {return candidateRecorded;}
 #endif
   void generate(const Params &params, bool deferSubmit = false,
                 bool providerInputsOnly = false, uint32_t providerSlot = 0,
                 bool providerSceneOnly = false, bool appendSubmission = false,
-                const ldb_fpb_projection::Projection *bodyProjection = nullptr
-#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
-                ,const ldb_camera::Matrix *cameraCandidateTransform = nullptr
-#endif
-                ) {
+                const ldb_fpb_projection::Projection *bodyProjection = nullptr) {
     // Uniforms, descriptors and the command pool are single-buffered. Waiting
     // here overlaps the previous export with the game's intervening CPU work,
     // while still preventing their reuse before the queue finished.
@@ -1091,10 +991,6 @@ public:
                            nullptr);
     if (!appendSubmission)
       begin();
-#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
-    candidateRecorded=false;
-    if(!providerInputsOnly&&cameraCandidateTransform)recordCameraCandidate(*cameraCandidateTransform);
-#endif
     VkBufferMemoryBarrier b{};
     b.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
     b.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;

@@ -5,8 +5,9 @@
 #include "semantic_generate_specialization.h"
 #include <memory>
 namespace {
-struct Params{float rows[96]{};uint32_t flags[4]{};float thresholds[4]{.0002f,.16f,0,.1f};};
-static_assert(sizeof(Params)==416,"FG uniform ABI");
+struct Params{float rows[96]{};uint32_t flags[4]{};float thresholds[4]{.0002f,.16f,0,.1f};float directRows[32]{};};
+static_assert(sizeof(Params)==544,"source FG uniform ABI");
+static_assert(offsetof(Params,directRows)==416,"legacy prefix ABI");
 std::vector<uint32_t> reference(float fallbackStart,uint32_t maskDilation){
     std::vector<uint32_t> fgShader(
         dxvk_capture::frameGenerateSpirv,
@@ -129,9 +130,11 @@ struct Test {
   auto* q=static_cast<const uint8_t*>(quality.mapped);out.insert(out.end(),q,q+groups*32);return out;
  }
 };
+std::vector<uint32_t> readWords(const std::filesystem::path& source){
+ std::ifstream file(source,std::ios::binary|std::ios::ate);if(!file)throw std::runtime_error("source SPIR-V");auto bytes=file.tellg();if(bytes<20||bytes%4)throw std::runtime_error("SPIR-V size");std::vector<uint32_t> words(size_t(bytes)/4);file.seekg(0);file.read(reinterpret_cast<char*>(words.data()),bytes);if(!file)throw std::runtime_error("SPIR-V read");return words;
+}
 void test(const std::filesystem::path& source){
- W=37;H=19;Test t;
- std::ifstream file(source,std::ios::binary|std::ios::ate);if(!file)throw std::runtime_error("source SPIR-V");auto bytes=file.tellg();if(bytes<20||bytes%4)throw std::runtime_error("SPIR-V size");std::vector<uint32_t> words(size_t(bytes)/4);file.seekg(0);file.read(reinterpret_cast<char*>(words.data()),bytes);if(!file)throw std::runtime_error("SPIR-V read");
+ W=37;H=19;Test t;auto words=readWords(source);
  unsigned cases=0;size_t checked=0;
  for(float fallback:{.28f,.8f,1.f})for(uint32_t dilation:{0u,1u}){
   auto old=reference(fallback,dilation);dxvk_capture::GenerateSpecialization spec(fallback,dilation);
@@ -142,11 +145,46 @@ void test(const std::filesystem::path& source){
    auto x=t.run(a,p),y=t.run(b,p);
    if(x!=y){auto mismatch=std::mismatch(x.begin(),x.end(),y.begin());throw std::runtime_error("FG parity mismatch case "+std::to_string(cases)+" byte "+std::to_string(mismatch.first-x.begin()));}
    checked+=x.size();++cases;
+   // Both identity directions exercise the fused branch; on provider export
+   // the direct flag must never affect any output.
+   for(unsigned n=0;n<2;++n)for(unsigned i=0;i<4;++i)p.directRows[n*16+i*5]=1;
+   p.flags[2]|=64u;
+   auto fused=t.run(b,p);
+   if(fused!=y)throw std::runtime_error("identity direct-path output changed");
   }
   vkDestroyPipeline(t.d.device,a,nullptr);vkDestroyPipeline(t.d.device,b,nullptr);
  }
  if(validationErrors.load())throw std::runtime_error("Vulkan validation errors");
  std::cout<<"FG specialization parity: "<<cases<<" cases "<<checked<<" bytes equal, zero validation errors\n";
 }
+void directTest(const std::filesystem::path& source){
+ W=32;H=32;Test t;auto words=readWords(source);
+ dxvk_capture::GenerateSpecialization spec(.28f,1);
+ auto pipe=t.make(words.data(),words.size()*4,&spec.info);
+ size_t checked=0;
+ for(bool prev:{false,true})for(auto shift:std::array<std::array<int,2>,3>{{{0,0},{4,-2},{-3,5}}})for(bool positiveW:{false,true}){
+  Params p{};for(unsigned n=0;n<6;++n)for(unsigned i=0;i<4;++i)p.rows[n*16+i*5]=1;
+  p.flags[0]=W;p.flags[1]=H;p.flags[3]=prev?64u:0u;
+  // Deliberately distinct directions: verify correct matrix selection.
+  for(unsigned n=0;n<2;++n){auto* m=p.directRows+n*16;m[0]=m[5]=m[10]=1;m[15]=positiveW?1.f:-1.f;
+   m[3]=2.f*float(n?-shift[0]:shift[0])/W;m[7]=-2.f*float(n?-shift[1]:shift[1])/H;}
+  auto out=t.run(pipe,p);
+  const int dx=prev?-shift[0]:shift[0],dy=prev?-shift[1]:shift[1];
+  const size_t motionOffset=t.pixels*12;
+  for(size_t i=0;i<t.pixels;++i){
+   int x=int(i%W),y=int(i/W),px=x+dx,py=y+dy;
+   bool ok=positiveW&&i%23!=0&&px>=0&&py>=0&&px<int(W)&&py<int(H);
+   float actual[2];std::memcpy(actual,out.data()+motionOffset+8*i,8);
+   if(!std::isfinite(actual[0])||!std::isfinite(actual[1])||
+      std::abs(actual[0]-(ok?float(dx):-999.f))>.001f||
+      std::abs(actual[1]-(ok?float(dy):-999.f))>.001f)
+    throw std::runtime_error("direct projection mismatch "+std::to_string(i));
+   ++checked;
+  }
+ }
+ vkDestroyPipeline(t.d.device,pipe,nullptr);
+ if(validationErrors.load())throw std::runtime_error("Vulkan validation errors");
+ std::cout<<"Direct camera helper: "<<checked<<" projections, zero mismatches, zero validation errors\n";
 }
-int main(int argc,char** argv){try{if(argc!=2)throw std::runtime_error("usage: semantic-generate-parity source.spv");test(argv[1]);return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+}
+int main(int argc,char** argv){try{if(argc!=3)throw std::runtime_error("usage: semantic-generate-parity source.spv probe.spv");test(argv[1]);directTest(argv[2]);return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

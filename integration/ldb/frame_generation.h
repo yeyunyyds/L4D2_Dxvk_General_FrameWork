@@ -1388,19 +1388,21 @@ struct State {
                 config().autoCapture
                     ? (captures < 32 && burstRemaining && now() >= nextCapture)
                     : captures < captureLimit;
-#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
-            ldb_camera::Matrix cameraTransform{};
-            const bool cameraPilot=readEnv(L"LDGF_RESIDENT_CAMERA_CANDIDATE")==L"1"&&
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+            // Source-built custom FG only. Existing scene/history/target
+            // gates above remain mandatory. This is not native phase authority.
+            ldb_camera::Matrix currentToPrevious{},previousToCurrent{};
+            const bool directCamera=readEnv(L"LDGF_RESIDENT_DIRECT_CAMERA")==L"1"&&
                 !generatedOnly&&!ResidentFg::wantsFsr()&&gpu->cameraHistoryAdjacent(frame)&&
-                ldb_camera::transform(previousMatrix,currentMatrix,cameraTransform);
-            gpu->generate(params,!captureDue,false,0,false,false,nullptr,cameraPilot?&cameraTransform:nullptr);
-            if(cameraPilot&&(frame<16||frame%120==0))
-              emit("resident_camera_candidate",uid,
-                   std::string("\"recorded\":")+(gpu->cameraCandidateRecorded()?"true":"false")+
-                   ",\"authority\":false,\"consumed\":false");
-#else
-            gpu->generate(params, !captureDue);
+                ldb_camera::transform(previousMatrix,currentMatrix,currentToPrevious)&&
+                ldb_camera::transform(currentMatrix,previousMatrix,previousToCurrent);
+            if(directCamera){
+              std::copy(currentToPrevious.begin(),currentToPrevious.end(),params.directRows.begin());
+              std::copy(previousToCurrent.begin(),previousToCurrent.end(),params.directRows.begin()+16);
+              params.flags[2]|=64u;
+            }
 #endif
+            gpu->generate(params, !captureDue);
             if (ResidentFg::wantsFsr()) {
               int status = gpu->generateFsr(currentMatrix, previousMatrix,
                                             frame, sourceIntervalMs, uiCopied,
@@ -1598,13 +1600,13 @@ struct State {
           (nearColourCopied ? 8u : 0u) |
           (config().dynamicModels ? 16u : 0u);
       gpu->advance();
-#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
       gpu->noteCameraHistory(frame,result==S_OK&&!generatedOnly&&!providerOnly&&!ResidentFg::wantsFsr()&&!partial);
 #endif
       history = true;
     } else {
       history = false;
-#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
       if(gpu)gpu->noteCameraHistory(frame,false);
 #endif
     }

@@ -222,20 +222,19 @@ jobs:
       - name: Compile actual custom FG caller with feature off and on
         run: |
           mkdir -p generated-resident
-          glslangValidator -V --target-env vulkan1.1 shaders/semantic_camera_snapshot.comp -o generated-resident/snapshot.spv
-          spirv-val --target-env vulkan1.1 generated-resident/snapshot.spv
-          python scripts/embed_spirv.py generated-resident/snapshot.spv generated-resident/semantic_camera_snapshot_spirv.h --symbol semanticCameraSnapshotSpirv --provenance shaders/semantic_camera_snapshot.comp
           PYTHONPATH=scripts python -c "from build_host_capture import generate_interop; from pathlib import Path; generate_interop(Path('dxvk-upstream'),Path('generated-resident/dxvk_interop.h'))"
           glslangValidator -V --target-env vulkan1.1 shaders/frame_generate.comp -o generated-resident/generate.spv
           spirv-val --target-env vulkan1.1 generated-resident/generate.spv
           python scripts/embed_spirv.py generated-resident/generate.spv generated-resident/semantic_generate_spirv.h --symbol semanticGenerateSpirv --provenance shaders/frame_generate.comp
-          for feature in "" "-DLDGF_RESIDENT_CAMERA_CANDIDATE=1" "-DLDGF_RESIDENT_SOURCE_SHADER=1"; do
+          for feature in "" "-DLDGF_RESIDENT_SOURCE_SHADER=1"; do
             x86_64-w64-mingw32-g++-posix -std=c++17 -DNOMINMAX -fsyntax-only $feature -Itools -Iintegration/ldb -Iintegration/fg -Igenerated-resident -Ivulkan-headers/include tests/semantic_resident_compile.cpp
           done
       - name: Full GF shader output parity
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/semantic_generate_parity.cpp -lvulkan -o /tmp/semantic-generate-parity
-          /tmp/semantic-generate-parity generated-resident/generate.spv
+          glslangValidator -V --target-env vulkan1.1 -DLDGF_DIRECT_CAMERA_TEST=1 shaders/frame_generate.comp -o generated-resident/direct-test.spv
+          spirv-val --target-env vulkan1.1 generated-resident/direct-test.spv
+          /tmp/semantic-generate-parity generated-resident/generate.spv generated-resident/direct-test.spv
   motion-replay-windows:
     needs: [changes, shaders]
     if: needs.changes.outputs.replay == 'true' || needs.changes.outputs.benchmark == 'true'
