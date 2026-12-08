@@ -31,15 +31,16 @@ int main(){
  converted.currentDepth=opaque<VkImage>(301);
  converted.motion=opaque<VkImage>(302);
  converted.output=opaque<VkImage>(303);
+ converted.mask=opaque<VkImage>(304);
  converted.fenceComplete=true;converted.historyUsed=true;
  float clip[16]{};
  clip[0]=clip[5]=clip[10]=clip[15]=1.f;
  auto s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
- assert(s.sameDevice && s.known==0x05fu && s.missing==0x1a0u);
+ assert(s.sameDevice && s.known==0x07fu && s.missing==0x180u);
  assert(s.frame.images[0]==now.depth&&s.frame.images[1]==old.depth);
  assert(s.frame.images[2]==nowPresent.color&&s.frame.images[3]==oldPresent.color);
  assert(s.frame.images[6]==converted.output);
- assert(s.frame.images[4]==now.color&&s.frame.images[5]==VK_NULL_HANDLE);
+ assert(s.frame.images[4]==now.color&&s.frame.images[5]==converted.mask);
  assert(s.frame.images[7]==VK_NULL_HANDLE&&s.frame.images[8]==VK_NULL_HANDLE);
  assert(!s.sdkReady());
  converted.output=now.color;
