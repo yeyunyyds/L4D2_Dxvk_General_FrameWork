@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "../fsr_backend_api.h"
+#include "fsr_gpu_snapshot.h"
+#include "fsr_gpu_convert.h"
+#include <cstring>
+
+// Preflight-only owner-scoped mapping to the existing 9-image official FSR
+// adapter. The missing slots must NOT be synthesized from copies of another
+// image: near-field history, HUD-free/pre-UI and output have distinct meaning.
+// Neither this structure nor its copied handles extends the owners' lifetime.
+namespace ldgf_fsr_stage {
+struct Status {
+  LdbFsrFrame frame{};
+  uint32_t known=0,missing=0x1ffu;
+  bool sameDevice=false,conversionFenced=false,projection=false;
+  bool sdkReady() const noexcept {
+    // A caller must additionally attest source phase, queue ordering,
+    // layouts, fences, and successful separate ownership of all nine slots.
+    return false;
+  }
+};
+inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
+                      const ldgf_fsr_snapshot::Snapshot::Resources& now,
+                      const ldgf_fsr_convert::Converter::PrivateOutputs& out,
+                      uint64_t sourceFrame,uint32_t generation,
+                      const float* oldClip,const float* nowClip) noexcept {
+  Status s{};
+  const bool owners=old.complete&&now.complete&&out.fenceComplete&&
+    old.device&&old.device==now.device&&now.device==out.device&&
+    old.queue&&old.queue==now.queue&&now.queue==out.queue&&
+    old.physical==now.physical&&old.family==now.family&&
+    old.width&&old.height&&old.width==now.width&&old.height==now.height&&
+    now.width==out.width&&now.height==out.height&&
+    old.colorFormat==now.colorFormat&&old.depthFormat==now.depthFormat&&
+    old.color&&now.color&&old.depth&&now.depth&&
+    out.currentDepth&&out.previousDepth&&out.motion&&
+    out.layout==VK_IMAGE_LAYOUT_GENERAL&&
+    old.color!=now.color&&old.depth!=now.depth&&
+    out.currentDepth!=out.previousDepth&&
+    out.currentDepth!=out.motion&&out.previousDepth!=out.motion;
+  s.sameDevice=owners;
+  if(!owners||!sourceFrame||!generation||!oldClip||!nowClip)return s;
+  s.frame.width=now.width;s.frame.height=now.height;s.frame.frame=sourceFrame;
+  s.frame.depthFormat=now.depthFormat;s.frame.finalFormat=now.colorFormat;
+  std::memcpy(s.frame.viewProjection,nowClip,16*sizeof(float));
+  s.projection=ldgf_depth::transform(nowClip,oldClip,s.frame.currentToPrevious);
+  s.conversionFenced=out.fenceComplete&&out.historyUsed;
+  s.frame.images[0]=now.depth;
+  s.frame.images[1]=old.depth;
+  s.frame.images[2]=now.color;
+  s.frame.images[3]=old.color;
+  s.known=0x0fu;
+  s.missing=0x1f0u; // 4=preUI 5=mask 6=output 7,8=near histories
+  // Converted depth and camera motion are physically owned by Converter,
+  // but they do NOT substitute for any missing legacy adapter slots.
+  return s;
+}
+} // namespace ldgf_fsr_stage
