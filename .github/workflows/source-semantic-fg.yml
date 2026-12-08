@@ -26,6 +26,8 @@ on:
       - 'shaders/semantic_motion_stats.comp'
       - 'shaders/semantic_camera_core.comp'
       - 'shaders/fsr_camera_inputs.comp'
+      - 'shaders/fsr_overlay_candidate.comp'
+      - 'tools/fsr_overlay_candidate_smoke.cpp'
       - 'tools/fsr_camera_inputs_smoke.cpp'
       - 'shaders/semantic_camera_snapshot.comp'
       - 'tools/semantic_camera_snapshot_smoke.cpp'
@@ -242,6 +244,13 @@ jobs:
           if grep -Eq 'OpAtomic|OpTypeRuntimeArray' fsr-camera-inputs.spvasm; then echo 'Unexpected unsafe shader resource'; exit 1; fi
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_camera_inputs_smoke.cpp -lvulkan -o /tmp/fsr-camera-inputs-smoke
           /tmp/fsr-camera-inputs-smoke fsr-camera-inputs.spv
+      - name: Check candidate HUD difference mask on headless Vulkan
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          glslangValidator -V --target-env vulkan1.1 shaders/fsr_overlay_candidate.comp -o fsr-overlay-candidate.spv
+          spirv-val --target-env vulkan1.1 fsr-overlay-candidate.spv
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_overlay_candidate_smoke.cpp -lvulkan -o /tmp/fsr-overlay-candidate-smoke
+          /tmp/fsr-overlay-candidate-smoke fsr-overlay-candidate.spv
       - name: Validate official FSR3 nine-resource trial frame admission
         if: needs.changes.outputs.core == 'true'
         run: |
