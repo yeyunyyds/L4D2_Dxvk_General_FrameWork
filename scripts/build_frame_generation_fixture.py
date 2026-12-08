@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import hashlib
 from prepare_research import ROOT
-out=ROOT/'.research/fg-fixture';out.mkdir(exist_ok=True)
+out=ROOT/'.research/fg-fixture';out.mkdir(parents=True,exist_ok=True)
 s=(ROOT/'tools/dxvk_host_capture.cpp').read_text().replace('#include "dxvk_capture_shared.h"','#include "dxvk_capture_shared.h"\n#include "frame_generation.h"')
 a=s.index('void draw(');b=s.index('void run(const Options& args)');s=s[:a]+s[b:]
 s=s.replace('LARGE_INTEGER frequency{}, start{}, stop{};', 'LARGE_INTEGER frequency{}, start{};').replace('    uint32_t background = D3DCOLOR_XRGB(16 + frame % 100, 32, 192);\n','')
@@ -35,7 +35,11 @@ s=s.replace('  capture.reset();\n  std::cout << "{\\"event\\":\\"completed\\",',
 p=out/'frame_generation_fixture.cpp';p.write_text(s)
 compiler=Path(os.environ.get('LDGF_FIXTURE_COMPILER',str(ROOT/'.research/windows-tools/root/usr/bin/x86_64-w64-mingw32-g++-posix')));env=os.environ.copy();env['PATH']=str(compiler.parent)+os.pathsep+env.get('PATH','');exe=out/'frame_generation_fixture.exe'
 source_shader=os.environ.get('LDGF_FIXTURE_SOURCE_SHADER')=='1'
-extra_includes=[Path(p) for p in os.environ.get('LDGF_FIXTURE_INCLUDES','').split(os.pathsep) if p]
+extra_includes=[Path(p).resolve(strict=True) for p in os.environ.get('LDGF_FIXTURE_INCLUDES','').split(os.pathsep) if p]
+if source_shader:
+ for name in ('semantic_generate_spirv.h','dxvk_interop.h','vulkan/vulkan.h'):
+  if not any((p/name).is_file() for p in extra_includes+[ROOT/'.research/bin',ROOT/'.research/sources/vulkan_headers/include']):
+   raise RuntimeError(f'Source fixture missing generated/dependency header: {name}')
 cmd=[str(compiler),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-cast-function-type','-static','-municode',*[f'-I{p}' for p in [ROOT/'tools',ROOT/'integration/ldb',ROOT/'tests',ROOT/'integration/fg',ROOT/'.research/bin',ROOT/'.research/sources/vulkan_headers/include',*extra_includes]],str(p),'-luser32','-luuid','-o',str(exe)]
 if source_shader: cmd.insert(1,'-DLDGF_RESIDENT_SOURCE_SHADER=1')
 subprocess.run(cmd,check=True,env=env)
