@@ -31,8 +31,16 @@ inline bool validFrameShape(const LdbFsrFrame& f) noexcept {
   const bool validColor=f.finalFormat==VK_FORMAT_B8G8R8A8_UNORM||
       f.finalFormat==VK_FORMAT_R8G8B8A8_UNORM;
   if(!validDepth||!validColor)return false;
-  for(float v:f.currentToPrevious)if(!std::isfinite(v))return false;
-  for(float v:f.viewProjection)if(!std::isfinite(v))return false;
+  bool matrixNonzero=false,projectionNonzero=false;
+  for(float v:f.currentToPrevious){
+    if(!std::isfinite(v))return false;
+    matrixNonzero|=(v!=0.f);
+  }
+  for(float v:f.viewProjection){
+    if(!std::isfinite(v))return false;
+    projectionNonzero|=(v!=0.f);
+  }
+  if(!matrixNonzero||!projectionNonzero)return false;
   for(uint32_t i=0;i<Slots;++i){
     if(!present(f.images[i]))return false;
     // Fail closed rather than implicitly accepting one image for two roles,
