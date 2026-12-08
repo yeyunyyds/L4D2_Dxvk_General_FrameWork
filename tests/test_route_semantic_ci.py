@@ -16,6 +16,11 @@ class Router(unittest.TestCase):
         self.assertEqual(select([],True),set(MODULES))
         self.assertEqual(select(["new_dependency.h"]),set(MODULES))
         self.assertEqual(select([".github/workflows/source-semantic-fg.yml"]),set(MODULES))
+    def test_geometry_submission(self):
+        # Leaf adapter is not included in any Host, Observer, or Resident binary.
+        self.assertEqual(select(["integration/semantic/geometry_submission.h",
+                                 "tests/semantic_geometry_submission_cases.cpp",
+                                 ".github/workflows/source-semantic-fg.yml"]),{"native"})
     def test_docs(self):
         self.assertEqual(select(["docs/research/example.md"]),set())
 if __name__=="__main__":unittest.main()

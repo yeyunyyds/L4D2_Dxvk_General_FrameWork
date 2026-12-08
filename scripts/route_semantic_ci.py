@@ -31,7 +31,7 @@ def select(paths,full=False):
         if not hits and not path.startswith(("docs/","research/")):
             return set(MODULES)
         # A shared semantic header can change any consumer's ABI/behavior.
-        if path.startswith("integration/semantic/") and pathlib.PurePosixPath(path).suffix in (".h",".hpp") and path not in ("integration/semantic/semantic_interval.h","integration/semantic/semantic_protection.h"):
+        if path.startswith("integration/semantic/") and pathlib.PurePosixPath(path).suffix in (".h",".hpp") and path not in ("integration/semantic/semantic_interval.h","integration/semantic/semantic_protection.h","integration/semantic/geometry_submission.h"):
             hits.update(("native","host","observer","replay","interval"))
         result.update(hits)
     if not result and any(p in CONTROL for p in paths):return set(MODULES)

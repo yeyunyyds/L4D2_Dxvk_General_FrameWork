@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Positive-only CPU upload recipe for the already tested semantic motion pass.
+// This is NOT native render-pass authority, Vulkan GPU ownership, or a mask.
+#include "geometry_cache.h"
+#include <memory>
+#include <vector>
+#include <utility>
+
+namespace ldgf::semantic::submission {
+constexpr uint32_t maxDraws=1024;
+enum class Status : uint8_t {
+  Prepared, InvalidFrame, InvalidResources, UnverifiedSource, UnorderedDraw,
+  MissingGeometry, MissingHistory, InvalidPalette, UnsupportedGeometry, Capacity
+};
+// These are obligations of an authoritative *native render producer*.
+// An x86 Studio diagnostic view serial or opaque pose hash is NOT proof.
+// No field may be inferred merely from a model name, render-call ordinal,
+// stable pointer address, a nonzero depth texel, or a previous frame mask.
+struct Proof {
+  Key key{}, previous{};
+  pose::Identity identity{};
+  geometry::Revision revision{};
+  uint64_t mainSequence=0, modelDrawSequence=0, worldDepthSequence=0;
+  uint64_t sceneSequence=0, presentSequence=0;
+  geometry::Space matrixSpace=geometry::Space::BoneToWorld;
+  bool entityIncarnationVerified=false, hardwareRevisionVerified=false;
+  bool nativeMainWorldPass=false, exactSkinningSpaceVerified=false;
+  bool opaqueDepthWriteVerified=false, positiveVisibilityVerified=false;
+  bool cameraDepthPixelAligned=false, gpuResourcesRetained=false;
+};
+// Owned CPU-side plan; the actual GPU uploader must *independently* acquire
+// and retain Vulkan resource leases before dispatch, and free them only
+// after the corresponding GPU timeline/fence retires.
+// The packet deliberately contains no Vulkan handles and cannot replace
+// incomplete category protection or authorize absence of model coverage.
+struct Batch {
+  Key key{}, previous{};
+  pose::Identity identity{};
+  geometry::Revision revision{};
+  std::shared_ptr<const geometry::Mesh> mesh;
+  Camera currentCamera{}, previousCamera{};
+  Resource currentDepth{}, previousDepth{};
+  std::vector<geometry::Draw> draws;
+  std::vector<motion::Affine> currentPalette, previousPalette;
+  bool valid() const noexcept {
+    return key.valid()&&previous.valid()&&bool(mesh)&&!draws.empty()&&
+      currentPalette.size()==previousPalette.size()&&!currentPalette.empty();
+  }
+};
+inline bool sameRevision(const geometry::Revision& a,const geometry::Revision& b) noexcept {
+  return !(a<b)&&!(b<a);
+}
+inline Status prepare(const Frame& current,const Frame& prior,const Proof& proof,
+                      const geometry::Cache& cache,const pose::History& poses,
+                      Batch& out) {
+  out={}; // Failed / retried input must never reuse the previous valid batch.
+  if(!current.key.valid()||!prior.key.valid()||!(current.key==proof.key)||
+     !(prior.key==proof.previous)||current.key.device!=prior.key.device||
+     current.key.generation!=prior.key.generation||
+     current.key.frame<=prior.key.frame||
+     current.key.frame-prior.key.frame!=1||current.depthEncoding!=prior.depthEncoding||
+     !current.camera.valid()||!prior.camera.valid()||
+     !(current.camera.extent==prior.camera.extent))
+    return Status::InvalidFrame;
+  const auto extent=current.camera.extent;
+  if(!current.depth.valid(current.key,extent)||!prior.depth.valid(prior.key,extent)||
+     !current.scene.valid(current.key,extent)||!prior.scene.valid(prior.key,extent)||
+     current.depth.id==prior.depth.id||current.scene.id==prior.scene.id)
+    return Status::InvalidResources;
+  if(!proof.identity.valid()||!proof.revision.valid()||
+     !proof.entityIncarnationVerified||!proof.hardwareRevisionVerified||
+     !proof.nativeMainWorldPass||!proof.exactSkinningSpaceVerified||
+     !proof.opaqueDepthWriteVerified||!proof.positiveVisibilityVerified||
+     !proof.cameraDepthPixelAligned||!proof.gpuResourcesRetained||
+     (proof.matrixSpace!=geometry::Space::BoneToWorld&&
+      proof.matrixSpace!=geometry::Space::PoseToWorld))
+    return Status::UnverifiedSource;
+  if(!proof.mainSequence||
+     !(proof.mainSequence<proof.modelDrawSequence&&
+       proof.modelDrawSequence<proof.worldDepthSequence&&
+       proof.worldDepthSequence<proof.sceneSequence&&
+       proof.sceneSequence<proof.presentSequence))
+    return Status::UnorderedDraw;
+  auto mesh=cache.find(proof.revision);
+  if(!mesh||!sameRevision(mesh->revision,proof.revision))
+    return Status::MissingGeometry;
+  const auto pair=poses.pair(current.key,proof.identity);
+  if(!pair||pair.count!=mesh->bind.size())return Status::MissingHistory;
+  if(mesh->ranges.size()>maxDraws)return Status::Capacity;
+  Batch candidate;
+  candidate.currentPalette.resize(pair.count);
+  candidate.previousPalette.resize(pair.count);
+  if(!geometry::normalize(*mesh,proof.matrixSpace,pair.current,pair.count,
+                          candidate.currentPalette.data())||
+     !geometry::normalize(*mesh,proof.matrixSpace,pair.previous,pair.count,
+                          candidate.previousPalette.data()))
+    return Status::InvalidPalette;
+  candidate.draws.resize(mesh->ranges.size());
+  auto planned=geometry::plan(*mesh,proof.identity.lod,proof.identity.body,pair,
+                              true,candidate.draws.data(),
+                              uint32_t(candidate.draws.size()));
+  if(planned.status==geometry::PlanStatus::Capacity)return Status::Capacity;
+  if(planned.status!=geometry::PlanStatus::Ready)return Status::UnsupportedGeometry;
+  candidate.draws.resize(planned.count);
+  candidate.key=current.key;
+  candidate.previous=prior.key;
+  candidate.identity=proof.identity;
+  candidate.revision=proof.revision;
+  candidate.mesh=std::move(mesh);
+  candidate.currentCamera=current.camera;
+  candidate.previousCamera=prior.camera;
+  candidate.currentDepth=current.depth;
+  candidate.previousDepth=prior.depth;
+  out=std::move(candidate);
+  return Status::Prepared;
+}
+} // namespace ldgf::semantic::submission

@@ -105,6 +105,8 @@ jobs:
           /tmp/semantic_studio_layout_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_geometry_cache_cases.cpp -o /tmp/semantic_geometry_cache_cases
           /tmp/semantic_geometry_cache_cases
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_geometry_submission_cases.cpp -o /tmp/semantic_geometry_submission_cases
+          /tmp/semantic_geometry_submission_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_protection_cases.cpp -o /tmp/semantic_protection_cases
           /tmp/semantic_protection_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_interval_cases.cpp -o /tmp/semantic_interval_cases
@@ -121,6 +123,8 @@ jobs:
           /tmp/semantic_motion_sanitized
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_pose_cases.cpp -o /tmp/semantic_pose_sanitized
           /tmp/semantic_pose_sanitized
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_geometry_submission_cases.cpp -o /tmp/semantic_geometry_submission_sanitized
+          /tmp/semantic_geometry_submission_sanitized
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_protection_cases.cpp -o /tmp/semantic_protection_sanitized
           /tmp/semantic_protection_sanitized
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_interval_cases.cpp -o /tmp/semantic_interval_sanitized
