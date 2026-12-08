@@ -5,6 +5,10 @@ on:
     paths:
       - 'integration/semantic/**'
       - 'tools/semantic_motion_smoke.cpp'
+      - 'tools/semantic_vulkan_fixture.h'
+      - 'tools/semantic_interval_smoke.cpp'
+      - 'scripts/semantic_hud_capture_audit.py'
+      - 'tests/test_semantic_hud_capture_audit.py'
       - 'tools/semantic_motion_replay/**'
       - 'scripts/semantic_motion_replay.py'
       - 'tests/semantic_replay_fixture.py'
@@ -92,6 +96,10 @@ jobs:
           spirv-val --target-env vulkan1.1 semantic-interval-mask.spv
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -Itools/host_extension tools/host_extension/depth_math_test.cpp -o /tmp/host-depth-math
           /tmp/host-depth-math
+      - name: Execute interval mask on headless Vulkan
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Iintegration/semantic tools/semantic_interval_smoke.cpp -lvulkan -o /tmp/semantic-interval-smoke
+          /tmp/semantic-interval-smoke semantic-interval-mask.spv
       - name: Execute real graphics pipeline on headless Vulkan
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Iintegration/semantic tools/semantic_motion_smoke.cpp -lvulkan -o /tmp/semantic-motion-smoke
@@ -114,6 +122,7 @@ jobs:
             host-vert.spv
             host-frag.spv
             host-stats.spv
+            semantic-interval-mask.spv
   motion-replay-windows:
     needs: shaders
     runs-on: windows-2022
@@ -152,6 +161,7 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -p test_semantic_geometry_probe.py -v
       - run: python -m unittest discover -s tests -p test_live_model_refresh.py -v
+      - run: python -m unittest discover -s tests -p test_semantic_hud_capture_audit.py -v
       - run: python -m unittest discover -s tests -p test_semantic_game_probe.py -v
       - run: python -m unittest discover -s tests -p test_rt_game_probe.py -v
       - uses: actions/upload-artifact@v4
