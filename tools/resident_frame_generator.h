@@ -981,8 +981,12 @@ public:
                             ? uint32_t(providerUi(activeProviderSlot))
                         : n >= 11 ? uint32_t(CurrentNearBefore) + n - 11
                                   : (n == 10 ? uint32_t(Mask) : n);
-        infos[n] = {(n < 8 || n >= 11) ? sampler : VK_NULL_HANDLE,
-                    images[slot].view, images[slot].layout};
+        const bool sampled = n < 8 || (n >= 11 && n < 15);
+        // Storage descriptor layout is the layout at dispatch. It may
+        // differ from this history image's prior completed submission.
+        infos[n] = {sampled ? sampler : VK_NULL_HANDLE,
+                    images[slot].view,
+                    sampled ? images[slot].layout : VK_IMAGE_LAYOUT_GENERAL};
         writes[n].pImageInfo = &infos[n];
       }
     }

@@ -10,7 +10,7 @@ s=(ROOT/'tools/dxvk_host_capture.cpp').read_text().replace('#include "dxvk_captu
 a=s.index('void draw(');b=s.index('void run(const Options& args)');s=s[:a]+s[b:]
 s=s.replace('LARGE_INTEGER frequency{}, start{}, stop{};', 'LARGE_INTEGER frequency{}, start{};').replace('    uint32_t background = D3DCOLOR_XRGB(16 + frame % 100, 32, 192);\n','')
 pos=s.index('void run(const Options& args)');s=s[:pos]+'#include "frame_generation_scene.h"\n\n'+s[pos:]
-s=s.replace('      hr(device->Reset(&params), "Reset");','      fgFixtureReset();\n      const HRESULT resetResult=device->Reset(&params);\n      ldb_fg::reset(device.get(),++fgFixtureUid,resetResult);\n      hr(resetResult,"Reset");')
+s=s.replace('      hr(device->Reset(&params), "Reset");','      fgFixtureReset();\n      ldb_fg::beforeReset(device.get());\n      const HRESULT resetResult=device->Reset(&params);\n      ldb_fg::reset(device.get(),++fgFixtureUid,resetResult);\n      hr(resetResult,"Reset");')
 a=s.index('    draw(device.get(), frame,');b=s.index('\n  }\n  capture.reset();',a)
 s=s[:a]+r'''    if(ldb_fg::readEnv(L"LDB_FG_FIXTURE_CAPTURE_CLOCK")==L"1" && (frame==2||frame==7||frame==10)) Sleep(frame==7?21000:2300);
     fgFixtureScene(device.get(),frame,params.BackBufferWidth,params.BackBufferHeight);
