@@ -16,7 +16,7 @@ class Converter {
  VkDescriptorSetLayout setLayout{};VkPipelineLayout layout{};
  VkPipeline pipeline{};VkDescriptorPool descriptorPool{};VkDescriptorSet descriptor{};
  struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};};
- Image depthPrevious,depthCurrent,motion;
+ Image depthPrevious,depthCurrent,motion,output;
  VkImageView sourcePrevious{},sourceCurrent{};
  bool pending=false,completed=false,usedHistory=false;
 #define CVT_FN(n) PFN_##n n=nullptr
@@ -148,7 +148,7 @@ class Converter {
     (depthProps.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)!=0,
     "FSR input raw depth cannot be sampled");
   getMemory(physical,&memory);
-  for(VkFormat format:{VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT}){
+  for(VkFormat format:{VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R8G8B8A8_UNORM}){
    VkFormatProperties props{};getFormats(physical,format,&props);
    ldgf_depth::require(
     (props.optimalTilingFeatures&
@@ -169,6 +169,7 @@ class Converter {
   make(depthPrevious,VK_FORMAT_R32_SFLOAT);
   make(depthCurrent,VK_FORMAT_R32_SFLOAT);
   make(motion,VK_FORMAT_R32G32_SFLOAT);
+  make(output,VK_FORMAT_R8G8B8A8_UNORM);
   sourcePrevious=makeView(old.depth,old.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
   sourceCurrent=makeView(now.depth,now.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
   VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -238,8 +239,9 @@ class Converter {
   // First pass initializes ALL descriptor-bound writable images,
   // including depthCurrent which is only a history placeholder initially.
   // Second pass keeps completed previous depth in GENERAL for imageLoad.
-  Image* targets[]={&depthPrevious,&depthCurrent,&motion};
-  for(unsigned i=0;i<3;++i){
+  Image* targets[]={&depthPrevious,&depthCurrent,&motion,&output};
+  for(unsigned i=0;i<4;++i){
+   if(!first&&i==3)continue; // output target remains GENERAL
    if(!first&&i==0)continue; // previous depth is read-only on second pass
    Image* out=targets[i];
    VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -298,7 +300,7 @@ public:
   if(sampler&&vkDestroySampler)vkDestroySampler(device,sampler,nullptr);
   if(sourceCurrent&&vkDestroyImageView)vkDestroyImageView(device,sourceCurrent,nullptr);
   if(sourcePrevious&&vkDestroyImageView)vkDestroyImageView(device,sourcePrevious,nullptr);
-  drop(motion);drop(depthCurrent);drop(depthPrevious);
+  drop(output);drop(motion);drop(depthCurrent);drop(depthPrevious);
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
   if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
  }
@@ -309,13 +311,14 @@ public:
  struct PrivateOutputs {
   VkDevice device{};
   VkQueue queue{};
-  VkImage previousDepth{},currentDepth{},motion{};
+  VkImage previousDepth{},currentDepth{},motion{},output{};
   VkImageLayout layout=VK_IMAGE_LAYOUT_GENERAL;
   uint32_t width=0,height=0;
   bool fenceComplete=false,historyUsed=false;
  };
  PrivateOutputs outputs() const noexcept {
-  return {device,queue,depthPrevious.image,depthCurrent.image,motion.image,
+  return {device,queue,depthPrevious.image,depthCurrent.image,
+          motion.image,output.image,
           VK_IMAGE_LAYOUT_GENERAL,width,height,completed,usedHistory};
  }
  Result run(IDirect3DDevice9* d,const Resources& previous,
