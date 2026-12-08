@@ -2,9 +2,14 @@
 
 The new uploaded user log (3)(2), schema 11: 96 full kind2 samples,
 96 direct Array2 source callers / outer RenderView, 92 client DLL
-.rdata vptr-pair positives, 4 negatives. Untrusted 4 are exactly the
-magazine rack and snack machine prop models; do not infer their module,
-handle or model class from their addresses.
+.rdata vptr-pair positives, 4 negatives. The other four samples are magazine rack/snack machine models.
+Independent RTTI resolution against the previously supplied exact
+engine(5).dll (SHA256 d4518007...ecc1db3) identified a unique
+engine load base of 0x0E470000. Their two vptrs 0x0E806D2C and
+0x0E806CD0 correspond to engine CStaticProp at respectively
+RVA 0x396D2C (RTTI subobject offset 4) and RVA 0x396CD0 (offset 12).
+They are legitimate engine-owned static-prop objects, not broken
+client pointers, and must NOT be decoded as C_BaseEntity or EHANDLE.
 
 Offline reverse mapping the 92 positive client IClientRenderable vptrs
 to the EXACT uploaded client(6).dll PE RTTI tables identifies a single
@@ -53,3 +58,7 @@ At next sample only: compare repeating handle raw/serial across
 views, check class and model revision continuity, then bind to the
 already-existing pose history as observed evidence. Stage depth
 visibility and GPU leases are still independent gates.
+
+## Log completeness
+
+The archive contains schema 11 sampled data through t=120 seconds, not a DONE trailer. Its view and bridge counters cease advancing by t=115, so its logging duration is less than the requested 180 seconds. Nevertheless all three sparse sample categories reached their 96-row cap, 96/96 Array2 palette reads were finite, and the client/engine class split above covers all observed Array2 samples. No game crash or accepted native Present can be inferred from this log's missing trailer alone.
