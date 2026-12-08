@@ -1,0 +1,58 @@
+# Source-semantic FG: native-camera-projected actor triage
+
+No new runtime hook, DLL or source modification. This is a bounded
+offline reader of already collected Studio Observer Schema15 and,
+optionally, the same HostPlugins.zip model manifest. It does not
+require any game installation or process access.
+
+## Run
+
+From the repository root, with Python 3.10 or newer:
+
+    python scripts/semantic_projected_bone_triage.py "LDGF-Studio-Observer (2)(7).zip" --model-bundle "HostPlugins.zip" --output projected-bone-report.json
+
+The script requires strict same-thread, consecutive COHORT RenderView
+view IDs, 1..100 ms GetTickCount gap, verified CBaseHandle entry and
+serial, exact model identity/body/LOD and unique same-view samples.
+Only kind=0 BoneToWorld palettes with LOD0 and the native camera's
+matched 1920x1200 (or other actual logged size) are ranked. The model
+index is a *manifest match only*, not a loaded mesh or revision proof.
+Unknown LOD, gaps, duplicate handles, missing cameras and mismatched
+identity fail closed.
+
+For each valid pair it projects bone origins with actual old/current
+camera clips; A uses current bones in the old camera, B uses previous
+bones in the old camera. The A/B difference is bone-origin motion in
+native resolution pixels, not skin-surface coverage. A candidate
+requires p95 >= 0.5 px and at least one visible bone origin above
+0.5 px. A successful candidate only selects the next real-mesh
+raster test; it can NEVER trigger generated-frame replacement.
+
+## Real previously uploaded Schema15 analysis (December 8, 2026)
+
+Against the actual uploaded LDGF-Studio-Observer (2)(7).zip and
+HostPlugins.zip manifest: 48 views with camera evidence; 180 unique
+time/LOD/model-index-qualified adjacent pairs, **zero** candidate
+pairs above the 0.5-pixel bone-origin p95 threshold. Highest was
+Smoker, p95 0.185661 native px in views 2->3 (31 ms). Charger in
+views 3->4 measured p95 0.061056 px (47 ms).
+
+Skips: nonzero LOD 118, manifest miss 235, view timing 52, bones
+offscreen 10, invalid pose rows 23. These are screening categories,
+not a complete accounting of all render records.
+
+The independent real-mesh *surface* raster replay documented in
+product-semantic-actor-motion-triage.md likewise found no positive
+Spitter/Charger sample. Bone-origins cannot rule out rotational
+surface motion, so this result does not prove semantic FG is useless.
+It does mean there is no **qualified, visibly moving model-pixel
+sample** from the current capture.
+
+## Next step
+
+Collect a bounded real combat / moving-survivor capture and rerun
+this exact tool. For the top candidates, reuse the verified local
+LDG1 geometry and perform pixel coverage/motion A/B with exact
+source camera and LOD. Require visible model pixels, world depth,
+accepted original Present and sound resource lifetimes before
+enabling optional output. Keep existing FG untouched otherwise.
