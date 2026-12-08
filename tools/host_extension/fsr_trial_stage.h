@@ -40,6 +40,8 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
     nowPresent.colorFormat==now.colorFormat&&
     oldPresent.color&&nowPresent.color&&
     oldPresent.color!=nowPresent.color&&
+    oldPresent.color!=old.color&&oldPresent.color!=now.color&&
+    nowPresent.color!=old.color&&nowPresent.color!=now.color&&
     old.device&&old.device==now.device&&now.device==out.device&&
     old.queue&&old.queue==now.queue&&now.queue==out.queue&&
     old.physical==now.physical&&old.family==now.family&&
