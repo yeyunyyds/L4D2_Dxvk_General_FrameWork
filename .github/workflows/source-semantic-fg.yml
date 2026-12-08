@@ -32,6 +32,7 @@ on:
       - 'tools/semantic_generate_specialization.h'
       - 'tools/semantic_generate_parity.cpp'
       - 'integration/ldb/frame_generation.h'
+      - 'integration/ldb/semantic_scene_capture.h'
       - 'tests/semantic_resident_compile.cpp'
       - 'tools/semantic_camera_core_smoke.cpp'
       - 'scripts/route_semantic_ci.py'

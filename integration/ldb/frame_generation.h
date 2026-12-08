@@ -5,6 +5,9 @@
 #if defined(_WIN64)
 #include "fsr_presenter_api.h"
 #include "frame_math.h"
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+#include "semantic_scene_capture.h"
+#endif
 #include "resident_frame_generator.h"
 #include "asteria_host_control.h"
 #include <array>
@@ -226,6 +229,9 @@ struct State {
 
   ldb_camera::Candidate candidate;
   ldb_camera::Matrix currentMatrix{}, previousMatrix{};
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+  ldb_camera::SceneCapture cameraCapture{};
+#endif
 
   uint64_t frame = 0, draws = 0, generated = 0, logical = 0, sceneColor = 0,
            sceneDepth = 0, previousColor = 0, previousDepth = 0;
@@ -609,6 +615,9 @@ struct State {
     }
   }
   void clearFrame() {
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+    cameraCapture={};
+#endif
     candidate = {};
     scene = false;
     nearSeen = false;
@@ -854,7 +863,7 @@ struct State {
                ",\"physical_device\":" + quote(gpu->deviceName()));
     }
   }
-  void sceneCopy(uint32_t uid) {
+  void sceneCopy(uint32_t uid, const D3DVIEWPORT9 *requestedNear = nullptr) {
     if (scene || !candidate.matches || candidate.conflict)
       return;
 
@@ -865,12 +874,27 @@ struct State {
         !ds.get() || id(rt.get()) != sceneColor || id(ds.get()) != sceneDepth)
       return;
 
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+    // Read the outgoing full viewport before SetViewport. A generic RT/DS
+    // switch, clear, or already-near beforeDraw cannot qualify this path.
+    D3DVIEWPORT9 outgoing{};
+    const bool observedViewport=requestedNear&&SUCCEEDED(device->GetViewport(&outgoing));
+#else
+    (void)requestedNear;
+#endif
     auto saved = candidate;
     ensureGpu(ds.get());
     candidate = saved;
     transfer(ds.get(), ResidentFg::CurrentDepth);
     currentMatrix = candidate.matrix;
     scene = true;
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+    const bool preNear=requestedNear&&requestedNear->MinZ==0&&requestedNear->MaxZ>0&&requestedNear->MaxZ<=.2f;
+    const bool full=observedViewport&&outgoing.X==0&&outgoing.Y==0&&outgoing.Width==gpu->width&&outgoing.Height==gpu->height&&
+        outgoing.MinZ==0&&outgoing.MaxZ==1&&requestedNear->X==0&&requestedNear->Y==0&&
+        requestedNear->Width==gpu->width&&requestedNear->Height==gpu->height;
+    cameraCapture={frame,sceneColor,sceneDepth,generation,candidate.sequence,uid,preNear,full};
+#endif
 
     if (frame < 16)
       emit("scene", uid,
@@ -945,7 +969,7 @@ struct State {
       return;
 
     if (next->MinZ == 0 && next->MaxZ > 0 && next->MaxZ <= .2f) {
-      sceneCopy(uid);
+      sceneCopy(uid,next);
       if (!config().fastInputs || config().viewmodel)
         nearSeen = scene;
     } else
@@ -1107,6 +1131,9 @@ struct State {
     int64_t generatedStart = 0;
     bool wrote = false, ready = false, fsrWarmup = false;
     bool presenterInputValid = false;
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+    bool directCaptureEligible=false;
+#endif
     uint32_t presenterInputFlags = 0;
     HRESULT extra = S_OK;
     Com<IDirect3DSurface9> back;
@@ -1118,6 +1145,10 @@ struct State {
       Com<IDirect3DSwapChain9> primary;
       hr(device->GetSwapChain(0, primary.put()), "FG primary swapchain");
       bool primaryChain = !chain || chain == primary.get();
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+      directCaptureEligible=primaryChain&&!partial&&scene&&!candidate.conflict&&gpu&&
+          cameraCapture.eligible(frame,generation,uid,sceneColor,sceneDepth,nearTarget,nearDraws,nearColourCopied&&!nearInvalid);
+#endif
 
       if (!disabled && !paused && !partial && primaryChain && scene &&
           !candidate.conflict &&
@@ -1393,9 +1424,17 @@ struct State {
             // gates above remain mandatory. This is not native phase authority.
             ldb_camera::Matrix currentToPrevious{},previousToCurrent{};
             const bool directCamera=readEnv(L"LDGF_RESIDENT_DIRECT_CAMERA")==L"1"&&
-                !generatedOnly&&!ResidentFg::wantsFsr()&&gpu->cameraHistoryAdjacent(frame)&&
+                !generatedOnly&&!ResidentFg::wantsFsr()&&directCaptureEligible&&gpu->cameraHistoryAdjacent(frame)&&
                 ldb_camera::transform(previousMatrix,currentMatrix,currentToPrevious)&&
                 ldb_camera::transform(currentMatrix,previousMatrix,previousToCurrent);
+            if(readEnv(L"LDGF_RESIDENT_DIRECT_CAMERA")==L"1"&&(frame<16||frame%120==0))
+              emit("direct_camera_gate",uid,
+                   std::string("\"pre_near_request\":")+(cameraCapture.preNear?"true":"false")+
+                   ",\"full_viewport\":"+(cameraCapture.fullViewport?"true":"false")+
+                   ",\"capture_eligible\":"+(directCaptureEligible?"true":"false")+
+                   ",\"history_adjacent\":"+(gpu->cameraHistoryAdjacent(frame)?"true":"false")+
+                   ",\"direct_enabled\":"+(directCamera?"true":"false")+
+                   ",\"native_phase_certified\":false");
             if(directCamera){
               std::copy(currentToPrevious.begin(),currentToPrevious.end(),params.directRows.begin());
               std::copy(previousToCurrent.begin(),previousToCurrent.end(),params.directRows.begin()+16);
@@ -1601,7 +1640,7 @@ struct State {
           (config().dynamicModels ? 16u : 0u);
       gpu->advance();
 #if defined(LDGF_RESIDENT_SOURCE_SHADER)
-      gpu->noteCameraHistory(frame,result==S_OK&&!generatedOnly&&!providerOnly&&!ResidentFg::wantsFsr()&&!partial);
+      gpu->noteCameraHistory(frame,result==S_OK&&directCaptureEligible&&!generatedOnly&&!providerOnly&&!ResidentFg::wantsFsr()&&!partial);
 #endif
       history = true;
     } else {
