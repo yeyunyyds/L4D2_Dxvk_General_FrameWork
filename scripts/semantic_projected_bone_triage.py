@@ -14,6 +14,14 @@ import zipfile
 
 LIMIT = 80 * 1024 * 1024
 PAIR_GAP_MS = 100
+UINT32_MODULUS = 1 << 32
+
+
+def tick_gap(previous, current):
+    """Unsigned GetTickCount elapsed milliseconds, including 32-bit rollover."""
+    if not (0 <= previous < UINT32_MODULUS and 0 <= current < UINT32_MODULUS):
+        raise ValueError('invalid GetTickCount domain')
+    return (current - previous) % UINT32_MODULUS
 FIELDS = re.compile(r'(?:^|\s)(\w+)=([^ ]*)')
 
 
@@ -107,7 +115,7 @@ def analyze(lines, manifest=None):
             try:
                 d = fields(line)
                 v, t, tick = (int(d[k]) for k in ('view', 'thread', 'tick'))
-                if v <= 0 or t <= 0 or tick < 0 or v in views:
+                if v <= 0 or t <= 0 or not 0 <= tick < UINT32_MODULUS or v in views:
                     raise ValueError('ambiguous view')
                 views[v] = (t, tick)
             except (ValueError, KeyError) as e:
@@ -116,6 +124,14 @@ def analyze(lines, manifest=None):
             d = fields(line)
             if not (d.get('kind') == '0' and d.get('call') == '1' and d.get('camera') == '4'):
                 continue
+            # A malformed second observation must not leave an earlier
+            # apparently valid camera eligible for motion qualification.
+            try:
+                suspect_view = int(d['view'])
+                if suspect_view in cameras:
+                    conflicts.add(('camera', suspect_view))
+            except (KeyError, ValueError):
+                pass
             try:
                 v = int(d['view'])
                 wh = tuple(int(x) for x in d['screen'].split(','))
@@ -131,6 +147,14 @@ def analyze(lines, manifest=None):
             d = fields(line)
             if d.get('kind') != '0' or d.get('status') != '5' or d.get('handle_status') != '6':
                 continue
+            # Treat any extra claimed pose for the same verified view/handle
+            # as ambiguous even when its matrix later fails validation.
+            try:
+                suspect_key = (int(d['view']), int(d['ref_handle'], 16))
+                if suspect_key in records:
+                    conflicts.add(('pose', *suspect_key))
+            except (KeyError, ValueError):
+                pass
             try:
                 v = int(d['view'])
                 raw = int(d['ref_handle'], 16)
@@ -165,7 +189,7 @@ def analyze(lines, manifest=None):
         if v not in views or v - 1 not in views or views[v][0] != views[v - 1][0]:
             reasons['view_thread_gap'] += 1
             continue
-        dt = views[v][1] - views[v - 1][1]
+        dt = tick_gap(views[v - 1][1], views[v][1])
         if not 1 <= dt <= PAIR_GAP_MS:
             reasons['view_time_gap'] += 1
             continue
