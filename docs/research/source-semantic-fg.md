@@ -301,3 +301,26 @@ or a second scene camera arriving while a copy is pending, permanently
 terminates this bounded two-frame pilot; no unpresented history is promoted.
 This remains **source-copy sequencing evidence**, never a valid FSR3
 dispatch token or proof of correct depth/motion.
+
+
+## P8-A private GPU depth and motion compute conversion (December 8, 2026)
+
+The opt-in two-copy Host pilot now has an independent same-device GPU
+conversion stage after the **second matched successful primary Present**.
+The Host includes the pinned SPIR-V for shaders/fsr_camera_inputs.comp.
+Two consecutive raw depth snapshots are processed by two ordered Vulkan
+compute submissions: the previous depth is converted to R32F, then current
+depth to R32F while writing RG32F camera-only motion. The second pass uses
+ldgf_depth::transform(currentClip,previousClip) when a reprojection exists.
+Images and barriers remain private, and submission fences are waited before
+reporting LDGF_FSR_GPU_CONVERT. Only the experimental CMake and runtime
+opt-ins enable this; ordinary Host builds do not compile it.
+
+The new RG32F shader was checked independently on Vulkan against seven
+pixel-level cases, including incorrect depths, history, direction and
+invalid projection. The converter is **not yet game-validated** and needs
+a successful Windows feature-on build. It does not certify scene-world
+depth or HUD segmentation, synthesize bone-aware flow, lease images to
+FidelityFX, invoke FSR3, replace Present, or establish an FPS improvement.
+Because it uses synchronous GPU fences, it is unsuitable for normal
+gameplay even after build success.
