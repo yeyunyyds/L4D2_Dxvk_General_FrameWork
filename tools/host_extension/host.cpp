@@ -43,6 +43,7 @@ struct State {
  ldgf_host_pose::Frame currentPose{},previousPose{};
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
  ldgf_fsr_receipt::Tracker trialSource;
+ uint32_t trialGpuChecks=0;
 #endif
 };
 std::array<State,8> states{};
@@ -63,6 +64,60 @@ State* find(uint32_t id,bool create=false){
  if(create)for(auto& s:states)if(!s.id){s=State{};s.id=id;return &s;}
  return nullptr;
 }
+#if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
+// Only a bounded, read-only descriptor/QI probe. No colors, depth pixels,
+// Vulkan commands, game hooks, generated frames or image leases are exported.
+bool trialImage(IDirect3DSurface9* surface, uint32_t width, uint32_t height,
+                bool depth, VkImage& image, VkImageLayout& layout,
+                VkImageCreateInfo& info) {
+ if(!surface)return false;
+ ldgf_depth::Ref<ID3D9VkInteropTexture> tex;
+ if(FAILED(surface->QueryInterface(__uuidof(ID3D9VkInteropTexture),
+    reinterpret_cast<void**>(tex.put())))||!tex.p)return false;
+ info={VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+ if(FAILED(tex->GetVulkanImageInfo(&image,&layout,&info))||!image)
+  return false;
+ return info.imageType==VK_IMAGE_TYPE_2D &&
+        info.extent.width==width && info.extent.height==height &&
+        info.extent.depth==1 && info.mipLevels==1 &&
+        info.arrayLayers==1 && info.samples==VK_SAMPLE_COUNT_1_BIT &&
+        layout!=VK_IMAGE_LAYOUT_UNDEFINED &&
+        (info.usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0 &&
+        (depth ? (info.format==VK_FORMAT_D24_UNORM_S8_UINT ||
+                  info.format==VK_FORMAT_D32_SFLOAT_S8_UINT ||
+                  info.format==VK_FORMAT_D32_SFLOAT)
+               : info.format!=VK_FORMAT_UNDEFINED);
+}
+void trialGpuReadOnly(State& s, IDirect3DDevice9* device, uint32_t uid) {
+ if(s.trialGpuChecks>=12 || !device || !logFile)return;
+ ++s.trialGpuChecks;
+ ldgf_depth::Ref<IDirect3DSurface9> color,depth;
+ D3DVIEWPORT9 vp{};
+ bool viewport=SUCCEEDED(device->GetViewport(&vp))&&
+     vp.X==0&&vp.Y==0&&vp.Width>=64&&vp.Height>=64&&
+     vp.Width<=4096&&vp.Height<=4096&&
+     vp.MinZ==0.f&&vp.MaxZ==1.f;
+ bool gotColor=SUCCEEDED(device->GetRenderTarget(0,color.put()))&&color.p;
+ bool gotDepth=SUCCEEDED(device->GetDepthStencilSurface(depth.put()))&&depth.p;
+ VkImage cImage{},dImage{};
+ VkImageLayout cLayout=VK_IMAGE_LAYOUT_UNDEFINED,dLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+ VkImageCreateInfo cInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+ VkImageCreateInfo dInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+ bool cOk=viewport&&gotColor&&trialImage(color.p,vp.Width,vp.Height,
+                                          false,cImage,cLayout,cInfo);
+ bool dOk=viewport&&gotDepth&&trialImage(depth.p,vp.Width,vp.Height,
+                                          true,dImage,dLayout,dInfo);
+ // Final Present-bound RT can contain HUD, and currently bound depth can
+ // be stale or absent: neither is proof of the authoritative scene phase.
+ std::fprintf(logFile,
+  "LDGF_FSR_SURFACE uid=%u generation=%u viewport=%u,%u valid_viewport=%u color=%u depth=%u image_pair=%u color_format=%u depth_format=%u color_layout=%u depth_layout=%u source_qualified=0 gpu_owned=0 color_pixels=0 world_depth_certified=0\\n",
+  uid,s.generation,vp.Width,vp.Height,unsigned(viewport),unsigned(cOk),
+  unsigned(dOk),unsigned(cOk&&dOk&&cImage!=dImage),
+  unsigned(cInfo.format),unsigned(dInfo.format),
+  unsigned(cLayout),unsigned(dLayout));
+ std::fflush(logFile);
+}
+#endif
 void report(const char* event,const State& s,uint32_t uid,int32_t result=0){
  if(!logFile)return;
  std::fprintf(logFile,"LDGF_HOST event=%s device=%u generation=%u uid=%u hr=%08x view=%u frames=%u cameras=%u poses=%u rejected=%u orphan=%u camera_since=%u pose_since=%u depth_ok=%u depth=%u,%u,%u\n",
@@ -83,6 +138,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
  case ldb_host::DeviceCreated:
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.reset(s->generation);
+  s->trialGpuChecks=0;
 #endif
   report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
@@ -103,6 +159,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->before=true;s->lastBefore=e->uid;
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.before(e->uid);
+  trialGpuReadOnly(*s,e->device,e->uid);
 #endif
   break;
  case ldb_host::AfterPresent:{
