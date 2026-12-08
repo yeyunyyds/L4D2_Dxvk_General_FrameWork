@@ -32,16 +32,23 @@ int main(){
  converted.motion=opaque<VkImage>(302);
  converted.output=opaque<VkImage>(303);
  converted.mask=opaque<VkImage>(304);
+ converted.neutralBefore=opaque<VkImage>(305);
+ converted.neutralAfter=opaque<VkImage>(306);
+ converted.neutralNearProtectedOff=true;
  converted.fenceComplete=true;converted.historyUsed=true;
  float clip[16]{};
  clip[0]=clip[5]=clip[10]=clip[15]=1.f;
  auto s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
- assert(s.sameDevice && s.known==0x07fu && s.missing==0x180u);
+ assert(s.sameDevice && s.known==0x1ffu && s.missing==0);
  assert(s.frame.images[0]==now.depth&&s.frame.images[1]==old.depth);
  assert(s.frame.images[2]==nowPresent.color&&s.frame.images[3]==oldPresent.color);
  assert(s.frame.images[6]==converted.output);
  assert(s.frame.images[4]==now.color&&s.frame.images[5]==converted.mask);
- assert(s.frame.images[7]==VK_NULL_HANDLE&&s.frame.images[8]==VK_NULL_HANDLE);
+ assert(s.frame.images[7]==converted.neutralBefore&&
+        s.frame.images[8]==converted.neutralAfter);
+ assert(s.nearProtectionDisabled && !s.sdkReady());
+ assert(s.semanticUncertified==0x1b0u);
+ assert((s.frame.flags&4u)==0);
  assert(!s.sdkReady());
  converted.output=now.color;
  s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
@@ -51,6 +58,14 @@ int main(){
  s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
  assert(!s.sameDevice&&s.known==0);
  converted.fenceComplete=true;
+ converted.neutralAfter=converted.neutralBefore;
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ assert(!s.sameDevice&&s.known==0);
+ converted.neutralAfter=opaque<VkImage>(306);
+ converted.neutralNearProtectedOff=false;
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ assert(!s.sameDevice&&s.known==0);
+ converted.neutralNearProtectedOff=true;
  converted.mask=nowPresent.color; // mask cannot alias final backbuffer
  s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
  assert(!s.sameDevice&&s.known==0);
