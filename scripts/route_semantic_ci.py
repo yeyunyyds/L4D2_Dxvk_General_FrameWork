@@ -17,7 +17,7 @@ RULES={
  "geometry":("scripts/semantic_geometry_probe.py","tests/test_semantic_geometry_probe.py","tests/test_live_model_refresh.py","tools/host_extension/prepare_live_models.py","tools/host_extension/refresh_live_models.py"),
  "game":("scripts/semantic_game_probe.py","scripts/run_semantic_game_probe.ps1","scripts/rt_game_probe.py","tests/test_semantic_game_probe.py","tests/test_rt_game_probe.py"),
  "audit":("scripts/semantic_hud_capture_audit.py","tests/test_semantic_hud_capture_audit.py"),
- "resident":("integration/ldb/semantic_scene_capture.h","shaders/frame_generate.comp","tools/frame_generate_spirv.h","tools/semantic_generate_specialization.h","tools/semantic_generate_parity.cpp","tools/resident_frame_generator.h","integration/ldb/frame_generation.h","tests/semantic_resident_compile.cpp","shaders/semantic_camera_snapshot.comp","integration/ldb/frame_math.h","integration/ldb/camera_state.h","tools/dxvk_capture_shared.h","scripts/embed_spirv.py"),
+ "resident":("tests/frame_generation_scene.h","scripts/build_frame_generation_fixture.py","scripts/verify_resident_runtime_fixture.py","integration/ldb/semantic_scene_capture.h","shaders/frame_generate.comp","tools/frame_generate_spirv.h","tools/semantic_generate_specialization.h","tools/semantic_generate_parity.cpp","tools/resident_frame_generator.h","integration/ldb/frame_generation.h","tests/semantic_resident_compile.cpp","shaders/semantic_camera_snapshot.comp","integration/ldb/frame_math.h","integration/ldb/camera_state.h","tools/dxvk_capture_shared.h","scripts/embed_spirv.py"),
 }
 CONTROL={".github/workflows/source-semantic-fg.yml","scripts/route_semantic_ci.py","tests/test_route_semantic_ci.py"}
 def select(paths,full=False):

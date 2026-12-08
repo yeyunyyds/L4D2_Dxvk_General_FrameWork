@@ -10,7 +10,7 @@ s=(ROOT/'tools/dxvk_host_capture.cpp').read_text().replace('#include "dxvk_captu
 a=s.index('void draw(');b=s.index('void run(const Options& args)');s=s[:a]+s[b:]
 s=s.replace('LARGE_INTEGER frequency{}, start{}, stop{};', 'LARGE_INTEGER frequency{}, start{};').replace('    uint32_t background = D3DCOLOR_XRGB(16 + frame % 100, 32, 192);\n','')
 pos=s.index('void run(const Options& args)');s=s[:pos]+'#include "frame_generation_scene.h"\n\n'+s[pos:]
-s=s.replace('      hr(device->Reset(&params), "Reset");','      fgFixtureReset();\n      const HRESULT resetResult=device->Reset(&params);\n      ldb_fg::reset(device.get(),frame,resetResult);\n      hr(resetResult,"Reset");')
+s=s.replace('      hr(device->Reset(&params), "Reset");','      fgFixtureReset();\n      const HRESULT resetResult=device->Reset(&params);\n      ldb_fg::reset(device.get(),++fgFixtureUid,resetResult);\n      hr(resetResult,"Reset");')
 a=s.index('    draw(device.get(), frame,');b=s.index('\n  }\n  capture.reset();',a)
 s=s[:a]+r'''    if(ldb_fg::readEnv(L"LDB_FG_FIXTURE_CAPTURE_CLOCK")==L"1" && (frame==2||frame==7||frame==10)) Sleep(frame==7?21000:2300);
     fgFixtureScene(device.get(),frame,params.BackBufferWidth,params.BackBufferHeight);
@@ -21,7 +21,7 @@ s=s[:a]+r'''    if(ldb_fg::readEnv(L"LDB_FG_FIXTURE_CAPTURE_CLOCK")==L"1" && (fr
     bool generatedExpected=ldb_fg::readEnv(L"LDB_FG_FIXTURE_EXPECT_NO_FSR")!=L"1" && (ldb_fg::readEnv(L"LDB_FG_FIXTURE_CASE")!=L"thin_effect" || dxvk_capture::ResidentFg::wantsFsr()) && ldb_fg::config().enabled && frame!=0 && int(frame)!=args.resetFrame && !((special||quality)&&(frame==2||frame==3)) && !(dxvk_capture::ResidentFg::wantsFsr() && quality && frame==4);
     Com<IDirect3DSwapChain9> chain;
     if(frame%2)hr(device->GetSwapChain(0,chain.put()),"FG fixture swapchain");
-    HRESULT result=ldb_fg::present(device.get(),frame,[&](){
+    HRESULT result=ldb_fg::present(device.get(),++fgFixtureUid,[&](){
       bool generated=generatedExpected&&(ldb_fg::config().generatedOnly||calls==0);
       fgFixtureCheck(device.get(),frame,params.BackBufferWidth,params.BackBufferHeight,generated,calls++);
       if(failure && frame==2)return D3DERR_INVALIDCALL;
@@ -33,8 +33,11 @@ s=s[:a]+r'''    if(ldb_fg::readEnv(L"LDB_FG_FIXTURE_CAPTURE_CLOCK")==L"1" && (fr
 '''+s[b:]
 s=s.replace('  capture.reset();\n  std::cout << "{\\"event\\":\\"completed\\",','  capture.reset();\n  fgFixtureReset();\n  ldb_fg::destroy(device.get());\n  std::cout << "{\\"event\\":\\"completed\\",')
 p=out/'frame_generation_fixture.cpp';p.write_text(s)
-compiler=ROOT/'.research/windows-tools/root/usr/bin/x86_64-w64-mingw32-g++-posix';env=os.environ.copy();env['PATH']=str(compiler.parent)+os.pathsep+env.get('PATH','');exe=out/'frame_generation_fixture.exe'
-cmd=[str(compiler),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-cast-function-type','-static','-municode',*[f'-I{p}' for p in [ROOT/'tools',ROOT/'integration/ldb',ROOT/'tests',ROOT/'.research/bin',ROOT/'.research/sources/vulkan_headers/include']],str(p),'-luser32','-luuid','-o',str(exe)]
+compiler=Path(os.environ.get('LDGF_FIXTURE_COMPILER',str(ROOT/'.research/windows-tools/root/usr/bin/x86_64-w64-mingw32-g++-posix')));env=os.environ.copy();env['PATH']=str(compiler.parent)+os.pathsep+env.get('PATH','');exe=out/'frame_generation_fixture.exe'
+source_shader=os.environ.get('LDGF_FIXTURE_SOURCE_SHADER')=='1'
+extra_includes=[Path(p) for p in os.environ.get('LDGF_FIXTURE_INCLUDES','').split(os.pathsep) if p]
+cmd=[str(compiler),'-std=c++17','-O2','-Wall','-Wextra','-Werror','-Wno-cast-function-type','-static','-municode',*[f'-I{p}' for p in [ROOT/'tools',ROOT/'integration/ldb',ROOT/'tests',ROOT/'integration/fg',ROOT/'.research/bin',ROOT/'.research/sources/vulkan_headers/include',*extra_includes]],str(p),'-luser32','-luuid','-o',str(exe)]
+if source_shader: cmd.insert(1,'-DLDGF_RESIDENT_SOURCE_SHADER=1')
 subprocess.run(cmd,check=True,env=env)
 fsr=ROOT/'.research/fsr-backend/windows/LDBFsrBackend64.dll'
 if fsr.exists():

@@ -1,5 +1,6 @@
 #pragma once
 inline Com<IDirect3DSurface9> fgFixtureTarget;
+inline uint32_t fgFixtureUid=0;
 inline void fgFixtureReset() { fgFixtureTarget.reset(); }
 void fgFixtureScene(IDirect3DDevice9 *device, uint32_t frame, uint32_t width,
                     uint32_t height) {
@@ -10,16 +11,16 @@ void fgFixtureScene(IDirect3DDevice9 *device, uint32_t frame, uint32_t width,
                                   D3DMULTISAMPLE_NONE, 0, FALSE,
                                   fgFixtureTarget.put(), nullptr),
        "FG fixture HDR");
-  ldb_fg::boundary(device, frame);
+  ldb_fg::boundary(device, ++fgFixtureUid);
   hr(device->SetRenderTarget(0, fgFixtureTarget.get()), "FG fixture bind HDR");
   D3DVIEWPORT9 full{0, 0, width, height, 0, 1};
-  ldb_fg::viewport(device, &full, frame);
+  ldb_fg::viewport(device, &full, ++fgFixtureUid);
   hr(device->SetViewport(&full), "FG fixture viewport");
-  ldb_fg::boundary(device, frame);
+  ldb_fg::boundary(device, ++fgFixtureUid);
   hr(device->Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
                    D3DCOLOR_XRGB(16 + frame, 32, 120), 1, 0),
      "FG fixture clear");
-  ldb_fg::clear(device, frame, S_OK);
+  ldb_fg::clear(device, ++fgFixtureUid, S_OK);
   Com<IDirect3DVertexShader9> vs;
   const DWORD code[] = {
       0xfffe0200, 0x0010fffe, 0x42415443, 0x1c,       0,          0xfffe0200,
@@ -70,10 +71,10 @@ void fgFixtureScene(IDirect3DDevice9 *device, uint32_t frame, uint32_t width,
     Vertex vertices[] = {
         {x0, y0, z, 1}, {x1, y0, z, 1}, {x0, y1, z, 1}, {x1, y1, z, 1}};
     hr(device->SetPixelShaderConstantF(0, color.data(), 1), "FG fixture color");
-    ldb_fg::beforeDraw(device, frame);
+    ldb_fg::beforeDraw(device, ++fgFixtureUid);
     HRESULT result = device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices,
                                              sizeof(Vertex));
-    ldb_fg::afterDraw(device, frame, result);
+    ldb_fg::afterDraw(device, ++fgFixtureUid, result);
     hr(result, "FG fixture Draw");
   };
   auto projection = [&](float shift) {
@@ -161,7 +162,11 @@ void fgFixtureScene(IDirect3DDevice9 *device, uint32_t frame, uint32_t width,
        "FG fixture deliberately unusable world depth");
   perspectiveScene = false;
   D3DVIEWPORT9 nearView{0, 0, width, height, 0, .1f};
-  ldb_fg::viewport(device, &nearView, frame);
+  // Deliberate generic boundary before the near request: old capture remains
+  // valid for legacy FG, but the new direct gate must reject this frame.
+  if(frame==2&&ldb_fg::readEnv(L"LDGF_FIXTURE_GENERIC_BOUNDARY")==L"1")
+    ldb_fg::boundary(device,++fgFixtureUid);
+  ldb_fg::viewport(device, &nearView, ++fgFixtureUid);
   hr(device->SetViewport(&nearView), "FG fixture near");
   bool mixedNear = ldb_fg::readEnv(L"LDB_FG_FIXTURE_NEAR_CASE") != L"normal";
   bool zeroDepth =
@@ -173,10 +178,10 @@ void fgFixtureScene(IDirect3DDevice9 *device, uint32_t frame, uint32_t width,
               << std::flush;
   if (mixedNear) {
     // A real near pass may clear before drawing and repeat a target boundary.
-    ldb_fg::boundary(device, frame);
+    ldb_fg::boundary(device, ++fgFixtureUid);
     HRESULT clear = device->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0,
                                   zeroDepth ? 0.f : 1.f, 0);
-    ldb_fg::clear(device, frame, clear);
+    ldb_fg::clear(device, ++fgFixtureUid, clear);
     hr(clear, "FG fixture near clear");
     hr(device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE),
        "FG fixture near no depth writes");
@@ -200,11 +205,11 @@ void fgFixtureScene(IDirect3DDevice9 *device, uint32_t frame, uint32_t width,
   quad(.72f * width, .7f * height, .9f * width, .95f * height, .05f,
        {.9f, .9f, .08f, 1});
   if (mixedNear) {
-    ldb_fg::boundary(device, frame);
+    ldb_fg::boundary(device, ++fgFixtureUid);
     hr(device->SetRenderTarget(0, fgFixtureTarget.get()),
        "FG fixture same near target rebind");
     // SetRenderTarget resets the D3D9 viewport; re-enter the near range.
-    ldb_fg::viewport(device, &nearView, frame);
+    ldb_fg::viewport(device, &nearView, ++fgFixtureUid);
     hr(device->SetViewport(&nearView), "FG fixture near viewport after rebind");
     quad(.73f * width, .73f * height, .87f * width, .9f * height, .04f,
          {.95f, .95f, .04f, 1});
@@ -217,10 +222,10 @@ void fgFixtureScene(IDirect3DDevice9 *device, uint32_t frame, uint32_t width,
            float(stripeStart + (i + 1) * 4), height * .89f, .03f,
            {i % 2 ? .98f : .9f, .9f, .08f, 1});
   }
-  ldb_fg::viewport(device, &full, frame);
+  ldb_fg::viewport(device, &full, ++fgFixtureUid);
   hr(device->SetViewport(&full), "FG fixture full");
   hr(device->EndScene(), "FG fixture end");
-  ldb_fg::boundary(device, frame);
+  ldb_fg::boundary(device, ++fgFixtureUid);
   hr(device->SetRenderTarget(0, back.get()), "FG fixture restore backbuffer");
   hr(device->StretchRect(fgFixtureTarget.get(), nullptr, back.get(), nullptr,
                          D3DTEXF_NONE),
