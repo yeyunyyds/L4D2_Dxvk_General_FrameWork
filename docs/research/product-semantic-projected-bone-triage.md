@@ -97,3 +97,31 @@ model geometry, actual world depth, native Present order and GPU
 resource ownership remain mandatory downstream. Synthetic tests cover
 90-degree stationary-origin rotation, scale-only changes, degenerate
 basis matrices, wrong LOD and long view gaps. Old FG is untouched.
+
+## P6: exact cached-model vertex projection reference (December 8, 2026)
+
+`scripts/semantic_surface_vertex_probe.py` adds a portable offline reference
+that validates an LDG1 binary against its entire SHA-256 digest, original
+MDL/VVD/VTX source revision hashes, model checksum, full geometry bounds,
+range indices and bone count. It selects indexed vertices of the observed
+body-specific LOD0 submodels, excludes marked special/flex ranges, and
+deterministically subsamples at most 20,000 vertices.
+
+For a **previously verified** Schema15 same-handle consecutive kind=0 pair,
+the caller supplies old/new BoneToWorld palettes plus corresponding actual
+native camera clips. The reference composes each palette with the LDG1
+cached inverse-bind transforms (do not omit this step), skins original
+vertices, then measures previous-camera previous-pose vs previous-camera
+current-pose pixel displacement at exact native resolution. It preserves
+camera-only separation, counts projectable vertices, and emits p95 and
+fraction above 0.5 px. A stationary bone-origin with rotated attached
+surface can therefore register a real **vertex** displacement.
+
+The P6 result is deliberately `verified_LDG1_vertex_projection_only`, not
+`real_local_derived_model_geometry_and_Schema15_pose` accepted by the
+strict raster pixel gate. It does **not** certify triangle pixels,
+alpha-tested coverage, world-depth occlusion, exact render visibility,
+accepted native Present, or an FG quality win. Hints cannot authorize
+output substitution. The module provides an isolated reference API;
+automatic vetted-pair + mesh invocation and real pixel rasterization
+remain separate tasks. Existing FG and main remain unchanged.
