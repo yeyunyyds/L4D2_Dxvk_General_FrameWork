@@ -56,6 +56,8 @@ on:
       - 'tools/host_extension/fsr_trial_receipt.h'
       - 'tools/host_extension/fsr_surface_identity.h'
       - 'tools/host_extension/fsr_gpu_snapshot.h'
+      - 'tools/host_extension/fsr_trial_stage.h'
+      - 'tools/host_extension/fsr_trial_stage_test.cpp'
       - 'tools/host_extension/fsr_gpu_pair.h'
       - 'tests/semantic_fsr_gpu_pair_cases.cpp'
       - 'tests/semantic_fsr_surface_identity_cases.cpp'
@@ -530,6 +532,11 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/host-extension-gpu-pilot -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON
           cmake --build build/host-extension-gpu-pilot --config Release --target LDBHostExtension --parallel
+      - name: Execute isolated Host FSR3 partial-resource lease tests
+        run: |
+          cmake --build build/host-extension-gpu-pilot --config Release --target fsr_trial_stage_test --parallel
+          & build/host-extension-gpu-pilot/Release/fsr_trial_stage_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Host FSR3 resource lease contract failed' }
       - name: Verify native DLL load, exports and bounded message decoding
         shell: pwsh
         run: |
