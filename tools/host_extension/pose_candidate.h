@@ -10,18 +10,30 @@ struct Frame {
  struct Item {Pose p{};bool conflict=false;};
  std::array<Item,8> items{};
  void clear(){view=frame=count=0;}
- void add(const Pose& p){
+ bool add(const Pose& p){
+  // Reject legacy pointer hashes even if their integer is handle-shaped.
+  if(p.h.version!=ldgf_bridge::VerifiedPoseVersion||
+     !ldgf_bridge::validRefEHandle(p.h.identity)||
+     !p.h.view||!p.h.bones||p.h.bones>ldgf_bridge::MaxBones)return false;
   if(view!=p.h.view){clear();view=p.h.view;}
   for(uint32_t i=0;i<count;++i)if(items[i].p.h.identity==p.h.identity&&items[i].p.h.kind==p.h.kind){
    const auto& q=items[i].p;
    if(std::memcmp(&q.h,&p.h,sizeof(p.h))||std::memcmp(q.matrices,p.matrices,p.h.bones*48u))items[i].conflict=true;
-   return;
+   return false;
   }
-  if(count<items.size()){items[count].p=p;items[count].conflict=false;++count;}
+  if(count<items.size()){items[count].p=p;items[count].conflict=false;++count;return true;}
+  return false;
  }
 };
 inline bool same(const Pose& a,const Pose& b){
- return a.h.kind==b.h.kind&&a.h.identity==b.h.identity&&a.h.checksum==b.h.checksum&&a.h.lod==b.h.lod&&a.h.body==b.h.body&&a.h.skin==b.h.skin&&a.h.bones==b.h.bones&&a.h.flags==b.h.flags&&!std::memcmp(a.h.modelName,b.h.modelName,64);
+ return a.h.version==ldgf_bridge::VerifiedPoseVersion&&
+        b.h.version==ldgf_bridge::VerifiedPoseVersion&&
+        ldgf_bridge::validRefEHandle(a.h.identity)&&
+        a.h.kind==b.h.kind&&a.h.identity==b.h.identity&&
+        a.h.checksum==b.h.checksum&&a.h.lod==b.h.lod&&
+        a.h.body==b.h.body&&a.h.skin==b.h.skin&&
+        a.h.bones==b.h.bones&&a.h.flags==b.h.flags&&
+        !std::memcmp(a.h.modelName,b.h.modelName,64);
 }
 struct Summary{uint32_t pairs=0,bones=0,moving=0;};
 inline Summary pairs(const Frame& current,const Frame& previous,uint32_t frame){

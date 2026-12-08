@@ -1,4 +1,4 @@
-LDGF Camera Core live pilot — Host schema 11 (diagnostic only)
+LDGF Camera Core live pilot — Host schema 12 (diagnostic only)
 
 This is a single-file replacement for the existing experimental Host extension.
 It reuses the existing ordered observer and native depth snapshot path; no
@@ -24,3 +24,14 @@ or failed Present. No generated frames or game output modification.
 Rollback: restore the backed-up DLL after exiting game and Host.
 
 Schema 10 remains frozen at 8bdd694af28833ca301067aee302e805c480dd12.
+
+Host schema 12: accepts both original diagnostic PoseType=2
+(identity is an unverified pointer hash) and new VerifiedPoseType=3,
+Version2 (identity is a producer-verified raw CBaseHandle containing
+entry/serial). Only Type3 enters pose history; old Type2 is logged
+as LDGF_POSE_LEGACY and cannot match across frames. This is NOT
+independent entity-list lifetime verification, confirmed native
+Present or depth visibility. Logs LDGF_POSE_EHANDLE with stored and
+explicit native_present_verified=0. Camera-only GPU behavior is
+unchanged. Install alongside Observer 0.2.5 in a local offline
+session; restore both prior DLLs to roll back.

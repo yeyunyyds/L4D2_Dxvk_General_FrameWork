@@ -89,14 +89,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
    ldgf_host_pose::Summary pairs{};
    if(s->currentPose.count&&s->currentPose.view==s->view&&s->poseSince){
     pairs=ldgf_host_pose::pairs(s->currentPose,s->previousPose,s->frames);
-    if(pairs.pairs)std::fprintf(logFile,"LDGF_POSE_PAIRS view=%u frame=%u pairs=%u bones=%u moving_pairs=%u candidate_identity=1\n",s->view,s->frames,pairs.pairs,pairs.bones,pairs.moving);
+    if(pairs.pairs)std::fprintf(logFile,"LDGF_POSE_PAIRS view=%u frame=%u pairs=%u bones=%u moving_pairs=%u raw_handle_witness=1 certified=0\n",s->view,s->frames,pairs.pairs,pairs.bones,pairs.moving);
     s->currentPose.frame=s->frames;s->previousPose=s->currentPose;s->currentPose.clear();
    }else{s->currentPose.clear();s->previousPose.clear();}
    const auto& g=s->gpuHistory;
    if(g.view&&g.frame==s->frames&&g.view==s->view&&s->cameraSince){
     ++s->gpuAccepted;
-    std::fprintf(logFile,"LDGF_CORE_ACCEPT device=%u generation=%u burst=%u view=%u frame=%u capture_uid=%u present_uid=%u temporal=%u view_delta=%.9g clip_delta=%.9g pose_pairs=%u paired_bones=%u moving_pose_pairs=%u candidate_identity=1 camera_only=1 certified=0\n",
-     s->id,s->generation,s->gpuBursts,g.view,g.frame,g.uid,e->uid,unsigned(g.temporal),double(g.viewDelta),double(g.clipDelta),pairs.pairs,pairs.bones,pairs.moving);
+    std::fprintf(logFile,"LDGF_CORE_ACCEPT device=%u generation=%u burst=%u view=%u frame=%u capture_uid=%u present_uid=%u temporal=%u view_delta=%.9g clip_delta=%.9g pose_pairs=%u paired_bones=%u moving_pose_pairs=%u raw_handle_witness_pairs=%u camera_only=1 certified=0\n",
+     s->id,s->generation,s->gpuBursts,g.view,g.frame,g.uid,e->uid,unsigned(g.temporal),double(g.viewDelta),double(g.clipDelta),pairs.pairs,pairs.bones,pairs.moving,pairs.pairs);
    }else if(g.view){
     // An accepted Present without this exact capture cannot promote history.
     s->gpuHistory={};
@@ -222,7 +222,7 @@ bool openLog(){
  wchar_t* tail=wcsrchr(path,L'\\');
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
  if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
- std::fprintf(logFile,"LDGF_HOST schema=11 x64 diagnostic_only=1 camera_core=1 live_raster_candidate=0 gpu_stats=0 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=2,1,1 world_depth_verified=0\n");std::fflush(logFile);return true;
+ std::fprintf(logFile,"LDGF_HOST schema=12 x64 diagnostic_only=1 camera_core=1 live_raster_candidate=0 gpu_stats=0 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=2,1,1 world_depth_verified=0\n");std::fflush(logFile);return true;
 }
 }
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV1(uint32_t version,ldb_host::Api* out){
@@ -242,13 +242,25 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   std::fprintf(logFile,"LDGF_DEPTH_MARKER view=%u uid=%u kind=%u call=%u flags=%08x available=%u extent=%u,%u format=%u\n",c.view,m->uid,c.kind,c.call,c.flags,s->depthOk,s->depthWidth,s->depthHeight,s->depthFormat);
   gpuProbe(*s,c,m->device,m->uid);
   report("camera",*s,m->uid);
- }else if(m->type==ldgf_bridge::PoseType){
+ }else if(m->type==ldgf_bridge::PoseType||
+          m->type==ldgf_bridge::VerifiedPoseType){
   ldgf_bridge::Pose p{};
-  if(!ldgf_bridge::pose(m->data,m->bytes,p)||p.h.view!=s->view){++s->rejected;return;}
+  const bool verified=m->type==ldgf_bridge::VerifiedPoseType;
+  const bool parsed=verified?
+      ldgf_bridge::verifiedPose(m->data,m->bytes,p):
+      ldgf_bridge::pose(m->data,m->bytes,p);
+  if(!parsed||p.h.view!=s->view){++s->rejected;return;}
   ++s->poses;++s->poseSince;
-  s->currentPose.add(p);
-  std::fprintf(logFile,"LDGF_POSE device=%u generation=%u uid=%u view=%u kind=%u identity=%08x checksum=%08x bones=%u bytes=%u\n",
-   s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,p.h.checksum,p.h.bones,m->bytes);
+  if(!verified){
+   std::fprintf(logFile,"LDGF_POSE_LEGACY device=%u generation=%u uid=%u view=%u kind=%u identity_hash=%08x bones=%u verified_handle=0 history=0\n",
+     s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,p.h.bones);
+  }else{
+   const bool stored=s->currentPose.add(p);
+   std::fprintf(logFile,"LDGF_POSE_EHANDLE device=%u generation=%u uid=%u view=%u kind=%u raw=%08x entry=%u serial=%u checksum=%08x bones=%u stored=%u native_present_verified=0 depth_visibility_verified=0\n",
+     s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,
+     p.h.identity&0xfffu,p.h.identity>>12,p.h.checksum,p.h.bones,
+     unsigned(stored));
+  }
  }else ++s->rejected;
 }
 BOOL WINAPI DllMain(HINSTANCE h,DWORD reason,LPVOID){

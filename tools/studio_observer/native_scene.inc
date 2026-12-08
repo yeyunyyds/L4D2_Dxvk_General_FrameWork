@@ -163,6 +163,18 @@ bool bridgeCamera(NativeScene& n){
 bool bridgePose(const RecordSample& s,DWORD view){
  if(bridgeMode.load()!=1||s.status!=5||!s.entity||!s.checksum||(s.kind!=0&&s.kind!=2)||!s.bones||s.bones>ldgf_bridge::MaxBones)return false;
  BridgeLease lease;if(!lease.open(nativeDevice.load(),GetCurrentThreadId()))return false;
+ // Only one message per existing pose. A verified producer-side EHANDLE
+ // witness selects Type3; unsupported objects retain diagnostic Type2.
+ if(s.handleStatus==static_cast<DWORD>(studio_probe::ClientHandleStatus::FieldObserved)
+    &&ldgf_bridge::validRefEHandle(s.observedRefHandle)){
+  ldgf_bridge::VerifiedPose p{};
+  auto& h=p.h;h.view=view;h.kind=s.kind;h.refEHandle=s.observedRefHandle;
+  h.checksum=s.checksum;h.lod=s.lod;h.body=s.body;h.skin=s.skin;
+  h.bones=s.bones;h.flags=s.flags;
+  std::memcpy(h.modelName,s.modelName.data(),64);
+  std::memcpy(p.matrices,s.matrices.data(),s.bones*48u);
+  return lease.send(ldgf_bridge::VerifiedPoseType,&p,sizeof(h)+s.bones*48u);
+ }
  ldgf_bridge::Pose p{};auto& h=p.h;h.view=view;h.kind=s.kind;
  h.identity=ldgf_bridge::identity(s.entity,s.instanceWord,s.checksum);
  h.checksum=s.checksum;h.lod=s.lod;h.body=s.body;h.skin=s.skin;h.bones=s.bones;h.flags=s.flags;

@@ -1,4 +1,4 @@
-"""Offline, fail-closed Schema 13/14 Studio cohort evidence. No game access."""
+"""Offline, fail-closed Schema 13/14/15 Studio cohort evidence. No game access."""
 import argparse
 from collections import Counter, defaultdict
 import json
@@ -43,9 +43,9 @@ def vec(text, count):
 def analyze(lines, kind=2):
     headers = [l for l in lines if l.startswith('LDGF_STUDIO_OBSERVER ')]
     if len(headers) != 1:
-        raise ValueError('requires exactly one Schema 13/14 header')
+        raise ValueError('requires exactly one Schema 13/14/15 header')
     schema = fields(headers[0]).get('schema')
-    if schema not in ('13','14') or kind not in (0,2) or (kind==0 and schema!='14'):
+    if schema not in ('13','14','15') or kind not in (0,2) or (kind==0 and schema not in ('14','15')):
         raise ValueError('unsupported schema or record kind')
     views = {}
     for line in lines:

@@ -1,4 +1,4 @@
-LDGF Studio observer 0.2.4 (L4N x86 plugin)
+LDGF Studio observer 0.2.5 (L4N x86 plugin)
 ================================================
 Extract bin/ into the Left 4 Dead 2 game root, the folder containing
 left4dead2.exe. Install path: bin/neko/plugins/LDGFStudioObserver.dll.
@@ -43,3 +43,11 @@ Schema 13 (0.2.3): fixes the pinned C_ServerRagdoll model-renderable vtable RVA 
 Schema 14 (0.2.4): in the existing Studio single-model DrawModel hook, the first 36 bytes of source ModelRenderInfo_t expose pRenderable at offset +24. When exact pinned caller RVA 0x6a35d, outer RenderView, client DLL SHA and resident method bytes all match, perform the SAME bounded read-only primary-class vtable and +0x178 CBaseHandle verification as Array2. This is enabled for sparse SAMPLE and consecutive COHORT kind0 snapshots. Client class types not on the exact whitelist, other game render passes, engine static props or unknown modules fail closed; record only by-value ref_handle/slot/serial and client_class. It is NOT Present certification, actual depth visibility, model asset revision or automatic GF motion. No added Hook, virtual call, GPU work or new shader.
 
 Schema 14 actor follow-up: exact client(6).dll RTTI extends the read-only whitelist to C_SurvivorBot (8; renderable RVA 0x5d88ec, primary 0x5d89a4) and C_TerrorPlayer (9; 0x5b63e4, primary 0x5b649c). Both primary vtable slot 2 methods use the already validated +0x178 CBaseHandle source layout. All existing SHA, in-memory code, same-view and primary-vptr checks remain mandatory. C_CombatWeaponClone and C_ViewmodelAttachmentModel stay untrusted. No new hook, shader or GF motion activation.
+
+Schema 15 (0.2.5) transmits a source-verified serialized CBaseHandle
+via LDGF bridge Pose Type 3/Version 2 for each already-bounded kind0/2
+palette with handle_status=6. Otherwise it sends the old Type 2
+pointer-hash diagnostic (never authenticated Host history). Same L4N
+hooks, same pose budget, no new graphics effects, no added messages.
+Install only with matching experimental Host schema 12, and restart
+the local/offline game after replacement.

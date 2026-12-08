@@ -7,6 +7,9 @@
 #include <initializer_list>
 namespace ldgf_bridge {
 constexpr uint32_t Channel=0x4647444cu,Version=1,CameraType=1,PoseType=2,MaxBones=256;
+// Legacy Type2 carries a pointer hash. Type3 carries a checked EHANDLE.
+// Type3 never changes the LDB channel, GPU path, or the original V1 ABI.
+constexpr uint32_t VerifiedPoseType=3,VerifiedPoseVersion=2;
 #pragma pack(push,4)
 constexpr uint32_t CameraVersion=2;
 struct Camera {
@@ -22,8 +25,27 @@ struct Pose {
  PoseHeader h{};
  float matrices[MaxBones*12]{};
 };
+struct VerifiedPoseHeader {
+ uint32_t version=VerifiedPoseVersion,view=0,kind=0,refEHandle=0xffffffffu;
+ uint32_t checksum=0,lod=0,body=0,skin=0,bones=0,flags=0;
+ unsigned char modelName[64]{};
+};
+struct VerifiedPose {
+ VerifiedPoseHeader h{};
+ float matrices[MaxBones*12]{};
+};
 #pragma pack(pop)
-static_assert(sizeof(Camera)==156 && sizeof(PoseHeader)==104 && sizeof(Pose)==12392,"LDGF wire size");
+static_assert(sizeof(Camera)==156 && sizeof(PoseHeader)==104 && sizeof(Pose)==12392,"LDGF legacy wire size");
+static_assert(sizeof(VerifiedPoseHeader)==104 && sizeof(VerifiedPose)==12392,"LDGF verified wire size");
+static_assert(offsetof(VerifiedPoseHeader,refEHandle)==offsetof(PoseHeader,identity)
+ && offsetof(VerifiedPoseHeader,checksum)==offsetof(PoseHeader,checksum)
+ && offsetof(VerifiedPoseHeader,modelName)==offsetof(PoseHeader,modelName),
+ "LDGF V2 layout");
+inline bool validRefEHandle(uint32_t raw) {
+ // The lower 12 bits are the entry; the upper 20 are the serial.
+ // Zero serials are allowed. World slot zero and all-ones are not.
+ return raw!=0xffffffffu && (raw&0xfffu)!=0u;
+}
 inline bool finite(const float* p,size_t n) {
  for(size_t i=0;i<n;++i)if(!std::isfinite(p[i])||std::abs(p[i])>1e8f)return false;
  return true;
@@ -43,6 +65,27 @@ inline bool pose(const void* bytes,size_t size,Pose& out) {
  if(h.version!=Version||!h.view||(h.kind!=0&&h.kind!=2)||!h.identity||!h.checksum||!h.bones||h.bones>MaxBones||size!=sizeof(PoseHeader)+h.bones*48u)return false;
  std::memcpy(out.matrices,static_cast<const unsigned char*>(bytes)+sizeof(PoseHeader),h.bones*48u);
  return finite(out.matrices,h.bones*12u);
+}
+// Parse Type3 into the bounded existing Host Pose value. This retains the
+// complete raw serial even though the legacy field was named "identity".
+// The caller MUST check the independent message type (3), not just version.
+inline bool verifiedPose(const void* bytes,size_t size,Pose& out) {
+ out={};
+ if(!bytes||size<sizeof(VerifiedPoseHeader)||size>sizeof(VerifiedPose))return false;
+ VerifiedPoseHeader h{};
+ std::memcpy(&h,bytes,sizeof(h));
+ if(h.version!=VerifiedPoseVersion||!h.view||
+    (h.kind!=0&&h.kind!=2)||!validRefEHandle(h.refEHandle)||
+    !h.checksum||!h.bones||h.bones>MaxBones||
+    size!=sizeof(h)+h.bones*48u)return false;
+ out.h.version=VerifiedPoseVersion;out.h.view=h.view;out.h.kind=h.kind;
+ out.h.identity=h.refEHandle;out.h.checksum=h.checksum;out.h.lod=h.lod;
+ out.h.body=h.body;out.h.skin=h.skin;out.h.bones=h.bones;out.h.flags=h.flags;
+ std::memcpy(out.h.modelName,h.modelName,sizeof(h.modelName));
+ std::memcpy(out.matrices,static_cast<const unsigned char*>(bytes)+sizeof(h),
+             h.bones*48u);
+ if(!finite(out.matrices,h.bones*12u)){out={};return false;}
+ return true;
 }
 // Opaque diagnostic hash only; no cross-process address dereference or
 // claim that this identifies an entity incarnation.

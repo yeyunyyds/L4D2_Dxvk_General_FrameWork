@@ -117,6 +117,8 @@ jobs:
           /tmp/semantic_geometry_submission_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_native_model_identity_cases.cpp -o /tmp/semantic_native_model_identity_cases
           /tmp/semantic_native_model_identity_cases
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_host_pose_wire_cases.cpp -o /tmp/semantic_host_pose_wire_cases
+          /tmp/semantic_host_pose_wire_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_protection_cases.cpp -o /tmp/semantic_protection_cases
           /tmp/semantic_protection_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_interval_cases.cpp -o /tmp/semantic_interval_cases
@@ -137,6 +139,8 @@ jobs:
           /tmp/semantic_geometry_submission_sanitized
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_native_model_identity_cases.cpp -o /tmp/semantic_native_model_identity_sanitized
           /tmp/semantic_native_model_identity_sanitized
+          g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/semantic_host_pose_wire_cases.cpp -o /tmp/semantic_host_pose_wire_sanitized
+          /tmp/semantic_host_pose_wire_sanitized
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_protection_cases.cpp -o /tmp/semantic_protection_sanitized
           /tmp/semantic_protection_sanitized
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_interval_cases.cpp -o /tmp/semantic_interval_sanitized

@@ -32,7 +32,18 @@ int main(int argc,char** argv){
  m.data=&p;m.bytes=sizeof(p.h)+96;
  if(!ldgf_bridge::pose(m.data,m.bytes,parsed)||ldgf_bridge::pose(m.data,m.bytes-1,parsed))return 5;
  p.matrices[0]=std::numeric_limits<float>::infinity();if(ldgf_bridge::pose(m.data,m.bytes,parsed))return 6;
- message(&m); // reject invalid payload without D3D access
+ message(&m); // reject invalid legacy payload without D3D access
+ ldgf_bridge::VerifiedPose v2{};
+ v2.h.view=1;v2.h.kind=0;v2.h.refEHandle=(17u<<12)|42u;
+ v2.h.checksum=0xabcdefu;v2.h.bones=2;
+ ldgf_bridge::Pose checked{};
+ m.type=ldgf_bridge::VerifiedPoseType;m.data=&v2;m.bytes=sizeof(v2.h)+96;
+ if(!ldgf_bridge::verifiedPose(m.data,m.bytes,checked)||
+    checked.h.identity!=v2.h.refEHandle||
+    checked.h.version!=ldgf_bridge::VerifiedPoseVersion)return 8;
+ v2.h.refEHandle=0xffffffffu;
+ if(ldgf_bridge::verifiedPose(m.data,m.bytes,checked))return 9;
+ message(&m); // reject invalid v2 without D3D access
  e.kind=ldb_host::BeforeReset;api.onEvent(&e);e.kind=ldb_host::AfterReset;api.onEvent(&e);
  e.kind=ldb_host::DeviceDestroy;api.onEvent(&e);
  std::puts("HOST_EXTENSION_PASS ABI, malformed wire, lifecycle");return 0;
