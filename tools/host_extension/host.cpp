@@ -3,6 +3,9 @@
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "depth_gpu.h"
 #include "pose_candidate.h"
+#if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
+#include "fsr_trial_receipt.h"
+#endif
 #include <cstdio>
 #include <array>
 #include <cwchar>
@@ -38,6 +41,9 @@ struct State {
  GpuHistory gpuHistory{};
  ldgf_depth::Probe* gpu=nullptr; // explicitly retired on dispatcher, never in DllMain
  ldgf_host_pose::Frame currentPose{},previousPose{};
+#if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
+ ldgf_fsr_receipt::Tracker trialSource;
+#endif
 };
 std::array<State,8> states{};
 // The previous GPU depth diagnostic waits synchronously for Vulkan/D3D9
@@ -74,12 +80,19 @@ void WINAPI onEvent(const ldb_host::Event* e){
  if(!e||e->size!=sizeof(*e)||e->version!=ldb_host::Version||!e->device)return;
  auto* s=find(e->deviceId,e->kind==ldb_host::DeviceCreated);if(!s)return;
  switch(e->kind){
- case ldb_host::DeviceCreated:report("created",*s,e->uid);break;
+ case ldb_host::DeviceCreated:
+#if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
+  s->trialSource.reset(s->generation);
+#endif
+  report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
   std::fprintf(logFile,"LDGF_GPU_SUMMARY device=%u bursts=%u attempted=%u completed=%u accepted=%u skipped=%u disabled=%u\n",s->id,s->gpuBursts,s->gpuAttempts,s->gpuCompleted,s->gpuAccepted,s->gpuSkipped,unsigned(s->gpuDisabled));
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
   report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;clearHistory(*s);
+#if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
+  s->trialSource.reset(s->generation);
+#endif
   // Keep session-wide attempt and burst caps across Reset; a new generation
   // cannot reuse a previous view/phase/texture.
   s->gpuBase=s->gpuBurstAttempts=s->gpuLastAttemptView=s->gpuPhaseKind=s->gpuPhaseCall=s->gpuPhaseFlags=s->gpuChecks=s->gpuViewAttempts=0;break;
@@ -87,12 +100,23 @@ void WINAPI onEvent(const ldb_host::Event* e){
  case ldb_host::BeforePresent:
   if(!primary(*e))break;
   if(s->before){++s->orphan;clearHistory(*s);}
-  s->before=true;s->lastBefore=e->uid;break;
+  s->before=true;s->lastBefore=e->uid;
+#if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
+  s->trialSource.before(e->uid);
+#endif
+  break;
  case ldb_host::AfterPresent:{
   if(!primary(*e))break;
   const bool ordered=s->before&&s->lastBefore==e->uid;
   if(!ordered)++s->orphan;
   s->before=false;
+#if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
+  const auto receipt=s->trialSource.after(e->uid,e->result==S_OK&&ordered);
+  if(receipt.candidate&&logFile)
+   std::fprintf(logFile,"LDGF_FSR_RECEIPT generation=%u view=%u camera_uid=%u present_uid=%u extent=%u,%u observed_phase=1 gpu_inputs=0 world_depth_certified=0 source_qualified=0 sdk_dispatch=0\n",
+     receipt.generation,receipt.view,receipt.cameraUid,receipt.presentUid,
+     receipt.width,receipt.height);
+#endif
   if(e->result==S_OK)++s->frames;
   if(e->result==S_OK&&ordered){
    ldgf_host_pose::Summary pairs{};
@@ -249,6 +273,9 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   if(!ldgf_bridge::camera(m->data,m->bytes,c)||c.view<s->view){++s->rejected;return;}
   if(s->view!=c.view)s->currentPose.clear();
   s->view=c.view;++s->cameras;++s->cameraSince;
+#if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
+  s->trialSource.camera(s->generation,c.view,m->uid,c.width,c.height,c.kind,c.call,c.flags);
+#endif
   // The only expensive GPU diagnostic remains explicitly opt-in.
   // Camera and EHANDLE message parsing are unchanged in baseline mode.
   if(syncDepthPilot)inspectDepth(*s,m->device);
