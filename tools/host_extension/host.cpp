@@ -6,6 +6,9 @@
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
 #include "fsr_trial_receipt.h"
 #include "fsr_surface_identity.h"
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+#include "fsr_gpu_snapshot.h"
+#endif
 #endif
 #include <cstdio>
 #include <array>
@@ -46,6 +49,10 @@ struct State {
  ldgf_fsr_receipt::Tracker trialSource;
  uint32_t trialGpuChecks=0;
  ldgf_fsr_surface::Tracker trialSurfaces;
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+ ldgf_fsr_snapshot::Snapshot* trialSnapshot=nullptr;
+ bool trialSnapshotAttempted=false;
+#endif
 #endif
 };
 std::array<State,8> states{};
@@ -53,6 +60,51 @@ std::array<State,8> states{};
 // fences. It can be enabled explicitly for controlled profiling, but
 // must not contaminate the next baseline-vs-semantic FG comparison.
 bool syncDepthPilot=false;
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+bool gpuSnapshotPilot=false;
+bool requestedGpuSnapshotPilot() noexcept {
+ wchar_t v[3]{};
+ DWORD n=GetEnvironmentVariableW(L"LDGF_HOST_FSR_GPU_SNAPSHOT",v,3);
+ return n==1u&&v[0]==L'1'&&v[1]==L'\\0';
+}
+void retireTrialSnapshot(State& s) noexcept {
+ delete s.trialSnapshot;s.trialSnapshot=nullptr;
+}
+void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
+                          IDirect3DDevice9* d,uint32_t uid) {
+ if(!gpuSnapshotPilot||s.trialSnapshotAttempted||!d)return;
+ if(!samePhase(c.kind,c.call,c.flags,2,1,1))return;
+ s.trialSnapshotAttempted=true; // No retry after a partial Vulkan failure.
+ ldgf_depth::Ref<IDirect3DSurface9> color,depth;
+ try {
+  ldgf_depth::require(SUCCEEDED(d->GetRenderTarget(0,color.put()))&&color.p,
+                      "snapshot color target absent");
+  ldgf_depth::require(SUCCEEDED(d->GetDepthStencilSurface(depth.put()))&&depth.p,
+                      "snapshot depth target absent");
+  D3DVIEWPORT9 vp{};
+  ldgf_depth::require(SUCCEEDED(d->GetViewport(&vp))&&
+    vp.X==0&&vp.Y==0&&vp.MinZ==0.f&&vp.MaxZ==1.f&&
+    vp.Width==c.width&&vp.Height==c.height,"snapshot viewport mismatch");
+  s.trialSnapshot=new ldgf_fsr_snapshot::Snapshot();
+  const auto r=s.trialSnapshot->once(d,color.p,depth.p,c.width,c.height);
+  std::fprintf(logFile,
+   "LDGF_FSR_GPU_COPY device=%u generation=%u uid=%u view=%u extent=%u,%u color_format=%u depth_format=%u fence_complete=%u elapsed_ms=%.3f source_qualified=0 fsr_inputs_ready=0 sdk_dispatch=0\\n",
+   s.id,s.generation,uid,c.view,r.width,r.height,r.colorFormat,
+   r.depthFormat,unsigned(r.privateGpuComplete),r.elapsedMs);
+ }catch(const std::exception& e){
+  std::fprintf(logFile,
+   "LDGF_FSR_GPU_COPY_REFUSED device=%u uid=%u view=%u reason=%s permanent=1\\n",
+   s.id,uid,c.view,e.what());
+  retireTrialSnapshot(s);
+ }catch(...){
+  std::fprintf(logFile,
+   "LDGF_FSR_GPU_COPY_REFUSED device=%u uid=%u view=%u reason=unknown permanent=1\\n",
+   s.id,uid,c.view);
+  retireTrialSnapshot(s);
+ }
+ std::fflush(logFile);
+}
+#endif
 bool requestedSyncDepthPilot() noexcept {
  wchar_t value[3]{};
  const DWORD n=GetEnvironmentVariableW(L"LDGF_HOST_SYNC_DEPTH_PILOT",value,3);
@@ -176,9 +228,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
   report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  retireTrialSnapshot(*s);
+#endif
   std::fprintf(logFile,"LDGF_GPU_SUMMARY device=%u bursts=%u attempted=%u completed=%u accepted=%u skipped=%u disabled=%u\n",s->id,s->gpuBursts,s->gpuAttempts,s->gpuCompleted,s->gpuAccepted,s->gpuSkipped,unsigned(s->gpuDisabled));
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  retireTrialSnapshot(*s);
+  s->trialSnapshotAttempted=false;
+#endif
   report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;clearHistory(*s);
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.reset(s->generation);
@@ -349,6 +408,9 @@ bool openLog(){
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
  if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
  syncDepthPilot=requestedSyncDepthPilot();
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+ gpuSnapshotPilot=requestedGpuSnapshotPilot()&&!syncDepthPilot;
+#endif
  std::fprintf(logFile,"LDGF_HOST schema=12 x64 diagnostic_only=1 camera_core=1 live_raster_candidate=0 gpu_stats=0 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=2,1,1 world_depth_verified=0 sync_depth_pilot=%u\n",unsigned(syncDepthPilot));std::fflush(logFile);return true;
 }
 }
@@ -367,8 +429,12 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   s->view=c.view;++s->cameras;++s->cameraSince;
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.camera(s->generation,c.view,m->uid,c.width,c.height,c.kind,c.call,c.flags);
-  if(samePhase(c.kind,c.call,c.flags,2,1,1))
+  if(samePhase(c.kind,c.call,c.flags,2,1,1)){
    trialGpuReadOnly(*s,m->device,m->uid,true,c.view);
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+   captureTrialSnapshot(*s,c,m->device,m->uid);
+#endif
+  }
   else s->trialSurfaces.clear();
 #endif
   // The only expensive GPU diagnostic remains explicitly opt-in.
