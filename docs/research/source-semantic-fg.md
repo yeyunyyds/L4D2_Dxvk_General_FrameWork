@@ -162,3 +162,34 @@ checks both legacy and trial export symbols. Its first run failed on the
 Ubuntu runner's missing Debian apt signing keys before SDK compilation;
 the workflow now uses the runner's signed Ubuntu compiler repositories.
 Build and game validation remain pending until actual CI success.
+
+
+## P8-A verified DLL build and bounded Host surface preflight
+
+GitHub Actions run 48162120576 **passed** for the isolated official
+FidelityFX Windows x64 trial DLL at commit 1947f407. The run pins the
+SDK and Vulkan-Headers sources, compiles the shader blobs and FI/OF Host
+components, cross-links a PE64 DLL and checks the separate experimental
+`LdgfFsrGetTrialInterface` alongside the legacy export. The first
+import-library build failed on the host assembler; using an explicit
+MinGW x64 assembler fixed the PE64 relocation failure. This CI is
+compile/link/export evidence, **not** a game-side FSR3 execution result.
+
+The Host receipt experiment now includes a separate, bounded (maximum
+12 observations per device lifetime) Present-time Vulkan surface
+preflight: fetch bound D3D9 RT0 and depth surfaces, QI the DXVK texture
+interop, read only VkImageInfo and validate matching full viewport,
+extent, sample count, image shape, non-undefined layout, depth format,
+transfer-source usage, and that two native VkImage handles differ.
+Each `LDGF_FSR_SURFACE` log explicitly marks `source_qualified=0`,
+`gpu_owned=0`, `color_pixels=0`, and
+`world_depth_certified=0`. The preflight samples currently bound
+surfaces after scene draws, which can contain HUD, or non-authoritative
+depth. It does not provide safe FSR inputs or an image lease.
+
+The experiment remains isolated, opt-in, bounded and read-only. The
+next actual runtime step is to establish an engine-authoritative scene
+boundary, retain a GPU-owned RT/depth history with proper Vulkan
+transitions and fences, generate real camera motion on the same
+ordered queue, and only then set source-qualified trial admission.
+No game installable FSR3 build or native FG replacement is claimed.
