@@ -170,8 +170,11 @@ class Snapshot {
  void copy(const Source& src,const Private& dst) {
   barrier(dst.image,dst.aspects);
   VkImageCopy copy{};
-  copy.srcSubresource={dst.aspects&VK_IMAGE_ASPECT_DEPTH_BIT
-                       ?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+  const VkImageAspectFlags copiedAspect=
+     (dst.aspects&VK_IMAGE_ASPECT_DEPTH_BIT)!=0
+       ?VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT)
+       :VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT);
+  copy.srcSubresource={copiedAspect,0,0,1};
   copy.dstSubresource=copy.srcSubresource;
   copy.extent=src.info.extent;
   vkCmdCopyImage(cmd,src.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
