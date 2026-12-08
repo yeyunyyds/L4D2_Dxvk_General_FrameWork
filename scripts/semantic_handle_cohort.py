@@ -1,4 +1,4 @@
-"""Offline, fail-closed Schema 13 Studio cohort evidence. No game process access."""
+"""Offline, fail-closed Schema 13/14 Studio cohort evidence. No game access."""
 import argparse
 from collections import Counter, defaultdict
 import json
@@ -40,10 +40,13 @@ def vec(text, count):
         raise ValueError('invalid palette values')
     return numbers
 
-def analyze(lines):
+def analyze(lines, kind=2):
     headers = [l for l in lines if l.startswith('LDGF_STUDIO_OBSERVER ')]
-    if len(headers) != 1 or fields(headers[0]).get('schema') != '13':
-        raise ValueError('requires exactly one Schema 13 header')
+    if len(headers) != 1:
+        raise ValueError('requires exactly one Schema 13/14 header')
+    schema = fields(headers[0]).get('schema')
+    if schema not in ('13','14') or kind not in (0,2) or (kind==0 and schema!='14'):
+        raise ValueError('unsupported schema or record kind')
     views = {}
     for line in lines:
         if not line.startswith('COHORT_VIEW '):
@@ -67,7 +70,7 @@ def analyze(lines):
         if not line.startswith('COHORT '):
             continue
         kv = fields(line.split(' matrix=', 1)[0])
-        if kv.get('kind') != '2':
+        if kv.get('kind') != str(kind):
             continue
         status[kv.get('handle_status', '?')] += 1
         if kv.get('status') != '5' or kv.get('handle_status') != '6':
@@ -120,7 +123,8 @@ def analyze(lines):
             root_moving += math.dist((a[1][3], a[1][7], a[1][11]),
                                      (b[1][3], b[1][7], b[1][11])) > 1.e-4
     return {
-        'schema': 13,
+        'schema': int(schema),
+        'kind': kind,
         'scope': 'consecutive_RenderView_observation_not_accepted_Present',
         'cohort_view_count': len(views),
         'array2_records': sum(status.values()),
@@ -142,8 +146,10 @@ def analyze(lines):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('path', type=Path)
+    p.add_argument('--kind', type=int, choices=(0,2), default=2,
+                   help='single-model (0, Schema14) or grouped Array2 (2)')
     args = p.parse_args()
-    print(json.dumps(analyze(read_lines(args.path)), indent=2, sort_keys=True))
+    print(json.dumps(analyze(read_lines(args.path), kind=args.kind), indent=2, sort_keys=True))
 
 if __name__ == '__main__':
     main()
