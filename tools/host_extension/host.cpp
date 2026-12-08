@@ -9,6 +9,7 @@
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #include "fsr_gpu_snapshot.h"
 #include "fsr_gpu_pair.h"
+#include "fsr_gpu_convert.h"
 #endif
 #endif
 #include <cstdio>
@@ -56,6 +57,8 @@ struct State {
  ldgf_fsr_pair::Gate trialPair;
  uint32_t trialSnapshotAttempts=0,trialSnapshotLastView=0;
  ldgf_fsr_pair::SnapshotReceipt trialPending{};
+ ldgf_fsr_convert::Converter* trialConverter=nullptr;
+ float trialPreviousClip[16]{},trialPendingClip[16]{};
  bool trialPendingValid=false;
 #endif
 #endif
@@ -73,6 +76,7 @@ bool requestedGpuSnapshotPilot() noexcept {
  return n==1u&&v[0]==L'1'&&v[1]==L'\0';
 }
 void retireTrialSnapshot(State& s) noexcept {
+ delete s.trialConverter;s.trialConverter=nullptr;
  delete s.trialSnapshot;s.trialSnapshot=nullptr;
  delete s.trialPreviousSnapshot;s.trialPreviousSnapshot=nullptr;
 }
@@ -115,6 +119,7 @@ void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
   s.trialPending={s.generation,c.view,uid,r.width,r.height,
     r.colorFormat,r.depthFormat,r.privateGpuComplete,r.privateGpuComplete};
   s.trialPendingValid=true;
+  std::memcpy(s.trialPendingClip,c.clip,sizeof(c.clip));
   std::fprintf(logFile,
    "LDGF_FSR_GPU_COPY device=%u generation=%u uid=%u view=%u extent=%u,%u color_format=%u depth_format=%u fence_complete=%u elapsed_ms=%.3f source_qualified=0 fsr_inputs_ready=0 sdk_dispatch=0\n",
    s.id,s.generation,uid,c.view,r.width,r.height,r.colorFormat,
@@ -309,7 +314,37 @@ void WINAPI onEvent(const ldb_host::Event* e){
        "LDGF_FSR_GPU_PAIR device=%u generation=%u view=%u present_uid=%u state=%u private_copies=%u source_qualified=0 motion_converted=0 sdk_dispatch=0\n",
        s->id,s->generation,receipt.view,receipt.presentUid,
        unsigned(state),s->trialSnapshotAttempts);
-      if(state==ldgf_fsr_pair::Result::Reject){
+      if(state==ldgf_fsr_pair::Result::First){
+       std::memcpy(s->trialPreviousClip,s->trialPendingClip,
+                   sizeof(s->trialPreviousClip));
+      }else if(state==ldgf_fsr_pair::Result::Adjacent){
+       // Inputs are PRIVATE GPU copies, already fenced and restored.
+       // This executes real R32F/RG32F compute but NOT official FSR3.
+       try{
+        ldgf_depth::require(s->trialPreviousSnapshot&&s->trialSnapshot,
+                            "FSR input pair images missing");
+        s->trialConverter=new ldgf_fsr_convert::Converter;
+        auto converted=s->trialConverter->run(e->device,
+          s->trialPreviousSnapshot->resources(),
+          s->trialSnapshot->resources(),
+          s->trialPreviousClip,s->trialPendingClip);
+        std::fprintf(logFile,
+         "LDGF_FSR_GPU_CONVERT generation=%u view=%u depth_format=%u motion_format=%u extent=%u,%u fence_complete=%u history=%u authoritative_scene=0 sdk_dispatch=0\n",
+         s->generation,receipt.view,unsigned(converted.depthFormat),
+         unsigned(converted.motionFormat),converted.width,converted.height,
+         unsigned(converted.shaderCompleted),unsigned(converted.historyUsed));
+       }catch(const std::exception& err){
+        std::fprintf(logFile,
+         "LDGF_FSR_GPU_CONVERT_REFUSED generation=%u view=%u reason=%s sdk_dispatch=0\n",
+         s->generation,receipt.view,err.what());
+        retireTrialSnapshot(*s);
+       }catch(...){
+        std::fprintf(logFile,
+         "LDGF_FSR_GPU_CONVERT_REFUSED generation=%u view=%u reason=unknown sdk_dispatch=0\n",
+         s->generation,receipt.view);
+        retireTrialSnapshot(*s);
+       }
+      }else{
        s->trialSnapshotAttempts=2;retireTrialSnapshot(*s);
       }
     }else{
