@@ -45,6 +45,22 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(candidate['max_palette_translation_delta'],2.0)
         self.assertEqual(candidate['changed_bones'],1)
         self.assertEqual(candidate['model'],'abc')
+    def test_long_gap_not_a_frame_generation_candidate(self):
+        lines=sample([row(1),row(2,matrix=MOVE)])
+        lines[1]='COHORT_VIEW view=1 thread=10 tick=50'
+        lines[2]='COHORT_VIEW view=2 thread=10 tick=1050'
+        a=analyze(lines)
+        self.assertEqual(a['adjacent_view_identity_pairs'],1)
+        self.assertEqual(a['adjacent_full_palette_changed'],1)
+        self.assertEqual(a['unprojected_motion_candidates_lod0'],[])
+        self.assertEqual(a['changed_pairs_with_unqualified_view_interval'],1)
+    def test_zero_tick_gap_not_proven_adjacent_frame(self):
+        lines=sample([row(1),row(2,matrix=MOVE)])
+        lines[2]='COHORT_VIEW view=2 thread=10 tick=50'
+        a=analyze(lines)
+        self.assertEqual(a['adjacent_view_identity_pairs'],1)
+        self.assertEqual(a['unprojected_motion_candidates_lod0'],[])
+        self.assertEqual(a['changed_pairs_with_unqualified_view_interval'],1)
     def test_motion_is_not_pixel_evidence(self):
         old=(1,0,0,0,0,1,0,0,0,0,1,0)
         rot=(0,-1,0,0,1,0,0,0,0,0,1,0)
