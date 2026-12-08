@@ -323,7 +323,6 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->trialPendingValid=false;
   s->trialPair.reset();
   s->trialNear.reset();
-  s->trialNear.reset();
   s->trialSnapshotAttempts=s->trialSnapshotLastView=0;
 #endif
   report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;clearHistory(*s);
