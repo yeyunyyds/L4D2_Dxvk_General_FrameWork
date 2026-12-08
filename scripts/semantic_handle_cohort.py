@@ -108,6 +108,12 @@ def analyze(lines, kind=2):
             palette = vec(matrix, bones * 12)
             sig = tuple(kv[k] for k in ('client_class', 'checksum', 'header', 'hardware',
                                          'lod', 'body', 'skin', 'bones', 'name_hex'))
+            lod, body, skin = (int(kv[k]) for k in ('lod', 'body', 'skin'))
+            model_bytes = bytes.fromhex(kv['name_hex'])
+            if (not model_bytes or len(model_bytes) > 64 or not 0 <= lod <= 8 or
+                not 0 <= body <= 0x7fffffff or not 0 <= skin <= 65535):
+                invalid += 1
+                continue
             if (view not in views or raw == 0xffffffff or raw > 0xffffffff or raw & 0xfff == 0 or
                 raw & 0xfff != entry or raw >> 12 != serial or klass <= 0 or
                 bones <= 0 or bones > 256 or count != bones):
@@ -146,7 +152,7 @@ def analyze(lines, kind=2):
             if changed:
                 sig = a[0]
                 try:
-                    name = bytes.fromhex(sig[8]).split(b"\\0", 1)[0].decode("ascii")
+                    name = bytes.fromhex(sig[8]).split(bytes([0]), 1)[0].decode("ascii")
                 except (ValueError, UnicodeError):
                     name = "<invalid-name>"
                 motion = palette_motion(a[2], b[2], int(sig[7]))
