@@ -512,7 +512,7 @@ jobs:
         with:
           name: ldgf-host-build-inputs
           path: build/host-deps
-      - run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --out build/host-deps
+      - run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --out build/host-deps
       - run: cmake -S tools/host_extension -B build/host-extension -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps"
       - run: cmake --build build/host-extension --config Release --parallel
       - name: Cross-check opt-in Host receipt variant compile
