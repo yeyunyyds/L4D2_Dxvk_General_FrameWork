@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Private GPU-only experimental conversion of two fenced DXVK snapshots.
+// No swapchain, no Present, no SDK dispatch and no cross-device image lease.
+#include "fsr_gpu_snapshot.h"
+#include "host_fsr_inputs_spirv.h"
+#include <cstring>
+namespace ldgf_fsr_convert {
+using Resources=ldgf_fsr_snapshot::Snapshot::Resources;
+class Converter {
+ ldgf_depth::Ref<ID3D9VkInteropDevice> interop;
+ VkDevice device{};VkPhysicalDevice physical{};VkQueue queue{};
+ uint32_t family=0,width=0,height=0;
+ VkCommandPool pool{};VkCommandBuffer cmd{};VkFence fence{};
+ VkSampler sampler{};VkShaderModule module{};
+ VkDescriptorSetLayout setLayout{};VkPipelineLayout layout{};
+ VkPipeline pipeline{};VkDescriptorPool descriptorPool{};VkDescriptorSet descriptor{};
+ struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};};
+ Image depthPrevious,depthCurrent,motion;
+ VkImageView sourcePrevious{},sourceCurrent{};
+ bool pending=false,completed=false;
+#define CVT_FN(n) PFN_##n n=nullptr
+ CVT_FN(vkCreateCommandPool);CVT_FN(vkDestroyCommandPool);
+ CVT_FN(vkAllocateCommandBuffers);CVT_FN(vkResetCommandPool);
+ CVT_FN(vkBeginCommandBuffer);CVT_FN(vkEndCommandBuffer);
+ CVT_FN(vkCreateFence);CVT_FN(vkDestroyFence);CVT_FN(vkResetFences);
+ CVT_FN(vkWaitForFences);CVT_FN(vkQueueWaitIdle);CVT_FN(vkQueueSubmit);
+ CVT_FN(vkCreateImage);CVT_FN(vkDestroyImage);
+ CVT_FN(vkGetImageMemoryRequirements);CVT_FN(vkAllocateMemory);
+ CVT_FN(vkFreeMemory);CVT_FN(vkBindImageMemory);
+ CVT_FN(vkCreateImageView);CVT_FN(vkDestroyImageView);
+ CVT_FN(vkCreateSampler);CVT_FN(vkDestroySampler);
+ CVT_FN(vkCreateShaderModule);CVT_FN(vkDestroyShaderModule);
+ CVT_FN(vkCreateDescriptorSetLayout);CVT_FN(vkDestroyDescriptorSetLayout);
+ CVT_FN(vkCreatePipelineLayout);CVT_FN(vkDestroyPipelineLayout);
+ CVT_FN(vkCreateComputePipelines);CVT_FN(vkDestroyPipeline);
+ CVT_FN(vkCreateDescriptorPool);CVT_FN(vkDestroyDescriptorPool);
+ CVT_FN(vkAllocateDescriptorSets);CVT_FN(vkUpdateDescriptorSets);
+ CVT_FN(vkCmdPipelineBarrier);CVT_FN(vkCmdBindPipeline);
+ CVT_FN(vkCmdBindDescriptorSets);CVT_FN(vkCmdPushConstants);CVT_FN(vkCmdDispatch);
+#undef CVT_FN
+ VkPhysicalDeviceMemoryProperties memory{};
+ VkDeviceMemory allocate(VkMemoryRequirements r) {
+  for(uint32_t i=0;i<memory.memoryTypeCount;++i)
+   if((r.memoryTypeBits&(1u<<i))&&
+      (memory.memoryTypes[i].propertyFlags&VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)){
+    VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    a.allocationSize=r.size;a.memoryTypeIndex=i;
+    VkDeviceMemory m{};
+    ldgf_depth::check(vkAllocateMemory(device,&a,nullptr,&m),"FSR input allocate");
+    return m;
+   }
+  throw std::runtime_error("FSR input no device-local memory type");
+ }
+ VkImageView makeView(VkImage source,VkFormat fmt,VkImageAspectFlags aspect) {
+  VkImageViewCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  ci.image=source;ci.viewType=VK_IMAGE_VIEW_TYPE_2D;ci.format=fmt;
+  ci.subresourceRange={aspect,0,1,0,1};
+  VkImageView out{};
+  ldgf_depth::check(vkCreateImageView(device,&ci,nullptr,&out),"FSR input view");
+  return out;
+ }
+ void make(Image& o,VkFormat fmt) {
+  VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  ci.imageType=VK_IMAGE_TYPE_2D;ci.format=fmt;ci.extent={width,height,1};
+  ci.mipLevels=1;ci.arrayLayers=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;
+  ci.tiling=VK_IMAGE_TILING_OPTIMAL;
+  ci.usage=VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+  ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  ldgf_depth::check(vkCreateImage(device,&ci,nullptr,&o.image),"FSR input image");
+  VkMemoryRequirements req{};
+  vkGetImageMemoryRequirements(device,o.image,&req);
+  o.memory=allocate(req);
+  ldgf_depth::check(vkBindImageMemory(device,o.image,o.memory,0),"FSR input bind");
+  o.view=makeView(o.image,fmt,VK_IMAGE_ASPECT_COLOR_BIT);
+ }
+ void drop(Image& o) noexcept {
+  if(o.view&&vkDestroyImageView)vkDestroyImageView(device,o.view,nullptr);
+  if(o.image&&vkDestroyImage)vkDestroyImage(device,o.image,nullptr);
+  if(o.memory&&vkFreeMemory)vkFreeMemory(device,o.memory,nullptr);
+  o={};
+ }
+ void init(IDirect3DDevice9* d,const Resources& old,const Resources& now){
+  ldgf_depth::require(old.complete&&now.complete&&old.device&&
+   old.device==now.device&&old.physical==now.physical&&
+   old.queue==now.queue&&old.family==now.family&&
+   old.width==now.width&&old.height==now.height&&
+   old.colorFormat==now.colorFormat&&old.depthFormat==now.depthFormat&&
+   old.depth&&now.depth&&old.depth!=now.depth&&
+   old.color&&now.color&&old.color!=now.color&&
+   old.width>=64&&old.height>=64&&old.width<=2560&&old.height<=1440,
+   "FSR input snapshot ownership/shape mismatch");
+  ldgf_depth::require(SUCCEEDED(d->QueryInterface(
+   __uuidof(ID3D9VkInteropDevice),reinterpret_cast<void**>(interop.put())))
+   &&interop.p,"FSR input DXVK device missing");
+  VkInstance instance{};VkPhysicalDevice p{};VkDevice native{};
+  VkQueue q{};uint32_t fam=0;
+  interop->GetVulkanHandles(&instance,&p,&native);
+  interop->GetSubmissionQueue(&q,nullptr,&fam);
+  ldgf_depth::require(native==now.device&&p==now.physical&&
+    q==now.queue&&fam==now.family,"FSR input wrong Vulkan device or queue");
+  device=native;physical=p;queue=q;family=fam;width=now.width;height=now.height;
+  HMODULE dll=GetModuleHandleW(L"vulkan-1.dll");
+  auto gipa=dll?reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+    GetProcAddress(dll,"vkGetInstanceProcAddr")):nullptr;
+  ldgf_depth::require(gipa!=nullptr,"FSR input Vulkan loader missing");
+  auto gdpa=reinterpret_cast<PFN_vkGetDeviceProcAddr>(
+    gipa(instance,"vkGetDeviceProcAddr"));
+  ldgf_depth::require(gdpa!=nullptr,"FSR input Vulkan device procedures missing");
+#define CVT_LOAD(n) n=reinterpret_cast<PFN_##n>(gdpa(device,#n));ldgf_depth::require(n!=nullptr,#n)
+  CVT_LOAD(vkCreateCommandPool);CVT_LOAD(vkDestroyCommandPool);
+  CVT_LOAD(vkAllocateCommandBuffers);CVT_LOAD(vkResetCommandPool);
+  CVT_LOAD(vkBeginCommandBuffer);CVT_LOAD(vkEndCommandBuffer);
+  CVT_LOAD(vkCreateFence);CVT_LOAD(vkDestroyFence);CVT_LOAD(vkResetFences);
+  CVT_LOAD(vkWaitForFences);CVT_LOAD(vkQueueWaitIdle);CVT_LOAD(vkQueueSubmit);
+  CVT_LOAD(vkCreateImage);CVT_LOAD(vkDestroyImage);
+  CVT_LOAD(vkGetImageMemoryRequirements);CVT_LOAD(vkAllocateMemory);
+  CVT_LOAD(vkFreeMemory);CVT_LOAD(vkBindImageMemory);
+  CVT_LOAD(vkCreateImageView);CVT_LOAD(vkDestroyImageView);
+  CVT_LOAD(vkCreateSampler);CVT_LOAD(vkDestroySampler);
+  CVT_LOAD(vkCreateShaderModule);CVT_LOAD(vkDestroyShaderModule);
+  CVT_LOAD(vkCreateDescriptorSetLayout);CVT_LOAD(vkDestroyDescriptorSetLayout);
+  CVT_LOAD(vkCreatePipelineLayout);CVT_LOAD(vkDestroyPipelineLayout);
+  CVT_LOAD(vkCreateComputePipelines);CVT_LOAD(vkDestroyPipeline);
+  CVT_LOAD(vkCreateDescriptorPool);CVT_LOAD(vkDestroyDescriptorPool);
+  CVT_LOAD(vkAllocateDescriptorSets);CVT_LOAD(vkUpdateDescriptorSets);
+  CVT_LOAD(vkCmdPipelineBarrier);CVT_LOAD(vkCmdBindPipeline);
+  CVT_LOAD(vkCmdBindDescriptorSets);CVT_LOAD(vkCmdPushConstants);CVT_LOAD(vkCmdDispatch);
+#undef CVT_LOAD
+  auto getMemory=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+    gipa(instance,"vkGetPhysicalDeviceMemoryProperties"));
+  auto getFormats=reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(
+    gipa(instance,"vkGetPhysicalDeviceFormatProperties"));
+  ldgf_depth::require(getMemory&&getFormats,"FSR input capability query missing");
+  getMemory(physical,&memory);
+  for(VkFormat format:{VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT}){
+   VkFormatProperties props{};getFormats(physical,format,&props);
+   ldgf_depth::require(
+    (props.optimalTilingFeatures&
+     (VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))==
+     (VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT|VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT),
+    "FSR input float storage format unsupported");
+  }
+  VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  poolInfo.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+  poolInfo.queueFamilyIndex=family;
+  ldgf_depth::check(vkCreateCommandPool(device,&poolInfo,nullptr,&pool),
+                    "FSR input pool");
+  VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  ca.commandPool=pool;ca.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;ca.commandBufferCount=1;
+  ldgf_depth::check(vkAllocateCommandBuffers(device,&ca,&cmd),"FSR input command");
+  VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  ldgf_depth::check(vkCreateFence(device,&fi,nullptr,&fence),"FSR input fence");
+  make(depthPrevious,VK_FORMAT_R32_SFLOAT);
+  make(depthCurrent,VK_FORMAT_R32_SFLOAT);
+  make(motion,VK_FORMAT_R32G32_SFLOAT);
+  sourcePrevious=makeView(old.depth,old.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
+  sourceCurrent=makeView(now.depth,now.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
+  VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  si.magFilter=si.minFilter=VK_FILTER_NEAREST;
+  si.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST;
+  si.addressModeU=si.addressModeV=si.addressModeW=VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+  ldgf_depth::check(vkCreateSampler(device,&si,nullptr,&sampler),"FSR input sampler");
+  VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+  sm.codeSize=sizeof(hostFsrInputsSpirv);sm.pCode=hostFsrInputsSpirv;
+  ldgf_depth::check(vkCreateShaderModule(device,&sm,nullptr,&module),"FSR input shader");
+  VkDescriptorSetLayoutBinding bindings[]={
+    {0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
+    {1,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
+    {2,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
+    {4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}
+  };
+  VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  li.bindingCount=4;li.pBindings=bindings;
+  ldgf_depth::check(vkCreateDescriptorSetLayout(device,&li,nullptr,&setLayout),"FSR input set layout");
+  VkPushConstantRange pc{VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(ldgf_depth::Push)};
+  VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  pl.setLayoutCount=1;pl.pSetLayouts=&setLayout;
+  pl.pushConstantRangeCount=1;pl.pPushConstantRanges=&pc;
+  ldgf_depth::check(vkCreatePipelineLayout(device,&pl,nullptr,&layout),"FSR input pipeline layout");
+  VkComputePipelineCreateInfo cp{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+  cp.layout=layout;cp.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+  cp.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;cp.stage.module=module;cp.stage.pName="main";
+  ldgf_depth::check(vkCreateComputePipelines(device,VK_NULL_HANDLE,1,&cp,nullptr,&pipeline),
+                    "FSR input pipeline");
+  VkDescriptorPoolSize sizes[]={
+    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1},
+    {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,3}};
+  VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  dpi.maxSets=1;dpi.poolSizeCount=2;dpi.pPoolSizes=sizes;
+  ldgf_depth::check(vkCreateDescriptorPool(device,&dpi,nullptr,&descriptorPool),
+                    "FSR input descriptor pool");
+  VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  ai.descriptorPool=descriptorPool;ai.descriptorSetCount=1;ai.pSetLayouts=&setLayout;
+  ldgf_depth::check(vkAllocateDescriptorSets(device,&ai,&descriptor),"FSR input descriptor");
+ }
+ void record(bool first,VkImageView source,Image& depthOut,
+             Image& previousDepth,const ldgf_depth::Push& push){
+  ldgf_depth::check(vkResetCommandPool(device,pool,0),"FSR input pool reset");
+  VkDescriptorImageInfo images[]={
+    {sampler,source,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {VK_NULL_HANDLE,depthOut.view,VK_IMAGE_LAYOUT_GENERAL},
+    {VK_NULL_HANDLE,motion.view,VK_IMAGE_LAYOUT_GENERAL},
+    {VK_NULL_HANDLE,previousDepth.view,VK_IMAGE_LAYOUT_GENERAL}
+  };
+  const uint32_t binding[]={0,1,2,4};
+  VkDescriptorType types[]={
+    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+    VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+  VkWriteDescriptorSet writes[4]{};
+  for(int i=0;i<4;++i){
+   writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+   writes[i].dstSet=descriptor;writes[i].dstBinding=binding[i];
+   writes[i].descriptorCount=1;writes[i].descriptorType=types[i];
+   writes[i].pImageInfo=&images[i];
+  }
+  vkUpdateDescriptorSets(device,4,writes,0,nullptr);
+  VkCommandBufferBeginInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  ci.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  ldgf_depth::check(vkBeginCommandBuffer(cmd,&ci),"FSR input begin");
+  for(auto* out:{&depthOut,&motion}){
+   VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+   bar.oldLayout=first?VK_IMAGE_LAYOUT_UNDEFINED:VK_IMAGE_LAYOUT_GENERAL;
+   bar.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+   bar.srcAccessMask=first?0:VK_ACCESS_SHADER_WRITE_BIT;
+   bar.dstAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+   bar.srcQueueFamilyIndex=bar.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   bar.image=out->image;bar.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+   vkCmdPipelineBarrier(cmd,first?VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT:VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&bar);
+  }
+  vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
+  vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,layout,0,1,&descriptor,0,nullptr);
+  vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
+  vkCmdDispatch(cmd,(width+7)/8,(height+7)/8,1);
+  ldgf_depth::check(vkEndCommandBuffer(cmd),"FSR input end");
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount=1;si.pCommandBuffers=&cmd;
+  interop->LockSubmissionQueue();
+  const VkResult submitted=vkQueueSubmit(queue,1,&si,fence);
+  interop->ReleaseSubmissionQueue();
+  ldgf_depth::check(submitted,"FSR input submit");
+  pending=true;
+  ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),
+                    "FSR input fence");
+  pending=false;
+  ldgf_depth::check(vkResetFences(device,1,&fence),"FSR input reset fence");
+ }
+public:
+ Converter()=default;
+ Converter(const Converter&)=delete;
+ Converter& operator=(const Converter&)=delete;
+ ~Converter(){
+  if(!device)return;
+  if(pending&&interop.p&&vkQueueWaitIdle){
+   interop->LockSubmissionQueue();vkQueueWaitIdle(queue);
+   interop->ReleaseSubmissionQueue();
+  }
+  if(descriptorPool&&vkDestroyDescriptorPool)vkDestroyDescriptorPool(device,descriptorPool,nullptr);
+  if(pipeline&&vkDestroyPipeline)vkDestroyPipeline(device,pipeline,nullptr);
+  if(layout&&vkDestroyPipelineLayout)vkDestroyPipelineLayout(device,layout,nullptr);
+  if(setLayout&&vkDestroyDescriptorSetLayout)vkDestroyDescriptorSetLayout(device,setLayout,nullptr);
+  if(module&&vkDestroyShaderModule)vkDestroyShaderModule(device,module,nullptr);
+  if(sampler&&vkDestroySampler)vkDestroySampler(device,sampler,nullptr);
+  if(sourceCurrent&&vkDestroyImageView)vkDestroyImageView(device,sourceCurrent,nullptr);
+  if(sourcePrevious&&vkDestroyImageView)vkDestroyImageView(device,sourcePrevious,nullptr);
+  drop(motion);drop(depthCurrent);drop(depthPrevious);
+  if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
+  if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
+ }
+ struct Result {
+  uint32_t width=0,height=0;bool shaderCompleted=false,historyUsed=false;
+  VkFormat depthFormat=VK_FORMAT_UNDEFINED,motionFormat=VK_FORMAT_UNDEFINED;
+ };
+ Result run(IDirect3DDevice9* d,const Resources& previous,
+            const Resources& current,const float* previousClip,
+            const float* currentClip) {
+  ldgf_depth::require(!device,"FSR input conversion is single-use");
+  init(d,previous,current);
+  ldgf_depth::Push first{}; // First private depth converted with no motion.
+  record(true,sourcePrevious,depthPrevious,depthCurrent,first);
+  ldgf_depth::Push next{};
+  const bool projection=previousClip&&currentClip&&
+   ldgf_depth::transform(currentClip,previousClip,next.rows);
+  next.flags[0]=projection?1u:0u;
+  record(false,sourceCurrent,depthCurrent,depthPrevious,next);
+  completed=true;
+  return {width,height,completed,projection,
+          VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT};
+ }
+};
+} // namespace ldgf_fsr_convert
