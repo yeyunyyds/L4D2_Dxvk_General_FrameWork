@@ -166,65 +166,83 @@ void captureSample(RecordSample& s,DWORD argA,DWORD argC,DWORD argD,unsigned ind
 
 // Bounded same-call client handle witness, reused by sparse samples and
 // adjacent-view cohorts. It never invokes game interfaces.
-void inspectClientTail(RecordSample& s,void* caller) noexcept { if(s.kind==2){
-  const DWORD at=reinterpret_cast<DWORD>(caller);
-  const DWORD callsite=at>=studioBase&&at-studioBase<imageSize?at-studioBase:0xffffffffu;
-  const auto c=studio_probe::classifyArray2Tail(s.kind,s.stride,s.flags,callsite,s.depth,s.data.data(),s.bytes);
+void inspectClientTail(RecordSample& s,void* caller) noexcept {
+ const DWORD at=reinterpret_cast<DWORD>(caller);
+ const DWORD callsite=at>=studioBase&&at-studioBase<imageSize?
+                       at-studioBase:0xffffffffu;
+ DWORD renderable=0,modelRenderable=0;
+ bool paired=false;
+ if(s.kind==2){
+  const auto c=studio_probe::classifyArray2Tail(
+      s.kind,s.stride,s.flags,callsite,s.depth,s.data.data(),s.bytes);
   s.tailStatus=static_cast<DWORD>(c.status);
-  if(c.status==studio_probe::TailStatus::DirectCandidate){
-   if(!studio_probe::sameClientCompleteObject(c.renderable,c.modelRenderable))
-    s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::ObjectPointerMismatch);
-   const DWORD begin=clientRdataBegin.load(std::memory_order_acquire);
-   const DWORD end=clientRdataEnd.load(std::memory_order_acquire);
-   if(begin&&end&&studio_probe::sameClientCompleteObject(c.renderable,c.modelRenderable)&&
-      readBounded(c.renderable,&s.renderableVptr,4)&&
-      readBounded(c.modelRenderable,&s.modelRenderableVptr,4)&&
-      studio_probe::inVerifiedClientRdata(s.renderableVptr,begin,end)&&
-      studio_probe::inVerifiedClientRdata(s.modelRenderableVptr,begin,end))
-      s.clientVptrPair=1;
-   // Only the seven offline RTTI-confirmed client classes qualify.
-   // A read within the correct DLL's .rdata is not sufficient to prove
-   // C_BaseEntity layout. Never invoke any native vtable method.
-   if(s.clientVptrPair){
-    const DWORD base=trustedClientBase.load(std::memory_order_acquire);
-    const auto* cls=studio_probe::matchPinnedClientClass(
-        base,s.renderableVptr,s.modelRenderableVptr);
-    s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::WrongClass);
-    if(cls){
-     s.clientClass=cls->id;
-     const uint64_t object=uint64_t(c.renderable)-
-                                  studio_probe::clientRenderableThisOffset;
-     const uint64_t field=object+studio_probe::clientRefEHandleFieldOffset;
-     s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::BadObjectAddress);
-     if(object>=0x10000u&&field<=0xfffffffbu&&
-        studio_probe::pointer(DWORD(object),4)&&
-        studio_probe::pointer(DWORD(field),4)&&
-        readBounded(DWORD(object),&s.primaryVptr,4)){
-      s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::PrimaryVptrMismatch);
-      if(uint64_t(base)+cls->primaryRva==s.primaryVptr){
-       DWORD getUnknown=0,getHandle=0;
-       s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::MethodTableMismatch);
-       if(studio_probe::pointer(s.primaryVptr+8u,4)&&
-          readBounded(s.renderableVptr,&getUnknown,4)&&
-          readBounded(s.primaryVptr+8u,&getHandle,4)&&
-          uint64_t(base)+studio_probe::clientGetUnknownRva==getUnknown&&
-          uint64_t(base)+studio_probe::clientGetHandleRva==getHandle){
-        DWORD raw=0xffffffffu;
-        s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::BadHandle);
-        if(readBounded(DWORD(field),&raw,4)&&
-           studio_probe::validClientRefHandle(raw)){
-         s.observedRefHandle=raw;
-         s.observedRefEntry=raw&0xfffu;
-         s.observedRefSerial=raw>>12;
-         s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::FieldObserved);
-        }
-       }
-      }
-     }
-    }
-   }
+  if(c.status!=studio_probe::TailStatus::DirectCandidate)return;
+  renderable=c.renderable;modelRenderable=c.modelRenderable;paired=true;
+  if(!studio_probe::sameClientCompleteObject(renderable,modelRenderable)){
+   s.handleStatus=static_cast<DWORD>(
+       studio_probe::ClientHandleStatus::ObjectPointerMismatch);
+   return;
   }
+ }else if(s.kind==0){
+  renderable=studio_probe::classifySingleRenderable(
+      s.kind,s.bytes,callsite,s.depth,s.data.data());
+  if(!renderable)return;
+  s.tailStatus=static_cast<DWORD>(studio_probe::TailStatus::SingleCandidate);
+ }else return;
+
+ const DWORD base=trustedClientBase.load(std::memory_order_acquire);
+ const DWORD begin=clientRdataBegin.load(std::memory_order_acquire);
+ const DWORD end=clientRdataEnd.load(std::memory_order_acquire);
+ if(!base||!begin||!end||
+    !readBounded(renderable,&s.renderableVptr,4)||
+    !studio_probe::inVerifiedClientRdata(s.renderableVptr,begin,end))
+  return;
+ if(paired){
+  if(!readBounded(modelRenderable,&s.modelRenderableVptr,4)||
+     !studio_probe::inVerifiedClientRdata(s.modelRenderableVptr,begin,end))
+   return;
+  s.clientVptrPair=1;
  }
+ // Both paths converge on the same *exact* pinned primary vtable and
+ // byte-for-byte GetIClientUnknown/GetRefEHandle implementations.
+ const auto* cls=paired?
+     studio_probe::matchPinnedClientClass(
+         base,s.renderableVptr,s.modelRenderableVptr):
+     studio_probe::matchPinnedRenderableClass(base,s.renderableVptr);
+ s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::WrongClass);
+ if(!cls)return;
+ s.clientClass=cls->id;
+ const uint64_t object=uint64_t(renderable)-
+                       studio_probe::clientRenderableThisOffset;
+ const uint64_t field=object+studio_probe::clientRefEHandleFieldOffset;
+ s.handleStatus=static_cast<DWORD>(
+     studio_probe::ClientHandleStatus::BadObjectAddress);
+ if(object<0x10000u||field>0xfffffffbu||
+    !studio_probe::pointer(DWORD(object),4)||
+    !studio_probe::pointer(DWORD(field),4)||
+    !readBounded(DWORD(object),&s.primaryVptr,4))
+  return;
+ s.handleStatus=static_cast<DWORD>(
+     studio_probe::ClientHandleStatus::PrimaryVptrMismatch);
+ if(uint64_t(base)+cls->primaryRva!=s.primaryVptr)return;
+ DWORD getUnknown=0,getHandle=0;
+ s.handleStatus=static_cast<DWORD>(
+     studio_probe::ClientHandleStatus::MethodTableMismatch);
+ if(!studio_probe::pointer(s.primaryVptr+8u,4)||
+    !readBounded(s.renderableVptr,&getUnknown,4)||
+    !readBounded(s.primaryVptr+8u,&getHandle,4)||
+    uint64_t(base)+studio_probe::clientGetUnknownRva!=getUnknown||
+    uint64_t(base)+studio_probe::clientGetHandleRva!=getHandle)
+  return;
+ DWORD raw=0xffffffffu;
+ s.handleStatus=static_cast<DWORD>(studio_probe::ClientHandleStatus::BadHandle);
+ if(!readBounded(DWORD(field),&raw,4)||
+    !studio_probe::validClientRefHandle(raw))return;
+ s.observedRefHandle=raw;
+ s.observedRefEntry=raw&0xfffu;
+ s.observedRefSerial=raw>>12;
+ s.handleStatus=static_cast<DWORD>(
+     studio_probe::ClientHandleStatus::FieldObserved);
 }
 void sample(unsigned kind,DWORD info,DWORD context,DWORD count,DWORD record,DWORD stride,DWORD flags,void* caller,DWORD singlePose=0) noexcept{
  if(!observing.load(std::memory_order_relaxed)||kind>2)return;
@@ -335,7 +353,7 @@ void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD
   // fail-closed tail gate requires this scope; default zero rejects all.
   tmp.depth=viewDepth;tmp.view=viewSerial;
   captureSample(tmp,a,singlePose,d,0,false,g,i);
-  if(kind==2)inspectClientTail(tmp,caller);
+  if(kind==0||kind==2)inspectClientTail(tmp,caller);
   out.handleStatus=tmp.handleStatus;out.clientClass=tmp.clientClass;
   out.refHandle=tmp.observedRefHandle;out.refEntry=tmp.observedRefEntry;
   out.refSerial=tmp.observedRefSerial;
@@ -437,7 +455,7 @@ void observe(unsigned kind,DWORD count,DWORD stride,DWORD flags,void* caller) no
  addBucket(c.callers,rva,c);
 }
 void __fastcall single(void* s,void*,DWORD a,DWORD b,DWORD c,DWORD d,DWORD e){
- sample(0,a,b,1,0,0,e,_ReturnAddress(),c);cohort(0,a,1,0,0,e,c);observe(0,1,0,e,_ReturnAddress());originalSingle(s,a,b,c,d,e);
+ sample(0,a,b,1,0,0,e,_ReturnAddress(),c);cohort(0,a,1,0,0,e,c,_ReturnAddress());observe(0,1,0,e,_ReturnAddress());originalSingle(s,a,b,c,d,e);
 }
 void __fastcall array1(void* s,void*,DWORD a,DWORD b,DWORD c,DWORD d,DWORD e,DWORD f){
  sample(1,a,b,c,d,e,f,_ReturnAddress());cohort(1,a,c,d,e,f);observe(1,c,e,f,_ReturnAddress());originalArray(s,a,b,c,d,e,f);
@@ -512,7 +530,7 @@ DWORD WINAPI worker(void*){
  const size_t remaining=std::size(path)-static_cast<size_t>(tail+1-path);
  if(wcscpy_s(tail+1,remaining,L"LDGF-Studio-Observer.log"))return 0;
  FILE* f=nullptr;if(_wfopen_s(&f,path,L"w")||!f)return 0;
- std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=13 x86 observer_only=1 loader=l4n\n");std::fflush(f);
+ std::fprintf(f,"LDGF_STUDIO_OBSERVER schema=14 x86 observer_only=1 loader=l4n\n");std::fflush(f);
  HMODULE studio=nullptr;
  for(unsigned n=0;n<120&&!studio;++n){studio=GetModuleHandleW(L"studiorender.dll");if(!studio)Sleep(500);}
  if(!studio||!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,L"studiorender.dll",&studio)||!checkFile(studio)){
@@ -605,7 +623,7 @@ public:
  virtual ~PluginV1()=default;
  virtual unsigned int GetInterfaceVersion(){return 2;}
  virtual const char* GetName(){return "LDGFStudioObserver";}
- virtual const char* GetVersion(){return "0.2.3";}
+ virtual const char* GetVersion(){return "0.2.4";}
  virtual void OnModuleLoaded(const char*,std::uintptr_t){}
  virtual void OnGameLaunch(){}
  virtual void OnD3DCreated(void*){}

@@ -41,7 +41,8 @@ inline bool finiteMatrices(const float* p,unsigned count) noexcept{
 // The queued StudioArrayInstanceData_t is only 72 bytes.
 enum class TailStatus : uint32_t {
  NotArray2=0,Queued=1,UnknownCaller=2,WrongView=3,
- WrongFlags=4,Incomplete=5,BadPointers=6,DirectCandidate=7
+ WrongFlags=4,Incomplete=5,BadPointers=6,DirectCandidate=7,
+ SingleCandidate=8
 };
 struct TailCandidate {
  TailStatus status=TailStatus::NotArray2;
@@ -63,6 +64,16 @@ inline TailCandidate classifyArray2Tail(uint32_t kind,uint32_t stride,
   c={};c.status=TailStatus::BadPointers;return c;
  }
  c.status=TailStatus::DirectCandidate;return c;
+}
+// Source ModelRenderInfo_t is origin[12],angles[12],pRenderable[4]:
+// the read-only Studio single ModelRenderInfo prefix already includes
+// its pRenderable at +24. Caller RVA is exact pinned studiorender.dll.
+// A single-model draw is not proof of opaque world-depth coverage.
+inline uint32_t classifySingleRenderable(uint32_t kind,uint32_t bytes,
+ uint32_t callerRva,uint32_t viewDepth,const unsigned char* data) noexcept {
+ if(kind!=0||bytes!=36||callerRva!=0x6a35du||viewDepth!=1u||!data)return 0;
+ const uint32_t candidate=word(data+24);
+ return pointer(candidate,4)?candidate:0;
 }
 // Exact uploaded client(6).dll .rdata span, checked only after full
 // disk SHA-256 attestation. A vptr in this range does NOT prove class
@@ -95,6 +106,13 @@ inline const ClientClass* matchPinnedClientClass(uint32_t loadedBase,
      uint64_t(loadedBase)+cls.modelRenderableRva==modelRenderableVptr)
    return &cls;
  }
+ return nullptr;
+}
+inline const ClientClass* matchPinnedRenderableClass(uint32_t loadedBase,
+ uint32_t renderableVptr) noexcept {
+ if(!loadedBase||(loadedBase&0xffffu)||loadedBase>0xff000000u)return nullptr;
+ for(const auto& cls:verifiedClientClasses)
+  if(uint64_t(loadedBase)+cls.renderableRva==renderableVptr)return &cls;
  return nullptr;
 }
 constexpr uint32_t clientRenderableThisOffset=4u;

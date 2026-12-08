@@ -1,4 +1,4 @@
-LDGF Studio observer 0.2.3 (L4N x86 plugin)
+LDGF Studio observer 0.2.4 (L4N x86 plugin)
 ================================================
 Extract bin/ into the Left 4 Dead 2 game root, the folder containing
 left4dead2.exe. Install path: bin/neko/plugins/LDGFStudioObserver.dll.
@@ -39,3 +39,5 @@ Observer 0.2.0 schema 10: on matching LDB bridge proxy, sends bounded camera and
 Schema 12 (0.2.2) research branch: SAMPLE kind=2 now also logs handle_status, client_class, primary_vptr, ref_handle, ref_entry and ref_serial. handle_status=6 means a bounded CBaseHandle DWORD was read at C_BaseEntity complete object+0x178 after exact SHA+in-memory method bytes and pinned primary/renderable vtable pairs were checked; it is NOT independent verification of the entity-list registry, native Present, model resource revision or visible depth pixels. Unrecognized foreign class pointers are rejected. Do not enable GF model motion from this diagnostic alone.
 
 Schema 13 (0.2.3): fixes the pinned C_ServerRagdoll model-renderable vtable RVA to 0x580b5c (0x580b58 is the COL pointer). Requires paired client interface pointers at complete-object offsets 4 and 0x638. Reuses the existing bounded, verified, read-only client CBaseHandle field witness for COHORT kind2 records across consecutive outer RenderView scopes. Reports ref_handle, ref_entry, ref_serial, client_class and handle_status. This is not accepted Present or depth visibility proof. No new hooks, virtual calls, GPU work or frame generator changes.
+
+Schema 14 (0.2.4): in the existing Studio single-model DrawModel hook, the first 36 bytes of source ModelRenderInfo_t expose pRenderable at offset +24. When exact pinned caller RVA 0x6a35d, outer RenderView, client DLL SHA and resident method bytes all match, perform the SAME bounded read-only primary-class vtable and +0x178 CBaseHandle verification as Array2. This is enabled for sparse SAMPLE and consecutive COHORT kind0 snapshots. Client class types not on the exact whitelist, other game render passes, engine static props or unknown modules fail closed; record only by-value ref_handle/slot/serial and client_class. It is NOT Present certification, actual depth visibility, model asset revision or automatic GF motion. No added Hook, virtual call, GPU work or new shader.

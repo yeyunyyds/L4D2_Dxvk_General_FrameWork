@@ -54,6 +54,23 @@ int main(){
  check(!validClientRefHandle(0xffffffffu));
  check(!validClientRefHandle((1u<<12)|0u)); // reject world slot
  check(clientRefEHandleFieldOffset==0x178u&&clientRenderableThisOffset==4u);
+ std::array<unsigned char,36> single{};
+ put(single.data()+24,0x32384d14);
+ check(classifySingleRenderable(0,36,0x6a35d,1,single.data())==0x32384d14);
+ check(!classifySingleRenderable(0,36,0x6a7a1,1,single.data()));
+ check(!classifySingleRenderable(0,36,0x6a35d,2,single.data()));
+ check(!classifySingleRenderable(0,35,0x6a35d,1,single.data()));
+ check(!classifySingleRenderable(1,36,0x6a35d,1,single.data()));
+ check(!classifySingleRenderable(0,36,0x6a35d,1,nullptr));
+ put(single.data()+24,0);
+ check(!classifySingleRenderable(0,36,0x6a35d,1,single.data()));
+ put(single.data()+24,0x32384d14);
+ for(const auto& cls:verifiedClientClasses){
+  check(matchPinnedRenderableClass(base,base+cls.renderableRva)==&cls);
+  check(!matchPinnedRenderableClass(base,base+cls.renderableRva+1));
+ }
+ check(!matchPinnedRenderableClass(base,0x0e806d2cu));
+
  check(clientModelRenderableThisOffset==0x638u);
  check(sameClientCompleteObject(0x41ed7e04u,0x41ed8438u));
  check(!sameClientCompleteObject(0x41ed7e04u,0x41ed843cu));
