@@ -23,6 +23,11 @@ on:
       - 'scripts/prepare_host_depth.py'
       - 'shaders/semantic_motion.*'
       - 'shaders/semantic_interval_mask.comp'
+      - 'shaders/semantic_motion_stats.comp'
+      - 'shaders/semantic_camera_core.comp'
+      - 'tools/semantic_camera_core_smoke.cpp'
+      - 'scripts/route_semantic_ci.py'
+      - 'tests/test_route_semantic_ci.py'
       - 'tests/semantic_*_cases.cpp'
       - 'tests/test_semantic_game_probe.py'
       - 'scripts/semantic_geometry_probe.py'
@@ -38,7 +43,36 @@ on:
 permissions:
   contents: read
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      native: ${{ steps.route.outputs.native }}
+      host: ${{ steps.route.outputs.host }}
+      observer: ${{ steps.route.outputs.observer }}
+      replay: ${{ steps.route.outputs.replay }}
+      benchmark: ${{ steps.route.outputs.benchmark }}
+      interval: ${{ steps.route.outputs.interval }}
+      core: ${{ steps.route.outputs.core }}
+      geometry: ${{ steps.route.outputs.geometry }}
+      game: ${{ steps.route.outputs.game }}
+      audit: ${{ steps.route.outputs.audit }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m unittest discover -s tests -p test_route_semantic_ci.py -v
+      - id: route
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            python scripts/route_semantic_ci.py --full --output "$GITHUB_OUTPUT"
+          else
+            python scripts/route_semantic_ci.py --before "$BEFORE" --after "$AFTER" --output "$GITHUB_OUTPUT"
+          fi
   native:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -79,28 +113,50 @@ jobs:
           g++ -std=c++17 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Iintegration/semantic tests/semantic_interval_cases.cpp -o /tmp/semantic_interval_sanitized
           /tmp/semantic_interval_sanitized
   shaders:
+    needs: changes
+    if: needs.changes.outputs.host == 'true' || needs.changes.outputs.replay == 'true' || needs.changes.outputs.benchmark == 'true' || needs.changes.outputs.interval == 'true' || needs.changes.outputs.core == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
-      - name: Compile and validate linked motion stages
+      - name: Host-only SPIR-V
+        if: needs.changes.outputs.host == 'true'
+        run: |
+          glslangValidator -V --target-env vulkan1.1 -DLDGF_HOST_DIAGNOSTIC=1 shaders/semantic_motion.vert -o host-vert.spv
+          glslangValidator -V --target-env vulkan1.1 -DLDGF_HOST_DIAGNOSTIC=1 shaders/semantic_motion.frag -o host-frag.spv
+          glslangValidator -V --target-env vulkan1.1 shaders/semantic_motion_stats.comp -o host-stats.spv
+          glslangValidator -V --target-env vulkan1.1 shaders/host_depth_probe.comp -o host-depth.spv
+          for f in host-*.spv; do spirv-val --target-env vulkan1.1 "$f"; done
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Itools/host_extension tools/host_extension/depth_math_test.cpp -o /tmp/host-depth-math
+          /tmp/host-depth-math
+      - uses: actions/upload-artifact@v4
+        if: needs.changes.outputs.host == 'true'
+        with:
+          name: ldgf-host-build-inputs
+          path: host-*.spv
+          if-no-files-found: error
+      - name: Camera core Vulkan correctness
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          glslangValidator -V --target-env vulkan1.1 shaders/semantic_camera_core.comp -o camera-core.spv
+          spirv-val --target-env vulkan1.1 camera-core.spv
+          spirv-dis camera-core.spv -o camera-core.spvasm
+          if grep -Eq 'OpAtomic|OpTypeRuntimeArray' camera-core.spvasm; then echo 'Unexpected diagnostic storage/atomics'; exit 1; fi
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/semantic_camera_core_smoke.cpp -lvulkan -o /tmp/semantic-camera-core-smoke
+          /tmp/semantic-camera-core-smoke camera-core.spv
+      - name: Compile standalone motion stages
+        if: needs.changes.outputs.replay == 'true'
         run: |
           glslangValidator -V --target-env vulkan1.1 -l shaders/semantic_motion.vert shaders/semantic_motion.frag
           spirv-val --target-env vulkan1.1 vert.spv
           spirv-val --target-env vulkan1.1 frag.spv
-          glslangValidator -V --target-env vulkan1.1 -DLDGF_HOST_DIAGNOSTIC=1 shaders/semantic_motion.vert -o host-vert.spv
-          glslangValidator -V --target-env vulkan1.1 -DLDGF_HOST_DIAGNOSTIC=1 shaders/semantic_motion.frag -o host-frag.spv
-          glslangValidator -V --target-env vulkan1.1 shaders/semantic_motion_stats.comp -o host-stats.spv
-          spirv-val --target-env vulkan1.1 host-vert.spv
-          spirv-val --target-env vulkan1.1 host-frag.spv
-          spirv-val --target-env vulkan1.1 host-stats.spv
-          glslangValidator -V --target-env vulkan1.1 shaders/host_depth_probe.comp -o host-depth.spv
-          spirv-val --target-env vulkan1.1 host-depth.spv
+      - name: Compile interval shader
+        if: needs.changes.outputs.interval == 'true'
+        run: |
           glslangValidator -V --target-env vulkan1.1 shaders/semantic_interval_mask.comp -o semantic-interval-mask.spv
           spirv-val --target-env vulkan1.1 semantic-interval-mask.spv
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Itools/host_extension tools/host_extension/depth_math_test.cpp -o /tmp/host-depth-math
-          /tmp/host-depth-math
       - name: Isolated depth ablation (software Vulkan correctness, not performance gate)
+        if: needs.changes.outputs.benchmark == 'true'
         run: |
           python scripts/prepare_semantic_depth_ablation.py --source shaders/host_depth_probe.comp --out depth-ablation
           for f in depth-ablation/*.comp; do glslangValidator -V --target-env vulkan1.1 "$f" -o "${f%.comp}.spv"; spirv-val --target-env vulkan1.1 "${f%.comp}.spv"; done
@@ -108,10 +164,12 @@ jobs:
           /tmp/semantic-depth-ablation depth-ablation --quick --validate
           /tmp/semantic-depth-ablation depth-ablation --quick
       - name: Execute interval mask on headless Vulkan
+        if: needs.changes.outputs.interval == 'true'
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Iintegration/semantic tools/semantic_interval_smoke.cpp -lvulkan -o /tmp/semantic-interval-smoke
           /tmp/semantic-interval-smoke semantic-interval-mask.spv
       - name: Execute real graphics pipeline on headless Vulkan
+        if: needs.changes.outputs.replay == 'true'
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Iintegration/semantic tools/semantic_motion_smoke.cpp -lvulkan -o /tmp/semantic-motion-smoke
           /tmp/semantic-motion-smoke vert.spv frag.spv semantic-motion-output
@@ -119,24 +177,22 @@ jobs:
           /tmp/semantic-motion-smoke vert.spv frag.spv semantic-motion-output/replay /tmp/replay-fixture/mesh.ldg /tmp/replay-fixture/pair.ldp --validate
           python -c "import json; r=json.load(open('semantic-motion-output/replay/report.json')); assert r['moving_pixels']>100 and r['interior_compared']>100 and r['interior_agree_0_05px']==r['interior_compared'] and r['validation_errors']==0"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: needs.changes.outputs.replay == 'true'
         with:
-          name: ldgf-semantic-motion-raster
-          path: semantic-motion-output/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ldgf-semantic-motion-spirv
+          name: ldgf-replay-build-inputs
           path: |
             vert.spv
             frag.spv
-            host-depth.spv
-            host-vert.spv
-            host-frag.spv
-            host-stats.spv
-            semantic-interval-mask.spv
-            depth-ablation/*.spv
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: needs.changes.outputs.benchmark == 'true'
+        with:
+          name: ldgf-benchmark-build-inputs
+          path: depth-ablation/*.spv
+          if-no-files-found: error
   motion-replay-windows:
-    needs: shaders
+    needs: [changes, shaders]
+    if: needs.changes.outputs.replay == 'true' || needs.changes.outputs.benchmark == 'true'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -146,39 +202,53 @@ jobs:
           ref: v1.3.290
           path: vulkan-headers
       - run: cmake -S tools/semantic_motion_replay -B build/motion-replay -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers"
-      - run: cmake --build build/motion-replay --config Release --parallel
+      - run: cmake --build build/motion-replay --config Release --target semantic-motion-replay --parallel
+        if: needs.changes.outputs.replay == 'true'
+      - run: cmake --build build/motion-replay --config Release --target semantic-depth-ablation --parallel
+        if: needs.changes.outputs.benchmark == 'true'
       - uses: actions/download-artifact@v4
+        if: needs.changes.outputs.replay == 'true'
         with:
-          name: ldgf-semantic-motion-spirv
+          name: ldgf-replay-build-inputs
           path: replay-package
+      - uses: actions/download-artifact@v4
+        if: needs.changes.outputs.benchmark == 'true'
+        with:
+          name: ldgf-benchmark-build-inputs
+          path: benchmark-inputs
       - shell: pwsh
+        if: needs.changes.outputs.replay == 'true'
         run: |
           Copy-Item build/motion-replay/Release/semantic-motion-replay.exe replay-package/
-          Copy-Item build/motion-replay/Release/semantic-depth-ablation.exe replay-package/
           Copy-Item scripts/semantic_motion_replay.py,scripts/semantic_geometry_probe.py replay-package/
           Copy-Item tools/semantic_motion_replay/README.txt replay-package/
       - uses: actions/upload-artifact@v4
+        if: needs.changes.outputs.replay == 'true'
         with:
           name: ldgf-semantic-motion-replay-win64
           path: replay-package/
           if-no-files-found: error
       - name: Package independent depth benchmark
+        if: needs.changes.outputs.benchmark == 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force depth-benchmark/depth-ablation | Out-Null
           Copy-Item build/motion-replay/Release/semantic-depth-ablation.exe depth-benchmark/
           Copy-Item tools/semantic_motion_replay/Run-depth-benchmark.cmd,tools/semantic_motion_replay/DEPTH-BENCHMARK.txt depth-benchmark/
           foreach ($name in @('baseline','no_stats','depth_only','motion_only','sparse_stats')) {
-            $matches = @(Get-ChildItem replay-package -Recurse -File -Filter "$name.spv")
+            $matches = @(Get-ChildItem benchmark-inputs -Recurse -File -Filter "$name.spv")
             if ($matches.Count -ne 1) { throw "Expected exactly one shader: $name" }
             Copy-Item $matches[0].FullName depth-benchmark/depth-ablation/
           }
       - uses: actions/upload-artifact@v4
+        if: needs.changes.outputs.benchmark == 'true'
         with:
           name: ldgf-depth-benchmark-win64
           path: depth-benchmark/
           if-no-files-found: error
   engine-evidence:
+    needs: changes
+    if: needs.changes.outputs.geometry == 'true' || needs.changes.outputs.game == 'true' || needs.changes.outputs.audit == 'true'
     strategy:
       matrix:
         os: [ubuntu-latest, windows-2022]
@@ -189,30 +259,37 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -p test_semantic_geometry_probe.py -v
+        if: needs.changes.outputs.geometry == 'true'
       - run: python -m unittest discover -s tests -p test_live_model_refresh.py -v
+        if: needs.changes.outputs.geometry == 'true'
       - run: python -m unittest discover -s tests -p test_semantic_hud_capture_audit.py -v
+        if: needs.changes.outputs.audit == 'true'
       - run: python -m unittest discover -s tests -p test_semantic_game_probe.py -v
+        if: needs.changes.outputs.game == 'true'
       - run: python -m unittest discover -s tests -p test_rt_game_probe.py -v
+        if: needs.changes.outputs.game == 'true'
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && needs.changes.outputs.geometry == 'true'
         with:
           name: ldgf-semantic-geometry-probe
           path: scripts/semantic_geometry_probe.py
           if-no-files-found: error
       - name: Package read-only game probe
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && needs.changes.outputs.game == 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force semantic-probe | Out-Null
           Copy-Item scripts/semantic_game_probe.py, scripts/rt_game_probe.py semantic-probe/
           Copy-Item scripts/run_semantic_game_probe.ps1 semantic-probe/
       - uses: actions/upload-artifact@v4
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && needs.changes.outputs.game == 'true'
         with:
           name: ldgf-semantic-game-probe
           path: semantic-probe/
           if-no-files-found: error
   studio-observer:
+    needs: changes
+    if: needs.changes.outputs.observer == 'true'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -232,7 +309,8 @@ jobs:
           if-no-files-found: error
 
   host-extension:
-    needs: shaders
+    needs: [changes, shaders]
+    if: needs.changes.outputs.host == 'true'
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -248,7 +326,7 @@ jobs:
           path: vulkan-headers
       - uses: actions/download-artifact@v4
         with:
-          name: ldgf-semantic-motion-spirv
+          name: ldgf-host-build-inputs
           path: build/host-deps
       - run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --out build/host-deps
       - run: cmake -S tools/host_extension -B build/host-extension -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps"

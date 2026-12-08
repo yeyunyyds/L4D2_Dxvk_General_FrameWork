@@ -1,0 +1,39 @@
+#version 450
+// Product-candidate camera motion. No evidence SSBO, atomics or readback.
+// Input ownership, world-only depth and exact adjacent history must be verified by the caller.
+// Motion.xy = previous pixel - current pixel; .z = prior-depth agreement,
+// .w = projected (camera-only candidate; approximate occlusion test).
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D sourceDepth;
+layout(r32f,binding=1) uniform writeonly image2D depthOut;
+layout(rgba32f,binding=2) uniform writeonly image2D motionOut;
+layout(r32f,binding=4) uniform readonly image2D previousDepth;
+layout(push_constant) uniform Params { vec4 rows[4];uvec4 flags; } p;
+void main(){
+ ivec2 q=ivec2(gl_GlobalInvocationID.xy),size=imageSize(depthOut);
+ if(any(greaterThanEqual(q,size)))return;
+ float z=texelFetch(sourceDepth,q,0).r;
+ bool valid=!isnan(z)&&!isinf(z)&&z>=0.0&&z<=1.0;
+ bool scene=valid&&z<0.999999;
+ imageStore(depthOut,q,vec4(valid?z:1.0));
+ vec2 pixel=vec2(q)+0.5,vel=vec2(0);bool projected=false,matched=false;
+ if(scene&&p.flags.x!=0u){
+  vec2 ndc=pixel/vec2(size)*2.0-1.0;
+  vec4 v=vec4(ndc.x,-ndc.y,z,1.0);
+  vec4 h=vec4(dot(p.rows[0],v),dot(p.rows[1],v),dot(p.rows[2],v),dot(p.rows[3],v));
+  if(!any(isnan(h))&&!any(isinf(h))&&h.w>1e-8){
+   vec3 d=h.xyz/h.w;
+   if(d.z>=0.0&&d.z<=1.0&&all(lessThanEqual(abs(d.xy),vec2(1)))){
+    vec2 prev=vec2(d.x+1,1-d.y)*0.5*vec2(size);
+    projected=true;
+    ivec2 oldPixel=ivec2(floor(prev));
+    if(all(greaterThanEqual(oldPixel,ivec2(0)))&&all(lessThan(oldPixel,size))){
+     float old=imageLoad(previousDepth,oldPixel).r;
+     matched=!isnan(old)&&!isinf(old)&&old>=0&&old<0.999999&&abs(old-d.z)<=0.003;
+     if(matched)vel=prev-pixel;
+    }
+   }
+  }
+ }
+ imageStore(motionOut,q,vec4(vel,matched?1.0:0.0,projected?1.0:0.0));
+}

@@ -1,0 +1,21 @@
+import pathlib,sys,unittest
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"scripts"))
+from route_semantic_ci import MODULES,select
+class Router(unittest.TestCase):
+    def test_core(self):
+        self.assertEqual(select(["shaders/semantic_camera_core.comp",".github/workflows/source-semantic-fg.yml"]),{"core"})
+    def test_host(self):
+        self.assertEqual(select(["tools/host_extension/host.cpp"]),{"host"})
+    def test_wire(self):
+        self.assertEqual(select(["integration/host_extension/diagnostic_wire.h"]),{"host","observer"})
+    def test_benchmark(self):
+        self.assertEqual(select(["tools/semantic_depth_ablation.cpp"]),{"benchmark"})
+    def test_shared(self):
+        self.assertEqual(select(["tools/semantic_vulkan_fixture.h"]),{"core","interval","replay","benchmark"})
+    def test_manual_and_unknown(self):
+        self.assertEqual(select([],True),set(MODULES))
+        self.assertEqual(select(["new_dependency.h"]),set(MODULES))
+        self.assertEqual(select([".github/workflows/source-semantic-fg.yml"]),set(MODULES))
+    def test_docs(self):
+        self.assertEqual(select(["docs/research/example.md"]),set())
+if __name__=="__main__":unittest.main()
