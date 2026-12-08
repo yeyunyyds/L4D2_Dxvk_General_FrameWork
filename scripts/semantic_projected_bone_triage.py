@@ -109,6 +109,7 @@ def analyze(lines, manifest=None):
         raise ValueError('exactly one Schema15 log required')
     views, cameras, records = {}, {}, {}
     conflicts = set()
+    seen_camera_views, seen_pose_keys = set(), set()
     reasons = Counter()
     for line in lines:
         if line.startswith('COHORT_VIEW '):
@@ -128,8 +129,9 @@ def analyze(lines, manifest=None):
             # apparently valid camera eligible for motion qualification.
             try:
                 suspect_view = int(d['view'])
-                if suspect_view in cameras:
+                if suspect_view in seen_camera_views:
                     conflicts.add(('camera', suspect_view))
+                seen_camera_views.add(suspect_view)
             except (KeyError, ValueError):
                 pass
             try:
@@ -151,8 +153,9 @@ def analyze(lines, manifest=None):
             # as ambiguous even when its matrix later fails validation.
             try:
                 suspect_key = (int(d['view']), int(d['ref_handle'], 16))
-                if suspect_key in records:
+                if suspect_key in seen_pose_keys:
                     conflicts.add(('pose', *suspect_key))
+                seen_pose_keys.add(suspect_key)
             except (KeyError, ValueError):
                 pass
             try:
