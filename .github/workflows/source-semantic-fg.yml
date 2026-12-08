@@ -51,6 +51,9 @@ on:
       - 'tests/test_semantic_surface_vertex_probe.py'
       - 'scripts/semantic_schema15_vertex_replay.py'
       - 'tests/test_semantic_schema15_vertex_replay.py'
+      - 'tools/host_extension/fsr_trial_receipt.h'
+      - 'tests/semantic_fsr_host_receipt_cases.cpp'
+      - 'tools/host_extension/CMakeLists.txt'
       - 'tools/ldgf_fsr_trial_gate.h'
       - 'tools/ldgf_fsr_trial_api.h'
       - 'tests/semantic_fsr_trial_gate_cases.cpp'
@@ -122,6 +125,10 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_trial_gate_cases.cpp -o /tmp/semantic_fsr_trial_gate
           /tmp/semantic_fsr_trial_gate
+      - name: LDGF Host camera/Present source receipt (C++17)
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_host_receipt_cases.cpp -o /tmp/semantic_fsr_host_receipt
+          /tmp/semantic_fsr_host_receipt
       - name: Strict C++17 build and execution
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_cases
@@ -482,6 +489,10 @@ jobs:
       - run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --out build/host-deps
       - run: cmake -S tools/host_extension -B build/host-extension -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps"
       - run: cmake --build build/host-extension --config Release --parallel
+      - name: Cross-check opt-in Host receipt variant compile
+        run: |
+          cmake -S tools/host_extension -B build/host-extension-receipt -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON
+          cmake --build build/host-extension-receipt --config Release --target LDBHostExtension --parallel
       - name: Verify native DLL load, exports and bounded message decoding
         shell: pwsh
         run: |
