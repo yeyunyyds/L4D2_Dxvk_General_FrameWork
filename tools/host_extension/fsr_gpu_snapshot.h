@@ -38,7 +38,7 @@ class Snapshot {
   VkFormat format=VK_FORMAT_UNDEFINED;
   VkImageAspectFlags aspects=0;
  } privateColor,privateDepth;
- bool pending=false, completed=false;
+ bool pending=false, completed=false, colorOnly=false;
  uint32_t snapshotWidth=0,snapshotHeight=0;
 #define SNAP_FN(n) PFN_##n n=nullptr
  SNAP_FN(vkCreateCommandPool);SNAP_FN(vkDestroyCommandPool);
@@ -238,20 +238,26 @@ public:
   bool privateGpuComplete=false;
  };
  Result once(IDirect3DDevice9* d,IDirect3DSurface9* color,
-             IDirect3DSurface9* depth,uint32_t width,uint32_t height) {
+             IDirect3DSurface9* depth,uint32_t width,uint32_t height,
+             bool captureColorOnly=false) {
   ldgf_depth::require(!device,"snapshot is one-shot per device generation");
   ldgf_depth::require(width>=64&&height>=64&&width<=2560&&height<=1440,
                       "snapshot bounded dimensions");
   Source a{},b{};
   get(a,color,false,width,height);
-  get(b,depth,true,width,height);
-  ldgf_depth::require(a.image!=b.image,"snapshot aliased sources");
+  if(!captureColorOnly){
+   get(b,depth,true,width,height);
+   ldgf_depth::require(a.image!=b.image,"snapshot aliased sources");
+  }
+  colorOnly=captureColorOnly;
   load(d);
-  make(privateColor,a);make(privateDepth,b);
+  make(privateColor,a);
+  if(!colorOnly)make(privateDepth,b);
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   ldgf_depth::check(vkBeginCommandBuffer(cmd,&bi),"snapshot begin");
-  copy(a,privateColor);copy(b,privateDepth);
+  copy(a,privateColor);
+  if(!colorOnly)copy(b,privateDepth);
   ldgf_depth::check(vkEndCommandBuffer(cmd),"snapshot end");
   auto started=std::chrono::steady_clock::now();
   try {
@@ -260,14 +266,17 @@ public:
    dxvk->TransitionTextureLayout(a.interop.p,&a.range,a.layout,
                                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
    a.transitioned=true;
-   dxvk->TransitionTextureLayout(b.interop.p,&b.range,b.layout,
-                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-   b.transitioned=true;
+   if(!colorOnly){
+    dxvk->TransitionTextureLayout(b.interop.p,&b.range,b.layout,
+                                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    b.transitioned=true;
+   }
    dxvk->FlushRenderingCommands();
    ldgf_depth::require(dxvk->WaitForResource(a.surface,0),
                        "snapshot color wait");
-   ldgf_depth::require(dxvk->WaitForResource(b.surface,0),
-                       "snapshot depth wait");
+   if(!colorOnly)
+    ldgf_depth::require(dxvk->WaitForResource(b.surface,0),
+                        "snapshot depth wait");
    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
    dxvk->LockSubmissionQueue();
@@ -278,12 +287,14 @@ public:
    ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),
                      "snapshot GPU fence");
    pending=false;
-   restore(b);restore(a);
+   if(!colorOnly)restore(b);
+   restore(a);
    dxvk->FlushRenderingCommands();
    ldgf_depth::require(dxvk->WaitForResource(a.surface,0),
                        "snapshot restored color wait");
-   ldgf_depth::require(dxvk->WaitForResource(b.surface,0),
-                       "snapshot restored depth wait");
+   if(!colorOnly)
+    ldgf_depth::require(dxvk->WaitForResource(b.surface,0),
+                        "snapshot restored depth wait");
   }catch(...){
    if(pending){
     dxvk->LockSubmissionQueue();vkQueueWaitIdle(queue);
