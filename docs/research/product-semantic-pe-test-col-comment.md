@@ -1,0 +1,1 @@
+Synthetic fixture correction: the test's comment about the new .data RTTI placement accidentally included a literal backslash-n on the same Python line as write(0x3400,...). Thus the COL construction was commented out, and the strict verifier rejected it. Restore a real newline. No production tool or algorithm change. CI still requires the full RTTI/COL/vtable/code-label chain.

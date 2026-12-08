@@ -28,7 +28,8 @@ def make_pe():
         write(rva,struct.pack("<I",value))
     write(0x5110,b".?AVCModelRenderSystem@@\0")
     write(0x3500,b"CModelRenderSystem::DrawModels\0")
-    # RTTI TypeDescriptor in .data at 0x5108; COL in .rdata at 0x3400.\n    write(0x3400,struct.pack("<IIIII",0,12,0,0x10005108,0x100033e0))
+    # RTTI TypeDescriptor in .data at 0x5108; COL in .rdata at 0x3400.
+    write(0x3400,struct.pack("<IIIII",0,12,0,0x10005108,0x100033e0))
     ptr(0x3600,0x10003400)
     for i,r in enumerate((0x1100,0x1200,0x1300,0x1400)):
         write(r,b"\x55\x8b\xec"+b"\x90"*29)
