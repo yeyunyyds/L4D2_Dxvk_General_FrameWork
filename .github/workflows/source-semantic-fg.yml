@@ -59,6 +59,8 @@ on:
       - 'tools/host_extension/fsr_surface_identity.h'
       - 'tools/host_extension/fsr_gpu_snapshot.h'
       - 'tools/host_extension/fsr_trial_stage.h'
+      - 'tools/host_extension/fsr_sdk_context_probe.h'
+      - 'tools/host_extension/fsr_sdk_context_probe_test.cpp'
       - 'tools/host_extension/fsr_near_contract.h'
       - 'tests/semantic_fsr_near_contract_cases.cpp'
       - 'tests/semantic_fsr_near_wire_cases.cpp'
@@ -561,6 +563,11 @@ jobs:
           cmake --build build/host-extension-gpu-pilot --config Release --target fsr_trial_stage_test --parallel
           & build/host-extension-gpu-pilot/Release/fsr_trial_stage_test.exe
           if ($LASTEXITCODE -ne 0) { throw 'Host FSR3 resource lease contract failed' }
+      - name: Confirm SDK context loader remains disabled without explicit runtime opt-in
+        run: |
+          cmake --build build/host-extension-gpu-pilot --config Release --target fsr_sdk_context_probe_test --parallel
+          & build/host-extension-gpu-pilot/Release/fsr_sdk_context_probe_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'FSR3 default-disabled loader contract failed' }
       - name: Verify native DLL load, exports and bounded message decoding
         shell: pwsh
         run: |
