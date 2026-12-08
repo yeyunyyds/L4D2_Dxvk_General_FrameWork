@@ -324,3 +324,36 @@ depth or HUD segmentation, synthesize bone-aware flow, lease images to
 FidelityFX, invoke FSR3, replace Present, or establish an FPS improvement.
 Because it uses synchronous GPU fences, it is unsuitable for normal
 gameplay even after build success.
+
+
+## P8-A official SDK input ABI admission and truthful partial handoff
+
+The experimental official FSR3 backend now validates all nine image roles
+before recording SDK commands. It rejects null or aliased images, unsupported
+raw depth/color formats, unsupported flags, non-finite/empty matrices,
+invalid dimensions and frame times. Normal builds retain their prior entry
+point; this shape check is part of the separate LDGF trial interface.
+Linux Vulkan CI exercises these failure cases. This check cannot prove
+Vulkan image layout, GPU fence retirement, memory ownership or correct scene.
+
+The isolated Host maps the two completed GPU snapshots into the legacy
+adapter's raw source image roles (0=current depth, 1=previous depth,
+2=current final color, 3=previous final color). The separate Host
+compute converter now also allocates a private device-local RGBA8 output
+target in GENERAL layout and maps it as role 6. The result is a
+**partial 5/9 mapping**; role 4 (pre-UI), 5 (HUD mask), and 7/8 (near
+before/after history) remain missing. Neither the R32F/RG32F conversion
+outputs nor the extra output target substitute for these four roles.
+The stage reports LDGF_FSR_HANDOFF known=04f, missing=1b0 after owner,
+same-Vulkan-device, extent and fenced-conversion checks. It explicitly
+reports sdk_ready=0 and never calls official SDK dispatch.
+It is an observation of owned image identity, not a transferable lifetime
+lease. The two Snapshot owners and Converter must remain alive while
+their handles are referenced. A dedicated Windows x64 test verifies
+slot mapping and rejection on aliases, failed fences and device changes.
+
+For actual FSR3 dispatch we still require truthful GPU-owned Pre-UI,
+HUD mask and near histories, all input/output layouts, real scene
+boundary authentication, consumer queue/command identity and
+synchronized generated Present with fallback. Do not install this
+experimental Host or claim generated game frames based on CI alone.
