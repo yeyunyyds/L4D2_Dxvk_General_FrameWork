@@ -105,7 +105,7 @@ void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
     r.width,r.height,r.colorFormat,r.depthFormat,
     r.privateGpuComplete,r.privateGpuComplete});
   std::fprintf(logFile,
-   "LDGF_FSR_GPU_PAIR device=%u generation=%u view=%u uid=%u state=%u private_copies=%u source_qualified=0 motion_converted=0 sdk_dispatch=0\\n",
+   "LDGF_FSR_GPU_PAIR device=%u generation=%u view=%u uid=%u state=%u private_copies=%u source_qualified=0 motion_converted=0 sdk_dispatch=0\n",
    s.id,s.generation,c.view,uid,unsigned(state),s.trialSnapshotAttempts);
   std::fprintf(logFile,
    "LDGF_FSR_GPU_COPY device=%u generation=%u uid=%u view=%u extent=%u,%u color_format=%u depth_format=%u fence_complete=%u elapsed_ms=%.3f source_qualified=0 fsr_inputs_ready=0 sdk_dispatch=0\n",
