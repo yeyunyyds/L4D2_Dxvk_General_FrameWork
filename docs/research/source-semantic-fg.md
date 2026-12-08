@@ -290,3 +290,14 @@ narrowing after adding combined depth/stencil aspect handling. The
 copy subresource now uses an explicitly typed aspect flag, retaining
 both depth and stencil in DXVK layout transition/restoration while
 copying the depth plane only. CI must be green before any game test.
+
+
+### Tightened adjacent Present gate
+A fenced copy now remains a *pending* observation until a successful,
+ordered primary `AfterPresent` whose generation, source view and camera
+message UID exactly match the pending copy. Only then is it counted as a
+qualified adjacent source-history observation. A failed/missing Present,
+or a second scene camera arriving while a copy is pending, permanently
+terminates this bounded two-frame pilot; no unpresented history is promoted.
+This remains **source-copy sequencing evidence**, never a valid FSR3
+dispatch token or proof of correct depth/motion.
