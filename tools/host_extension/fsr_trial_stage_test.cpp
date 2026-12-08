@@ -10,7 +10,7 @@ template <typename T> T opaque(uint64_t n){
 int main(){
  using Snapshot=ldgf_fsr_snapshot::Snapshot;
  using Converter=ldgf_fsr_convert::Converter;
- Snapshot::Resources old{},now{};
+ Snapshot::Resources old{},now{},oldPresent{},nowPresent{};
  old.device=now.device=opaque<VkDevice>(100);
  old.physical=now.physical=opaque<VkPhysicalDevice>(101);
  old.queue=now.queue=opaque<VkQueue>(102);
@@ -21,6 +21,9 @@ int main(){
  old.color=opaque<VkImage>(200);now.color=opaque<VkImage>(201);
  old.depth=opaque<VkImage>(202);now.depth=opaque<VkImage>(203);
  old.complete=now.complete=true;
+ oldPresent=old;nowPresent=now;
+ oldPresent.color=opaque<VkImage>(210);
+ nowPresent.color=opaque<VkImage>(211);
  Converter::PrivateOutputs converted{};
  converted.device=now.device;converted.queue=now.queue;
  converted.width=now.width;converted.height=now.height;
@@ -31,24 +34,24 @@ int main(){
  converted.fenceComplete=true;converted.historyUsed=true;
  float clip[16]{};
  clip[0]=clip[5]=clip[10]=clip[15]=1.f;
- auto s=ldgf_fsr_stage::examine(old,now,converted,81,1,clip,clip);
- assert(s.sameDevice && s.known==0x04fu && s.missing==0x1b0u);
+ auto s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ assert(s.sameDevice && s.known==0x05fu && s.missing==0x1a0u);
  assert(s.frame.images[0]==now.depth&&s.frame.images[1]==old.depth);
- assert(s.frame.images[2]==now.color&&s.frame.images[3]==old.color);
+ assert(s.frame.images[2]==nowPresent.color&&s.frame.images[3]==oldPresent.color);
  assert(s.frame.images[6]==converted.output);
- assert(s.frame.images[4]==VK_NULL_HANDLE&&s.frame.images[5]==VK_NULL_HANDLE);
+ assert(s.frame.images[4]==now.color&&s.frame.images[5]==VK_NULL_HANDLE);
  assert(s.frame.images[7]==VK_NULL_HANDLE&&s.frame.images[8]==VK_NULL_HANDLE);
  assert(!s.sdkReady());
  converted.output=now.color;
- s=ldgf_fsr_stage::examine(old,now,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
  assert(!s.sameDevice&&s.known==0&&s.missing==0x1ffu);
  converted.output=opaque<VkImage>(303);
  converted.fenceComplete=false;
- s=ldgf_fsr_stage::examine(old,now,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
  assert(!s.sameDevice&&s.known==0);
  converted.fenceComplete=true;
  now.device=opaque<VkDevice>(999);
- s=ldgf_fsr_stage::examine(old,now,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
  assert(!s.sameDevice&&s.known==0);
  return 0;
 }
