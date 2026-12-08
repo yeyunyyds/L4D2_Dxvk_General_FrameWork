@@ -59,6 +59,8 @@ on:
       - 'tools/host_extension/fsr_surface_identity.h'
       - 'tools/host_extension/fsr_gpu_snapshot.h'
       - 'tools/host_extension/fsr_trial_stage.h'
+      - 'tools/host_extension/fsr_near_contract.h'
+      - 'tests/semantic_fsr_near_contract_cases.cpp'
       - 'tools/host_extension/fsr_trial_stage_test.cpp'
       - 'tools/host_extension/fsr_gpu_pair.h'
       - 'tests/semantic_fsr_gpu_pair_cases.cpp'
@@ -253,6 +255,11 @@ jobs:
           spirv-val --target-env vulkan1.1 fsr-overlay-candidate.spv
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_overlay_candidate_smoke.cpp -lvulkan -o /tmp/fsr-overlay-candidate-smoke
           /tmp/fsr-overlay-candidate-smoke fsr-overlay-candidate.spv
+      - name: Validate true near-HDR ordering and source attestation (C++17)
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_near_contract_cases.cpp -o /tmp/semantic-fsr-near-contract
+          /tmp/semantic-fsr-near-contract
       - name: Validate official FSR3 nine-resource trial frame admission
         if: needs.changes.outputs.core == 'true'
         run: |
