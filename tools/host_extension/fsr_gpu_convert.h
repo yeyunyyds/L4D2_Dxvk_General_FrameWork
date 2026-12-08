@@ -132,6 +132,21 @@ class Converter {
   auto getFormats=reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(
     gipa(instance,"vkGetPhysicalDeviceFormatProperties"));
   ldgf_depth::require(getMemory&&getFormats,"FSR input capability query missing");
+  auto getFamilies=reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+    gipa(instance,"vkGetPhysicalDeviceQueueFamilyProperties"));
+  ldgf_depth::require(getFamilies!=nullptr,"FSR input queue properties unavailable");
+  uint32_t familyCount=0;getFamilies(physical,&familyCount,nullptr);
+  ldgf_depth::require(familyCount>0&&familyCount<=256&&family<familyCount,
+                      "FSR input queue family invalid");
+  std::vector<VkQueueFamilyProperties> families(familyCount);
+  getFamilies(physical,&familyCount,families.data());
+  ldgf_depth::require((families[family].queueFlags&VK_QUEUE_COMPUTE_BIT)!=0,
+                      "FSR input DXVK queue lacks compute");
+  VkFormatProperties depthProps{};
+  getFormats(physical,now.depthFormat,&depthProps);
+  ldgf_depth::require(
+    (depthProps.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)!=0,
+    "FSR input raw depth cannot be sampled");
   getMemory(physical,&memory);
   for(VkFormat format:{VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT}){
    VkFormatProperties props{};getFormats(physical,format,&props);
