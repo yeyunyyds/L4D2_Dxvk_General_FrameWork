@@ -2,6 +2,10 @@
 #include "camera_state.h"
 #include "dxvk_capture_shared.h"
 #include "frame_generate_spirv.h"
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+#include "semantic_generate_spirv.h"
+#include "semantic_generate_specialization.h"
+#endif
 #include "frame_quality_spirv.h"
 #include "fsr_backend_api.h"
 #include "fsr_camera.h"
@@ -553,6 +557,15 @@ public:
   }
   VkShaderModule createTunedGenerateShader(float fallbackStart,
                                             uint32_t maskDilation) {
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+    (void)fallbackStart; (void)maskDilation;
+    VkShaderModuleCreateInfo source{};
+    source.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+    source.codeSize=sizeof(semanticGenerateSpirv);source.pCode=semanticGenerateSpirv;
+    VkShaderModule result{};
+    vkcheck(vkCreateShaderModule(c.device,&source,nullptr,&result),"FG source shader");
+    return result;
+#else
     std::vector<uint32_t> fgShader(
         frameGenerateSpirv,
         frameGenerateSpirv + sizeof(frameGenerateSpirv) / sizeof(uint32_t));
@@ -601,6 +614,7 @@ public:
     vkcheck(vkCreateShaderModule(c.device, &sm, nullptr, &result),
             "FG tuned shader");
     return result;
+#endif
   }
 
   // INI hot reload is manual/rare. Rebuild only the Host's classification
@@ -620,6 +634,10 @@ public:
     create.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     create.stage.module = nextShader;
     create.stage.pName = "main";
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+    GenerateSpecialization specialization(fallbackStart,maskDilation);
+    create.stage.pSpecializationInfo=&specialization.info;
+#endif
     VkPipeline nextPipeline = VK_NULL_HANDLE;
     const VkResult created = vkCreateComputePipelines(
         c.device, VK_NULL_HANDLE, 1, &create, nullptr, &nextPipeline);
@@ -944,6 +962,10 @@ public:
     cp.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     cp.stage.module = shader;
     cp.stage.pName = "main";
+#if defined(LDGF_RESIDENT_SOURCE_SHADER)
+    GenerateSpecialization specialization(firstPersonFallbackStart,dynamicMaskDilation);
+    cp.stage.pSpecializationInfo=&specialization.info;
+#endif
     vkcheck(vkCreateComputePipelines(c.device, VK_NULL_HANDLE, 1, &cp, nullptr,
                                      &pipeline),
             "FG pipeline");
@@ -954,6 +976,7 @@ public:
     vkcheck(vkCreateShaderModule(c.device, &qs, nullptr, &qualityShader),
             "FG quality shader");
     cp.stage.module = qualityShader;
+    cp.stage.pSpecializationInfo=nullptr;
     vkcheck(vkCreateComputePipelines(c.device, VK_NULL_HANDLE, 1, &cp, nullptr,
                                      &qualityPipeline),
             "FG quality reduction pipeline");
