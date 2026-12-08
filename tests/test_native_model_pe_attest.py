@@ -13,23 +13,22 @@ def make_pe():
     b[:2]=b"MZ"
     struct.pack_into("<I",b,0x3c,0x80)
     b[0x80:0x84]=b"PE\0\0"
-    struct.pack_into("<HHIIIHH",b,0x84,0x14c,2,0x12345678,0,0,0xe0,0x2102)
+    struct.pack_into("<HHIIIHH",b,0x84,0x14c,3,0x12345678,0,0,0xe0,0x2102)
     o=0x98
     struct.pack_into("<H",b,o,0x10b)
     struct.pack_into("<I",b,o+28,0x10000000)
-    for n,(name,virtual,off) in enumerate(((b".text",0x1000,0x400),(b".rdata",0x3000,0x1400))):
+    for n,(name,virtual,off) in enumerate(((b".text",0x1000,0x400),(b".rdata",0x3000,0x1400),(b".data",0x5000,0x2400))):
         p=0x178+n*40
         b[p:p+8]=name.ljust(8,b"\0")
         struct.pack_into("<IIII",b,p+8,0x1000,virtual,0x1000,off)
     def write(rva,data):
-        off=(rva-0x1000+0x400) if rva<0x2000 else (rva-0x3000+0x1400)
+        off=(rva-0x1000+0x400) if rva<0x2000 else ((rva-0x3000+0x1400) if rva<0x4000 else (rva-0x5000+0x2400))
         b[off:off+len(data)]=data
     def ptr(rva,value):
         write(rva,struct.pack("<I",value))
-    write(0x3310,b".?AVCModelRenderSystem@@\0")
+    write(0x5110,b".?AVCModelRenderSystem@@\0")
     write(0x3500,b"CModelRenderSystem::DrawModels\0")
-    # RTTI TypeDescriptor at 0x3308, COL at 0x3400; COL ref at vtable[-4].
-    write(0x3400,struct.pack("<IIIII",0,12,0,0x10003308,0x100033e0))
+    # RTTI TypeDescriptor in .data at 0x5108; COL in .rdata at 0x3400.\n    write(0x3400,struct.pack("<IIIII",0,12,0,0x10005108,0x100033e0))
     ptr(0x3600,0x10003400)
     for i,r in enumerate((0x1100,0x1200,0x1300,0x1400)):
         write(r,b"\x55\x8b\xec"+b"\x90"*29)
@@ -49,9 +48,9 @@ class BinaryGate(unittest.TestCase):
         # IModelRenderSystem (offset 12) vftables under the same RTTI type.
         b=bytearray(make_pe())
         def put(rva,value):
-            off=0x1400+rva-0x3000 if rva>=0x3000 else 0x400+rva-0x1000
+            off=(0x2400+rva-0x5000) if rva>=0x5000 else ((0x1400+rva-0x3000) if rva>=0x3000 else 0x400+rva-0x1000)
             struct.pack_into("<I",b,off,value)
-        for i,v in enumerate((0,0,0,0x10003308,0x100033e0)):
+        for i,v in enumerate((0,0,0,0x10005108,0x100033e0)):
             put(0x3700+i*4,v)
         put(0x3800,0x10003700)
         for i,fn in enumerate((0x1500,0x1600,0x1700,0x1800)):
@@ -59,11 +58,15 @@ class BinaryGate(unittest.TestCase):
         e=probe.resolve_draw_models(probe.PE32(b))
         self.assertEqual(e["interface_vtable_rva"],0x3604)
         self.assertEqual(e["interface_subobject_offset"],12)
+    def test_type_descriptor_is_in_data(self):
+        pe=probe.PE32(make_pe())
+        self.assertEqual(pe.matches(".data",b".?AVCModelRenderSystem@@\0"),[0x5110])
+        self.assertFalse(pe.matches(".rdata",b".?AVCModelRenderSystem@@\0"))
     def test_no_dll_import_execution(self):
         self.assertRaises(probe.UntrustedBinary,probe.PE32,b"not a dll")
     def test_wrong_type_rejected(self):
         b=bytearray(make_pe())
-        b[0x1400+0x310:0x1400+0x313]=b"ZZZ"
+        b[0x2400+0x110:0x2400+0x113]=b"ZZZ"
         with self.assertRaises(probe.UntrustedBinary):
             probe.resolve_draw_models(probe.PE32(b))
     def test_fake_vtable_rejected(self):

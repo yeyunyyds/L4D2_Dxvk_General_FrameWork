@@ -94,8 +94,8 @@ def exactly_one(items,description):
     return items[0]
 
 def resolve_draw_models(pe):
-    # MSVC x86 RTTI TypeDescriptor is two pointer fields followed by name.
-    name=exactly_one(pe.matches(".rdata",b".?AVCModelRenderSystem@@\0"),"CModelRenderSystem RTTI")
+    # MSVC x86 RTTI TypeDescriptor is two pointer fields followed by name.\n    # For the actual pinned client(6).dll this descriptor is in .data,\n    # while COLs and interface vftables are in .rdata.
+    name=exactly_one(pe.matches(".data",b".?AVCModelRenderSystem@@\0"),"CModelRenderSystem RTTI")
     type_va=pe.base+name-8
     candidate=[]
     for ref in pe.refs(".rdata",type_va):
@@ -146,9 +146,11 @@ def attest(role,path):
         out["verified_static_entry"]=True
     elif role=="studiorender":
         for marker in (b"DrawModelArray2\0",b"CStudioRenderContext::DrawModelArray\0",
-                       b"studio_queue_mode\0",b".?AVCStudioRenderContext@@\0"):
+                       b"studio_queue_mode\0"):
             if not pe.matches(".rdata",marker):
                 raise UntrustedBinary("pinned Studio source marker missing")
+        if not pe.matches(".data",b".?AVCStudioRenderContext@@\0"):
+            raise UntrustedBinary("pinned Studio RTTI descriptor missing")
         out["verified_static_markers"]=True
     else:
         if b"Release\\engine.pdb\0" not in raw:
