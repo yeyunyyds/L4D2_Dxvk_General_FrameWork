@@ -193,3 +193,28 @@ boundary, retain a GPU-owned RT/depth history with proper Vulkan
 transitions and fences, generate real camera motion on the same
 ordered queue, and only then set source-qualified trial admission.
 No game installable FSR3 build or native FG replacement is claimed.
+
+
+## P8-A exact borrowed-image phase correspondence (December 8, 2026)
+
+Read-only opt-in Host now takes **bounded** Vulkan interop image metadata
+at the candidate scene camera marker (`kind=2,call=1,flags=1`) and
+immediately before primary Present. `fsr_surface_identity.h` correlates
+opaque image identities, exact viewport extent, image formats and
+layouts, requires same generation/view and increasing event UID, and
+invalidates the observation on Reset, later nonmatching camera,
+invalid surfaces, or after a single comparison. A total of 24 metadata
+inspections per Host device is the bound. It does not log borrowed image
+addresses or retain an interop COM pointer. Synthetic C++ tests cover
+cross-generation, multiple Presents, camera/Present mismatches and
+resource/layout changes.
+
+The `LDGF_FSR_PHASE_MATCH` fields `same_color` and `same_depth`
+identify whether the *same native images* are still bound, not whether
+their pixel content or rendering phase has semantic continuity.
+`compared=1` merely means two eligible metadata observations exist.
+Even `same_color=1,same_depth=1` does not certify image contents, a
+completed GPU copy, scene-world depth, HUD separation, safe FSR input,
+native Present ownership or generated FG output.
+No new image lease, GPU submission, image transfer or FSR dispatch
+is performed by this work; the executable normal Host remains unmodified.
