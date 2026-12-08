@@ -47,8 +47,11 @@ public:
       return Decision::Reject;
     if (!valid_)
       return Decision::Reset;
+    // Vulkan borrowed views, FFX contexts and image leases belong to the
+    // original swapchain/device lifetime. History reset alone cannot make
+    // those resources valid in a new generation: recreate the backend.
     if (f.generation != generation_)
-      return Decision::Reset;
+      return Decision::Reject;
     // Do not silently convert a repeated, reordered, or missing frame into
     // usable optical-flow history. The host must explicitly abandon history.
     if (frame_ == UINT64_MAX || ticket_ == UINT64_MAX ||
