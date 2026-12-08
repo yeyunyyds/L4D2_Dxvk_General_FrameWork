@@ -44,6 +44,7 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(candidate['handle'],'0000102a')
         self.assertEqual(candidate['max_palette_translation_delta'],2.0)
         self.assertEqual(candidate['changed_bones'],1)
+        self.assertEqual(candidate['model'],'abc')
     def test_motion_is_not_pixel_evidence(self):
         old=(1,0,0,0,0,1,0,0,0,0,1,0)
         rot=(0,-1,0,0,1,0,0,0,0,0,1,0)
@@ -63,6 +64,11 @@ class CohortTest(unittest.TestCase):
         self.assertEqual(a['unprojected_motion_candidates_other_lod'][0]['lod'],3)
     def test_duplicate_excluded_from_rankings(self):
         a=analyze(sample([row(1),row(1,matrix=MOVE),row(2,matrix=MOVE)]))
+        self.assertEqual(a['unprojected_motion_candidates_lod0'],[])
+    def test_broken_model_metadata_rejected(self):
+        a=analyze(sample([row(1).replace('lod=0','lod=bad'),
+                          row(2,matrix=MOVE).replace('name_hex=61626300','name_hex=nothex')]))
+        self.assertEqual(a['invalid_status6_rows'],2)
         self.assertEqual(a['unprojected_motion_candidates_lod0'],[])
     def test_skip_untrusted_and_mismatched_serial(self):
         a=analyze(sample([row(1,status='1'),row(2),row(3,handle='0000202a',serial='2')]))
