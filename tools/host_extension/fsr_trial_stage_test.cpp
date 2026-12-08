@@ -35,6 +35,8 @@ int main(){
  converted.neutralBefore=opaque<VkImage>(305);
  converted.neutralAfter=opaque<VkImage>(306);
  converted.neutralNearProtectedOff=true;
+ converted.neutralFormat=VK_FORMAT_R16G16B16A16_SFLOAT;
+ converted.neutralLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
  converted.fenceComplete=true;converted.historyUsed=true;
  float clip[16]{};
  clip[0]=clip[5]=clip[10]=clip[15]=1.f;
@@ -66,6 +68,14 @@ int main(){
  s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
  assert(!s.sameDevice&&s.known==0);
  converted.neutralNearProtectedOff=true;
+ converted.neutralLayout=VK_IMAGE_LAYOUT_GENERAL;
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ assert(!s.sameDevice&&s.known==0);
+ converted.neutralLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+ converted.neutralFormat=VK_FORMAT_R8G8B8A8_UNORM;
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ assert(!s.sameDevice&&s.known==0);
+ converted.neutralFormat=VK_FORMAT_R16G16B16A16_SFLOAT;
  converted.mask=nowPresent.color; // mask cannot alias final backbuffer
  s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
  assert(!s.sameDevice&&s.known==0);
