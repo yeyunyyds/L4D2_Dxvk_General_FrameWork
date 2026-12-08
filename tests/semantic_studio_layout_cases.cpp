@@ -54,5 +54,13 @@ int main(){
  check(!validClientRefHandle(0xffffffffu));
  check(!validClientRefHandle((1u<<12)|0u)); // reject world slot
  check(clientRefEHandleFieldOffset==0x178u&&clientRenderableThisOffset==4u);
+ check(clientModelRenderableThisOffset==0x638u);
+ check(sameClientCompleteObject(0x41ed7e04u,0x41ed8438u));
+ check(!sameClientCompleteObject(0x41ed7e04u,0x41ed843cu));
+ check(!sameClientCompleteObject(0x41ed7e04u,0x41ed7e0cu));
+ check(!sameClientCompleteObject(0xfffffffcu,0x00000630u));
+ const ClientClass* rag=matchPinnedClientClass(0x26230000u,0x267b0bacu,0x267b0b5cu);
+ check(rag&&rag->id==5&&rag->primaryRva==0x580c64u);
+ check(!matchPinnedClientClass(0x26230000u,0x267b0bacu,0x267b0b58u));
  std::cout<<"Studio layout fixture passed\n";
 }
