@@ -26,7 +26,7 @@ int main() {
   assert(gate.inspect(b) == Decision::Reject);
   assert(gate.inspect(valid(1,13,103)) == Decision::Reject);
   assert(gate.inspect(valid(1,12,100)) == Decision::Reject);
-  assert(gate.inspect(valid(2,1,1)) == Decision::Reset);
+  assert(gate.inspect(valid(2,1,1)) == Decision::Reject);
   for (int issue = 0; issue < 12; ++issue) {
     auto c = valid(1,12,102);
     switch (issue) {
