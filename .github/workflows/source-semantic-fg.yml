@@ -27,6 +27,9 @@ on:
       - 'shaders/semantic_camera_core.comp'
       - 'shaders/semantic_camera_snapshot.comp'
       - 'tools/semantic_camera_snapshot_smoke.cpp'
+      - 'tools/resident_frame_generator.h'
+      - 'integration/ldb/frame_generation.h'
+      - 'tests/semantic_resident_compile.cpp'
       - 'tools/semantic_camera_core_smoke.cpp'
       - 'scripts/route_semantic_ci.py'
       - 'tests/test_route_semantic_ci.py'
@@ -58,6 +61,7 @@ jobs:
       geometry: ${{ steps.route.outputs.geometry }}
       game: ${{ steps.route.outputs.game }}
       audit: ${{ steps.route.outputs.audit }}
+      resident: ${{ steps.route.outputs.resident }}
     steps:
       - uses: actions/checkout@v4
       - run: python -m unittest discover -s tests -p test_route_semantic_ci.py -v
@@ -195,6 +199,33 @@ jobs:
           name: ldgf-benchmark-build-inputs
           path: depth-ablation/*.spv
           if-no-files-found: error
+  resident-integration:
+    needs: changes
+    if: needs.changes.outputs.resident == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix glslang-tools spirv-tools
+      - name: Compile actual custom FG caller with feature off and on
+        run: |
+          mkdir -p generated-resident
+          glslangValidator -V --target-env vulkan1.1 shaders/semantic_camera_snapshot.comp -o generated-resident/snapshot.spv
+          spirv-val --target-env vulkan1.1 generated-resident/snapshot.spv
+          python scripts/embed_spirv.py generated-resident/snapshot.spv generated-resident/semantic_camera_snapshot_spirv.h --symbol semanticCameraSnapshotSpirv --provenance shaders/semantic_camera_snapshot.comp
+          PYTHONPATH=scripts python -c "from build_host_capture import generate_interop; from pathlib import Path; generate_interop(Path('dxvk-upstream'),Path('generated-resident/dxvk_interop.h'))"
+          for feature in "" "-DLDGF_RESIDENT_CAMERA_CANDIDATE=1"; do
+            x86_64-w64-mingw32-g++-posix -std=c++17 -DNOMINMAX -fsyntax-only $feature -Itools -Iintegration/ldb -Iintegration/fg -Igenerated-resident -Ivulkan-headers/include tests/semantic_resident_compile.cpp
+          done
   motion-replay-windows:
     needs: [changes, shaders]
     if: needs.changes.outputs.replay == 'true' || needs.changes.outputs.benchmark == 'true'

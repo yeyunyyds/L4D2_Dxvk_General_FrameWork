@@ -1388,7 +1388,19 @@ struct State {
                 config().autoCapture
                     ? (captures < 32 && burstRemaining && now() >= nextCapture)
                     : captures < captureLimit;
+#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
+            ldb_camera::Matrix cameraTransform{};
+            const bool cameraPilot=readEnv(L"LDGF_RESIDENT_CAMERA_CANDIDATE")==L"1"&&
+                !generatedOnly&&!ResidentFg::wantsFsr()&&gpu->cameraHistoryAdjacent(frame)&&
+                ldb_camera::transform(previousMatrix,currentMatrix,cameraTransform);
+            gpu->generate(params,!captureDue,false,0,false,false,nullptr,cameraPilot?&cameraTransform:nullptr);
+            if(cameraPilot&&(frame<16||frame%120==0))
+              emit("resident_camera_candidate",uid,
+                   std::string("\"recorded\":")+(gpu->cameraCandidateRecorded()?"true":"false")+
+                   ",\"authority\":false,\"consumed\":false");
+#else
             gpu->generate(params, !captureDue);
+#endif
             if (ResidentFg::wantsFsr()) {
               int status = gpu->generateFsr(currentMatrix, previousMatrix,
                                             frame, sourceIntervalMs, uiCopied,
@@ -1586,9 +1598,16 @@ struct State {
           (nearColourCopied ? 8u : 0u) |
           (config().dynamicModels ? 16u : 0u);
       gpu->advance();
+#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
+      gpu->noteCameraHistory(frame,result==S_OK&&!generatedOnly&&!providerOnly&&!ResidentFg::wantsFsr()&&!partial);
+#endif
       history = true;
-    } else
+    } else {
       history = false;
+#if defined(LDGF_RESIDENT_CAMERA_CANDIDATE)
+      if(gpu)gpu->noteCameraHistory(frame,false);
+#endif
+    }
 
     if (frame < 256 || frame % 120 == 0)
       emit(
