@@ -18,7 +18,7 @@ class Converter {
  struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};};
  Image depthPrevious,depthCurrent,motion;
  VkImageView sourcePrevious{},sourceCurrent{};
- bool pending=false,completed=false;
+ bool pending=false,completed=false,usedHistory=false;
 #define CVT_FN(n) PFN_##n n=nullptr
  CVT_FN(vkCreateCommandPool);CVT_FN(vkDestroyCommandPool);
  CVT_FN(vkAllocateCommandBuffers);CVT_FN(vkResetCommandPool);
@@ -306,6 +306,18 @@ public:
   uint32_t width=0,height=0;bool shaderCompleted=false,historyUsed=false;
   VkFormat depthFormat=VK_FORMAT_UNDEFINED,motionFormat=VK_FORMAT_UNDEFINED;
  };
+ struct PrivateOutputs {
+  VkDevice device{};
+  VkQueue queue{};
+  VkImage previousDepth{},currentDepth{},motion{};
+  VkImageLayout layout=VK_IMAGE_LAYOUT_GENERAL;
+  uint32_t width=0,height=0;
+  bool fenceComplete=false,historyUsed=false;
+ };
+ PrivateOutputs outputs() const noexcept {
+  return {device,queue,depthPrevious.image,depthCurrent.image,motion.image,
+          VK_IMAGE_LAYOUT_GENERAL,width,height,completed,usedHistory};
+ }
  Result run(IDirect3DDevice9* d,const Resources& previous,
             const Resources& current,const float* previousClip,
             const float* currentClip) {
@@ -318,7 +330,7 @@ public:
    ldgf_depth::transform(currentClip,previousClip,next.rows);
   next.flags[0]=projection?1u:0u;
   record(false,sourceCurrent,depthCurrent,depthPrevious,next);
-  completed=true;
+  completed=true;usedHistory=projection;
   return {width,height,completed,projection,
           VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT};
  }
