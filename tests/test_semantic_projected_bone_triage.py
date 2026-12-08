@@ -7,6 +7,9 @@ from semantic_projected_bone_triage import analyze, percentile95, project, tick_
 IDENTITY='1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1,'
 BONE='1,0,0,0,0,1,0,0,0,0,1,.5,'
 MOVED='1,0,0,.1,0,1,0,0,0,0,1,.5,'
+ROTATED='0,-1,0,0,1,0,0,0,0,0,1,.5,'
+SCALED='2,0,0,0,0,3,0,0,0,0,4,.5,'
+DEGENERATE='0,0,0,0,0,0,0,0,0,0,0,.5,'
 
 def sample(*,gap=16,before=BONE,after=MOVED,lod='0',repeat=False,cam=True):
   x=['LDGF_STUDIO_OBSERVER schema=15 x86',
@@ -33,6 +36,25 @@ class Cases(unittest.TestCase):
   self.assertFalse(r['native_present_verified'])
  def test_still_bones_no_effect(self):
   r=analyze(sample(after=BONE));self.assertEqual(r['positive_bone_origin_candidates'],0)
+ def test_rotation_only_is_diagnostic_not_pixel_proof(self):
+  r=analyze(sample(after=ROTATED))
+  self.assertEqual(r['positive_bone_origin_candidates'],0)
+  self.assertEqual(r['rotation_only_diagnostic_candidates'],1)
+  self.assertTrue(r['candidates'][0]['rotation_diagnostic_candidate'])
+  self.assertAlmostEqual(r['candidates'][0]['basis_direction_change_p95_degrees'],90)
+  self.assertFalse(r['candidates'][0]['candidate_for_surface_pixel_replay'])
+  self.assertFalse(r['model_surface_pixel_improvement_verified'])
+ def test_scale_only_not_false_rotation(self):
+  r=analyze(sample(after=SCALED))
+  self.assertEqual(r['rotation_only_diagnostic_candidates'],0)
+  self.assertEqual(r['positive_bone_origin_candidates'],0)
+ def test_degenerate_basis_does_not_promote(self):
+  r=analyze(sample(after=DEGENERATE))
+  self.assertEqual(r['rotation_only_diagnostic_candidates'],0)
+  self.assertEqual(r['candidates'][0]['invalid_basis_bones'],1)
+ def test_unqualified_rotations_do_not_promote(self):
+  self.assertEqual(analyze(sample(after=ROTATED,gap=1000))['rotation_only_diagnostic_candidates'],0)
+  self.assertEqual(analyze(sample(after=ROTATED,lod='2'))['rotation_only_diagnostic_candidates'],0)
  def test_time_and_lod_rejection(self):
   self.assertEqual(analyze(sample(gap=1000))['matching_view_model_pairs_screen_qualified'],0)
   self.assertEqual(analyze(sample(gap=0))['matching_view_model_pairs_screen_qualified'],0)
