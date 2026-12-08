@@ -59,12 +59,18 @@ struct Backend {
   uint32_t lastFlags = 0;
 #if defined(LDGF_FSR_TRIAL_ENABLED)
   ldgf_fsr_trial::Gate trialGate;
+  bool trialFaulted = false;
   void resetTrial() noexcept {
+    // This API only invalidates history for the same living generation.
+    // A dispatch failure may leave partially recorded GPU commands; the
+    // poisoned context must be destroyed, never re-armed by a reset call.
     trialGate.reset();
     history = false;
   }
   int trialDispatch(VkCommandBuffer cmd, const LdbFsrFrame &f,
                     const ldgf_fsr_trial::Frame &evidence) {
+    if (trialFaulted)
+      throw std::runtime_error("LDGF trial poisoned; retire and recreate backend");
     if (f.frame != evidence.frameId)
       throw std::runtime_error("LDGF trial frame identity mismatch");
     auto decision = trialGate.inspect(evidence);
@@ -72,12 +78,20 @@ struct Backend {
       throw std::runtime_error("LDGF trial source/queue/lease not qualified");
     if (decision == ldgf_fsr_trial::Decision::Reset)
       history = false;
-    // Produces only commands inside the caller-owned command buffer. This
-    // records SDK work; presentation, queue ordering and fence retirement
-    // remain explicit caller responsibilities, not facts proven here.
-    int result = dispatch(cmd, f);
-    trialGate.commit(evidence);
-    return result;
+    // The SDK may record some commands before raising. Never submit that
+    // command buffer on failure, and never reuse the backend thereafter.
+    // The caller must abandon the recording and drain its queue before
+    // destroying this backend's resources.
+    try {
+      int result = dispatch(cmd, f);
+      trialGate.commit(evidence);
+      return result;
+    } catch (...) {
+      trialFaulted = true;
+      history = false;
+      trialGate.reset();
+      throw;
+    }
   }
 #endif
   Backend(VkDevice d, VkPhysicalDevice p, uint32_t w, uint32_t h)
