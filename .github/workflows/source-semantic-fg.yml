@@ -25,6 +25,8 @@ on:
       - 'shaders/semantic_interval_mask.comp'
       - 'shaders/semantic_motion_stats.comp'
       - 'shaders/semantic_camera_core.comp'
+      - 'shaders/semantic_camera_snapshot.comp'
+      - 'tools/semantic_camera_snapshot_smoke.cpp'
       - 'tools/semantic_camera_core_smoke.cpp'
       - 'scripts/route_semantic_ci.py'
       - 'tests/test_route_semantic_ci.py'
@@ -141,6 +143,12 @@ jobs:
           if grep -Eq 'OpAtomic|OpTypeRuntimeArray' camera-core.spvasm; then echo 'Unexpected diagnostic storage/atomics'; exit 1; fi
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/semantic_camera_core_smoke.cpp -lvulkan -o /tmp/semantic-camera-core-smoke
           /tmp/semantic-camera-core-smoke camera-core.spv
+          glslangValidator -V --target-env vulkan1.1 shaders/semantic_camera_snapshot.comp -o camera-snapshot.spv
+          spirv-val --target-env vulkan1.1 camera-snapshot.spv
+          spirv-dis camera-snapshot.spv -o camera-snapshot.spvasm
+          if grep -Eq 'OpAtomic|OpTypeRuntimeArray' camera-snapshot.spvasm; then exit 1; fi
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/semantic_camera_snapshot_smoke.cpp -lvulkan -o /tmp/semantic-camera-snapshot-smoke
+          /tmp/semantic-camera-snapshot-smoke camera-snapshot.spv
       - name: Compile standalone motion stages
         if: needs.changes.outputs.replay == 'true'
         run: |
