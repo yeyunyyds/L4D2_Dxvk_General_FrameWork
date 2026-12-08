@@ -113,12 +113,15 @@ def resolve_draw_models(pe):
                     candidate.append((vt,offset,functions))
         except UntrustedBinary:
             continue
-    vt,subobject,functions=exactly_one(candidate,"model system interface vtable")
-    # The first slot of the IModelRenderSystem secondary table is DrawModels.
+    # MSVC exposes a primary CAutoGameSystem vftable (subobject offset 0)
+    # AND a secondary IModelRenderSystem vftable (offset 12) for this
+    # multiply-inherited class. Filter on the actual source debug-label
+    # reference inside the first method, rather than guessing which is it.
     label=exactly_one(pe.matches(".rdata",b"CModelRenderSystem::DrawModels\0"),"DrawModels label")
     refs=pe.refs(".text",pe.base+label)
-    if not any(functions[0]<=r<functions[1] for r in refs) or functions[0]>=functions[1]:
-        raise UntrustedBinary("DrawModels label not used by first virtual method")
+    candidates=[c for c in candidate if c[1]==12 and c[2][0]<c[2][1] and
+                any(c[2][0]<=r<c[2][1] for r in refs)]
+    vt,subobject,functions=exactly_one(candidates,"model system DrawModels secondary vtable")
     return {"interface_vtable_rva":vt,"interface_subobject_offset":subobject,
             "draw_models_rva":functions[0],
             "subsequent_methods_rva":functions[1:],

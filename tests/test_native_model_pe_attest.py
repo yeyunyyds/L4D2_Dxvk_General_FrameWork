@@ -44,6 +44,21 @@ class BinaryGate(unittest.TestCase):
         self.assertEqual(found["interface_vtable_rva"],0x3604)
         self.assertEqual(found["interface_subobject_offset"],12)
         self.assertEqual(found["draw_models_rva"],0x1100)
+    def test_primary_and_secondary_rtti_tables(self):
+        # The actual client DLL has both CAutoGameSystem (offset 0) and
+        # IModelRenderSystem (offset 12) vftables under the same RTTI type.
+        b=bytearray(make_pe())
+        def put(rva,value):
+            off=0x1400+rva-0x3000 if rva>=0x3000 else 0x400+rva-0x1000
+            struct.pack_into("<I",b,off,value)
+        for i,v in enumerate((0,0,0,0x10003308,0x100033e0)):
+            put(0x3700+i*4,v)
+        put(0x3800,0x10003700)
+        for i,fn in enumerate((0x1500,0x1600,0x1700,0x1800)):
+            put(0x3804+4*i,0x10000000+fn)
+        e=probe.resolve_draw_models(probe.PE32(b))
+        self.assertEqual(e["interface_vtable_rva"],0x3604)
+        self.assertEqual(e["interface_subobject_offset"],12)
     def test_no_dll_import_execution(self):
         self.assertRaises(probe.UntrustedBinary,probe.PE32,b"not a dll")
     def test_wrong_type_rejected(self):
