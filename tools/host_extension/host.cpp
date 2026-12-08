@@ -55,6 +55,8 @@ struct State {
  ldgf_fsr_snapshot::Snapshot* trialPreviousSnapshot=nullptr;
  ldgf_fsr_pair::Gate trialPair;
  uint32_t trialSnapshotAttempts=0,trialSnapshotLastView=0;
+ ldgf_fsr_pair::SnapshotReceipt trialPending{};
+ bool trialPendingValid=false;
 #endif
 #endif
 };
@@ -101,12 +103,11 @@ void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
   }
   s.trialSnapshot=new ldgf_fsr_snapshot::Snapshot();
   const auto r=s.trialSnapshot->once(d,color.p,depth.p,c.width,c.height);
-  const auto state=s.trialPair.accept({s.generation,c.view,uid,
-    r.width,r.height,r.colorFormat,r.depthFormat,
-    r.privateGpuComplete,r.privateGpuComplete});
-  std::fprintf(logFile,
-   "LDGF_FSR_GPU_PAIR device=%u generation=%u view=%u uid=%u state=%u private_copies=%u source_qualified=0 motion_converted=0 sdk_dispatch=0\n",
-   s.id,s.generation,c.view,uid,unsigned(state),s.trialSnapshotAttempts);
+  // Pair admission must wait for this exact camera frame's successful
+  // ordered primary Present; a fenced copy alone is insufficient.
+  s.trialPending={s.generation,c.view,uid,r.width,r.height,
+    r.colorFormat,r.depthFormat,r.privateGpuComplete,r.privateGpuComplete};
+  s.trialPendingValid=true;
   std::fprintf(logFile,
    "LDGF_FSR_GPU_COPY device=%u generation=%u uid=%u view=%u extent=%u,%u color_format=%u depth_format=%u fence_complete=%u elapsed_ms=%.3f source_qualified=0 fsr_inputs_ready=0 sdk_dispatch=0\n",
    s.id,s.generation,uid,c.view,r.width,r.height,r.colorFormat,
@@ -116,12 +117,14 @@ void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
    "LDGF_FSR_GPU_COPY_REFUSED device=%u uid=%u view=%u reason=%s permanent=1\n",
    s.id,uid,c.view,e.what());
   retireTrialSnapshot(s);
+  s.trialPendingValid=false;
   s.trialSnapshotAttempts=2;
  }catch(...){
   std::fprintf(logFile,
    "LDGF_FSR_GPU_COPY_REFUSED device=%u uid=%u view=%u reason=unknown permanent=1\n",
    s.id,uid,c.view);
   retireTrialSnapshot(s);
+  s.trialPendingValid=false;
   s.trialSnapshotAttempts=2;
  }
  std::fflush(logFile);
@@ -258,6 +261,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
  case ldb_host::BeforeReset:
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   retireTrialSnapshot(*s);
+  s->trialPendingValid=false;
   s->trialPair.reset();
   s->trialSnapshotAttempts=s->trialSnapshotLastView=0;
 #endif
@@ -286,6 +290,31 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->before=false;
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   const auto receipt=s->trialSource.after(e->uid,e->result==S_OK&&ordered);
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  if(s->trialPendingValid){
+    const bool admitted=receipt.candidate &&
+      receipt.generation==s->trialPending.generation &&
+      receipt.view==s->trialPending.view &&
+      receipt.cameraUid==s->trialPending.uid;
+    if(admitted){
+      const auto state=s->trialPair.accept(s->trialPending);
+      std::fprintf(logFile,
+       "LDGF_FSR_GPU_PAIR device=%u generation=%u view=%u present_uid=%u state=%u private_copies=%u source_qualified=0 motion_converted=0 sdk_dispatch=0\\n",
+       s->id,s->generation,receipt.view,receipt.presentUid,
+       unsigned(state),s->trialSnapshotAttempts);
+      if(state==ldgf_fsr_pair::Result::Reject){
+       s->trialSnapshotAttempts=2;retireTrialSnapshot(*s);
+      }
+    }else{
+      s->trialSnapshotAttempts=2;
+      retireTrialSnapshot(*s);
+      std::fprintf(logFile,
+       "LDGF_FSR_GPU_PAIR_REFUSED device=%u generation=%u uid=%u reason=unmatched_present source_qualified=0\\n",
+       s->id,s->generation,e->uid);
+    }
+    s->trialPendingValid=false;
+  }
+#endif
   if(receipt.candidate&&logFile)
    std::fprintf(logFile,"LDGF_FSR_RECEIPT generation=%u view=%u camera_uid=%u present_uid=%u extent=%u,%u observed_phase=1 gpu_inputs=0 world_depth_certified=0 source_qualified=0 sdk_dispatch=0\n",
      receipt.generation,receipt.view,receipt.cameraUid,receipt.presentUid,
