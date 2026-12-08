@@ -51,6 +51,14 @@ int main(){
  s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
  assert(!s.sameDevice&&s.known==0);
  converted.fenceComplete=true;
+ converted.mask=nowPresent.color; // mask cannot alias final backbuffer
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ assert(!s.sameDevice&&s.known==0);
+ converted.mask=opaque<VkImage>(304);
+ nowPresent.color=now.color; // candidate Pre-UI cannot alias final
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ assert(!s.sameDevice&&s.known==0);
+ nowPresent.color=opaque<VkImage>(211);
  now.device=opaque<VkDevice>(999);
  s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
  assert(!s.sameDevice&&s.known==0);
