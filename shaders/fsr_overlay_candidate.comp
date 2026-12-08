@@ -1,0 +1,22 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// Candidate overlay-difference risk mask from two independently fenced
+// owned images: camera-phase candidate and primary Present backbuffer.
+// Not authoritative HUD classification; no SDK dispatch may be enabled from
+// this alone. Output yellow risk / black no local difference.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D cameraCandidate;
+layout(binding=1) uniform sampler2D presentColor;
+layout(binding=2,rgba8) writeonly uniform image2D riskMask;
+layout(push_constant) uniform Params { uvec2 extent; float threshold; uint reserved; } p;
+void main() {
+ ivec2 q=ivec2(gl_GlobalInvocationID.xy);
+ if(any(greaterThanEqual(uvec2(q),p.extent)))return;
+ vec3 a=texelFetch(cameraCandidate,q,0).rgb;
+ vec3 b=texelFetch(presentColor,q,0).rgb;
+ vec3 delta=abs(a-b);
+ float peak=max(delta.r,max(delta.g,delta.b));
+ bool flagged=peak>=p.threshold;
+ // Yellow means conservative *candidate* overlay risk, not verified UI.
+ imageStore(riskMask,q,flagged?vec4(1,1,0,1):vec4(0,0,0,1));
+}
