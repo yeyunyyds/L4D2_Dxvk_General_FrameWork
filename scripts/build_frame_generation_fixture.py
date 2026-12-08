@@ -33,7 +33,9 @@ s=s[:a]+r'''    if(ldb_fg::readEnv(L"LDB_FG_FIXTURE_CAPTURE_CLOCK")==L"1" && (fr
 '''+s[b:]
 s=s.replace('  capture.reset();\n  std::cout << "{\\"event\\":\\"completed\\",','  capture.reset();\n  fgFixtureReset();\n  ldb_fg::destroy(device.get());\n  std::cout << "{\\"event\\":\\"completed\\",')
 p=out/'frame_generation_fixture.cpp';p.write_text(s)
-compiler=Path(os.environ.get('LDGF_FIXTURE_COMPILER',str(ROOT/'.research/windows-tools/root/usr/bin/x86_64-w64-mingw32-g++-posix')));env=os.environ.copy();env['PATH']=str(compiler.parent)+os.pathsep+env.get('PATH','');exe=out/'frame_generation_fixture.exe'
+compiler=Path(os.environ.get('LDGF_FIXTURE_COMPILER',str(ROOT/'.research/windows-tools/root/usr/bin/x86_64-w64-mingw32-g++-posix')));env=os.environ.copy();env['PATH']=str(compiler.parent)+os.pathsep+env.get('PATH','');exe=out/(os.environ.get('LDGF_FIXTURE_EXE','frame_generation_fixture.exe'))
+if exe.name!=os.environ.get('LDGF_FIXTURE_EXE','frame_generation_fixture.exe') or exe.suffix!='.exe':
+ raise ValueError('Invalid fixture executable name')
 source_shader=os.environ.get('LDGF_FIXTURE_SOURCE_SHADER')=='1'
 extra_includes=[Path(p).resolve(strict=True) for p in os.environ.get('LDGF_FIXTURE_INCLUDES','').split(os.pathsep) if p]
 if source_shader:
@@ -47,4 +49,4 @@ fsr=ROOT/'.research/fsr-backend/windows/LDBFsrBackend64.dll'
 if fsr.exists():
  import shutil
  shutil.copyfile(fsr,out/fsr.name)
-(out/'build.json').write_text(json.dumps({'exe_sha256':hashlib.sha256(exe.read_bytes()).hexdigest(),'command':cmd,'actual_game':'unrun'},indent=2)+'\n');print(exe)
+(out/(exe.stem+'.build.json')).write_text(json.dumps({'exe_sha256':hashlib.sha256(exe.read_bytes()).hexdigest(),'command':cmd,'actual_game':'unrun'},indent=2)+'\n');print(exe)

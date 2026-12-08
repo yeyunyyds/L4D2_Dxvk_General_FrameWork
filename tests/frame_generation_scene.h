@@ -408,9 +408,24 @@ void fgFixtureCheck(IDirect3DDevice9 *device, uint32_t frame, uint32_t width,
           if (std::abs(pixel[0] - int(40 + (hash & 127u))) > 2 ||
               std::abs(pixel[1] - int(40 + ((hash >> 8) & 127u))) > 2 ||
               std::abs(pixel[2] - int(40 + ((hash >> 16) & 127u))) > 2) {
+            int sampleX=int(objectX+tx*4+2);
+            int sampleY=int(.72f*height+(generated?2.f:(frame%2?4.f:0.f))+ty*4+2);
+            int bestDx=0,bestDy=0,bestError=100000;
+            const int wantR=int(40+(hash&127u)),wantG=int(40+((hash>>8)&127u)),wantB=int(40+((hash>>16)&127u));
+            for(int dy=-10;dy<=10;++dy)for(int dx=-10;dx<=10;++dx){
+              int xx=sampleX+dx,yy=sampleY+dy;
+              if(xx<0||yy<0||xx>=int(width)||yy>=int(height))continue;
+              auto test=rgb(uint32_t(xx),uint32_t(yy));
+              int error=std::abs(test[0]-wantR)+std::abs(test[1]-wantG)+std::abs(test[2]-wantB);
+              if(error<bestError){bestError=error;bestDx=dx;bestDy=dy;}
+            }
             read->UnlockRect();
             throw std::runtime_error(
-                "Textured moving object is not at the midpoint: frame=" +
+                "Textured moving object is not at the midpoint: expected="+
+                std::to_string(wantR)+","+std::to_string(wantG)+","+std::to_string(wantB)+
+                " best_error="+std::to_string(bestError)+
+                " offset="+std::to_string(bestDx)+","+std::to_string(bestDy)+
+                " frame=" +
                 std::to_string(frame) + " tile=" + std::to_string(tx) + "," +
                 std::to_string(ty) + " rgb=" + std::to_string(pixel[0]) + "," +
                 std::to_string(pixel[1]) + "," + std::to_string(pixel[2]));

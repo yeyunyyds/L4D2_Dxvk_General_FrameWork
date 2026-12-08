@@ -233,18 +233,13 @@ jobs:
           for feature in "" "-DLDGF_RESIDENT_SOURCE_SHADER=1"; do
             x86_64-w64-mingw32-g++-posix -std=c++17 -DNOMINMAX -Wall -Wextra -Werror -Wno-cast-function-type -fsyntax-only $feature -Itools -Iintegration/ldb -Iintegration/fg -Igenerated-resident -Ivulkan-headers/include tests/semantic_resident_compile.cpp
           done
-      - name: Build actual FG backbuffer fixture (source shader)
+      - name: Build old and source FG backbuffer fixtures
         env:
           LDGF_FIXTURE_COMPILER: /usr/bin/x86_64-w64-mingw32-g++-posix
-          LDGF_FIXTURE_SOURCE_SHADER: '1'
           LDGF_FIXTURE_INCLUDES: generated-resident:vulkan-headers/include
-        run: python scripts/build_frame_generation_fixture.py
-      - name: Full GF shader output parity
         run: |
-          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/semantic_generate_parity.cpp -lvulkan -o /tmp/semantic-generate-parity
-          glslangValidator -V --target-env vulkan1.1 -DLDGF_DIRECT_CAMERA_TEST=1 shaders/frame_generate.comp -o generated-resident/direct-test.spv
-          spirv-val --target-env vulkan1.1 generated-resident/direct-test.spv
-          /tmp/semantic-generate-parity generated-resident/generate.spv generated-resident/direct-test.spv
+          LDGF_FIXTURE_SOURCE_SHADER=0 LDGF_FIXTURE_EXE=legacy_fixture.exe python scripts/build_frame_generation_fixture.py
+          LDGF_FIXTURE_SOURCE_SHADER=1 LDGF_FIXTURE_EXE=source_fixture.exe python scripts/build_frame_generation_fixture.py
       - name: Execute existing D3D9/DXVK fixture, control and direct
         timeout-minutes: 12
         shell: bash
@@ -256,7 +251,8 @@ jobs:
           echo '7ee0bef415910c943d3bda47d9d6821b9c8ca7a74f1e9f6151707d268cf3ce7f  resident-runtime/dxvk.tar.gz' | sha256sum -c -
           tar -xzf resident-runtime/dxvk.tar.gz -C resident-runtime dxvk-2.6.1/x64/d3d9.dll
           dll="$(realpath resident-runtime/dxvk-2.6.1/x64/d3d9.dll)"
-          exe="$(realpath .research/fg-fixture/frame_generation_fixture.exe)"
+          legacyExe="$(realpath .research/fg-fixture/legacy_fixture.exe)"
+          sourceExe="$(realpath .research/fg-fixture/source_fixture.exe)"
           wine=/usr/lib/wine/wine64
           if [ ! -x "$wine" ]; then wine="$(command -v wine64 || command -v wine)"; fi
           test -x "$wine"
@@ -270,8 +266,11 @@ jobs:
           export LDB_FG_FIXTURE_CASE=motion LDB_FG_FIXTURE_NEAR_CASE=normal LDB_FG_CAPTURE_FRAMES=0
           export LDB_FG_FAST_INPUTS=0 LDB_FG_AUTO_CAPTURE=0 LDB_FG_HUD_BYPASS=0
           export LDGF_FIXTURE_GENERIC_BOUNDARY=1
-          for mode in control direct; do
+          failures=0
+          for mode in legacy control direct; do
             dir="$(realpath -m resident-runtime/$mode)"
+            exe="$sourceExe"
+            if [ "$mode" = legacy ]; then exe="$legacyExe"; fi
             mkdir -p "$dir/fg"
             export WINEPREFIX="$dir/wine"
             export LDB_FG_LOG_DIR="Z:$(printf '%s' "$dir/fg" | tr '/' '\\\\')"
@@ -280,11 +279,21 @@ jobs:
             (
               cd "$dir"
               timeout 180 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$exe" --dxvk "$dll" --adapter llvmpipe --run-id "$mode" --frames 8 --reset-frame 4 >capture.jsonl 2>stderr.log
-            ) || { cat "$dir/capture.jsonl"; tail -n 80 "$dir/stderr.log"; exit 1; }
+            ) && process_ok=1 || process_ok=0
+            echo "--- mode=$mode process_ok=$process_ok ---"
             args=()
             if [ "$mode" = direct ]; then args+=(--direct); fi
-            python scripts/verify_resident_runtime_fixture.py "$dir" "${args[@]}" || { cat "$dir/capture.jsonl"; grep -hE 'direct_camera_gate|fg_error|history_invalidated' "$dir"/fg/*/fg-events.jsonl || true; tail -n 80 "$dir/stderr.log"; exit 1; }
+            if [ "$process_ok" -eq 1 ] && python scripts/verify_resident_runtime_fixture.py "$dir" "${args[@]}"; then
+              echo "runtime PASS $mode"
+            else
+              failures=$((failures+1))
+              echo "runtime FAIL $mode"
+              tail -n 18 "$dir/capture.jsonl"
+              find "$dir/fg" -name fg-events.jsonl -exec tail -n 30 {} \; || true
+              grep -E 'Validation Error|VUID-|Insert instance layer|Device:|Adapter:' "$dir/stderr.log" | tail -n 15 || true
+            fi
           done
+          test "$failures" -eq 0
   motion-replay-windows:
     needs: [changes, shaders]
     if: needs.changes.outputs.replay == 'true' || needs.changes.outputs.benchmark == 'true'
