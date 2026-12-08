@@ -61,6 +61,7 @@ on:
       - 'tools/host_extension/fsr_trial_stage.h'
       - 'tools/host_extension/fsr_near_contract.h'
       - 'tests/semantic_fsr_near_contract_cases.cpp'
+      - 'tests/semantic_fsr_near_wire_cases.cpp'
       - 'tools/host_extension/fsr_trial_stage_test.cpp'
       - 'tools/host_extension/fsr_gpu_pair.h'
       - 'tests/semantic_fsr_gpu_pair_cases.cpp'
@@ -260,6 +261,11 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_near_contract_cases.cpp -o /tmp/semantic-fsr-near-contract
           /tmp/semantic-fsr-near-contract
+      - name: Validate near HDR phase wire parser (C++17)
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_near_wire_cases.cpp -o /tmp/semantic-fsr-near-wire
+          /tmp/semantic-fsr-near-wire
       - name: Validate official FSR3 nine-resource trial frame admission
         if: needs.changes.outputs.core == 'true'
         run: |
