@@ -7,7 +7,7 @@ import subprocess
 
 MODULES=("native","host","observer","replay","benchmark","interval","core","geometry","game","audit","resident")
 RULES={
- "native":("integration/semantic/*","tests/semantic_*_cases.cpp","tools/studio_observer/*"),
+ "native":("integration/semantic/*","tests/semantic_*_cases.cpp","tools/studio_observer/*","scripts/native_model_pe_attest.py","tests/test_native_model_pe_attest.py"),
  "host":("tools/host_extension/*","integration/host_extension/*","integration/semantic/geometry_cache.h","integration/semantic/semantic_motion.h","shaders/semantic_camera_core.comp","scripts/prepare_host_depth.py"),
  "observer":("tools/studio_observer/*","integration/host_extension/*","scripts/semantic_native_scene.py"),
  "replay":("tools/semantic_motion_smoke.cpp","tools/semantic_vulkan_fixture.h","tools/semantic_motion_replay/CMakeLists.txt","tools/semantic_motion_replay/vulkan-1.def","tools/semantic_motion_replay/README.txt","scripts/semantic_motion_replay.py","scripts/semantic_geometry_probe.py","tests/semantic_replay_fixture.py","integration/semantic/geometry_cache.h","integration/semantic/semantic_motion.h","shaders/semantic_motion.vert","shaders/semantic_motion.frag"),

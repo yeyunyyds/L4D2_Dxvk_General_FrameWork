@@ -89,6 +89,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Validate offline native-model binary preflight (synthetic PE only)
+        run: python -m unittest discover -s tests -p test_native_model_pe_attest.py -v
       - name: Strict C++17 build and execution
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_frame_cases.cpp -o /tmp/semantic_frame_cases
