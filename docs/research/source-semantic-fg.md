@@ -399,3 +399,42 @@ remains false unconditionally and no FidelityFX dispatch occurs.
 Windows Host CI compilation and real-game runtime validation
 must be checked separately; do not distribute this experiment as
 a production FG package.
+
+
+## P8-A near-field HDR16F witness gate and explicit disabled-protection fallback
+
+The existing Host camera/pose channel does not emit an actual
+before/after near-field render boundary. The verified pose packets
+describe some entities but cannot certify their final GPU color
+composition. A new **reserved, opt-in** NearPhaseType=4,
+NearPhaseVersion=1 observation packet and standalone Gate now require
+distinct BeforeNear and AfterNear phases in the same generation/view,
+strictly increasing ordered draw/command identifiers, one claimed
+producer and native VK_FORMAT_R16G16B16A16_SFLOAT dimensions. There
+is **no known sender currently producing this marker** and the
+Host only logs the claim with producer_authenticated=0 and gpu_images=0.
+The gate cannot be used to authorize any real SDK dispatch; synthetic
+tests cover malformed packets, ordering errors, resets, wrong HDR
+format, generation differences and producer changes.
+
+For an **independent, near-protection-disabled compatibility experiment**,
+the opt-in Vulkan Host Converter now allocates two separately owned
+RGBA16F images, initializes both to transparent black with GPU
+vkCmdClearColorImage, synchronizes to SHADER_READ_ONLY_OPTIMAL and
+retires only after its fence. They are placeholders *solely* when
+near-protection is disabled: legacy SDK frame flag 0x4 stays OFF.
+This does not substitute actual near-history evidence or protect weapon
+models. Neither neutral resource may alias a real image. Resource
+handoff reports two separate dimensions:
+- physically present image slots (9/9 after a successful private copy),
+- **semantic_uncertified=0x1b0**, including candidate pre-UI,
+  HUD-risk mask and disabled/neutral near inputs.
+
+The stage's sdkReady() remains false, and the Host does not load or
+invoke the official FSR3 DLL, submit generated frames or interfere
+with native Present. A passing CI means the implementation compiles
+and synthetic contracts pass, not that native L4D2 has authenticated
+near images or that this fallback is visually acceptable. The next
+requirement is a genuinely ordered engine render-boundary sender and
+two independent GPU snapshots of near-before/after content, plus
+scene/HUD semantic certification and safe output scheduling.
