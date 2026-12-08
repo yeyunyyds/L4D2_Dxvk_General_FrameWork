@@ -4,6 +4,7 @@
 // No swapchain, no Present, no SDK dispatch and no cross-device image lease.
 #include "fsr_gpu_snapshot.h"
 #include "host_fsr_inputs_spirv.h"
+#include "host_fsr_overlay_spirv.h"
 #include <cstring>
 namespace ldgf_fsr_convert {
 using Resources=ldgf_fsr_snapshot::Snapshot::Resources;
@@ -16,8 +17,13 @@ class Converter {
  VkDescriptorSetLayout setLayout{};VkPipelineLayout layout{};
  VkPipeline pipeline{};VkDescriptorPool descriptorPool{};VkDescriptorSet descriptor{};
  struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};};
- Image depthPrevious,depthCurrent,motion,output;
- VkImageView sourcePrevious{},sourceCurrent{};
+ Image depthPrevious,depthCurrent,motion,output,overlayMask;
+ VkImageView sourcePrevious{},sourceCurrent{},sourceCameraColor{},sourcePresentColor{};
+ VkDescriptorSetLayout overlaySetLayout{};
+ VkPipelineLayout overlayLayout{};
+ VkDescriptorPool overlayDescriptorPool{};
+ VkDescriptorSet overlayDescriptor{};
+ VkPipeline overlayPipeline{};
  bool pending=false,completed=false,usedHistory=false;
 #define CVT_FN(n) PFN_##n n=nullptr
  CVT_FN(vkCreateCommandPool);CVT_FN(vkDestroyCommandPool);
@@ -80,7 +86,8 @@ class Converter {
   if(o.memory&&vkFreeMemory)vkFreeMemory(device,o.memory,nullptr);
   o={};
  }
- void init(IDirect3DDevice9* d,const Resources& old,const Resources& now){
+ void init(IDirect3DDevice9* d,const Resources& old,const Resources& now,
+           const Resources& present){
   ldgf_depth::require(old.complete&&now.complete&&old.device&&
    old.device==now.device&&old.physical==now.physical&&
    old.queue==now.queue&&old.family==now.family&&
@@ -88,7 +95,12 @@ class Converter {
    old.colorFormat==now.colorFormat&&old.depthFormat==now.depthFormat&&
    old.depth&&now.depth&&old.depth!=now.depth&&
    old.color&&now.color&&old.color!=now.color&&
-   old.width>=64&&old.height>=64&&old.width<=2560&&old.height<=1440,
+   old.width>=64&&old.height>=64&&old.width<=2560&&old.height<=1440&&
+   present.complete&&present.device==now.device&&present.physical==now.physical&&
+   present.queue==now.queue&&present.family==now.family&&
+   present.width==now.width&&present.height==now.height&&
+   present.color&&present.color!=now.color&&
+   present.colorFormat==now.colorFormat,
    "FSR input snapshot ownership/shape mismatch");
   ldgf_depth::require(SUCCEEDED(d->QueryInterface(
    __uuidof(ID3D9VkInteropDevice),reinterpret_cast<void**>(interop.put())))
@@ -170,8 +182,11 @@ class Converter {
   make(depthCurrent,VK_FORMAT_R32_SFLOAT);
   make(motion,VK_FORMAT_R32G32_SFLOAT);
   make(output,VK_FORMAT_R8G8B8A8_UNORM);
+  make(overlayMask,VK_FORMAT_R8G8B8A8_UNORM);
   sourcePrevious=makeView(old.depth,old.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
   sourceCurrent=makeView(now.depth,now.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
+  sourceCameraColor=makeView(now.color,now.colorFormat,VK_IMAGE_ASPECT_COLOR_BIT);
+  sourcePresentColor=makeView(present.color,present.colorFormat,VK_IMAGE_ASPECT_COLOR_BIT);
   VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
   si.magFilter=si.minFilter=VK_FILTER_NEAREST;
   si.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -209,7 +224,10 @@ class Converter {
   VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   ai.descriptorPool=descriptorPool;ai.descriptorSetCount=1;ai.pSetLayouts=&setLayout;
   ldgf_depth::check(vkAllocateDescriptorSets(device,&ai,&descriptor),"FSR input descriptor");
+  setupOverlay();
  }
+ void setupOverlay();
+ void recordOverlay();
  void record(bool first,VkImageView source,Image& depthOut,
              Image& previousDepth,const ldgf_depth::Push& push){
   ldgf_depth::check(vkResetCommandPool(device,pool,0),"FSR input pool reset");
@@ -300,7 +318,13 @@ public:
   if(sampler&&vkDestroySampler)vkDestroySampler(device,sampler,nullptr);
   if(sourceCurrent&&vkDestroyImageView)vkDestroyImageView(device,sourceCurrent,nullptr);
   if(sourcePrevious&&vkDestroyImageView)vkDestroyImageView(device,sourcePrevious,nullptr);
-  drop(output);drop(motion);drop(depthCurrent);drop(depthPrevious);
+  if(overlayDescriptorPool&&vkDestroyDescriptorPool)vkDestroyDescriptorPool(device,overlayDescriptorPool,nullptr);
+  if(overlayPipeline&&vkDestroyPipeline)vkDestroyPipeline(device,overlayPipeline,nullptr);
+  if(overlayLayout&&vkDestroyPipelineLayout)vkDestroyPipelineLayout(device,overlayLayout,nullptr);
+  if(overlaySetLayout&&vkDestroyDescriptorSetLayout)vkDestroyDescriptorSetLayout(device,overlaySetLayout,nullptr);
+  if(sourceCameraColor&&vkDestroyImageView)vkDestroyImageView(device,sourceCameraColor,nullptr);
+  if(sourcePresentColor&&vkDestroyImageView)vkDestroyImageView(device,sourcePresentColor,nullptr);
+  drop(overlayMask);drop(output);drop(motion);drop(depthCurrent);drop(depthPrevious);
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
   if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
  }
@@ -311,21 +335,21 @@ public:
  struct PrivateOutputs {
   VkDevice device{};
   VkQueue queue{};
-  VkImage previousDepth{},currentDepth{},motion{},output{};
+  VkImage previousDepth{},currentDepth{},motion{},output{},mask{};
   VkImageLayout layout=VK_IMAGE_LAYOUT_GENERAL;
   uint32_t width=0,height=0;
   bool fenceComplete=false,historyUsed=false;
  };
  PrivateOutputs outputs() const noexcept {
   return {device,queue,depthPrevious.image,depthCurrent.image,
-          motion.image,output.image,
+          motion.image,output.image,overlayMask.image,
           VK_IMAGE_LAYOUT_GENERAL,width,height,completed,usedHistory};
  }
  Result run(IDirect3DDevice9* d,const Resources& previous,
-            const Resources& current,const float* previousClip,
-            const float* currentClip) {
+            const Resources& current,const Resources& present,
+            const float* previousClip,const float* currentClip) {
   ldgf_depth::require(!device,"FSR input conversion is single-use");
-  init(d,previous,current);
+  init(d,previous,current,present);
   ldgf_depth::Push first{}; // First private depth converted with no motion.
   record(true,sourcePrevious,depthPrevious,depthCurrent,first);
   ldgf_depth::Push next{};
@@ -333,6 +357,7 @@ public:
    ldgf_depth::transform(currentClip,previousClip,next.rows);
   next.flags[0]=projection?1u:0u;
   record(false,sourceCurrent,depthCurrent,depthPrevious,next);
+  recordOverlay();
   completed=true;usedHistory=projection;
   return {width,height,completed,projection,
           VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT};
