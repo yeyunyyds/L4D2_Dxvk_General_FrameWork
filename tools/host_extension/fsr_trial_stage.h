@@ -22,11 +22,24 @@ struct Status {
 };
 inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
                       const ldgf_fsr_snapshot::Snapshot::Resources& now,
+                      const ldgf_fsr_snapshot::Snapshot::Resources& oldPresent,
+                      const ldgf_fsr_snapshot::Snapshot::Resources& nowPresent,
                       const ldgf_fsr_convert::Converter::PrivateOutputs& out,
                       uint64_t sourceFrame,uint32_t generation,
                       const float* oldClip,const float* nowClip) noexcept {
   Status s{};
-  const bool owners=old.complete&&now.complete&&out.fenceComplete&&
+  const bool owners=old.complete&&now.complete&&
+    oldPresent.complete&&nowPresent.complete&&out.fenceComplete&&
+    oldPresent.device==now.device&&nowPresent.device==now.device&&
+    oldPresent.queue==now.queue&&nowPresent.queue==now.queue&&
+    oldPresent.physical==now.physical&&nowPresent.physical==now.physical&&
+    oldPresent.family==now.family&&nowPresent.family==now.family&&
+    oldPresent.width==now.width&&nowPresent.width==now.width&&
+    oldPresent.height==now.height&&nowPresent.height==now.height&&
+    oldPresent.colorFormat==now.colorFormat&&
+    nowPresent.colorFormat==now.colorFormat&&
+    oldPresent.color&&nowPresent.color&&
+    oldPresent.color!=nowPresent.color&&
     old.device&&old.device==now.device&&now.device==out.device&&
     old.queue&&old.queue==now.queue&&now.queue==out.queue&&
     old.physical==now.physical&&old.family==now.family&&
@@ -36,6 +49,7 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
     old.color&&now.color&&old.depth&&now.depth&&
     out.currentDepth&&out.previousDepth&&out.motion&&out.output&&
     out.output!=now.color&&out.output!=old.color&&
+    out.output!=oldPresent.color&&out.output!=nowPresent.color&&
     out.output!=now.depth&&out.output!=old.depth&&
     out.output!=out.motion&&out.output!=out.currentDepth&&
     out.output!=out.previousDepth&&
@@ -52,11 +66,15 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
   s.conversionFenced=out.fenceComplete&&out.historyUsed;
   s.frame.images[0]=now.depth;
   s.frame.images[1]=old.depth;
-  s.frame.images[2]=now.color;
-  s.frame.images[3]=old.color;
+  // The primary backbuffer is a separate fenced copy from the candidate
+  // camera-phase color; those phases must not be silently conflated.
+  s.frame.images[2]=nowPresent.color;
+  s.frame.images[3]=oldPresent.color;
+  s.frame.images[4]=now.color; // candidate pre-UI; not engine-certified
   s.frame.images[6]=out.output;
-  s.known=0x04fu;
-  s.missing=0x1b0u; // 4=preUI 5=mask 7,8=near histories
+  s.known=0x05fu;
+  s.missing=0x1a0u; // 5=HUD mask 7,8=near histories
+  // Candidate scene color is not yet a certified HUD-free draw phase.
   // Converted depth and camera motion are physically owned by Converter,
   // but they do NOT substitute for any missing legacy adapter slots.
   return s;
