@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "fsr_trial_stage.h"
+#include "../ldgf_fsr_trial_resources.h"
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -49,6 +50,7 @@ int main(){
  assert(s.frame.images[7]==converted.neutralBefore&&
         s.frame.images[8]==converted.neutralAfter);
  assert(s.nearProtectionDisabled && !s.sdkReady());
+ assert(ldgf_fsr_trial::validFrameShape(s.frame)); // ABI shape only; still not authorized
  assert(s.semanticUncertified==0x1b0u);
  assert((s.frame.flags&4u)==0);
  assert(!s.sdkReady());
