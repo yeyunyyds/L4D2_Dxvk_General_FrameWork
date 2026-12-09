@@ -229,10 +229,11 @@ public:
  Snapshot& operator=(const Snapshot&)=delete;
  ~Snapshot(){
   if(!device)return;
-  if(pending&&dxvk.p&&vkQueueWaitIdle){
-   dxvk->LockSubmissionQueue();vkQueueWaitIdle(queue);
-   dxvk->ReleaseSubmissionQueue();
-  }
+  // On fence timeout or ambiguous submit, never free images that may
+  // still be referenced by the GPU. This single-shot pilot intentionally
+  // quarantines the native allocations until VkDevice retirement instead
+  // of blocking the D3D9/Present thread on vkQueueWaitIdle.
+  if(pending)return;
   free(privateDepth);free(privateColor);
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
   if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
@@ -285,11 +286,11 @@ public:
    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
    dxvk->LockSubmissionQueue();
+   pending=true; // Failed submission may still leave GPU ownership uncertain.
    VkResult status=vkQueueSubmit(queue,1,&submit,fence);
    dxvk->ReleaseSubmissionQueue();
    ldgf_depth::check(status,"snapshot submit");
-   pending=true;
-   ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),
+   ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,250000000ull),
                      "snapshot GPU fence");
    pending=false;
    if(!colorOnly)restore(b);
@@ -301,10 +302,9 @@ public:
     ldgf_depth::require(dxvk->WaitForResource(b.surface,0),
                         "snapshot restored depth wait");
   }catch(...){
-   if(pending){
-    dxvk->LockSubmissionQueue();vkQueueWaitIdle(queue);
-    dxvk->ReleaseSubmissionQueue();pending=false;
-   }
+   // The source restore transitions are serialized onto DXVK's
+   // original queue after this attempted copy; never wait unbounded.
+   // If pending, the native copy targets will be quarantined by ~Snapshot.
    restore(b);restore(a);
    dxvk->FlushRenderingCommands();
    throw;
