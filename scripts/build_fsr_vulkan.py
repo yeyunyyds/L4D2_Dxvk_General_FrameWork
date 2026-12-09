@@ -141,6 +141,14 @@ def build(args):
              alignof(BackendContext_VK::EffectContext) - 1) &
             ~(uintptr_t(alignof(BackendContext_VK::EffectContext)) - 1));
         ''' + effect_anchor)
+    # The pinned backend declares six pool size entries (last is STORAGE_BUFFER)
+    # but exposes only the first five to Vulkan. This triggers descriptor
+    # allocation validation and may fail on stricter Vulkan drivers.
+    count_anchor = 'descriptorPoolCreateInfo.poolSizeCount = 5;'
+    if backend_text.count(count_anchor) != 1:
+        raise RuntimeError('Unexpected pinned SDK global descriptor pool ABI')
+    backend_text=backend_text.replace(count_anchor,
+                                     'descriptorPoolCreateInfo.poolSizeCount = 6;')
     generated_backend = out/'ffx_vk_adapted.cpp'
     generated_backend.write_text(backend_text)
     gpu = source / "sdk/include/FidelityFX/gpu"
