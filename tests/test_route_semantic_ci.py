@@ -7,7 +7,8 @@ class Router(unittest.TestCase):
     def test_host(self):
         self.assertEqual(select(["tools/host_extension/host.cpp"]),{"host"})
     def test_wire(self):
-        self.assertEqual(select(["integration/host_extension/diagnostic_wire.h"]),{"host","observer"})
+        self.assertEqual(select(["integration/host_extension/diagnostic_wire.h"]),{"host","observer","native"})
+        self.assertEqual(select(["integration/host_extension/view_correlator.h"]),{"host","observer","native"})
     def test_benchmark(self):
         self.assertEqual(select(["tools/semantic_depth_ablation.cpp"]),{"benchmark"})
     def test_shared(self):
