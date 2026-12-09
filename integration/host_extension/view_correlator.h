@@ -25,6 +25,9 @@ struct ViewCorrelator {
    cameraView=c.view;cameraWidth=c.width;cameraHeight=c.height;
    cameraUid=uid;cameraPending=true;matchedView=0;
  }
+ bool verifiedPoseAssociated(uint32_t view) const noexcept {
+   return !cameraPending&&view&&view==matchedView;
+ }
  Correlation observe(const FrameEnvelope& e,uint32_t uid) noexcept {
    if(e.kind!=FrameObservedView||e.flags!=1) return Correlation::UnsupportedKind;
    if(!cameraPending) return Correlation::NoCamera;
