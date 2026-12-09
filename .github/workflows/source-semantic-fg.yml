@@ -20,6 +20,9 @@ on:
       - 'tools/studio_observer/**'
       - 'tools/host_extension/**'
       - 'integration/host_extension/**'
+      - 'integration/ldb/host-extension-adapter.lock.json'
+      - 'scripts/verify_ldgf_host_adapter.py'
+      - 'tests/test_ldgf_host_adapter.py'
       - 'shaders/host_depth_probe.comp'
       - 'scripts/prepare_host_depth.py'
       - 'shaders/semantic_motion.*'
@@ -122,6 +125,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python -m unittest discover -s tests -p test_route_semantic_ci.py -v
+      - name: Verify pinned experimental LDB Host adapter ABI
+        run: python -m unittest discover -s tests -p test_ldgf_host_adapter.py -v
       - name: Guard semantic GPU pilot activation syntax
         run: python -m unittest discover -s tests -p test_semantic_gpu_pilot_flag.py -v
       - id: route
