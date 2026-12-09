@@ -503,3 +503,35 @@ queue submission, fence completion and bounded cleanup. The Host's
 and `sdkReady()` stays false. Passing CI does not prove that the
 probe works on an actual L4D2 + DXVK system; the game requires an
 explicitly opted-in test before any claim of native success.
+
+
+## P8-B recorder readiness and bounded failure policy
+
+The empty DXVK submission experiment has **no unbounded**
+`vkQueueWaitIdle` in its destructor. The CPU-side
+`vkWaitForFences` budget is now 250 ms. If fence completion is not
+confirmed, the pilot permanently fails closed and **intentionally
+does not destroy any possibly in-flight VkCommandPool or VkFence**.
+These resources are leaked until the owning VkDevice is destroyed;
+this trades bounded one-shot resource loss for avoiding a main-thread
+GPU hang or use-after-free. No automatic retry is attempted, and the
+probe must never run during ordinary gameplay.
+
+`fsr_sdk_input_lease.h` is a separate single-use prerequisite to
+recording SDK GPU commands. It requires actual evidence for matching
+Vulkan device, fenced snapshots, distinct images, monotonically
+matched Present, verified world and UI render boundaries, known
+source image layouts, consumer queue ownership, writable generated
+output and pinned owner lifetimes. The Host logs
+`LDGF_FSR_RECORD_PREFLIGHT blockers=... eligible=0` using only
+facts already observed; the missing world/UI provenance and GPU
+ownership proofs are **never inferred from a complete 9/9 physical
+slot shape**. The default Host and production LDB have no change.
+The dedicated C++17 regression rejects absent semantic evidence,
+consumer queue lease, source layout, writable output and repeated
+admissions. SDK Dispatch and synthetic generated Present remain off.
+
+A true first official FSR3 dispatch will require an independently
+qualified render phase and an explicit SDK command-buffer ownership
+contract; testing an empty queue submission and native SDK context
+creation alone are not sufficient.
