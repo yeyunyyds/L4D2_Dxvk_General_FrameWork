@@ -757,11 +757,12 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
    std::fprintf(logFile,"LDGF_POSE_LEGACY device=%u generation=%u uid=%u view=%u kind=%u identity_hash=%08x bones=%u verified_handle=0 history=0\n",
      s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,p.h.bones);
   }else{
+   const bool associated=s->observedViews.verifiedPoseAssociated(p.h.view);
    const bool stored=s->currentPose.add(p);
-   std::fprintf(logFile,"LDGF_POSE_EHANDLE device=%u generation=%u uid=%u view=%u kind=%u raw=%08x entry=%u serial=%u checksum=%08x bones=%u stored=%u native_present_verified=0 depth_visibility_verified=0\n",
+   std::fprintf(logFile,"LDGF_POSE_EHANDLE device=%u generation=%u uid=%u view=%u kind=%u raw=%08x entry=%u serial=%u checksum=%08x bones=%u stored=%u camera_envelope_associated=%u native_present_verified=0 depth_visibility_verified=0\n",
      s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,
      p.h.identity&0xfffu,p.h.identity>>12,p.h.checksum,p.h.bones,
-     unsigned(stored));
+     unsigned(stored),unsigned(associated));
   }
  }else ++s->rejected;
 }
