@@ -44,7 +44,7 @@ class Snapshot {
  SNAP_FN(vkCreateCommandPool);SNAP_FN(vkDestroyCommandPool);
  SNAP_FN(vkAllocateCommandBuffers);SNAP_FN(vkBeginCommandBuffer);
  SNAP_FN(vkEndCommandBuffer);SNAP_FN(vkCreateFence);SNAP_FN(vkDestroyFence);
- SNAP_FN(vkWaitForFences);SNAP_FN(vkQueueWaitIdle);SNAP_FN(vkQueueSubmit);
+ SNAP_FN(vkWaitForFences);SNAP_FN(vkQueueSubmit);
  SNAP_FN(vkCreateImage);SNAP_FN(vkDestroyImage);
  SNAP_FN(vkGetImageMemoryRequirements);SNAP_FN(vkAllocateMemory);
  SNAP_FN(vkFreeMemory);SNAP_FN(vkBindImageMemory);
@@ -105,7 +105,7 @@ class Snapshot {
   SNAP_LOAD(vkAllocateCommandBuffers);SNAP_LOAD(vkBeginCommandBuffer);
   SNAP_LOAD(vkEndCommandBuffer);SNAP_LOAD(vkCreateFence);
   SNAP_LOAD(vkDestroyFence);SNAP_LOAD(vkWaitForFences);
-  SNAP_LOAD(vkQueueWaitIdle);SNAP_LOAD(vkQueueSubmit);
+  SNAP_LOAD(vkQueueSubmit);
   SNAP_LOAD(vkCreateImage);SNAP_LOAD(vkDestroyImage);
   SNAP_LOAD(vkGetImageMemoryRequirements);SNAP_LOAD(vkAllocateMemory);
   SNAP_LOAD(vkFreeMemory);SNAP_LOAD(vkBindImageMemory);
