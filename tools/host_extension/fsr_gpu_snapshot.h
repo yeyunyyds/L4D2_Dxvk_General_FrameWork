@@ -212,12 +212,17 @@ public:
   uint32_t family=0,width=0,height=0;
   VkImage color{},depth{};
   VkFormat colorFormat=VK_FORMAT_UNDEFINED,depthFormat=VK_FORMAT_UNDEFINED;
+  VkImageLayout colorLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+  VkImageLayout depthLayout=VK_IMAGE_LAYOUT_UNDEFINED;
   bool complete=false;
  };
  Resources resources() const noexcept {
   return {device,physical,queue,family,snapshotWidth,snapshotHeight,
           privateColor.image,privateDepth.image,
-          privateColor.format,privateDepth.format,completed};
+          privateColor.format,privateDepth.format,
+          completed?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,
+          completed&&!colorOnly?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,
+          completed};
  }
  Snapshot()=default;
  Snapshot(const Snapshot&)=delete;
