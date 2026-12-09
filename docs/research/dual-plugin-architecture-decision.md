@@ -10,12 +10,12 @@ Status: adopted for the research branch; **not yet a working end-to-end consumer
 4. **DXVK x64/Vulkan**: execute real D3D9 rendering and own Vulkan image/queue resources. The Host extension may use supported interop only when its exact lifetime, layout and queue semantics are established.
 5. **Consumers**: existing official FSR3 + Asteria frame generation consumes valid motion/depth/scene products; a future RT backend consumes the shared model geometry, instance, material and transform data. Neither algorithm belongs inside the x86 producer or the generic scene core.
 
-## Confirmed *repository* interfaces; release qualification pending
+## LDGF experimental extension interfaces (not part of official LDB)
 
 - The checked-in `integration/host_extension/host_extension_client_api.h` defines a versioned x86 D3D9 device `IStream::Activate/Submit(channel,type,data,size)`, maximum message payload 16,384 bytes.
 - The checked-in `host_extension_api.h` declares V1 lifecycle events and a separate `OnMessage` export. `tools/host_extension/host.cpp` implements `LDBHostExtensionGetApiV1` and `LDBHostExtensionOnMessageV1`.
 - `diagnostic_wire.h` already defines Type3 Version2 verified EHANDLE/bone pose messages. Preserve and extend these contracts; **do not add another parallel semantic IPC stream** without evidence it is necessary.
-- These checked-in headers and historical test builds alone do not prove every interface, callback order or GPU queue lease is present and functioning in the independently released LDB v1.3.6. Before deploying, compare the exact matching official Client/Host binaries/API and test callbacks in-game. Don't silently substitute pinned v1.3.4 fixtures for the current release.
+- The Host-plugin entry points and typed message transport are **LDGF-specific custom extensions**, not features expected from the official LDB release. Their absence from official LDB v1.3.7 or v1.3.6 is intentional. Before game testing, verify the matching LDGF-custom Client/Host adapter build and exact underlying LDB compatibility.
 
 ## Runtime consumer qualification
 
@@ -29,7 +29,7 @@ Status: adopted for the research branch; **not yet a working end-to-end consumer
 
 ## Next implementation milestones
 
-1. Verify the current LDB v1.3.6 extension ABI in installed binaries / matching source; check client Submit, host OnMessage and event ordering against a trace. No modification to official LDB.
+1. Maintain a small, version-pinned **LDGF-custom LDB adapter build** and check its Client Submit, Host OnMessage and lifecycle event ordering against an in-game trace. Use official LDB v1.3.7 as the current stable baseline, or v1.3.6 when its existing research adapter is known compatible. The official releases themselves are not required to expose any plugin entry points.
 2. Reuse the VerifiedPose producer/Host path and give each semantic packet a stable explicit frame/generation/sequence receipt. Only verified source submissions can enter Scene Core.
 3. Move owned geometry/pose into a shared GPU Scene Core; prove current/previous matrix space and visibility, without assuming same render-target identity at world-depth and pre-UI stages.
 4. Render real Vulkan motion vectors to a private output and compare against known animation/occlusion before integrating the existing GF FSR3/Asteria leases.
@@ -39,14 +39,14 @@ Default-disabled, research branch only. Official LDB and shipped GF unchanged.
 
 ## Current implementation checkpoint
 
-- Confirmed separately that the official LDB repository is `yeyunyyds/L4D2_Dxvk_32to64_Bridge`. Its current main Git tree does not expose the experimental `integration/host_extension` headers or a visible HostPlugins source entry. This observation is about the checked-in tree **only**, not proof that compiled v1.3.6 artifacts lack an extension facility. Do not claim official release ABI compatibility until it is checked against exact released binaries or the build source manifest.
+- Confirmed by project owner: **official LDB does not provide the LDGF Host plugin entry point**. The extension is deliberately supplied only in the LDGF custom experimental adapter. Do not spend time trying to discover it in an official release or treat its absence as a compatibility failure.
 - The prior CI #280 failed solely in native Strict C++17 test execution: workflow text contained literal backslash-n characters that appended the next command to the g++ arguments. The native workflow script was corrected.
 - `integration/host_extension/frame_envelope.h` now defines Type 5 / Version 1, a strict 56-byte claimed producer frame + generation + view + source-local sequence marker using the **existing** LDGF extension channel. Existing Type 3 VerifiedPose is unchanged.
 - The L4N Studio Observer now emits Type 5 FrameObservedView (kind=5, flags=1) immediately after a successfully published camera packet on the same producer thread. The field named frame is explicitly its RenderView ordinal, NOT a verified Present frame or main scene render frame; producer token combines the observed device epoch and thread ID, while sequence is a separate monotonically increasing publication counter. The x64 Host parses Type 5 and logs a diagnostic receipt with producer-claimed identifiers alongside independently observed Host device/generation/message UID; this is NOT yet a certified native-frame receipt. Do not set runtime capability flags merely from decoding it. In particular, its source-local sequence must not be compared numerically to unrelated LDB command UIDs. A future Host receipt must explicitly echo the producer's sequence and independently attest ordered command execution before using `runtime_capabilities.h`.
 
-Next commit must connect these messages in a version-pinned experimental Producer and Host and measure real ordering without changing official LDB. If the actual v1.3.6 release lacks the required extension exports, qualify a minimal isolated adapter build before enabling any real semantic consumer.
+Next milestone is to measure real ordering using a version-pinned **LDGF custom experimental adapter**. Official LDB is expected not to have these exports; never install the plugins against an unmodified official Host and expect them to load.
 
-The Producer now sends two separate typed messages, camera then observed-view, using the existing Device Submit path. Host message ordering and actual LDB v1.3.6 support need a real-game trace. Both are observer-only; no FSR dispatch, GPU image ownership, or RT geometry claim follows from a positive receipt.
+The Producer now sends two separate typed messages, camera then observed-view, using the **LDGF-custom** Device Submit path. Host message ordering in the corresponding custom build needs a real-game trace. Both are observer-only; no FSR dispatch, GPU image ownership, or RT geometry claim follows from a positive receipt.
 
 ## P8-F dual-plugin correlation milestone
 
@@ -54,7 +54,7 @@ The existing L4N Producer publishes a Camera (Type 1) followed by an unverified 
 
 A successful `correlation=0` proves only that the two observed messages were associated by this Host receiver. It **does not** prove native Present identity, producer truthfulness, true main-view draw coverage, mesh/pose lifetime, actual Vulkan image readiness or FSR3 SDK admission. Only Type 5 `FrameObservedView` is eligible for this correlation; no other declared phase marker can masquerade as RenderView evidence. Reset invalidates the correlator. This path is observational and adds no GPU submissions.
 
-The exact official LDB v1.3.6 release still needs extension ABI qualification. Public LDB source tree not containing the extension is not conclusive about binary exports or experimental distributions. The published v1.3.7 release does not automatically change the pinned v1.3.6 research baseline.
+Official LDB v1.3.7 is the current stable release. The LDGF-specific extension must be supplied through a separate matched adapter based on v1.3.7, or the previously tested v1.3.6 adapter. Neither official release is expected to load LDGF Host plugins without customization.
 
 ## P8-F VerifiedPose association checkpoint
 
@@ -71,6 +71,9 @@ CI #294: source-semantic native, Windows observer/Host, shader and engine
 tasks passed; resident-integration failed its pre-existing DXVK/Vulkan
 fixture, reporting validation issues involving image layouts and invalid image
 handles. Track this separately rather than altering the plugin ABI or
-silencing validation. Exact v1.3.6 release extension capability remains
-unverified; code-search absence in the public LDB main source does not
-prove absence in release binaries.
+silencing validation. Official release extension absence is an intentional
+architecture fact, not an unresolved binary-qualification task.
+
+## Baseline clarification — 2026-12-08
+
+Project owner confirms: official LDB **v1.3.7 is current** and official LDB **does not have a Host-plugin entry point**. LDGF adds it only in a separate custom research adapter. Stable v1.3.6 remains an acceptable compatibility baseline. Thus the gating question is no longer *whether official LDB contains the extension*, but *whether the matched LDGF-custom Client/Host adapter passes native ordering, lifecycle and GPU lease tests against its pinned LDB baseline*. Do not modify official LDB main, silently mix Host/Client versions, or treat experimental ABI as a shipped public contract.
