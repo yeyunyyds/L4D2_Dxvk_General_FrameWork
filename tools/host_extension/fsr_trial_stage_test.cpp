@@ -41,7 +41,7 @@ int main(){
  converted.fenceComplete=true;converted.historyUsed=true;
  float clip[16]{};
  clip[0]=clip[5]=clip[10]=clip[15]=1.f;
- auto s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ auto s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
  assert(s.sameDevice && s.known==0x1ffu && s.missing==0);
  assert(s.frame.images[0]==now.depth&&s.frame.images[1]==old.depth);
  assert(s.frame.images[2]==nowPresent.color&&s.frame.images[3]==oldPresent.color);
@@ -51,43 +51,48 @@ int main(){
         s.frame.images[8]==converted.neutralAfter);
  assert(s.nearProtectionDisabled && !s.sdkReady());
  assert(ldgf_fsr_trial::validFrameShape(s.frame)); // ABI shape only; still not authorized
+ assert(s.measuredCadence&&s.frame.frameTimeMs==22.25f);
+ auto noTime=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,0.f);
+ assert(!noTime.measuredCadence && noTime.known==0);
+ auto tooSlow=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,300.f);
+ assert(!tooSlow.measuredCadence && tooSlow.known==0);
  assert(s.semanticUncertified==0x1b0u);
  assert((s.frame.flags&4u)==0);
  assert(!s.sdkReady());
  converted.output=now.color;
- s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
  assert(!s.sameDevice&&s.known==0&&s.missing==0x1ffu);
  converted.output=opaque<VkImage>(303);
  converted.fenceComplete=false;
- s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
  assert(!s.sameDevice&&s.known==0);
  converted.fenceComplete=true;
  converted.neutralAfter=converted.neutralBefore;
- s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
  assert(!s.sameDevice&&s.known==0);
  converted.neutralAfter=opaque<VkImage>(306);
  converted.neutralNearProtectedOff=false;
- s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
  assert(!s.sameDevice&&s.known==0);
  converted.neutralNearProtectedOff=true;
  converted.neutralLayout=VK_IMAGE_LAYOUT_GENERAL;
- s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
  assert(!s.sameDevice&&s.known==0);
  converted.neutralLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
  converted.neutralFormat=VK_FORMAT_R8G8B8A8_UNORM;
- s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
  assert(!s.sameDevice&&s.known==0);
  converted.neutralFormat=VK_FORMAT_R16G16B16A16_SFLOAT;
  converted.mask=nowPresent.color; // mask cannot alias final backbuffer
- s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
  assert(!s.sameDevice&&s.known==0);
  converted.mask=opaque<VkImage>(304);
  nowPresent.color=now.color; // candidate Pre-UI cannot alias final
- s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
  assert(!s.sameDevice&&s.known==0);
  nowPresent.color=opaque<VkImage>(211);
  now.device=opaque<VkDevice>(999);
- s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip);
+ s=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
  assert(!s.sameDevice&&s.known==0);
  return 0;
 }
