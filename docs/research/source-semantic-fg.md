@@ -535,3 +535,59 @@ A true first official FSR3 dispatch will require an independently
 qualified render phase and an explicit SDK command-buffer ownership
 contract; testing an empty queue submission and native SDK context
 creation alone are not sufficient.
+
+
+## P8-C isolated *real* official SDK trial dispatch verified
+
+The dedicated `.github/workflows/ldgf-fsr-trial.yml` now executes, in
+addition to the Windows x64 DLL cross-build, the pinned **official
+FidelityFX FI+OF 24-frame Vulkan smoke** under llvmpipe and Vulkan
+validation. This verifies 24 synthetic source frames, three context
+lifetimes, motion midpoint/silhouette, HUD preservation and meaningful
+generated output. It is not L4D2 game input, interprocess transmission,
+nor a replacement of the normal game's swapchain.
+
+A separate native trial .so is built and dynamically loaded. ABI sizes,
+exports and wrong-version rejections are tested. The
+`tools/fsr_trial_backend_vulkan_smoke.cpp` fixture then creates **nine
+distinct, owned GPU images with the actual raw depth, color, HUD-mask,
+near-history and output formats**, makes a test-only source attestation,
+calls `LdgfFsrGetTrialInterface(...)->dispatch` on a native Vulkan
+command buffer, submits it and waits for a fence. It creates and
+destroys the official backend while the borrowed VkImages still exist.
+There is no game input or Present: the fixture is explicitly trusted
+synthetic data, not proof of actual engine scene/HUD boundaries.
+Successful Vulkan CI now proves the previously missing official
+experimental ABI command recording and GPU submission path.
+
+### Two discovered pinned FidelityFX Vulkan host-ABI defects
+
+The first optimized native trial .so crashed in
+`CreateBackendContextVK` at
+`BackendContext_VK::EffectContext`. GDB showed the destination address
+had only 8-byte alignment despite the SDK declaring `alignas(32)`.
+The shared generator now pads and aligns the internal EffectContext
+offset, and `Components` supplies an aligned scratch base plus enough
+additional capacity for both alignment pads. This is localized to the
+generated research adapter; the pinned upstream SDK files remain
+unmodified. Its prior 24-frame standalone smoke did not exercise the
+same optimized shared-library ABI and failed to expose the fault.
+
+The original SDK source also declares six global Vulkan
+`VkDescriptorPoolSize` entries, including
+`VK_DESCRIPTOR_TYPE_STORAGE_BUFFER`, but sets
+`poolSizeCount=5`. Validation reported missing STORAGE_BUFFER
+capacity during the official 24-frame test. The generated adapter now
+uses all six declared entries. The official Vulkan smoke counts both
+validation warnings and errors as CI failures, so output correctness
+alone does not pass over driver-contract violations.
+
+### Boundaries still in effect
+
+The isolated Host's actual L4D2 world/HUD image provenance is not
+certified. Its production runtime does **not** issue SDK Dispatch,
+cannot pass `sdkReady()`, and does **not** inject generated images
+into the game's Present pipeline. A synthetic native trial submission
+is a meaningful integration milestone but does not establish a
+release-ready FG path, performance gain, crash safety or real-game
+device correctness. No LDB stable production code was changed.
