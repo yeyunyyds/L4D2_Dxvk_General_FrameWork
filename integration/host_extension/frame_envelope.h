@@ -22,4 +22,17 @@ struct FrameEnvelope {
 #pragma pack(pop)
 static_assert(sizeof(FrameEnvelope)==56,"LDGF frame envelope V1 layout");
 static_assert(sizeof(FrameEnvelope)<=16384,"existing extension message limit");
+// No supplied frame/sequence means no ordered identity. A decoded packet
+// describes claimed producer data; it cannot attest the game render phase.
+inline bool frameEnvelope(const void* bytes,size_t size,FrameEnvelope& out) noexcept {
+ out={};
+ if(!bytes||size!=sizeof(FrameEnvelope))return false;
+ std::memcpy(&out,bytes,size);
+ return out.version==FrameEnvelopeVersion&&
+  (out.kind==FrameMain||out.kind==FrameWorldDepth||
+   out.kind==FrameBeforeHud||out.kind==FrameInvalidate)&&
+  out.generation&&out.frame&&out.sequence&&out.view&&out.producer&&
+  out.width>=64&&out.height>=64&&out.width<=16384&&out.height<=16384&&
+  out.flags==0;
+}
 } // namespace ldgf_bridge
