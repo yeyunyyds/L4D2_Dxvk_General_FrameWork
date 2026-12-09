@@ -711,3 +711,8 @@ The corresponding fields are gpu_pilot_result and gpu_pilot_hr, alongside the or
 Only with the explicitly opt-in semantic Bridge build, set LDGF_SEMANTIC_GPU_SCENE_PILOT=1 before launching the game to permit one attempt per device. Capture LDGF_SEMANTIC logs through primary Present. If unmarked grows and surface_samples stays zero, the missing game-side producer remains the blocking dependency.
 
 Current repository integration supplies the IBoundaryStream client transport and Bridge receiver but does not certify an engine render-stage producer for Main, WorldDepth, and SceneBeforeHud. The read-only game probe collects interface and label candidates, not authenticated runtime hook order. Keep observer_only=1, gpu_copy_fenced=0, hud_phase_certified=0 and FSR3 Dispatch disabled until source provenance and Vulkan lifetime ownership are demonstrated.
+
+
+## P8-F COM identity continuity at observed D3D9 phases
+
+The Bridge receiver now resolves the canonical IUnknown identity for the currently bound render-target and depth-stencil surfaces at each marker. The two observations must agree on both identities, not merely on format and extent. This is a conservative fail-closed condition: legitimate engine switches between two equivalent surfaces will be rejected until authenticated and modeled explicitly. Identity values exist only inside the Bridge process; they are not serialized over the wire, retained as a GPU lease, or emitted to logs. A surviving match still does NOT prove that the engine produced an actual HUD-free final world frame or that the copy completed on Vulkan. No official FSR3 Dispatch is authorized by this condition.
