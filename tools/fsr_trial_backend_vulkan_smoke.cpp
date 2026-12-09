@@ -141,8 +141,10 @@ void run(const char* library){
    std::_Exit(3); // cannot free in-flight SDK resources
   vkDestroyFence(d.device,fence,nullptr);
   if(validationErrors.load())throw std::runtime_error("trial validation errors");
+  // The SDK caches borrowed VkImageViews. Destroy them BEFORE destroying
+  // synthetic VkImages; the command fence has already retired.
+  api->destroy(ctx);ctx=nullptr;
  }
- api->destroy(ctx);
  if(dlclose(dl)!=0)throw std::runtime_error("trial library close");
  std::cout<<"FSR3 native trial dispatch: synthetic frame GPU submitted and retired, validation errors 0\n";
 }
