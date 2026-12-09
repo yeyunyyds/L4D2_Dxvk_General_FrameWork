@@ -10,6 +10,7 @@ struct ObservationStats {
 };
 class BoundaryObserver {
   uint64_t device_=0, generation_=0, lastFrame_=0, sequence_=0;
+  uint32_t expectedWidth_=0,expectedHeight_=0;
   bool requireNewGeneration_=false;
   ObservedStage stage_=ObservedStage::Idle;
   ObservationStats stats_{};
@@ -26,6 +27,7 @@ public:
          || (requireNewGeneration_ && m.key.generation<=generation_)
          || (m.key.generation==generation_ && m.key.frame<=lastFrame_)) return reject();
       generation_=m.key.generation; lastFrame_=m.key.frame; sequence_=m.sequence;
+      expectedWidth_=m.camera.extent.width;expectedHeight_=m.camera.extent.height;
       requireNewGeneration_=false; stage_=ObservedStage::Main;
     } else {
       if(stage_==ObservedStage::Idle || m.key.generation!=generation_ ||
@@ -51,14 +53,20 @@ public:
     if(complete) ++stats_.complete;
     else if(stage_==ObservedStage::Idle) ++stats_.unmarked;
     else ++stats_.partial;
-    stage_=ObservedStage::Idle; sequence_=0; return complete;
+    stage_=ObservedStage::Idle; sequence_=0;
+    expectedWidth_=expectedHeight_=0;return complete;
   }
   void reset() noexcept {
-    stage_=ObservedStage::Idle; sequence_=0; requireNewGeneration_=true; ++stats_.resets;
+    stage_=ObservedStage::Idle; sequence_=0;expectedWidth_=expectedHeight_=0;
+    requireNewGeneration_=true; ++stats_.resets;
   }
   void invalidate() noexcept { reject(); }
   ObservationStats stats() const noexcept { return stats_; }
   ObservedStage stage() const noexcept { return stage_; }
   uint64_t generation() const noexcept { return generation_; }
+  bool matchesCameraExtent(uint32_t w,uint32_t h) const noexcept {
+    return expectedWidth_&&expectedHeight_&&w==expectedWidth_&&h==expectedHeight_&&
+           (stage_==ObservedStage::Depth||stage_==ObservedStage::Scene);
+  }
 };
 }
