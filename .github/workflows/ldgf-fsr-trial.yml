@@ -25,7 +25,7 @@ jobs:
       - name: Install build tools from runner's signed Ubuntu repositories
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libvulkan-dev git python3 glslang-tools spirv-tools g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+          sudo apt-get install -y build-essential libvulkan-dev git python3 glslang-tools spirv-tools mesa-vulkan-drivers vulkan-validationlayers vulkan-tools g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
       - name: Map system shader and Windows cross-tools into isolated build paths
         run: |
           set -euo pipefail
@@ -40,6 +40,22 @@ jobs:
         run: python3 scripts/prepare_research.py --only fidelityfx vulkan_headers
       - name: Build pinned SDK components and shader blobs
         run: python3 scripts/build_fsr_vulkan.py
+      - name: Exercise 24 frames of REAL official FSR3 FI/OF GPU work on validation-layer Vulkan
+        env:
+          VK_LOADER_DRIVERS_SELECT: "*lvp*"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          mkdir -p .research/fsr-vulkan/ci-smoke
+          timeout 150s .research/fsr-vulkan/fsr_vulkan_smoke .research/fsr-vulkan/ci-smoke | tee .research/fsr-vulkan/ci-smoke/console.log
+          grep -q '"status":"passed"' .research/fsr-vulkan/ci-smoke/console.log
+          grep -q '"source_frames":24' .research/fsr-vulkan/ci-smoke/console.log
+          grep -q '"validation_errors":0' .research/fsr-vulkan/ci-smoke/console.log
+      - name: Build separate native official trial library for later isolated ABI testing
+        run: |
+          python3 scripts/build_fsr_backend.py --target native --ldgf-trial
+          test -s .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so
+          nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetTrialInterface
       - name: Cross-build isolated official LDGF trial DLL
         run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
       - name: Verify PE64 DLL and distinct experimental exports
@@ -53,6 +69,14 @@ jobs:
           grep -q 'LdgfFsrGetTrialInterface' /tmp/ldgf-fsr-exports.txt
           grep -q 'LdbFsrGetInterface' /tmp/ldgf-fsr-exports.txt
           sha256sum "$dll"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ldgf-official-fsr3-vulkan-24frame-smoke
+          path: |
+            .research/fsr-vulkan/ci-smoke/console.log
+            .research/fsr-vulkan/ci-smoke/frames.jsonl
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: ldgf-fsr3-experimental-x64-not-for-installation
