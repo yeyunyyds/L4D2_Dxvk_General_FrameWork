@@ -40,7 +40,12 @@ int main(){
   check(!send(o,marker(Kind::Main,2,2,1,18)),"wrong device");o.present(true);
   check(!o.packet(nullptr,0),"malformed packet");o.present(true);
   frame(o,2,3);check(o.present(true),"recovery");
-  for(uint64_t f=4;f<10004;++f){frame(o,2,f);check(o.present(true),"stress");}
-  auto s=o.stats();check(s.complete==10003&&s.rejected==5&&s.failed==1&&s.resets==1&&s.unmarked==1,"stats");
+  check(send(o,marker(Kind::Main,2,4,1)),"rejected surface main");
+  check(send(o,marker(Kind::WorldDepth,2,4,2)),"rejected surface depth");
+  o.invalidate(); // Bridge-side metadata rejection poisons this frame.
+  check(!send(o,marker(Kind::SceneBeforeHud,2,4,3)),"invalidated scene");
+  check(!o.present(true),"rejected surface cannot become complete");
+  for(uint64_t f=5;f<10005;++f){frame(o,2,f);check(o.present(true),"stress");}
+  auto s=o.stats();check(s.complete==10003&&s.rejected==7&&s.failed==1&&s.resets==1&&s.unmarked==1,"stats");
   std::cout<<"semantic boundary observer: passed\n";
 }
