@@ -128,7 +128,9 @@ inline void submit(uint64_t id,const void* bytes,size_t size) noexcept {
     return;
   const auto sample=inspect(b,m);
   ++b.metadataSamples;
-  if(!sample.valid()){++b.metadataRejected;b.surfaces.clear();return;}
+  if(!sample.valid()||!b.observer.matchesCameraExtent(sample.width,sample.height)){
+    ++b.metadataRejected;b.surfaces.clear();return;
+  }
   if(m.kind==wire::Kind::WorldDepth)b.surfaces.depth=sample;
   else {
     b.surfaces.beforeHud=sample;
