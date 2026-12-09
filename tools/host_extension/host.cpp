@@ -12,6 +12,7 @@
 #include "fsr_gpu_convert.h"
 #include "fsr_trial_stage.h"
 #include "fsr_sdk_context_probe.h"
+#include "fsr_empty_queue_probe.h"
 #include "fsr_near_contract.h"
 #endif
 #endif
@@ -415,6 +416,20 @@ void WINAPI onEvent(const ldb_host::Event* e){
            s->id,s->generation,unsigned(init.dllLoaded),
            unsigned(init.legacyAbi),unsigned(init.trialAbi),
            unsigned(init.created),unsigned(init.destroyed),init.detail);
+          // Explicit additional opt-in: prove only an EMPTY command buffer
+          // can be submitted and fence-retired on this same DXVK queue.
+          // SDK context has already been destroyed; there is no dispatch.
+          if(init.created&&init.destroyed&&
+             ldgf_fsr_submit::requested()){
+           ldgf_fsr_submit::EmptyQueueProbe probe;
+           auto proof=probe.run(e->device,owner.device,owner.physical,
+                                owner.queue,owner.family);
+           std::fprintf(logFile,
+            "LDGF_FSR_EMPTY_SUBMIT device=%u generation=%u recorded=%u submitted=%u fenced=%u retired=%u reason=%s sdk_recorded=0 sdk_dispatch=0 present_override=0\n",
+            s->id,s->generation,unsigned(proof.recorded),
+            unsigned(proof.submitted),unsigned(proof.fenceComplete),
+            unsigned(proof.retired),proof.reason);
+          }
         }
        }catch(const std::exception& err){
         std::fprintf(logFile,
