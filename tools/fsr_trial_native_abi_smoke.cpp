@@ -11,7 +11,7 @@ int main(int argc,char** argv){
  try{
   if(argc!=2)throw std::runtime_error("usage: abi-smoke libLDGFFsrTrial64.so");
   void* handle=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
-  if(!handle)throw std::runtime_error(dlerror()?dlerror():"dlopen failed");
+  if(!handle){const char* reason=dlerror();throw std::runtime_error(reason?reason:"dlopen failed");}
   auto legacy=reinterpret_cast<LdbFsrGetApi>(dlsym(handle,"LdbFsrGetInterface"));
   using TrialGet=const ldgf_fsr_trial::Api*(*)(uint32_t);
   auto trial=reinterpret_cast<TrialGet>(dlsym(handle,"LdgfFsrGetTrialInterface"));
