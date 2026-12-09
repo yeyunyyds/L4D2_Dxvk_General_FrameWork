@@ -1,0 +1,57 @@
+name: Assemble LDGF dual-plugin offline research bundle
+on:
+  push:
+    branches: [research/source-semantic-fg]
+    paths:
+      - '.github/workflows/ldgf-offline-bundle.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assemble:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Unit-test fail-closed assembly logic
+        run: python -m unittest discover -s tests -p test_assemble_ldgf_dual_plugin_experiment.py -v
+      - name: Download pinned successful Bridge artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 48250554100 -R ${{ github.repository }} -n ldgf-v136-custom-bridge-matched-x86-x64 -D inputs/bridge
+          if ($LASTEXITCODE -ne 0) { throw "Cannot retrieve pinned experimental Bridge" }
+      - name: Download pinned successful L4N Producer and x64 Host artifacts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 48250436897 -R ${{ github.repository }} -n ldgf-studio-observer-l4n-x86 -D inputs/producer
+          if ($LASTEXITCODE -ne 0) { throw "Cannot retrieve pinned Producer" }
+          gh run download 48250436897 -R ${{ github.repository }} -n ldgf-ldb-host-x64 -D inputs/host
+          if ($LASTEXITCODE -ne 0) { throw "Cannot retrieve pinned Host extension" }
+      - name: Assemble matched research-only experiment
+        shell: pwsh
+        run: |
+          python scripts/assemble_ldgf_dual_plugin_experiment.py --bridge inputs/bridge --producer inputs/producer --host inputs/host --output output/LDGF-Offline-Experiment
+          if ($LASTEXITCODE -ne 0) { throw "Research bundle refused mismatched parts" }
+      - name: Record immutable source CI run receipts
+        shell: pwsh
+        run: |
+          @'
+          Bridge: workflow 48250554100, experimental custom v1.3.6-derived @84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee
+          Producer: workflow 48250436897, LDGF research commit 091343f15f025f31f46fa815be7e5d505a684d3b
+          Host: workflow 48250436897, LDGF research commit 091343f15f025f31f46fa815be7e5d505a684d3b
+          This package was assembled only from prior successful CI artifacts.
+          Does not include full Bridge configuration or DXVK. No FSR3 dispatch.
+          '@ | Set-Content output/LDGF-Offline-Experiment/SOURCE-RUNS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldgf-dual-plugin-offline-experiment
+          path: output/LDGF-Offline-Experiment/
+          if-no-files-found: error
+          retention-days: 14
