@@ -224,6 +224,7 @@ public:
           completed&&!colorOnly?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,
           completed};
  }
+ bool gpuPending() const noexcept {return pending;}
  Snapshot()=default;
  Snapshot(const Snapshot&)=delete;
  Snapshot& operator=(const Snapshot&)=delete;
