@@ -91,5 +91,6 @@ jobs:
         with:
           name: ldgf-v136-custom-bridge-matched-x86-x64
           path: research-bridge/
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
