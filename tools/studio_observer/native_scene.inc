@@ -183,6 +183,19 @@ bool bridgePose(const RecordSample& s,DWORD view){
   h.bones=s.bones;h.flags=s.flags;
   std::memcpy(h.modelName,s.modelName.data(),64);
   std::memcpy(p.matrices,s.matrices.data(),s.bones*48u);
+  // Type6 preserves the SAME synchronous Studio-call candidate that yielded
+  // this EHANDLE and palette. Caller identity is already checked by the
+  // pinned Studio whitelist, but remains observational, not world authority.
+  const DWORD studioCaller=s.caller;
+  if(studioCaller<studioBase||studioCaller-studioBase>=imageSize)return false;
+  ldgf_bridge::StudioDraw draw{};
+  draw.view=view;draw.kind=s.kind;draw.refEHandle=s.observedRefHandle;
+  draw.checksum=s.checksum;draw.lod=s.lod;draw.body=s.body;draw.skin=s.skin;
+  draw.bones=s.bones;draw.studioFlags=s.flags;
+  draw.callerRva=studioCaller-studioBase;
+  draw.clientClass=s.clientClass;draw.handleStatus=s.handleStatus;
+  if(!ldgf_bridge::studioDraw(&draw,sizeof(draw),draw)||
+     !lease.send(ldgf_bridge::StudioDrawType,&draw,sizeof(draw)))return false;
   return lease.send(ldgf_bridge::VerifiedPoseType,&p,sizeof(h)+s.bones*48u);
  }
  ldgf_bridge::Pose p{};auto& h=p.h;h.view=view;h.kind=s.kind;
