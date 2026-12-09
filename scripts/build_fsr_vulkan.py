@@ -128,6 +128,19 @@ def build(args):
     }
     return bestCandidate;
 }''', 1)
+    # FidelityFX's EffectContext has alignas(32), but the pinned backend
+    # only rounds intervening scratch arrays to 4 bytes. An optimized PIC
+    # build can use aligned SIMD stores and fault on that pointer. Preserve
+    # the SDK layout, add explicit 32-byte alignment at the one boundary.
+    effect_anchor = 'backendContext->pEffectContexts = (BackendContext_VK::EffectContext*)pMem;'
+    if backend_text.count(effect_anchor) != 1:
+        raise RuntimeError('Unexpected pinned SDK EffectContext scratch layout')
+    backend_text = backend_text.replace(effect_anchor, '''
+        pMem = reinterpret_cast<uint8_t*>(
+            (reinterpret_cast<uintptr_t>(pMem) +
+             alignof(BackendContext_VK::EffectContext) - 1) &
+            ~(uintptr_t(alignof(BackendContext_VK::EffectContext)) - 1));
+        ''' + effect_anchor)
     generated_backend = out/'ffx_vk_adapted.cpp'
     generated_backend.write_text(backend_text)
     gpu = source / "sdk/include/FidelityFX/gpu"
