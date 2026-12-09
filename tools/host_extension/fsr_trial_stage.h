@@ -4,6 +4,7 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_gpu_convert.h"
 #include <cstring>
+#include <cmath>
 
 // Preflight-only owner-scoped mapping to the existing 9-image official FSR
 // adapter. The missing slots must NOT be synthesized from copies of another
@@ -16,6 +17,7 @@ struct Status {
   uint32_t semanticUncertified=0x1b0u;
   bool nearProtectionDisabled=false;
   bool sameDevice=false,conversionFenced=false,projection=false;
+  bool measuredCadence=false,sourceLayoutsVerified=false;
   bool sdkReady() const noexcept {
     // A caller must additionally attest source phase, queue ordering,
     // layouts, fences, and successful separate ownership of all nine slots.
@@ -28,7 +30,8 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
                       const ldgf_fsr_snapshot::Snapshot::Resources& nowPresent,
                       const ldgf_fsr_convert::Converter::PrivateOutputs& out,
                       uint64_t sourceFrame,uint32_t generation,
-                      const float* oldClip,const float* nowClip) noexcept {
+                      const float* oldClip,const float* nowClip,
+                      float measuredFrameTimeMs) noexcept {
   Status s{};
   const bool owners=old.complete&&now.complete&&
     oldPresent.complete&&nowPresent.complete&&out.fenceComplete&&
@@ -73,7 +76,11 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
     out.currentDepth!=out.motion&&out.previousDepth!=out.motion;
   s.sameDevice=owners;
   if(!owners||!sourceFrame||!generation||!oldClip||!nowClip)return s;
+  s.measuredCadence=std::isfinite(measuredFrameTimeMs)&&
+    measuredFrameTimeMs>=4.f&&measuredFrameTimeMs<=250.f;
+  if(!s.measuredCadence)return s;
   s.frame.width=now.width;s.frame.height=now.height;s.frame.frame=sourceFrame;
+  s.frame.frameTimeMs=measuredFrameTimeMs;
   s.frame.depthFormat=now.depthFormat;s.frame.finalFormat=now.colorFormat;
   std::memcpy(s.frame.viewProjection,nowClip,16*sizeof(float));
   s.projection=ldgf_depth::transform(nowClip,oldClip,s.frame.currentToPrevious);
