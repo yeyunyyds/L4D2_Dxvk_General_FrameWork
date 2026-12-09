@@ -8,7 +8,7 @@ import json
 import pathlib
 import re
 
-ENTRY=re.compile(r"\b(LDGF_FRAME_ENVELOPE|LDGF_POSE_EHANDLE|LDGF_POSE_LEGACY)\b")
+ENTRY=re.compile(r"\b(LDGF_FRAME_ENVELOPE|LDGF_POSE_EHANDLE|LDGF_POSE_LEGACY|LDGF_POSE_PAIRS|LDGF_DEPTH_MARKER|LDGF_MOTION_ADMISSION)\b")
 VALUE=re.compile(r"([a-z_]+)=([^\s]+)")
 
 def summarize(text):
@@ -44,6 +44,21 @@ def summarize(text):
                 associated_poses.add((fields.get("device"),fields.get("generation"),fields.get("view")))
             else:
                 counts["unassociated_poses"]+=1
+        elif kind=="LDGF_POSE_PAIRS":
+            counts["paired_observations"]+=1
+            counts["total_paired_instances"]+=int(fields.get("pairs","0"))
+            counts["total_paired_bones"]+=int(fields.get("bones","0"))
+            counts["moving_paired_instances"]+=int(fields.get("moving_pairs","0"))
+            if fields.get("certified")=="1":
+                counts["certified_pairs"]+=1
+        elif kind=="LDGF_DEPTH_MARKER":
+            counts["depth_marker_observations"]+=1
+            if fields.get("available")=="1":
+                counts["available_depth_markers"]+=1
+        elif kind=="LDGF_MOTION_ADMISSION":
+            counts["motion_admission_evaluations"]+=1
+            if fields.get("missing")=="0x000" and fields.get("gpu_raster")=="1":
+                counts["motion_admitted"]+=1
         else:
             counts["legacy_unverified_poses"]+=1
     counts["distinct_observed_views"]=len(views)
@@ -62,6 +77,13 @@ def summarize(text):
         "camera_envelope_associated_poses":counts["associated_poses"],
         "unassociated_verified_poses":counts["unassociated_poses"],
         "legacy_unverified_poses":counts["LDGF_POSE_LEGACY"],
+        "pose_pair_observations":counts["paired_observations"],
+        "paired_instance_observations":counts["total_paired_instances"],
+        "moving_paired_instance_observations":counts["moving_paired_instances"],
+        "depth_markers":counts["depth_marker_observations"],
+        "depth_available_markers":counts["available_depth_markers"],
+        "motion_admission_evaluations":counts["motion_admission_evaluations"],
+        "motion_admitted":counts["motion_admitted"],
         "correlation_rejections":dict(sorted(reasons.items())),
         "status":"observed-diagnostic-only" if total else "no-view-envelopes",
         "native_present_verified":False,
