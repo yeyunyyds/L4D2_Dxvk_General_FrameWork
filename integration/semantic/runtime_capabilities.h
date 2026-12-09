@@ -22,6 +22,8 @@ constexpr uint32_t RayTracingScene=Transport|VerifiedInstancePose|NativeWorldPha
 struct Receipt {
   uint32_t version=1, verified=0;
   uint64_t device=0, generation=0, frame=0;
+  // The Host must explicitly echo the producer packet sequence after receipt.
+  // Local Bridge UID and independent Host counters are NOT interchangeable.
   uint64_t producerSequence=0, hostSequence=0;
 };
 enum class Consumer:uint8_t { Transport, Motion, FrameGeneration, RayTracingScene };
@@ -38,7 +40,7 @@ inline constexpr uint32_t missing(const Receipt& r,Consumer consumer) noexcept {
   uint32_t absent=required(consumer)&~r.verified;
   if(r.version!=1||!r.device||!r.generation||!r.frame)absent|=Transport;
   if(!r.producerSequence||!r.hostSequence||
-     r.hostSequence<r.producerSequence)absent|=OrderedMessages;
+     r.hostSequence!=r.producerSequence)absent|=OrderedMessages;
   return absent;
 }
 inline constexpr bool eligible(const Receipt& r,Consumer c) noexcept {
