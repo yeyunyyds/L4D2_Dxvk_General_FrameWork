@@ -15,6 +15,7 @@
 #include "fsr_empty_queue_probe.h"
 #include "fsr_sdk_input_lease.h"
 #include "fsr_present_cadence.h"
+#include "fsr_retire_policy.h"
 #include "fsr_near_contract.h"
 #endif
 #endif
@@ -91,12 +92,13 @@ void retireTrialSnapshot(State& s) noexcept {
  // private snapshot images. Never free any part of this dependency graph
  // unless every submitted fence has retired. This is a bounded one-shot
  // research pilot; an unsafe graph is quarantined until device teardown.
- const bool inFlight=
-     (s.trialConverter&&s.trialConverter->gpuPending())||
-     (s.trialSnapshot&&s.trialSnapshot->gpuPending())||
-     (s.trialPreviousSnapshot&&s.trialPreviousSnapshot->gpuPending())||
-     (s.trialPresentColor&&s.trialPresentColor->gpuPending())||
-     (s.trialPreviousPresentColor&&s.trialPreviousPresentColor->gpuPending());
+ const ldgf_fsr_retire::Pending owners{
+     s.trialConverter&&s.trialConverter->gpuPending(),
+     s.trialSnapshot&&s.trialSnapshot->gpuPending(),
+     s.trialPreviousSnapshot&&s.trialPreviousSnapshot->gpuPending(),
+     s.trialPresentColor&&s.trialPresentColor->gpuPending(),
+     s.trialPreviousPresentColor&&s.trialPreviousPresentColor->gpuPending()};
+ const bool inFlight=ldgf_fsr_retire::quarantine(owners);
  if(inFlight){
    s.trialConverter=nullptr;
    s.trialSnapshot=s.trialPreviousSnapshot=nullptr;
