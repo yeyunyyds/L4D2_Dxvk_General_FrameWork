@@ -30,7 +30,7 @@ class Converter {
  CVT_FN(vkAllocateCommandBuffers);CVT_FN(vkResetCommandPool);
  CVT_FN(vkBeginCommandBuffer);CVT_FN(vkEndCommandBuffer);
  CVT_FN(vkCreateFence);CVT_FN(vkDestroyFence);CVT_FN(vkResetFences);
- CVT_FN(vkWaitForFences);CVT_FN(vkQueueWaitIdle);CVT_FN(vkQueueSubmit);
+ CVT_FN(vkWaitForFences);CVT_FN(vkQueueSubmit);
  CVT_FN(vkCreateImage);CVT_FN(vkDestroyImage);
  CVT_FN(vkGetImageMemoryRequirements);CVT_FN(vkAllocateMemory);
  CVT_FN(vkFreeMemory);CVT_FN(vkBindImageMemory);
@@ -126,7 +126,7 @@ class Converter {
   CVT_LOAD(vkAllocateCommandBuffers);CVT_LOAD(vkResetCommandPool);
   CVT_LOAD(vkBeginCommandBuffer);CVT_LOAD(vkEndCommandBuffer);
   CVT_LOAD(vkCreateFence);CVT_LOAD(vkDestroyFence);CVT_LOAD(vkResetFences);
-  CVT_LOAD(vkWaitForFences);CVT_LOAD(vkQueueWaitIdle);CVT_LOAD(vkQueueSubmit);
+  CVT_LOAD(vkWaitForFences);CVT_LOAD(vkQueueSubmit);
   CVT_LOAD(vkCreateImage);CVT_LOAD(vkDestroyImage);
   CVT_LOAD(vkGetImageMemoryRequirements);CVT_LOAD(vkAllocateMemory);
   CVT_LOAD(vkFreeMemory);CVT_LOAD(vkBindImageMemory);
