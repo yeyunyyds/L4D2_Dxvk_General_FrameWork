@@ -29,7 +29,11 @@ validation(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
   if (severity & (VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
                   VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT))
     ++validationErrors;
-  std::cerr << data->pMessage << '\n';
+  std::fprintf(stderr,"[FSR_VALIDATE] severity=0x%x id=%s message=%s\\n",
+               unsigned(severity),
+               data&&data->pMessageIdName?data->pMessageIdName:"none",
+               data&&data->pMessage?data->pMessage:"none");
+  std::fflush(stderr);
   return VK_FALSE;
 }
 struct Driver {
@@ -456,14 +460,14 @@ void run(const std::filesystem::path &out, bool negativeCurrent,
               throw std::runtime_error(
                   "HUD-less composition changed current HUD");
           }
-      if (validationErrors)
-        throw std::runtime_error("Vulkan validation errors");
+      if (validationErrors.load())
+        throw std::runtime_error("Vulkan validation messages: "+std::to_string(validationErrors.load()));
     }
     // Images are destroyed after completed GPU work; SDK uses no retained image
     // reference after unregister. Context destruction follows these resources.
   }
-  if (validationErrors)
-    throw std::runtime_error("Vulkan validation errors");
+  if (validationErrors.load())
+    throw std::runtime_error("Vulkan validation messages: "+std::to_string(validationErrors.load()));
   std::cout << "{\"status\":\"passed\",\"source_frames\":24,\"context_cycles\":"
                "3,\"validation_errors\":0}\n";
 }
