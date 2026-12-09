@@ -38,7 +38,7 @@ struct Driver {
   VkCommandPool pool{};
   VkCommandBuffer cmd{};
   std::string name;
-  explicit Driver(bool validate=true,bool compute=false,int deviceIndex=-1) {
+  explicit Driver(bool validate=true,bool compute=false,int deviceIndex=-1,bool fsrSdk=false) {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "LDGF semantic motion raster test";
     app.apiVersion = VK_API_VERSION_1_1;
@@ -100,6 +100,15 @@ struct Driver {
     if(compute){VkPhysicalDeviceFeatures available{};vkGetPhysicalDeviceFeatures(physical,&available);
       if(!available.shaderStorageImageExtendedFormats)throw std::runtime_error("R8_UINT storage image feature unavailable");
       features.shaderStorageImageExtendedFormats=VK_TRUE;}
+    if(fsrSdk){
+      VkPhysicalDeviceFeatures available{};
+      vkGetPhysicalDeviceFeatures(physical,&available);
+      if(!available.shaderStorageImageReadWithoutFormat||
+         !available.shaderStorageImageWriteWithoutFormat)
+        throw std::runtime_error("FSR SDK requires formatless storage image feature");
+      features.shaderStorageImageReadWithoutFormat=VK_TRUE;
+      features.shaderStorageImageWriteWithoutFormat=VK_TRUE;
+    }
     float priority = 1;
     VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qi.queueFamilyIndex = family;
