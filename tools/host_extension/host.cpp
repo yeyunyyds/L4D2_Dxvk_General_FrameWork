@@ -726,7 +726,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   }
   s->studioDraw.observe(d,m->uid);
   std::fprintf(logFile,
-    "LDGF_STUDIO_DRAW device=%u generation=%u uid=%u view=%u kind=%u raw=%08x checksum=%08x bones=%u caller_rva=%08x client_class=%u stage=studio_candidate native_main_pass_verified=0 revision_verified=0\\n",
+    "LDGF_STUDIO_DRAW device=%u generation=%u uid=%u view=%u kind=%u raw=%08x checksum=%08x bones=%u caller_rva=%08x client_class=%u stage=studio_candidate native_main_pass_verified=0 revision_verified=0\n",
     s->id,s->generation,m->uid,d.view,d.kind,d.refEHandle,d.checksum,
     d.bones,d.callerRva,d.clientClass);
   return;
