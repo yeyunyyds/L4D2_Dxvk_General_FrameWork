@@ -624,3 +624,31 @@ queue lease and lifetime pinning, so `sdk_ready` and Dispatch remain
 CI includes deterministic cadence tests and negative Vulkan-layout
 contract tests. There is no new installed game binary, no official FG
 Present, no performance or visual quality claim.
+
+
+### P8-D GPU timeout lifetime update (snapshot + converter graph)
+
+The opt-in camera/depth and independent Present Vulkan snapshots, as
+well as the GPU depth/motion/HUD converter, now use a **250ms bounded
+Vulkan fence wait**, rather than five-second stalls followed by
+unbounded `vkQueueWaitIdle` calls on the game's render thread.
+
+A submit may fail after partially accepting GPU work. Each one-shot
+owner sets its `pending` state before queue submission, and never
+destroys possibly in-flight image, view, descriptor, pipeline, fence or
+command pool allocations on error or timeout. The Host's
+`retireTrialSnapshot` additionally treats its converter and all four
+source image owners as **one dependency graph**. If any submission is
+still pending, *all five* owners are quarantined (native resources
+intentionally unreclaimed until device teardown); the experiment is
+disabled for that attempt. This is deliberate fail-closed safety, not
+a general-purpose asynchronous resource collector. A failed session
+must be restarted rather than retried immediately.
+
+CI now rejects accidental reintroduction of blocking queue idles,
+unbounded five-second fence budgets and partial-graph retirement.
+No FPS benefit has been demonstrated: synchronous copies remain an
+expensive experimental diagnostic and **not an appropriate per-frame
+production FG method**. The next engineering milestone requires
+proper asynchronous per-frame lifetime tracking tied to the DXVK
+consumer queue and engine-authenticated scene/HUD capture phases.
