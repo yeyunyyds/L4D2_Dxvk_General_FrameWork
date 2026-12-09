@@ -63,6 +63,8 @@ on:
       - 'tools/host_extension/fsr_empty_queue_probe.h'
       - 'tools/host_extension/fsr_submit_lifecycle.h'
       - 'tools/host_extension/fsr_sdk_input_lease.h'
+      - 'tools/host_extension/fsr_present_cadence.h'
+      - 'tests/semantic_fsr_present_cadence_cases.cpp'
       - 'tests/semantic_fsr_sdk_input_lease_cases.cpp'
       - 'tools/fsr_empty_queue_vulkan_smoke.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
@@ -269,6 +271,11 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_empty_queue_vulkan_smoke.cpp -lvulkan -o /tmp/fsr-empty-queue-vulkan-smoke
           /tmp/fsr-empty-queue-vulkan-smoke
+      - name: Validate actual primary Present cadence and discontinuities
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_present_cadence_cases.cpp -o /tmp/semantic-fsr-present-cadence
+          /tmp/semantic-fsr-present-cadence
       - name: Fail closed on unproven Vulkan FSR3 input leases (C++17)
         if: needs.changes.outputs.core == 'true'
         run: |
