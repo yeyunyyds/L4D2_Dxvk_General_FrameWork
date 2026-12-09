@@ -47,6 +47,16 @@ inline SurfaceWitness inspect(const Bound& b,const wire::Marker& marker) noexcep
   w.rtFormat=uint32_t(a.Format);w.depthFormat=uint32_t(z.Format);
   w.rtSamples=uint32_t(a.MultiSampleType);
   w.depthSamples=uint32_t(z.MultiSampleType);
+  // IUnknown is the COM identity, unlike interface pointer representation.
+  IUnknown* rtId=nullptr;IUnknown* depthId=nullptr;
+  const HRESULT ri=rt->QueryInterface(IID_IUnknown,reinterpret_cast<void**>(&rtId));
+  const HRESULT zi=depth->QueryInterface(IID_IUnknown,reinterpret_cast<void**>(&depthId));
+  if(SUCCEEDED(ri)&&rtId&&SUCCEEDED(zi)&&depthId){
+   w.rtIdentity=static_cast<uint64_t>(reinterpret_cast<uintptr_t>(rtId));
+   w.depthIdentity=static_cast<uint64_t>(reinterpret_cast<uintptr_t>(depthId));
+  }
+  if(rtId)rtId->Release();
+  if(depthId)depthId->Release();
   w.hasTarget=true;
   w.hasDepth=a.Width==z.Width&&a.Height==z.Height;
  }
