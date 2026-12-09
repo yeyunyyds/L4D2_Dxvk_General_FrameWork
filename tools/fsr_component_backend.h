@@ -76,10 +76,22 @@ public:
       : extent{width, height} {
     if (width < 64 || height < 64)
       throw std::runtime_error("FSR component extent must be at least 64x64");
-    scratch.resize((ffxGetScratchMemorySizeVK(physical, 2) + 7) / 8);
+    // SDK BackendContext and nested EffectContext both require alignas(32).
+    // Reserve extra space for base alignment plus the backend's internal
+    // EffectContext alignment pad (its upstream offsets are only 4-aligned).
+    const size_t requiredScratch=ffxGetScratchMemorySizeVK(physical, 2);
+    scratch.resize((requiredScratch + 96 + sizeof(uint64_t) - 1) /
+                   sizeof(uint64_t));
+    const uintptr_t raw=reinterpret_cast<uintptr_t>(scratch.data());
+    const uintptr_t aligned=(raw+uintptr_t(31))&~uintptr_t(31);
+    void* scratchBase=reinterpret_cast<void*>(aligned);
+    const size_t availableScratch=scratch.size()*sizeof(uint64_t)-
+                                  size_t(aligned-raw);
+    if(availableScratch<requiredScratch+32)
+      throw std::runtime_error("FSR aligned scratch capacity unavailable");
     VkDeviceContext context{device, physical, deviceProc};
-    check(ffxGetInterfaceVK(&backend, ffxGetDeviceVK(&context), scratch.data(),
-                            scratch.size() * sizeof(uint64_t), 2),
+    check(ffxGetInterfaceVK(&backend, ffxGetDeviceVK(&context), scratchBase,
+                            availableScratch, 2),
           "SDK interface");
     backend.fpGetDeviceCapabilities = fp32Capabilities;
     optical = std::make_unique<FfxOpticalflowContext>();
