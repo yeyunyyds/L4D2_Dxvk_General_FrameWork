@@ -19,14 +19,17 @@ struct StudioDraw {
 #pragma pack(pop)
 static_assert(sizeof(StudioDraw)==52,"Studio draw wire size");
 inline bool studioDraw(const void* data,size_t n,StudioDraw& out) noexcept {
- out={};
- if(!data||n!=sizeof(StudioDraw))return false;
- std::memcpy(&out,data,n);
- return out.version==StudioDrawVersion&&out.view&&
-  (out.kind==0||out.kind==2)&&validRefEHandle(out.refEHandle)&&
-  out.checksum&&out.bones&&out.bones<=MaxBones&&
-  out.clientClass&&out.handleStatus==6u&&
-  out.callerRva!=0&&out.callerRva!=0xffffffffu;
+ StudioDraw candidate{};
+ if(!data||n!=sizeof(StudioDraw)){out={};return false;}
+ std::memcpy(&candidate,data,n);
+ const bool valid=candidate.version==StudioDrawVersion&&candidate.view&&
+  (candidate.kind==0||candidate.kind==2)&&
+  validRefEHandle(candidate.refEHandle)&&
+  candidate.checksum&&candidate.bones&&candidate.bones<=MaxBones&&
+  candidate.clientClass&&candidate.handleStatus==6u&&
+  candidate.callerRva!=0&&candidate.callerRva!=0xffffffffu;
+ out=valid?candidate:StudioDraw{};
+ return valid;
 }
 inline bool drawMatchesPose(const StudioDraw& d,const Pose& p) noexcept {
  return p.h.version==VerifiedPoseVersion&&
