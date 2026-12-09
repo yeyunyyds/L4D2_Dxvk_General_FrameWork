@@ -179,7 +179,7 @@ jobs:
           /tmp/semantic_observer_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_surface_witness_cases.cpp -o /tmp/semantic_surface_witness_cases
           /tmp/semantic_surface_witness_cases
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_motion_cases.cpp -o /tmp/semantic_motion_cases
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_runtime_capabilities_cases.cpp -o /tmp/semantic_runtime_capabilities\n          /tmp/semantic_runtime_capabilities\n          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_motion_cases.cpp -o /tmp/semantic_motion_cases
           /tmp/semantic_motion_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_pose_cases.cpp -o /tmp/semantic_pose_cases
           /tmp/semantic_pose_cases
