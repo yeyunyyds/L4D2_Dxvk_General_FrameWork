@@ -687,7 +687,7 @@ bool openLog(){
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  gpuSnapshotPilot=requestedGpuSnapshotPilot()&&!syncDepthPilot;
 #endif
- std::fprintf(logFile,"LDGF_HOST schema=12 x64 diagnostic_only=1 camera_core=1 live_raster_candidate=0 gpu_stats=0 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=2,1,1 world_depth_verified=0 sync_depth_pilot=%u\n",unsigned(syncDepthPilot));std::fflush(logFile);return true;
+ std::fprintf(logFile,"LDGF_HOST schema=13 x64 diagnostic_only=1 camera_core=1 live_raster_candidate=0 gpu_stats=0 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=2,1,1 world_depth_verified=0 sync_depth_pilot=%u\n",unsigned(syncDepthPilot));std::fflush(logFile);return true;
 }
 }
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV1(uint32_t version,ldb_host::Api* out){
