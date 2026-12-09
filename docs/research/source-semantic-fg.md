@@ -591,3 +591,36 @@ into the game's Present pipeline. A synthetic native trial submission
 is a meaningful integration milestone but does not establish a
 release-ready FG path, performance gain, crash safety or real-game
 device correctness. No LDB stable production code was changed.
+
+
+## P8-D measured primary Present cadence and private-image layout admission
+
+The real-game opt-in Host candidate now measures elapsed time between
+**two accepted, consecutively viewed, successful primary AfterPresent
+events**, using monotonic `std::chrono::steady_clock`. It reports
+`LDGF_FSR_HANDOFF frame_ms=... cadence_ok=...` and uses the measured
+millisecond delta in `LdbFsrFrame::frameTimeMs`, replacing the SDK
+structure's default 16.6667ms assumption. `fsr_present_cadence.h`
+refuses invalid/nonadjacent presents, generation changes, repeated or
+reordered tickets, and intervals outside [4, 250] ms. These are
+**Host-observed AfterPresent timestamps**, not authoritative DXGI/Vulkan
+scanout times; CPU stalls in the pilot can lengthen the observed interval.
+We do not quietly fall back to a fixed frame rate.
+
+`Snapshot::Resources` now describes the layout of each completed
+privately copied image. Color and depth snapshots are separately fenced
+and end `VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL` after transfer.
+`Converter::PrivateOutputs` declares the actual output, depth, motion,
+HUD-risk-mask and neutral-near layouts after its three submissions.
+The `fsr_trial_stage` rejects mismatched layouts (scene/color/depth
+sampling vs GENERAL mask, motion, depth conversion and output) and
+reports `layouts_ok`, `output_writable` in the Host handoff. These
+two facts may advance the isolated SDK recording lease's
+`CorrectSourceLayouts` and `OutputWritable` bits. The source still
+lacks verified world/HUD render boundaries, explicit SDK consumer
+queue lease and lifetime pinning, so `sdk_ready` and Dispatch remain
+**OFF**.
+
+CI includes deterministic cadence tests and negative Vulkan-layout
+contract tests. There is no new installed game binary, no official FG
+Present, no performance or visual quality claim.
