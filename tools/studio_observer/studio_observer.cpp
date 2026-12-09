@@ -8,6 +8,7 @@
 #include "../../integration/native_dxvk/native_api.h"
 #include "../../integration/host_extension/host_extension_client_api.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
+#include "../../integration/host_extension/frame_envelope.h"
 #include <bcrypt.h>
 #include <MinHook.h>
 #include <intrin.h>
