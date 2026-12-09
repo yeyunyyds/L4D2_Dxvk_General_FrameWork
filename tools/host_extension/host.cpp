@@ -687,7 +687,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   // Observe source claims only; no assumption that the producer's
   // generation or packet sequence equals Bridge Host event/command UIDs.
   std::fprintf(logFile,
-   "LDGF_FRAME_ENVELOPE device=%u host_generation=%u uid=%u producer=%llu producer_generation=%u producer_frame=%llu producer_sequence=%llu kind=%u view=%llu extent=%u,%u source_claimed=1 render_phase_verified=0 gpu_lease=0\\n",
+   "LDGF_FRAME_ENVELOPE device=%u host_generation=%u uid=%u producer=%llu producer_generation=%u producer_frame=%llu producer_sequence=%llu kind=%u view=%llu extent=%u,%u source_claimed=1 render_phase_verified=0 gpu_lease=0\n",
    s->id,s->generation,m->uid,
    static_cast<unsigned long long>(f.producer),f.generation,
    static_cast<unsigned long long>(f.frame),
