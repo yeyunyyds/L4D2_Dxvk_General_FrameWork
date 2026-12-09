@@ -2,6 +2,7 @@
 #include "../../integration/host_extension/host_extension_api.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/frame_envelope.h"
+#include "../../integration/host_extension/view_correlator.h"
 #include "depth_gpu.h"
 #include "pose_candidate.h"
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
@@ -55,6 +56,7 @@ struct State {
  GpuHistory gpuHistory{};
  ldgf_depth::Probe* gpu=nullptr; // explicitly retired on dispatcher, never in DllMain
  ldgf_host_pose::Frame currentPose{},previousPose{};
+ ldgf_bridge::ViewCorrelator observedViews{};
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
  ldgf_fsr_receipt::Tracker trialSource;
  uint32_t trialGpuChecks=0;
@@ -360,7 +362,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->trialSnapshotLastView=0;
   s->trialContextAttempted=false;
 #endif
-  report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;clearHistory(*s);
+  report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;s->observedViews.reset();clearHistory(*s);
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.reset(s->generation);
   s->trialSurfaces.clear();
@@ -686,16 +688,16 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   }
   // Observe source claims only; no assumption that the producer's
   // generation or packet sequence equals Bridge Host event/command UIDs.
-  const bool cameraViewMatches=f.kind==ldgf_bridge::FrameObservedView&&
-     f.view==s->view;
+  const auto correlation=s->observedViews.observe(f,m->uid);
+  const bool cameraViewMatches=correlation==ldgf_bridge::Correlation::Matched;
   std::fprintf(logFile,
-   "LDGF_FRAME_ENVELOPE device=%u host_generation=%u uid=%u producer=%llu producer_generation=%u producer_frame=%llu producer_sequence=%llu kind=%u view=%llu extent=%u,%u flags=%u camera_view_match=%u source_claimed=1 native_frame_verified=0 render_phase_verified=0 gpu_lease=0\n",
+   "LDGF_FRAME_ENVELOPE device=%u host_generation=%u uid=%u producer=%llu producer_generation=%u producer_frame=%llu producer_sequence=%llu kind=%u view=%llu extent=%u,%u flags=%u camera_view_match=%u correlation=%u source_claimed=1 native_frame_verified=0 render_phase_verified=0 gpu_lease=0\n",
    s->id,s->generation,m->uid,
    static_cast<unsigned long long>(f.producer),f.generation,
    static_cast<unsigned long long>(f.frame),
    static_cast<unsigned long long>(f.sequence),f.kind,
    static_cast<unsigned long long>(f.view),f.width,f.height,f.flags,
-   unsigned(cameraViewMatches));
+   unsigned(cameraViewMatches),unsigned(correlation));
   return;
  }
  if(m->type==ldgf_bridge::CameraType){
@@ -703,6 +705,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   if(!ldgf_bridge::camera(m->data,m->bytes,c)||c.view<s->view){++s->rejected;return;}
   if(s->view!=c.view)s->currentPose.clear();
   s->view=c.view;++s->cameras;++s->cameraSince;
+  s->observedViews.camera(c,m->uid);
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.camera(s->generation,c.view,m->uid,c.width,c.height,c.kind,c.call,c.flags);
   if(samePhase(c.kind,c.call,c.flags,2,1,1)){
