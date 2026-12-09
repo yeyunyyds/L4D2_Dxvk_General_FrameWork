@@ -71,6 +71,7 @@ struct State {
  float trialPreviousClip[16]{},trialPendingClip[16]{};
  bool trialPendingValid=false;
  bool trialContextAttempted=false;
+ bool trialSnapshotPoisoned=false;
  ldgf_fsr_near::Gate trialNear;
 #endif
 #endif
@@ -100,6 +101,7 @@ void retireTrialSnapshot(State& s) noexcept {
      s.trialPreviousPresentColor&&s.trialPreviousPresentColor->gpuPending()};
  const bool inFlight=ldgf_fsr_retire::quarantine(owners);
  if(inFlight){
+   s.trialSnapshotPoisoned=true;
    s.trialConverter=nullptr;
    s.trialSnapshot=s.trialPreviousSnapshot=nullptr;
    s.trialPresentColor=s.trialPreviousPresentColor=nullptr;
@@ -117,7 +119,8 @@ void retireTrialSnapshot(State& s) noexcept {
 // callback. A private color copy survives the original Present and is fenced.
 void captureTrialPresentColor(State& s,IDirect3DDevice9* device,
                               uint32_t presentUid) {
- if(!gpuSnapshotPilot||!s.trialPendingValid||!device||
+ if(!gpuSnapshotPilot||s.trialSnapshotPoisoned||
+    !s.trialPendingValid||!device||
     s.trialPair.exhausted()||s.trialSnapshotAttempts>2)return;
  try{
   ldgf_depth::Ref<IDirect3DSurface9> backbuffer;
@@ -154,7 +157,8 @@ void captureTrialPresentColor(State& s,IDirect3DDevice9* device,
 }
 void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
                           IDirect3DDevice9* d,uint32_t uid) {
- if(!gpuSnapshotPilot||s.trialPair.exhausted()||
+ if(!gpuSnapshotPilot||s.trialSnapshotPoisoned||
+    s.trialPair.exhausted()||
     s.trialSnapshotAttempts>=2||!d)return;
  if(!samePhase(c.kind,c.call,c.flags,2,1,1))return;
  if(s.trialPendingValid){
@@ -349,7 +353,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->trialPair.reset();
   s->trialCadence.reset();
   s->trialNear.reset();
-  s->trialSnapshotAttempts=s->trialSnapshotLastView=0;
+  // The same device cannot safely restart a one-shot pilot after a
+  // timed-out queue submit, including across an ordinary D3D9 Reset.
+  s->trialSnapshotAttempts=s->trialSnapshotPoisoned?2u:0u;
+  s->trialSnapshotLastView=0;
   s->trialContextAttempted=false;
 #endif
   report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;clearHistory(*s);
