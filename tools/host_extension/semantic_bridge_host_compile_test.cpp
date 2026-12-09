@@ -2,9 +2,6 @@
 // against actual Windows SDK D3D9 declarations, with a minimal logger stub.
 #include <windows.h>
 #include <d3d9.h>
-namespace bridge_util {
-struct Logger {static void info(const char*) noexcept {}};
-}
 #include "../../integration/semantic/semantic_host.h"
 int main(){
  using namespace ldgf::semantic;
