@@ -43,5 +43,14 @@ int main() {
  assert(!studioDraw(&candidate,sizeof(candidate),parsed));
  candidate.handleStatus=6;candidate.callerRva=0xffffffffu;
  assert(!studioDraw(&candidate,sizeof(candidate),parsed));
+ candidate.callerRva=0x681ceu;candidate.kind=2;candidate.studioFlags=1;
+ assert(!studioDraw(&candidate,sizeof(candidate),parsed)); // queued caller
+ candidate.callerRva=0x6a7a1u;
+ assert(studioDraw(&candidate,sizeof(candidate),parsed)); // direct Array2
+ candidate.studioFlags=0;
+ assert(!studioDraw(&candidate,sizeof(candidate),parsed));
+ candidate.kind=0;candidate.callerRva=0x6a7a1u;
+ assert(!studioDraw(&candidate,sizeof(candidate),parsed)); // wrong kind
+
  return 0;
 }
