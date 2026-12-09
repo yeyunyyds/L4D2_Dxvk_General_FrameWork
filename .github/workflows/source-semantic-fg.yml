@@ -104,6 +104,8 @@ on:
       - 'scripts/run_semantic_game_probe.ps1'
       - 'scripts/rt_game_probe.py'
       - 'tests/test_rt_game_probe.py'
+      - 'scripts/analyze_ldgf_handoff.py'
+      - 'tests/test_analyze_ldgf_handoff.py'
       - '.github/workflows/source-semantic-fg.yml'
   workflow_dispatch:
 permissions:
@@ -128,6 +130,8 @@ jobs:
       - run: python -m unittest discover -s tests -p test_route_semantic_ci.py -v
       - name: Verify pinned experimental LDB Host adapter ABI
         run: python -m unittest discover -s tests -p test_ldgf_host_adapter.py -v
+      - name: Check observed Producer/Host game diagnostic analyzer
+        run: python -m unittest discover -s tests -p test_analyze_ldgf_handoff.py -v
       - name: Guard semantic GPU pilot activation syntax
         run: python -m unittest discover -s tests -p test_semantic_gpu_pilot_flag.py -v
       - id: route
