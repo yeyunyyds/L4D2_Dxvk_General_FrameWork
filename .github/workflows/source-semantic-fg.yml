@@ -13,6 +13,7 @@ on:
       - 'scripts/prepare_semantic_depth_ablation.py'
       - 'scripts/semantic_hud_capture_audit.py'
       - 'tests/test_semantic_hud_capture_audit.py'
+      - 'tests/test_semantic_gpu_pilot_flag.py'
       - 'tools/semantic_motion_replay/**'
       - 'scripts/semantic_motion_replay.py'
       - 'tests/semantic_replay_fixture.py'
@@ -121,6 +122,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python -m unittest discover -s tests -p test_route_semantic_ci.py -v
+      - name: Guard semantic GPU pilot activation syntax
+        run: python -m unittest discover -s tests -p test_semantic_gpu_pilot_flag.py -v
       - id: route
         env:
           BEFORE: ${{ github.event.before }}
