@@ -158,7 +158,17 @@ bool bridgeCamera(NativeScene& n){
  if(!lease.open(n.device,n.tid))return false;
  ldgf_bridge::Camera c{};c.view=n.view;c.kind=n.kind;c.width=n.width;c.height=n.height;c.call=n.call;c.flags=n.flags;
  std::memcpy(c.clip,n.clip,64);std::memcpy(c.worldView,n.viewMatrix,64);
- return lease.send(ldgf_bridge::CameraType,&c,sizeof(c));
+ if(!lease.send(ldgf_bridge::CameraType,&c,sizeof(c)))return false;
+ // Diagnostic view ordinal only. This is not the native Present frame and
+ // cannot attest the scene-depth or HUD boundary.
+ static std::atomic<uint64_t> nextObservation{0};
+ ldgf_bridge::FrameEnvelope e{};
+ e.kind=ldgf_bridge::FrameObservedView;
+ e.generation=n.epoch;e.frame=n.view;e.view=n.view;
+ e.sequence=nextObservation.fetch_add(1,std::memory_order_relaxed)+1;
+ e.producer=(uint64_t(n.epoch)<<32)|uint64_t(n.tid);
+ e.width=n.width;e.height=n.height;e.flags=1;
+ return lease.send(ldgf_bridge::FrameEnvelopeType,&e,sizeof(e));
 }
 bool bridgePose(const RecordSample& s,DWORD view){
  if(bridgeMode.load()!=1||s.status!=5||!s.entity||!s.checksum||(s.kind!=0&&s.kind!=2)||!s.bones||s.bones>ldgf_bridge::MaxBones)return false;
