@@ -14,6 +14,10 @@ struct Bound {
   uint64_t metadataSamples=0,metadataPairs=0,metadataRejected=0;
   IDirect3DSurface9* pilotScene=nullptr;
   bool pilotAttempted=false,pilotCopied=false;
+  // One-shot result: 0=not attempted, 1=GetRT, 2=source desc,
+  // 3=CreateRT, 4=StretchRect, 5=copy accepted. Never an SDK lease.
+  uint32_t pilotResult=0;
+  HRESULT pilotHr=S_OK;
   Bound(IDirect3DDevice9* d,uint64_t id):device(d),observer(id){}
   Bound(const Bound&)=delete;
   Bound& operator=(const Bound&)=delete;
@@ -69,35 +73,47 @@ inline bool captureScene(Bound& b,const SurfaceWitness& witness) noexcept {
  b.pilotAttempted=true;
  IDirect3DSurface9* src=nullptr;
  IDirect3DSurface9* dst=nullptr;
- if(FAILED(b.device->GetRenderTarget(0,&src))||!src)return false;
+ const HRESULT get=b.device->GetRenderTarget(0,&src);
+ if(FAILED(get)||!src){
+  b.pilotResult=1;b.pilotHr=FAILED(get)?get:E_FAIL;
+  if(src)src->Release();
+  return false;
+ }
  D3DSURFACE_DESC d{};
  const HRESULT desc=src->GetDesc(&d);
- bool copied=false;
- if(SUCCEEDED(desc)&&d.Width==witness.width&&d.Height==witness.height&&
-    uint32_t(d.Format)==witness.rtFormat&&
-    d.MultiSampleType==D3DMULTISAMPLE_NONE&&
-    SUCCEEDED(b.device->CreateRenderTarget(d.Width,d.Height,d.Format,
-      D3DMULTISAMPLE_NONE,0,FALSE,&dst,nullptr))&&dst){
-  copied=SUCCEEDED(b.device->StretchRect(src,nullptr,dst,nullptr,D3DTEXF_NONE));
+ if(FAILED(desc)||d.Width!=witness.width||d.Height!=witness.height||
+    uint32_t(d.Format)!=witness.rtFormat||
+    d.MultiSampleType!=D3DMULTISAMPLE_NONE){
+  b.pilotResult=2;b.pilotHr=FAILED(desc)?desc:D3DERR_INVALIDCALL;
+  src->Release();return false;
  }
+ const HRESULT create=b.device->CreateRenderTarget(d.Width,d.Height,d.Format,
+      D3DMULTISAMPLE_NONE,0,FALSE,&dst,nullptr);
+ if(FAILED(create)||!dst){
+  b.pilotResult=3;b.pilotHr=FAILED(create)?create:E_FAIL;
+  src->Release();if(dst)dst->Release();return false;
+ }
+ const HRESULT copy=b.device->StretchRect(src,nullptr,dst,nullptr,D3DTEXF_NONE);
  src->Release();
- if(copied){
-  b.releasePilot();
-  b.pilotScene=dst;
-  b.pilotCopied=true;
- }else if(dst)dst->Release();
- return copied;
+ if(FAILED(copy)){
+  b.pilotResult=4;b.pilotHr=copy;dst->Release();return false;
+ }
+ b.releasePilot();
+ b.pilotScene=dst;
+ b.pilotCopied=true;b.pilotResult=5;b.pilotHr=S_OK;
+ return true;
 }
 inline void report(uint64_t id,const Bound& b,const char* event) noexcept {
   try {
     const auto s=b.observer.stats();
     char line[512]{};
-    std::snprintf(line,sizeof(line),"LDGF_SEMANTIC event=%s device=%llu generation=%llu accepted=%llu rejected=%llu presents=%llu complete=%llu partial=%llu failed=%llu unmarked=%llu resets=%llu surface_samples=%llu surface_pairs=%llu surface_rejected=%llu gpu_pilot_attempted=%u gpu_pilot_copied=%u observer_only=1 gpu_copy_fenced=0 hud_phase_certified=0",
+    std::snprintf(line,sizeof(line),"LDGF_SEMANTIC event=%s device=%llu generation=%llu accepted=%llu rejected=%llu presents=%llu complete=%llu partial=%llu failed=%llu unmarked=%llu resets=%llu surface_samples=%llu surface_pairs=%llu surface_rejected=%llu gpu_pilot_attempted=%u gpu_pilot_copied=%u gpu_pilot_result=%u gpu_pilot_hr=0x%08lx observer_only=1 gpu_copy_fenced=0 hud_phase_certified=0",
       event,(unsigned long long)id,(unsigned long long)b.observer.generation(),(unsigned long long)s.accepted,(unsigned long long)s.rejected,(unsigned long long)s.presents,(unsigned long long)s.complete,(unsigned long long)s.partial,(unsigned long long)s.failed,(unsigned long long)s.unmarked,(unsigned long long)s.resets,
       (unsigned long long)b.metadataSamples,
       (unsigned long long)b.metadataPairs,
       (unsigned long long)b.metadataRejected,
-      unsigned(b.pilotAttempted),unsigned(b.pilotCopied));
+      unsigned(b.pilotAttempted),unsigned(b.pilotCopied),
+      unsigned(b.pilotResult),static_cast<unsigned long>(static_cast<uint32_t>(b.pilotHr)));
     bridge_util::Logger::info(line);
   } catch(...) {}
 }
