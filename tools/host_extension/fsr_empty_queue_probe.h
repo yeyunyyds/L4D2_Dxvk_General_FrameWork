@@ -23,7 +23,6 @@ class EmptyQueueProbe {
  ldgf_depth::Ref<ID3D9VkInteropDevice> interop;
  PFN_vkDestroyCommandPool destroyPool{};
  PFN_vkDestroyFence destroyFence{};
- PFN_vkQueueWaitIdle queueIdle{};
  VkCommandPool pool{};VkFence fence{};
  bool inFlight=false;
 public:
@@ -31,13 +30,12 @@ public:
  EmptyQueueProbe(const EmptyQueueProbe&)=delete;
  EmptyQueueProbe& operator=(const EmptyQueueProbe&)=delete;
  ~EmptyQueueProbe(){
-  if(inFlight&&queueIdle&&interop.p){
-   // Never retire resources after a timed-out fence without queue drain.
-   interop->LockSubmissionQueue();
-   const VkResult drained=queueIdle(queue);
-   interop->ReleaseSubmissionQueue();
-   if(drained!=VK_SUCCESS)return; // fail closed: leak handles, never free in-flight work
-   inFlight=false;
+  if(inFlight){
+   // A Vulkan fence timeout gives no permission to free a command pool.
+   // An unbounded vkQueueWaitIdle on the game's main thread is also
+   // unacceptable: leave pool/fence allocated until device teardown,
+   // and permanently terminate this one-shot experiment.
+   return;
   }
   if(fence&&destroyFence)destroyFence(device,fence,nullptr);
   if(pool&&destroyPool)destroyPool(device,pool,nullptr);
@@ -81,9 +79,7 @@ public:
        gdpa(device,"vkDestroyCommandPool"));
    destroyFence=reinterpret_cast<PFN_vkDestroyFence>(
        gdpa(device,"vkDestroyFence"));
-   queueIdle=reinterpret_cast<PFN_vkQueueWaitIdle>(
-       gdpa(device,"vkQueueWaitIdle"));
-   ldgf_depth::require(destroyPool&&destroyFence&&queueIdle,
+   ldgf_depth::require(destroyPool&&destroyFence,
                        "empty submit cleanup functions missing");
    VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
    pi.queueFamilyIndex=family;
@@ -118,7 +114,7 @@ public:
     throw std::runtime_error("empty submit vkQueueSubmit failed");
    }
    stages.submit(true);r.submitted=true;
-   const VkResult waited=vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull);
+   const VkResult waited=vkWaitForFences(device,1,&fence,VK_TRUE,250000000ull);
    if(waited!=VK_SUCCESS){
     stages.fence(false);
     throw std::runtime_error("empty submit fence timeout/error");
