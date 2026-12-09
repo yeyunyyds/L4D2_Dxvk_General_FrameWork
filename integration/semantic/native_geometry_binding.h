@@ -8,7 +8,7 @@
 namespace ldgf::semantic::native_geometry {
 enum class Status : uint8_t {
  Bound,UnverifiedSource,WrongHandle,WrongVariant,WrongRevision,
- MissingMesh,WrongPaletteSize,WrongView,InvalidPose
+ MissingMesh,WrongPaletteSize,InvalidPose
 };
 struct Binding {
  pose::Identity identity{};
@@ -29,7 +29,8 @@ inline Status bind(const native_model::Observation& observed,
  if(pose.h.version!=ldgf_bridge::VerifiedPoseVersion ||
     !ldgf_bridge::validRefEHandle(pose.h.identity) ||
     !pose.h.view || !pose.h.bones || pose.h.bones>ldgf_bridge::MaxBones ||
-    (pose.h.kind!=0&&pose.h.kind!=2))
+    (pose.h.kind!=0&&pose.h.kind!=2) ||
+    !ldgf_bridge::finite(pose.matrices,pose.h.bones*12u))
   return Status::InvalidPose;
  if(pose.h.identity!=observed.refEHandle)return Status::WrongHandle;
  if(pose.h.lod!=observed.lod||pose.h.body!=observed.body||
