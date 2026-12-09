@@ -23,7 +23,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 48250554100 -R ${{ github.repository }} -n ldgf-v136-custom-bridge-matched-x86-x64 -D inputs/bridge
+          gh run download 48273906180 -R ${{ github.repository }} -n ldgf-v136-custom-bridge-matched-x86-x64 -D inputs/bridge
           if ($LASTEXITCODE -ne 0) { throw "Cannot retrieve pinned experimental Bridge" }
       - name: Download pinned successful L4N Producer and x64 Host artifacts
         shell: pwsh
@@ -43,7 +43,7 @@ jobs:
         shell: pwsh
         run: |
           @'
-          Bridge: workflow 48250554100, experimental custom v1.3.6-derived @84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee
+          Bridge: workflow 48273906180, experimental custom v1.3.6-derived @84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee
           Producer: workflow 48250436897, LDGF research commit 091343f15f025f31f46fa815be7e5d505a684d3b
           Host: workflow 48250436897, LDGF research commit 091343f15f025f31f46fa815be7e5d505a684d3b
           This package was assembled only from prior successful CI artifacts.
