@@ -470,3 +470,36 @@ it cannot establish that real-game context creation succeeded or
 that the DLL is installed. User game testing is unnecessary until
 the native game resource source and command queue conditions are
 independently verified.
+
+
+## P8-B isolated DXVK Vulkan queue/fence submission probe
+
+The context-init-only experiment now has a separately gated
+**empty command buffer submission** diagnostic. Compilation remains
+limited to the experimental Host GPU snapshot build. At runtime it
+requires all of `LDGF_HOST_FSR_GPU_SNAPSHOT=1`,
+`LDGF_HOST_FSR_CONTEXT_PROBE=1`, a full local
+`LDGF_HOST_FSR_TRIAL_DLL` path, and
+`LDGF_HOST_FSR_SUBMISSION_PROBE=1`. The SDK DLL must have passed
+both API checks and `create/destroy` successfully.
+
+`tools/host_extension/fsr_empty_queue_probe.h` then checks that
+the DXVK interop device/queue/family precisely matches the already
+fenced private snapshot owner. It allocates a one-time Vulkan command
+pool and command buffer, records an **empty** command buffer, submits
+under the DXVK submission queue lock, waits on a 5-second fence,
+and destroys the temporary command resources only after GPU retirement.
+Timeouts drain the original queue before cleanup. The separate
+`fsr_submit_lifecycle.h` rejects invalid state transitions,
+reordered submissions, unretired resources and fence failures.
+A CI state-machine regression and the default-off Windows probe
+are added.
+
+This is **not SDK recording**, not official FSR3 dispatch,
+not a new interpolated image and not a generated frame Present.
+The experiment intentionally proves only Vulkan command ownership,
+queue submission, fence completion and bounded cleanup. The Host's
+9/9 image shape report still includes uncertified scene/HUD provenance,
+and `sdkReady()` stays false. Passing CI does not prove that the
+probe works on an actual L4D2 + DXVK system; the game requires an
+explicitly opted-in test before any claim of native success.
