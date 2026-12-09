@@ -1,0 +1,47 @@
+#include "../integration/host_extension/studio_draw_wire.h"
+#include <cassert>
+using namespace ldgf_bridge;
+int main() {
+ StudioDraw candidate{};
+ candidate.view=101;candidate.kind=0;
+ candidate.refEHandle=(17u<<12)|42u;
+ candidate.checksum=0x1234;candidate.bones=3;candidate.callerRva=0x6a35d;
+ candidate.handleStatus=6;candidate.clientClass=9;
+ StudioDraw parsed{};
+ assert(studioDraw(&candidate,sizeof(candidate),parsed));
+ assert(studioDraw(&candidate,sizeof(candidate),candidate)); // alias-safe
+ assert(!studioDraw(&candidate,sizeof(candidate)-1,parsed));
+ assert(parsed.view==0);
+ candidate.version=StudioDrawVersion;
+ assert(studioDraw(&candidate,sizeof(candidate),parsed));
+ Pose pose{};
+ pose.h.version=VerifiedPoseVersion;pose.h.view=101;pose.h.kind=0;
+ pose.h.identity=candidate.refEHandle;pose.h.checksum=candidate.checksum;
+ pose.h.bones=3;
+ assert(drawMatchesPose(candidate,pose));
+ StudioDrawReceipt receipt{};
+ assert(!receipt.consume(pose,102));
+ receipt.observe(candidate,100);
+ assert(!receipt.consume(pose,100));
+ assert(!receipt.consume(pose,102));
+ receipt.observe(candidate,103);
+ auto wrong=pose;wrong.h.identity+=(1u<<12);
+ assert(!receipt.consume(wrong,104));
+ receipt.observe(candidate,105);
+ wrong=pose;wrong.h.checksum++;
+ assert(!receipt.consume(wrong,106));
+ receipt.observe(candidate,107);
+ wrong=pose;wrong.h.skin++;
+ assert(!receipt.consume(wrong,108));
+ receipt.observe(candidate,109);
+ assert(receipt.consume(pose,110));
+ assert(!receipt.consume(pose,111));
+ receipt.observe(candidate,112);
+ receipt.reset();
+ assert(!receipt.consume(pose,113));
+ candidate.handleStatus=5;
+ assert(!studioDraw(&candidate,sizeof(candidate),parsed));
+ candidate.handleStatus=6;candidate.callerRva=0xffffffffu;
+ assert(!studioDraw(&candidate,sizeof(candidate),parsed));
+ return 0;
+}
