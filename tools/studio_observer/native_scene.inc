@@ -194,8 +194,9 @@ bool bridgePose(const RecordSample& s,DWORD view){
   draw.bones=s.bones;draw.studioFlags=s.flags;
   draw.callerRva=studioCaller-studioBase;
   draw.clientClass=s.clientClass;draw.handleStatus=s.handleStatus;
-  if(!ldgf_bridge::studioDraw(&draw,sizeof(draw),draw)||
-     !lease.send(ldgf_bridge::StudioDrawType,&draw,sizeof(draw)))return false;
+  ldgf_bridge::StudioDraw validated{};
+  if(!ldgf_bridge::studioDraw(&draw,sizeof(draw),validated)||
+     !lease.send(ldgf_bridge::StudioDrawType,&validated,sizeof(validated)))return false;
   return lease.send(ldgf_bridge::VerifiedPoseType,&p,sizeof(h)+s.bones*48u);
  }
  ldgf_bridge::Pose p{};auto& h=p.h;h.view=view;h.kind=s.kind;
