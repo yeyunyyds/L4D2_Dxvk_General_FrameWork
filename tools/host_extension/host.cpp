@@ -14,6 +14,7 @@
 #include "fsr_sdk_context_probe.h"
 #include "fsr_empty_queue_probe.h"
 #include "fsr_sdk_input_lease.h"
+#include "fsr_present_cadence.h"
 #include "fsr_near_contract.h"
 #endif
 #endif
@@ -62,6 +63,7 @@ struct State {
  ldgf_fsr_snapshot::Snapshot* trialPresentColor=nullptr;
  ldgf_fsr_snapshot::Snapshot* trialPreviousPresentColor=nullptr;
  ldgf_fsr_pair::Gate trialPair;
+ ldgf_fsr_cadence::Tracker trialCadence;
  uint32_t trialSnapshotAttempts=0,trialSnapshotLastView=0;
  ldgf_fsr_pair::SnapshotReceipt trialPending{};
  ldgf_fsr_convert::Converter* trialConverter=nullptr;
@@ -326,6 +328,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   retireTrialSnapshot(*s);
   s->trialPendingValid=false;
   s->trialPair.reset();
+  s->trialCadence.reset();
   s->trialNear.reset();
   s->trialSnapshotAttempts=s->trialSnapshotLastView=0;
   s->trialContextAttempted=false;
@@ -359,6 +362,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   const auto receipt=s->trialSource.after(e->uid,e->result==S_OK&&ordered);
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  const auto cadence=s->trialCadence.observe(
+     receipt.generation,receipt.view,receipt.presentUid,
+     receipt.candidate&&e->result==S_OK&&ordered,
+     ldgf_fsr_cadence::Clock::now());
   if(s->trialPendingValid){
     const bool admitted=receipt.candidate &&
       receipt.generation==s->trialPending.generation &&
@@ -395,10 +402,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
          s->trialPreviousSnapshot->resources(),s->trialSnapshot->resources(),
          s->trialPreviousPresentColor->resources(),s->trialPresentColor->resources(),
          s->trialConverter->outputs(),receipt.presentUid,s->generation,
-         s->trialPreviousClip,s->trialPendingClip);
+         s->trialPreviousClip,s->trialPendingClip,
+         cadence.milliseconds);
         std::fprintf(logFile,
-         "LDGF_FSR_HANDOFF generation=%u view=%u present_uid=%u known=%03x missing=%03x semantic_uncertified=%03x neutral_near_disabled=%u same_device=%u conversion_fenced=%u projected=%u sdk_ready=%u sdk_dispatch=0\n",
+         "LDGF_FSR_HANDOFF generation=%u view=%u present_uid=%u frame_ms=%.3f cadence_ok=%u known=%03x missing=%03x semantic_uncertified=%03x neutral_near_disabled=%u same_device=%u conversion_fenced=%u projected=%u sdk_ready=%u sdk_dispatch=0\n",
          s->generation,receipt.view,receipt.presentUid,
+         double(handoff.frame.frameTimeMs),unsigned(handoff.measuredCadence),
          handoff.known,handoff.missing,handoff.semanticUncertified,
          unsigned(handoff.nearProtectionDisabled),unsigned(handoff.sameDevice),
          unsigned(handoff.conversionFenced),unsigned(handoff.projection),
