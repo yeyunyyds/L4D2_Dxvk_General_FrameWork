@@ -87,6 +87,23 @@ bool requestedGpuSnapshotPilot() noexcept {
  return n==1u&&v[0]==L'1'&&v[1]==L'\0';
 }
 void retireTrialSnapshot(State& s) noexcept {
+ // A converter timeout may leave GPU commands reading all four owned
+ // private snapshot images. Never free any part of this dependency graph
+ // unless every submitted fence has retired. This is a bounded one-shot
+ // research pilot; an unsafe graph is quarantined until device teardown.
+ const bool inFlight=
+     (s.trialConverter&&s.trialConverter->gpuPending())||
+     (s.trialSnapshot&&s.trialSnapshot->gpuPending())||
+     (s.trialPreviousSnapshot&&s.trialPreviousSnapshot->gpuPending())||
+     (s.trialPresentColor&&s.trialPresentColor->gpuPending())||
+     (s.trialPreviousPresentColor&&s.trialPreviousPresentColor->gpuPending());
+ if(inFlight){
+   s.trialConverter=nullptr;
+   s.trialSnapshot=s.trialPreviousSnapshot=nullptr;
+   s.trialPresentColor=s.trialPreviousPresentColor=nullptr;
+   s.trialSnapshotAttempts=2;
+   return;
+ }
  delete s.trialConverter;s.trialConverter=nullptr;
  delete s.trialSnapshot;s.trialSnapshot=nullptr;
  delete s.trialPreviousSnapshot;s.trialPreviousSnapshot=nullptr;
