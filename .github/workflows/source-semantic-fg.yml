@@ -183,6 +183,8 @@ jobs:
           /tmp/semantic_runtime_capabilities
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_frame_envelope_cases.cpp -o /tmp/semantic_frame_envelope
           /tmp/semantic_frame_envelope
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_view_correlator_cases.cpp -o /tmp/semantic_view_correlator
+          /tmp/semantic_view_correlator
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_motion_cases.cpp -o /tmp/semantic_motion_cases
           /tmp/semantic_motion_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_pose_cases.cpp -o /tmp/semantic_pose_cases
