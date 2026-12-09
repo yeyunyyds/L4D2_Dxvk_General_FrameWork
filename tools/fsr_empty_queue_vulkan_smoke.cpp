@@ -3,6 +3,7 @@
 #include "semantic_vulkan_fixture.h"
 #include "host_extension/fsr_submit_lifecycle.h"
 #include <stdexcept>
+#include <cstdlib>
 int main(){
  try {
   using namespace ldgf_fsr_submit;
