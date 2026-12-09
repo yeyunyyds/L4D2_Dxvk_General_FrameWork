@@ -22,6 +22,8 @@ int main(){
  old.color=opaque<VkImage>(200);now.color=opaque<VkImage>(201);
  old.depth=opaque<VkImage>(202);now.depth=opaque<VkImage>(203);
  old.complete=now.complete=true;
+ old.colorLayout=now.colorLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+ old.depthLayout=now.depthLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
  oldPresent=old;nowPresent=now;
  oldPresent.color=opaque<VkImage>(210);
  nowPresent.color=opaque<VkImage>(211);
@@ -38,6 +40,9 @@ int main(){
  converted.neutralNearProtectedOff=true;
  converted.neutralFormat=VK_FORMAT_R16G16B16A16_SFLOAT;
  converted.neutralLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+ converted.convertedDepthLayout=VK_IMAGE_LAYOUT_GENERAL;
+ converted.motionLayout=VK_IMAGE_LAYOUT_GENERAL;
+ converted.maskLayout=VK_IMAGE_LAYOUT_GENERAL;
  converted.fenceComplete=true;converted.historyUsed=true;
  float clip[16]{};
  clip[0]=clip[5]=clip[10]=clip[15]=1.f;
@@ -52,6 +57,15 @@ int main(){
  assert(s.nearProtectionDisabled && !s.sdkReady());
  assert(ldgf_fsr_trial::validFrameShape(s.frame)); // ABI shape only; still not authorized
  assert(s.measuredCadence&&s.frame.frameTimeMs==22.25f);
+ assert(s.sourceLayoutsVerified);
+ nowPresent.colorLayout=VK_IMAGE_LAYOUT_GENERAL;
+ auto invalidLayout=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
+ assert(!invalidLayout.sourceLayoutsVerified&&invalidLayout.known==0);
+ nowPresent.colorLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+ converted.maskLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+ invalidLayout=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,22.25f);
+ assert(!invalidLayout.sourceLayoutsVerified&&invalidLayout.known==0);
+ converted.maskLayout=VK_IMAGE_LAYOUT_GENERAL;
  auto noTime=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,0.f);
  assert(!noTime.measuredCadence && noTime.known==0);
  auto tooSlow=ldgf_fsr_stage::examine(old,now,oldPresent,nowPresent,converted,81,1,clip,clip,300.f);
