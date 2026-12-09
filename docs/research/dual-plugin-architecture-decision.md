@@ -47,3 +47,11 @@ Default-disabled, research branch only. Official LDB and shipped GF unchanged.
 Next commit must connect these messages in a version-pinned experimental Producer and Host and measure real ordering without changing official LDB. If the actual v1.3.6 release lacks the required extension exports, qualify a minimal isolated adapter build before enabling any real semantic consumer.
 
 The Producer now sends two separate typed messages, camera then observed-view, using the existing Device Submit path. Host message ordering and actual LDB v1.3.6 support need a real-game trace. Both are observer-only; no FSR dispatch, GPU image ownership, or RT geometry claim follows from a positive receipt.
+
+## P8-F dual-plugin correlation milestone
+
+The existing L4N Producer publishes a Camera (Type 1) followed by an unverified RenderView envelope (Type 5). The x64 Host now uses the portable `ViewCorrelator` to check the pair on the same Host device stream, compare native Host message UIDs in their *own* domain, require camera view and extent agreement, and reject repeated producer sequence numbers or a changed producer token without reset. The Host emits `correlation` and `camera_view_match` in the existing `LDGF_FRAME_ENVELOPE` diagnostic log.
+
+A successful `correlation=0` proves only that the two observed messages were associated by this Host receiver. It **does not** prove native Present identity, producer truthfulness, true main-view draw coverage, mesh/pose lifetime, actual Vulkan image readiness or FSR3 SDK admission. Only Type 5 `FrameObservedView` is eligible for this correlation; no other declared phase marker can masquerade as RenderView evidence. Reset invalidates the correlator. This path is observational and adds no GPU submissions.
+
+The exact official LDB v1.3.6 release still needs extension ABI qualification. Public LDB source tree not containing the extension is not conclusive about binary exports or experimental distributions. The published v1.3.7 release does not automatically change the pinned v1.3.6 research baseline.
