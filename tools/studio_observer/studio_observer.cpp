@@ -9,6 +9,7 @@
 #include "../../integration/host_extension/host_extension_client_api.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/frame_envelope.h"
+#include "../../integration/host_extension/studio_draw_wire.h"
 #include <bcrypt.h>
 #include <MinHook.h>
 #include <intrin.h>
@@ -350,6 +351,7 @@ void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD
   if(v.used[kind]>=cohortCap)return;
   auto& out=v.records[kind][v.used[kind]++];
   RecordSample tmp;tmp.kind=kind;tmp.count=c;tmp.stride=stride;tmp.flags=flags;
+  tmp.caller=reinterpret_cast<DWORD>(caller);
   // COHORT runs inside the same-thread outer RenderView. The shared
   // fail-closed tail gate requires this scope; default zero rejects all.
   tmp.depth=viewDepth;tmp.view=viewSerial;
