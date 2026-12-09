@@ -405,9 +405,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
          s->trialPreviousClip,s->trialPendingClip,
          cadence.milliseconds);
         std::fprintf(logFile,
-         "LDGF_FSR_HANDOFF generation=%u view=%u present_uid=%u frame_ms=%.3f cadence_ok=%u known=%03x missing=%03x semantic_uncertified=%03x neutral_near_disabled=%u same_device=%u conversion_fenced=%u projected=%u sdk_ready=%u sdk_dispatch=0\n",
+         "LDGF_FSR_HANDOFF generation=%u view=%u present_uid=%u frame_ms=%.3f cadence_ok=%u layouts_ok=%u output_writable=%u known=%03x missing=%03x semantic_uncertified=%03x neutral_near_disabled=%u same_device=%u conversion_fenced=%u projected=%u sdk_ready=%u sdk_dispatch=0\n",
          s->generation,receipt.view,receipt.presentUid,
          double(handoff.frame.frameTimeMs),unsigned(handoff.measuredCadence),
+         unsigned(handoff.sourceLayoutsVerified),unsigned(handoff.outputWritable),
          handoff.known,handoff.missing,handoff.semanticUncertified,
          unsigned(handoff.nearProtectionDisabled),unsigned(handoff.sameDevice),
          unsigned(handoff.conversionFenced),unsigned(handoff.projection),
@@ -428,6 +429,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
         if(handoff.sameDevice)lease.passed|=ldgf_fsr_lease::SameDevice|
                                                  ldgf_fsr_lease::UniqueImages;
         if(handoff.conversionFenced)lease.passed|=ldgf_fsr_lease::FencedCopies;
+        if(handoff.sourceLayoutsVerified)
+          lease.passed|=ldgf_fsr_lease::CorrectSourceLayouts;
+        if(handoff.outputWritable)
+          lease.passed|=ldgf_fsr_lease::OutputWritable;
         if(state==ldgf_fsr_pair::Result::Adjacent)
           lease.passed|=ldgf_fsr_lease::MonotonicPresent;
         const uint32_t blockers=leaseGate.missing(lease);
