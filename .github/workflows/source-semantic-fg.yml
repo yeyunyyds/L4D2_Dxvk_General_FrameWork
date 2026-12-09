@@ -22,6 +22,7 @@ on:
       - 'integration/host_extension/**'
       - 'integration/ldb/host-extension-adapter.lock.json'
       - 'scripts/verify_ldgf_host_adapter.py'
+      - 'scripts/prepare_ldgf_host_adapter.py'
       - 'tests/test_ldgf_host_adapter.py'
       - 'shaders/host_depth_probe.comp'
       - 'scripts/prepare_host_depth.py'
