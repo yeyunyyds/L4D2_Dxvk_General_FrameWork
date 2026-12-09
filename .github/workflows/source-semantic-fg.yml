@@ -64,6 +64,7 @@ on:
       - 'tools/host_extension/fsr_submit_lifecycle.h'
       - 'tools/host_extension/fsr_sdk_input_lease.h'
       - 'tests/semantic_fsr_sdk_input_lease_cases.cpp'
+      - 'tools/fsr_empty_queue_vulkan_smoke.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
       - 'tools/host_extension/fsr_sdk_context_probe_test.cpp'
       - 'tools/host_extension/fsr_near_contract.h'
@@ -263,6 +264,11 @@ jobs:
           spirv-val --target-env vulkan1.1 fsr-overlay-candidate.spv
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_overlay_candidate_smoke.cpp -lvulkan -o /tmp/fsr-overlay-candidate-smoke
           /tmp/fsr-overlay-candidate-smoke fsr-overlay-candidate.spv
+      - name: Real headless Vulkan empty queue submit and fence retirement
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_empty_queue_vulkan_smoke.cpp -lvulkan -o /tmp/fsr-empty-queue-vulkan-smoke
+          /tmp/fsr-empty-queue-vulkan-smoke
       - name: Fail closed on unproven Vulkan FSR3 input leases (C++17)
         if: needs.changes.outputs.core == 'true'
         run: |
