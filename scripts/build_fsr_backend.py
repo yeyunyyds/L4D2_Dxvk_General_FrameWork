@@ -32,7 +32,7 @@ def build(target, ldgf_trial=False):
     include=[out,ROOT/'tools',ROOT/'integration/ldb',source/'sdk/include',source/'sdk/src/shared',source/'sdk/src/backends/shared',ROOT/'.research/sources/vulkan_headers/include']
     if target!='windows':include.insert(0,native/'include')
     common=[compiler,'-std=c++17','-O2','-DFFX_GCC','-D_DEBUG','-DNOMINMAX','-include',str(ROOT/'tools/fsr_sdk_portability.h'),*[f'-I{p}' for p in include]]
-    if target!='windows':common+=['-fPIC']
+    if target!='windows':common+=['-fPIC','-g','-fno-omit-frame-pointer']
     if ldgf_trial:common+=['-DLDGF_FSR_TRIAL_ENABLED=1']
     objects=[]
     for src in sources:
