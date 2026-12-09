@@ -19,5 +19,8 @@ int main(){
  m=a;m.kind=0;assert(!frameEnvelope(&m,sizeof(m),b));
  m=a;m.kind=FrameInvalidate;assert(frameEnvelope(&m,sizeof(m),b));
  m=a;m.width=16385;assert(!frameEnvelope(&m,sizeof(m),b));
+ m=a;m.kind=FrameObservedView;m.flags=1;assert(frameEnvelope(&m,sizeof(m),b));
+ m=a;m.kind=FrameMain;m.flags=1;assert(!frameEnvelope(&m,sizeof(m),b));
+ m=a;m.kind=FrameObservedView;m.flags=2;assert(!frameEnvelope(&m,sizeof(m),b));
  return 0;
 }
