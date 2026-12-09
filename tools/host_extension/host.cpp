@@ -3,6 +3,7 @@
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/frame_envelope.h"
 #include "../../integration/host_extension/view_correlator.h"
+#include "../../integration/host_extension/studio_draw_wire.h"
 #include "../../integration/semantic/pose_motion_admission.h"
 #include "depth_gpu.h"
 #include "pose_candidate.h"
@@ -58,6 +59,7 @@ struct State {
  ldgf_depth::Probe* gpu=nullptr; // explicitly retired on dispatcher, never in DllMain
  ldgf_host_pose::Frame currentPose{},previousPose{};
  ldgf_bridge::ViewCorrelator observedViews{};
+ ldgf_bridge::StudioDrawReceipt studioDraw{};
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
  ldgf_fsr_receipt::Tracker trialSource;
  uint32_t trialGpuChecks=0;
@@ -363,7 +365,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->trialSnapshotLastView=0;
   s->trialContextAttempted=false;
 #endif
-  report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;s->observedViews.reset();clearHistory(*s);
+  report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;s->observedViews.reset();s->studioDraw.reset();clearHistory(*s);
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.reset(s->generation);
   s->trialSurfaces.clear();
@@ -563,6 +565,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   else if(s->gpuBurstAttempts>=BurstFrames||(s->gpuBase&&s->view>=s->gpuBase&&s->view-s->gpuBase>=BurstFrames-1))s->gpuHistory={};
   if(s->cameraSince||s->poseSince||s->frames<=3||(s->frames%120)==0||e->result!=S_OK)
    report("present",*s,e->uid,e->result);
+  s->studioDraw.reset();
   s->cameraSince=s->poseSince=0;break;
  }
  default:break;
@@ -714,12 +717,27 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
    unsigned(cameraViewMatches),unsigned(correlation));
   return;
  }
+ if(m->type==ldgf_bridge::StudioDrawType){
+  ldgf_bridge::StudioDraw d{};
+  if(!ldgf_bridge::studioDraw(m->data,m->bytes,d)||
+     d.view!=s->view||
+     !s->observedViews.verifiedPoseAssociated(d.view)){
+    ++s->rejected;s->studioDraw.reset();return;
+  }
+  s->studioDraw.observe(d,m->uid);
+  std::fprintf(logFile,
+    "LDGF_STUDIO_DRAW device=%u generation=%u uid=%u view=%u kind=%u raw=%08x checksum=%08x bones=%u caller_rva=%08x client_class=%u stage=studio_candidate native_main_pass_verified=0 revision_verified=0\\n",
+    s->id,s->generation,m->uid,d.view,d.kind,d.refEHandle,d.checksum,
+    d.bones,d.callerRva,d.clientClass);
+  return;
+ }
  if(m->type==ldgf_bridge::CameraType){
   ldgf_bridge::Camera c{};
   if(!ldgf_bridge::camera(m->data,m->bytes,c)||c.view<s->view){++s->rejected;return;}
   if(s->view!=c.view)s->currentPose.clear();
   s->view=c.view;++s->cameras;++s->cameraSince;
   s->observedViews.camera(c,m->uid);
+  s->studioDraw.reset();
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.camera(s->generation,c.view,m->uid,c.width,c.height,c.kind,c.call,c.flags);
   if(samePhase(c.kind,c.call,c.flags,2,1,1)){
@@ -772,12 +790,14 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,p.h.bones);
   }else{
    const bool associated=s->observedViews.verifiedPoseAssociated(p.h.view);
-   // Association is a prerequisite for history, not just a log field.
-   const bool stored=ldgf_host_pose::addAssociated(s->currentPose,p,associated);
-   std::fprintf(logFile,"LDGF_POSE_EHANDLE device=%u generation=%u uid=%u view=%u kind=%u raw=%08x entry=%u serial=%u checksum=%08x bones=%u stored=%u camera_envelope_associated=%u native_present_verified=0 depth_visibility_verified=0\n",
+   const bool studioMatched=s->studioDraw.consume(p,m->uid);
+   // Neither a transport view nor a Studio draw candidate independently
+   // certifies the native main world pass, model bytes or depth occlusion.
+   const bool stored=ldgf_host_pose::addAssociated(s->currentPose,p,associated&&studioMatched);
+   std::fprintf(logFile,"LDGF_POSE_EHANDLE device=%u generation=%u uid=%u view=%u kind=%u raw=%08x entry=%u serial=%u checksum=%08x bones=%u stored=%u camera_envelope_associated=%u studio_draw_associated=%u native_present_verified=0 depth_visibility_verified=0\n",
      s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,
      p.h.identity&0xfffu,p.h.identity>>12,p.h.checksum,p.h.bones,
-     unsigned(stored),unsigned(associated));
+     unsigned(stored),unsigned(associated),unsigned(studioMatched));
   }
  }else ++s->rejected;
 }
