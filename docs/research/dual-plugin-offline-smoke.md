@@ -69,3 +69,26 @@ be checked against x86 L4N logs, custom Client/Host logs, and the
 
 Restore the original matched Bridge set after the test. Never overlay
 official v1.3.7 Client with experimental v1.3.6-derived Host or vice versa.
+
+## Studio Draw Witness follow-up (Host Schema 13)
+
+New paired offline package from CI run
+`https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48280729238`,
+artifact `ldgf-studio-draw-witness-offline-experiment`.
+
+This supersedes the previous **Schema 12** Producer/Host pair for the next
+*draw-witness* test. The stable experimental Bridge base is unchanged.
+Replace **both** experimental plugins as a pair; a new Producer with an old
+Host cannot decode Type6.
+
+Look for `LDGF_STUDIO_DRAW stage=studio_candidate` immediately prior to
+Type3 `LDGF_POSE_EHANDLE` with `studio_draw_associated=1`. These messages
+carry the exact pinned studiorender caller, client EHANDLE and model-name
+byte agreement. Missing, incorrect or stale candidates must produce
+`studio_draw_associated=0` and **must not** enter pose history.
+`scripts/analyze_ldgf_handoff.py` counts these outcomes.
+
+No drawing behavior should change, and there is still no native frame,
+world-depth or GPU geometry ownership certification. Leave FSR3 and
+experimental GPU pilots disabled. Retain logs from both experimental
+plugins and the matched Bridge if no Type6 candidates appear.
