@@ -140,7 +140,9 @@ void run(const char* library){
   std::cerr<<"phase=trial_dispatch_start\\n";
   status=trial->dispatch(ctx,d.cmd,&frame,&proof,error,sizeof(error));
   std::cerr<<"phase=trial_dispatch_return status="<<status<<"\\n";
-  if(status!=0)throw std::runtime_error(std::string("trial dispatch: ")+error);
+  // Trial dispatch returns 1 on a valid first-frame history reset,
+  // 0 on continuous history, and negative on failure.
+  if(status<0)throw std::runtime_error(std::string("trial dispatch: ")+error);
   // No generated Present; complete Vulkan recording/submission once.
   vkcheck(vkEndCommandBuffer(d.cmd),"trial end recording");
   VkFence fence{};
