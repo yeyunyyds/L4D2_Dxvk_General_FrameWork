@@ -4,6 +4,7 @@
 // This is NOT native render-pass authority, Vulkan GPU ownership, or a mask.
 #include "geometry_cache.h"
 #include "native_model_identity.h"
+#include "native_geometry_binding.h"
 #include <memory>
 #include <vector>
 #include <utility>
@@ -136,4 +137,24 @@ inline Status prepareNative(const Frame& current,const Frame& prior,
   // coverage, shader alpha/decal effects, phase, or GPU lifetime.
   return prepare(current,prior,proof,cache,poses,out);
 }
+// Strict preflight for callers that also possess the same draw's verified
+// Type3 EHANDLE pose. Only the independent renderer + GPU proof may authorize
+// the actual CPU batch; a matching checksum alone never supplies those flags.
+inline Status prepareNativeBound(const Frame& current,const Frame& prior,
+                                 const native_model::Observation& observed,
+                                 const ldgf_bridge::Pose& verifiedPose,
+                                 Proof proof,const geometry::Cache& cache,
+                                 const pose::History& poses,Batch& out) {
+ out={};
+ native_geometry::Binding bound{};
+ const auto status=native_geometry::bind(observed,verifiedPose,cache,bound);
+ if(status!=native_geometry::Status::Bound)
+  return status==native_geometry::Status::MissingMesh ?
+    Status::MissingGeometry : Status::UnverifiedSource;
+ // Defend against a caller supplying a different claimed native entity.
+ if(!bound||!sameRevision(bound.mesh->revision,observed.revision))
+  return Status::UnverifiedSource;
+ return prepareNative(current,prior,observed,proof,cache,poses,out);
+}
+
 } // namespace ldgf::semantic::submission
