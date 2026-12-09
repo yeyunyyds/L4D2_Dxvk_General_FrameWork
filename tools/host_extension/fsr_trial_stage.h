@@ -18,6 +18,7 @@ struct Status {
   bool nearProtectionDisabled=false;
   bool sameDevice=false,conversionFenced=false,projection=false;
   bool measuredCadence=false,sourceLayoutsVerified=false;
+  bool outputWritable=false;
   bool sdkReady() const noexcept {
     // A caller must additionally attest source phase, queue ordering,
     // layouts, fences, and successful separate ownership of all nine slots.
@@ -85,6 +86,9 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
     out.currentDepth!=out.motion&&out.previousDepth!=out.motion;
   s.sameDevice=owners;
   s.sourceLayoutsVerified=owners;
+  // Converter creates a separately owned R8G8B8A8_STORAGE image in GENERAL.
+  // Only an SDK command can populate its otherwise uninitialized pixels.
+  s.outputWritable=owners;
   if(!owners||!sourceFrame||!generation||!oldClip||!nowClip)return s;
   s.measuredCadence=std::isfinite(measuredFrameTimeMs)&&
     measuredFrameTimeMs>=4.f&&measuredFrameTimeMs<=250.f;
