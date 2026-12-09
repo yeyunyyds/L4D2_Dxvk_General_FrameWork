@@ -29,6 +29,7 @@ struct CapturedPhases {
    depth.frame==beforeHud.frame&&
    depth.sequence<beforeHud.sequence&&
    depth.width==beforeHud.width&&depth.height==beforeHud.height&&
+   depth.rtFormat==beforeHud.rtFormat&&
    depth.depthFormat==beforeHud.depthFormat;
  }
  void clear() noexcept {depth={};beforeHud={};}
