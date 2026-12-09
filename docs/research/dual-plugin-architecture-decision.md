@@ -1,0 +1,38 @@
+# LDGF dual-plugin architecture decision — 2026-12-08
+
+Status: adopted for the research branch; **not yet a working end-to-end consumer**.
+
+## Components and ownership
+
+1. **x86 L4N producer plugin, in left4dead2.exe**: observe Source main view, Studio instances, stable EHANDLE with serial, model revision, bone-to-world poses, material/mesh references and exact source draw phase. Emit bounded typed semantic messages. Do not transmit whole images or borrowed game pointers. A successful send means publication, not x64 GPU acceptance.
+2. **LDB v1.3.6 Client/IPC + x64 Host**: stable D3D9 proxy and command transport. The official release remains unchanged. A version-pinned experimental adapter may be used for necessary capabilities without modifying the released binaries.
+3. **LDGF x64 Host extension loaded in the LDB Host process**: receive typed messages; bind exact frame/generation/sequence to actual D3D9 execution; own geometry cache, previous/current pose history, compute command submission, GPU leases and validity masks. The Host plugin and DXVK reside in the same process; DXVK is *not* a downstream process or a generic plugin loader.
+4. **DXVK x64/Vulkan**: execute real D3D9 rendering and own Vulkan image/queue resources. The Host extension may use supported interop only when its exact lifetime, layout and queue semantics are established.
+5. **Consumers**: existing official FSR3 + Asteria frame generation consumes valid motion/depth/scene products; a future RT backend consumes the shared model geometry, instance, material and transform data. Neither algorithm belongs inside the x86 producer or the generic scene core.
+
+## Confirmed *repository* interfaces; release qualification pending
+
+- The checked-in `integration/host_extension/host_extension_client_api.h` defines a versioned x86 D3D9 device `IStream::Activate/Submit(channel,type,data,size)`, maximum message payload 16,384 bytes.
+- The checked-in `host_extension_api.h` declares V1 lifecycle events and a separate `OnMessage` export. `tools/host_extension/host.cpp` implements `LDBHostExtensionGetApiV1` and `LDBHostExtensionOnMessageV1`.
+- `diagnostic_wire.h` already defines Type3 Version2 verified EHANDLE/bone pose messages. Preserve and extend these contracts; **do not add another parallel semantic IPC stream** without evidence it is necessary.
+- These checked-in headers and historical test builds alone do not prove every interface, callback order or GPU queue lease is present and functioning in the independently released LDB v1.3.6. Before deploying, compare the exact matching official Client/Host binaries/API and test callbacks in-game. Don't silently substitute pinned v1.3.4 fixtures for the current release.
+
+## Runtime consumer qualification
+
+`integration/semantic/runtime_capabilities.h` is a portable **policy contract**, not an authority or an implementation that automatically sets capability bits. It separately gates:
+- Transport: both plugins active, ordered messages, producer packet sequence explicitly echoed at Host receipt.
+- Motion: transport plus validated instance/pose, native main-world draw phase, retained geometry revision, aligned visible depth, GPU queue and lifetime.
+- FrameGeneration: motion plus a proven presenter. FSR3 must fail closed when its motion input is missing; this does not require disabling legacy GF fallback.
+- RayTracingScene: scene geometry, verified identity and transforms, queue/lifetime, independent of scene-depth requirement for a motion buffer. RT still needs texture/material fidelity and real BLAS/TLAS build; passing the basic scene gate is not a complete RT implementation.
+
+**Do not call independent host callback counts, Bridge UIDs, Source frame IDs, or VkImage handles equivalent.** The sequence echo requires a future packet/receipt integration. Until the proper x86 producer + Host code actually checks each predicate, all runtime bits should remain unset.
+
+## Next implementation milestones
+
+1. Verify the current LDB v1.3.6 extension ABI in installed binaries / matching source; check client Submit, host OnMessage and event ordering against a trace. No modification to official LDB.
+2. Reuse the VerifiedPose producer/Host path and give each semantic packet a stable explicit frame/generation/sequence receipt. Only verified source submissions can enter Scene Core.
+3. Move owned geometry/pose into a shared GPU Scene Core; prove current/previous matrix space and visibility, without assuming same render-target identity at world-depth and pre-UI stages.
+4. Render real Vulkan motion vectors to a private output and compare against known animation/occlusion before integrating the existing GF FSR3/Asteria leases.
+5. Add material/mesh revision data suitable for an eventual BLAS/TLAS consumer. Don't build RT output or a second swapchain/FG provider prematurely.
+
+Default-disabled, research branch only. Official LDB and shipped GF unchanged.
