@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include "diagnostic_wire.h"
+
+// New producer-generated frame envelope for the EXISTING typed extension channel.
+// An observation identifies a capture; it is NOT a verified engine phase, GPU
+// snapshot or authenticated renderer lease. Host must bind execution separately.
+namespace ldgf_bridge {
+constexpr uint32_t FrameEnvelopeType=5,FrameEnvelopeVersion=1;
+constexpr uint32_t FrameMain=1,FrameWorldDepth=2,FrameBeforeHud=3,
+                   FrameInvalidate=4;
+#pragma pack(push,4)
+struct FrameEnvelope {
+ uint32_t version=FrameEnvelopeVersion,kind=0;
+ uint32_t generation=0,width=0,height=0,flags=0;
+ uint64_t frame=0,sequence=0,view=0;
+ uint64_t producer=0;
+};
+#pragma pack(pop)
+static_assert(sizeof(FrameEnvelope)==56,"LDGF frame envelope V1 layout");
+static_assert(sizeof(FrameEnvelope)<=16384,"existing extension message limit");
+} // namespace ldgf_bridge
