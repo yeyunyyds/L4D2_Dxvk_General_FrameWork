@@ -35,6 +35,11 @@ int main(){
  Pose oldParsed{};
  check(pose(&legacy,sizeof(legacy.h)+96u,oldParsed));
  ldgf_host_pose::Frame previous{},current{};
+ ldgf_host_pose::Frame refused{};
+ check(!ldgf_host_pose::addAssociated(refused,parsed,false));
+ check(refused.count==0);
+ check(ldgf_host_pose::addAssociated(refused,parsed,true));
+ check(refused.count==1);
  check(!previous.add(oldParsed));
  check(previous.add(parsed));previous.frame=1;
  auto later=parsed;later.h.view=101;later.matrices[0]=2.f;
