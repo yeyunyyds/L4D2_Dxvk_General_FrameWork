@@ -55,7 +55,7 @@ inline bool gpuPilotEnabled() noexcept {
  static const bool enabled=[]() noexcept {
   wchar_t v[3]{};
   const DWORD n=GetEnvironmentVariableW(L"LDGF_SEMANTIC_GPU_SCENE_PILOT",v,3);
-  return n==1&&v[0]==L'1'&&v[1]==L'\\0';
+  return n==1&&v[0]==L'1'&&v[1]==L'\0';
  }();
  return enabled;
 }
