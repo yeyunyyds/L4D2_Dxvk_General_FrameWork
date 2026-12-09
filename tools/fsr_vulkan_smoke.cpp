@@ -24,7 +24,10 @@ VKAPI_ATTR VkBool32 VKAPI_CALL
 validation(VkDebugUtilsMessageSeverityFlagBitsEXT severity,
            VkDebugUtilsMessageTypeFlagsEXT,
            const VkDebugUtilsMessengerCallbackDataEXT *data, void *) {
-  if (severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT)
+  // Treat warnings as failures too: Vulkan descriptor pool miscounts may
+  // only be reported as warnings by the validation layer.
+  if (severity & (VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
+                  VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT))
     ++validationErrors;
   std::cerr << data->pMessage << '\n';
   return VK_FALSE;
