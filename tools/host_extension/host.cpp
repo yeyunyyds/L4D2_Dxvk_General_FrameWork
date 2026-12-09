@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../../integration/host_extension/host_extension_api.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
+#include "../../integration/host_extension/frame_envelope.h"
 #include "depth_gpu.h"
 #include "pose_candidate.h"
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
@@ -678,6 +679,22 @@ extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV1(uint32_t v
 extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const ldb_host::Message* m){
  if(!m||m->size!=sizeof(*m)||m->version!=ldb_host::Version||m->channel!=ldgf_bridge::Channel||!m->device||!logFile)return;
  auto* s=find(m->deviceId);if(!s)return;
+ if(m->type==ldgf_bridge::FrameEnvelopeType){
+  ldgf_bridge::FrameEnvelope f{};
+  if(!ldgf_bridge::frameEnvelope(m->data,m->bytes,f)){
+   ++s->rejected;return;
+  }
+  // Observe source claims only; no assumption that the producer's
+  // generation or packet sequence equals Bridge Host event/command UIDs.
+  std::fprintf(logFile,
+   "LDGF_FRAME_ENVELOPE device=%u host_generation=%u uid=%u producer=%llu producer_generation=%u producer_frame=%llu producer_sequence=%llu kind=%u view=%llu extent=%u,%u source_claimed=1 render_phase_verified=0 gpu_lease=0\\n",
+   s->id,s->generation,m->uid,
+   static_cast<unsigned long long>(f.producer),f.generation,
+   static_cast<unsigned long long>(f.frame),
+   static_cast<unsigned long long>(f.sequence),f.kind,
+   static_cast<unsigned long long>(f.view),f.width,f.height);
+  return;
+ }
  if(m->type==ldgf_bridge::CameraType){
   ldgf_bridge::Camera c{};
   if(!ldgf_bridge::camera(m->data,m->bytes,c)||c.view<s->view){++s->rejected;return;}
