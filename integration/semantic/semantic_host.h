@@ -117,6 +117,7 @@ inline void submit(uint64_t id,const void* bytes,size_t size) noexcept {
   const bool decoded=wire::decode(static_cast<const uint8_t*>(bytes),size,m);
   if(!decoded||!b.observer.marker(m)){
     b.surfaces.clear();
+    if(!decoded)b.observer.invalidate();
     const auto n=b.observer.stats().rejected;
     if(n<=4||(n%120)==0)report(id,b,"reject");
     return;
@@ -129,7 +130,7 @@ inline void submit(uint64_t id,const void* bytes,size_t size) noexcept {
   const auto sample=inspect(b,m);
   ++b.metadataSamples;
   if(!sample.valid()||!b.observer.matchesCameraExtent(sample.width,sample.height)){
-    ++b.metadataRejected;b.surfaces.clear();return;
+    ++b.metadataRejected;b.surfaces.clear();b.observer.invalidate();return;
   }
   if(m.kind==wire::Kind::WorldDepth)b.surfaces.depth=sample;
   else {
@@ -137,7 +138,9 @@ inline void submit(uint64_t id,const void* bytes,size_t size) noexcept {
     if(b.surfaces.candidate()){
       ++b.metadataPairs;
       captureScene(b,sample); // separately opted-in, at most once
-    }else ++b.metadataRejected;
+    }else {
+      ++b.metadataRejected;b.surfaces.clear();b.observer.invalidate();
+    }
   }
 }
 inline void present(uint64_t id,HRESULT hr) noexcept {
