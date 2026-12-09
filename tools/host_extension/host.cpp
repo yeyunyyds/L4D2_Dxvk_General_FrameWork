@@ -13,6 +13,7 @@
 #include "fsr_trial_stage.h"
 #include "fsr_sdk_context_probe.h"
 #include "fsr_empty_queue_probe.h"
+#include "fsr_sdk_input_lease.h"
 #include "fsr_near_contract.h"
 #endif
 #endif
@@ -402,6 +403,29 @@ void WINAPI onEvent(const ldb_host::Event* e){
          unsigned(handoff.nearProtectionDisabled),unsigned(handoff.sameDevice),
          unsigned(handoff.conversionFenced),unsigned(handoff.projection),
          unsigned(handoff.sdkReady()));
+        // The image count is NOT an SDK input lease. Only independently
+        // observed facts enter this bitmask; no inferred world/HUD phase,
+        // borrowed-image transition or pinned consumer lifetime is claimed.
+        ldgf_fsr_lease::Admission leaseGate;
+        ldgf_fsr_lease::Evidence lease{};
+        lease.generation=s->generation;
+        lease.view=receipt.view;
+        lease.presentTicket=receipt.presentUid;
+        const auto snapshotOwner=s->trialSnapshot->resources();
+        lease.deviceIdentity=static_cast<uint64_t>(
+          reinterpret_cast<uintptr_t>(snapshotOwner.device));
+        lease.queueIdentity=static_cast<uint64_t>(
+          reinterpret_cast<uintptr_t>(snapshotOwner.queue));
+        if(handoff.sameDevice)lease.passed|=ldgf_fsr_lease::SameDevice|
+                                                 ldgf_fsr_lease::UniqueImages;
+        if(handoff.conversionFenced)lease.passed|=ldgf_fsr_lease::FencedCopies;
+        if(state==ldgf_fsr_pair::Result::Adjacent)
+          lease.passed|=ldgf_fsr_lease::MonotonicPresent;
+        const uint32_t blockers=leaseGate.missing(lease);
+        std::fprintf(logFile,
+          "LDGF_FSR_RECORD_PREFLIGHT generation=%u view=%u blockers=%03x eligible=%u sdk_recorded=0 sdk_dispatch=0\n",
+          s->generation,receipt.view,blockers,
+          unsigned(leaseGate.inspect(lease)==ldgf_fsr_lease::Decision::Eligible));
         // Distinct manual opt-in. This tests SDK context creation only;
         // no trialDispatch, no command buffer, and no generated Present.
         if(handoff.sameDevice&&!s->trialContextAttempted&&
