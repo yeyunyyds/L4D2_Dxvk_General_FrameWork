@@ -205,6 +205,8 @@ jobs:
           /tmp/semantic_pose_motion_admission
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_geometry_motion_reference_cases.cpp -o /tmp/semantic_geometry_motion_reference
           /tmp/semantic_geometry_motion_reference
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_native_geometry_binding_cases.cpp -o /tmp/semantic_native_geometry_binding
+          /tmp/semantic_native_geometry_binding
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Iintegration/semantic tests/semantic_pose_cases.cpp -o /tmp/semantic_pose_cases
           /tmp/semantic_pose_cases
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -Itools/studio_observer tests/semantic_studio_layout_cases.cpp -o /tmp/semantic_studio_layout_cases
