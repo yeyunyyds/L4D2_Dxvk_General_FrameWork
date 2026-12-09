@@ -86,7 +86,7 @@ ULONG Direct3DDevice9Ex_LSS<EnableSync>::AddRef()''')
          '        ldgf::semantic::host::swapPresent(pD3DDeviceForFg,pSwapChain,hresult);\n        if (pD3DDeviceForFg) pD3DDeviceForFg->Release();')
     # Keep the semantic core self-contained; only the adapter knows Bridge.
     for role,names in [('client',['semantic_camera.h','frame_coordinator.h','semantic_wire.h','semantic_api.h','semantic_client.h']),
-                       ('server',['semantic_camera.h','frame_coordinator.h','semantic_wire.h','boundary_observer.h','semantic_host.h'])]:
+                       ('server',['semantic_camera.h','frame_coordinator.h','semantic_wire.h','boundary_observer.h','semantic_surface_witness.h','semantic_host.h'])]:
         folder=src/role
         for name in names:
             dest=folder/'semantic'/name
