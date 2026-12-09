@@ -694,3 +694,20 @@ towards real scene color, not an authorization for FSR3 Dispatch.
 A later step must connect an authenticated engine producer to the
 Bridge marker, then transfer the exact owned source snapshot and GPU
 completion proof into the Host frame graph.
+
+## P8-F one-shot GPU scene copy failure diagnostics
+
+The experimental Bridge server now records GPU pilot result codes and HRESULT in the existing LDGF_SEMANTIC log. The codes are:
+
+- 0: not attempted (including a missing producer or default-disabled setting).
+- 1: GetRenderTarget(0) failed or returned null.
+- 2: GetDesc failed or source extent, format, or MSAA did not match.
+- 3: CreateRenderTarget failed or returned null.
+- 4: StretchRect returned failure.
+- 5: StretchRect accepted a GPU-only copy into a private D3D9 surface.
+
+The corresponding fields are gpu_pilot_result and gpu_pilot_hr, alongside the original gpu_pilot_attempted and gpu_pilot_copied. A successful StretchRect is not a GPU fence, Vulkan ownership lease, or HUD-free proof.
+
+Only with the explicitly opt-in semantic Bridge build, set LDGF_SEMANTIC_GPU_SCENE_PILOT=1 before launching the game to permit one attempt per device. Capture LDGF_SEMANTIC logs through primary Present. If unmarked grows and surface_samples stays zero, the missing game-side producer remains the blocking dependency.
+
+Current repository integration supplies the IBoundaryStream client transport and Bridge receiver but does not certify an engine render-stage producer for Main, WorldDepth, and SceneBeforeHud. The read-only game probe collects interface and label candidates, not authenticated runtime hook order. Keep observer_only=1, gpu_copy_fenced=0, hud_phase_certified=0 and FSR3 Dispatch disabled until source provenance and Vulkan lifetime ownership are demonstrated.
