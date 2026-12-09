@@ -36,3 +36,12 @@ Status: adopted for the research branch; **not yet a working end-to-end consumer
 5. Add material/mesh revision data suitable for an eventual BLAS/TLAS consumer. Don't build RT output or a second swapchain/FG provider prematurely.
 
 Default-disabled, research branch only. Official LDB and shipped GF unchanged.
+
+## Current implementation checkpoint
+
+- Confirmed separately that the official LDB repository is `yeyunyyds/L4D2_Dxvk_32to64_Bridge`. Its current main Git tree does not expose the experimental `integration/host_extension` headers or a visible HostPlugins source entry. This observation is about the checked-in tree **only**, not proof that compiled v1.3.6 artifacts lack an extension facility. Do not claim official release ABI compatibility until it is checked against exact released binaries or the build source manifest.
+- The prior CI #280 failed solely in native Strict C++17 test execution: workflow text contained literal backslash-n characters that appended the next command to the g++ arguments. The native workflow script was corrected.
+- `integration/host_extension/frame_envelope.h` now defines Type 5 / Version 1, a strict 56-byte claimed producer frame + generation + view + source-local sequence marker using the **existing** LDGF extension channel. Existing Type 3 VerifiedPose is unchanged.
+- The frame envelope is not yet emitted by the L4N observer or consumed by the x64 Host. It is a preparatory wire contract, not a live-frame receipt; do not set runtime capability flags merely from decoding it. In particular, its source-local sequence must not be compared numerically to unrelated LDB command UIDs. A future Host receipt must explicitly echo the producer's sequence and independently attest ordered command execution before using `runtime_capabilities.h`.
+
+Next commit must connect these messages in a version-pinned experimental Producer and Host and measure real ordering without changing official LDB. If the actual v1.3.6 release lacks the required extension exports, qualify a minimal isolated adapter build before enabling any real semantic consumer.
