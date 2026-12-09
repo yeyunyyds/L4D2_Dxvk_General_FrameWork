@@ -69,13 +69,13 @@ jobs:
         shell: pwsh
         run: |
           $client = '.deps/dxvk-remix/bridge/_ldgf_x86/src/client/d3d9.dll'
-          $host = '.deps/dxvk-remix/bridge/_ldgf_x64/src/server/L4D2Bridge64.exe'
-          foreach ($file in @($client,$host)) {
+          $hostExe = '.deps/dxvk-remix/bridge/_ldgf_x64/src/server/L4D2Bridge64.exe'
+          foreach ($file in @($client,$hostExe)) {
             if (-not (Test-Path $file)) { throw "Missing binary: $file" }
           }
           New-Item -ItemType Directory -Force research-bridge/bin/.l4d2bridge | Out-Null
           Copy-Item $client research-bridge/bin/dxvk_d3d9.dll
-          Copy-Item $host research-bridge/bin/.l4d2bridge/L4D2Bridge64.exe
+          Copy-Item $hostExe research-bridge/bin/.l4d2bridge/L4D2Bridge64.exe
           @'
           LDGF-only v1.3.6-derived experimental Bridge adapter.
           Contains matching x86 Client and x64 Host; NOT game-ready alone.
@@ -84,7 +84,7 @@ jobs:
           Opt-in server.plugins = True in research-only Bridge configuration.
           Do not mix with official LDB Client or Host. Local offline testing only.
           '@ | Set-Content research-bridge/EXPERIMENTAL-README.txt
-          Get-FileHash $client,$host -Algorithm SHA256 |
+          Get-FileHash $client,$hostExe -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash.ToLower())  $($_.Path)" } |
             Set-Content research-bridge/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
