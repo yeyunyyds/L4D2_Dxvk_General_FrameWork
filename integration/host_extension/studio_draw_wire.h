@@ -27,7 +27,11 @@ inline bool studioDraw(const void* data,size_t n,StudioDraw& out) noexcept {
   validRefEHandle(candidate.refEHandle)&&
   candidate.checksum&&candidate.bones&&candidate.bones<=MaxBones&&
   candidate.clientClass&&candidate.handleStatus==6u&&
-  candidate.callerRva!=0&&candidate.callerRva!=0xffffffffu;
+  // Exact studiorender.dll callback RVAs from the pinned x86 experiment:
+  // single DrawModel and direct Array2, NOT queued Array2 (0x681ce).
+  ((candidate.kind==0u&&candidate.callerRva==0x6a35du)||
+   (candidate.kind==2u&&candidate.callerRva==0x6a7a1u&&
+    candidate.studioFlags==1u));
  out=valid?candidate:StudioDraw{};
  return valid;
 }
