@@ -9,6 +9,9 @@
 #include <cstring>
 #include <cmath>
 #include <memory>
+#include <execinfo.h>
+#include <csignal>
+#include <unistd.h>
 namespace {
 struct RawImage {
  Driver& d;
@@ -70,19 +73,24 @@ struct RawImage {
 };
 void run(const char* library){
  W=320;H=192;
+ std::cerr<<"phase=driver_start\\n";
  Driver d(true,true,-1,true);
+ std::cerr<<"phase=driver_ready\\n";
  void* dl=dlopen(library,RTLD_NOW|RTLD_LOCAL);
  if(!dl){const char* why=dlerror();throw std::runtime_error(why?why:"trial dlopen failure");}
  using TrialGet=const ldgf_fsr_trial::Api*(*)(uint32_t);
  auto legacy=reinterpret_cast<LdbFsrGetApi>(dlsym(dl,"LdbFsrGetInterface"));
  auto experimental=reinterpret_cast<TrialGet>(dlsym(dl,"LdgfFsrGetTrialInterface"));
  if(!legacy||!experimental)throw std::runtime_error("trial ABI exports not found");
+ std::cerr<<"phase=api_loaded\\n";
  const auto* api=legacy(LDB_FSR_API_VERSION);
  const auto* trial=experimental(ldgf_fsr_trial::Version);
  if(!api||!trial||!trial->dispatch||!api->create||!api->destroy)
   throw std::runtime_error("native trial ABI not available");
  void* ctx=nullptr;char error[512]{};
+ std::cerr<<"phase=create_start\\n";
  int status=api->create(d.device,d.physical,W,H,&ctx,error,sizeof(error));
+ std::cerr<<"phase=create_return status="<<status<<"\\n";
  if(status||!ctx)throw std::runtime_error(std::string("SDK context: ")+error);
  // All nine resources are distinct. This fixture deliberately constructs
  // an independently known scene/HUD phase, unlike a live L4D2 capture.
@@ -99,9 +107,11 @@ void run(const char* library){
   std::array<RawImage*,9> resources{
    &depth,&prevDepth,&color,&prevColor,&beforeUi,&mask,&output,&nearBefore,&nearAfter
   };
+  std::cerr<<"phase=inputs_allocate_complete\\n";
   d.begin();
   for(RawImage* img:resources)img->initialize(img==&mask||img==&output);
   d.submit(); // baseline fixture images initialized and synchronized
+  std::cerr<<"phase=inputs_initialized\\n";
   LdbFsrFrame frame{};
   frame.width=W;frame.height=H;frame.frame=1;
   frame.depthFormat=VK_FORMAT_D32_SFLOAT;
@@ -127,7 +137,9 @@ void run(const char* library){
    static_cast<uint64_t>(reinterpret_cast<uintptr_t>(d.cmd));
   d.begin();
   std::memset(error,0,sizeof(error));
+  std::cerr<<"phase=trial_dispatch_start\\n";
   status=trial->dispatch(ctx,d.cmd,&frame,&proof,error,sizeof(error));
+  std::cerr<<"phase=trial_dispatch_return status="<<status<<"\\n";
   if(status!=0)throw std::runtime_error(std::string("trial dispatch: ")+error);
   // No generated Present; complete Vulkan recording/submission once.
   vkcheck(vkEndCommandBuffer(d.cmd),"trial end recording");
@@ -136,20 +148,25 @@ void run(const char* library){
   vkcheck(vkCreateFence(d.device,&fi,nullptr,&fence),"trial fence");
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount=1;si.pCommandBuffers=&d.cmd;
+  std::cerr<<"phase=submit_start\\n";
   vkcheck(vkQueueSubmit(d.queue,1,&si,fence),"trial submit");
   if(vkWaitForFences(d.device,1,&fence,VK_TRUE,5000000000ull)!=VK_SUCCESS)
    std::_Exit(3); // cannot free in-flight SDK resources
   vkDestroyFence(d.device,fence,nullptr);
+  std::cerr<<"phase=fence_retired\\n";
   if(validationErrors.load())throw std::runtime_error("trial validation errors");
   // The SDK caches borrowed VkImageViews. Destroy them BEFORE destroying
   // synthetic VkImages; the command fence has already retired.
+  std::cerr<<"phase=destroy_start\\n";
   api->destroy(ctx);ctx=nullptr;
+  std::cerr<<"phase=destroy_complete\\n";
  }
  if(dlclose(dl)!=0)throw std::runtime_error("trial library close");
  std::cout<<"FSR3 native trial dispatch: synthetic frame GPU submitted and retired, validation errors 0\n";
 }
 } // namespace
 int main(int argc,char** argv){
+ std::signal(SIGSEGV,[](int){void* frames[60];int n=backtrace(frames,60);backtrace_symbols_fd(frames,n,STDERR_FILENO);_exit(139);});
  try{
   if(argc!=2)throw std::runtime_error("usage: fsr-trial-vulkan-smoke native.so");
   run(argv[1]);return 0;
