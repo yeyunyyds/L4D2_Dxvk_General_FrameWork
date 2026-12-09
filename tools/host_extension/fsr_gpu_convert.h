@@ -344,11 +344,11 @@ class Converter {
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount=1;si.pCommandBuffers=&cmd;
   interop->LockSubmissionQueue();
+  pending=true;
   const VkResult submitted=vkQueueSubmit(queue,1,&si,fence);
   interop->ReleaseSubmissionQueue();
   ldgf_depth::check(submitted,"FSR overlay submit");
-  pending=true;
-  ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),
+  ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,250000000ull),
                     "FSR overlay fence");
   pending=false;
   ldgf_depth::check(vkResetFences(device,1,&fence),"FSR overlay fence reset");
@@ -416,11 +416,11 @@ class Converter {
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount=1;si.pCommandBuffers=&cmd;
   interop->LockSubmissionQueue();
+  pending=true;
   const VkResult submitted=vkQueueSubmit(queue,1,&si,fence);
   interop->ReleaseSubmissionQueue();
   ldgf_depth::check(submitted,"FSR input submit");
-  pending=true;
-  ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull),
+  ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,250000000ull),
                     "FSR input fence");
   pending=false;
   ldgf_depth::check(vkResetFences(device,1,&fence),"FSR input reset fence");
@@ -431,10 +431,11 @@ public:
  Converter& operator=(const Converter&)=delete;
  ~Converter(){
   if(!device)return;
-  if(pending&&interop.p&&vkQueueWaitIdle){
-   interop->LockSubmissionQueue();vkQueueWaitIdle(queue);
-   interop->ReleaseSubmissionQueue();
-  }
+  // Do not destroy any pipeline, image, descriptor or command buffer
+  // potentially referenced by an incomplete GPU submission.
+  // One-shot diagnostic only: quarantine allocations until device teardown
+  // rather than hang the main thread in unbounded vkQueueWaitIdle.
+  if(pending)return;
   if(descriptorPool&&vkDestroyDescriptorPool)vkDestroyDescriptorPool(device,descriptorPool,nullptr);
   if(pipeline&&vkDestroyPipeline)vkDestroyPipeline(device,pipeline,nullptr);
   if(layout&&vkDestroyPipelineLayout)vkDestroyPipelineLayout(device,layout,nullptr);
