@@ -194,6 +194,7 @@ bool bridgePose(const RecordSample& s,DWORD view){
   draw.bones=s.bones;draw.studioFlags=s.flags;
   draw.callerRva=studioCaller-studioBase;
   draw.clientClass=s.clientClass;draw.handleStatus=s.handleStatus;
+  std::memcpy(draw.modelName,s.modelName.data(),64);
   ldgf_bridge::StudioDraw validated{};
   if(!ldgf_bridge::studioDraw(&draw,sizeof(draw),validated)||
      !lease.send(ldgf_bridge::StudioDrawType,&validated,sizeof(validated)))return false;
