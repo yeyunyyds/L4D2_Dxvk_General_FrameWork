@@ -25,6 +25,11 @@ struct Frame {
   return false;
  }
 };
+// Producer/Host message association is required before a pose can become
+// temporal history. Old, unassociated observations remain diagnostic only.
+inline bool addAssociated(Frame& frame,const Pose& p,bool associated) {
+ return associated&&frame.add(p);
+}
 inline bool same(const Pose& a,const Pose& b){
  return a.h.version==ldgf_bridge::VerifiedPoseVersion&&
         b.h.version==ldgf_bridge::VerifiedPoseVersion&&
