@@ -43,6 +43,15 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
     oldPresent.height==now.height&&nowPresent.height==now.height&&
     oldPresent.colorFormat==now.colorFormat&&
     nowPresent.colorFormat==now.colorFormat&&
+    old.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+    now.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+    old.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+    now.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+    oldPresent.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+    nowPresent.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+    out.convertedDepthLayout==VK_IMAGE_LAYOUT_GENERAL&&
+    out.motionLayout==VK_IMAGE_LAYOUT_GENERAL&&
+    out.maskLayout==VK_IMAGE_LAYOUT_GENERAL&&
     oldPresent.color&&nowPresent.color&&
     oldPresent.color!=nowPresent.color&&
     oldPresent.color!=old.color&&oldPresent.color!=now.color&&
@@ -75,6 +84,7 @@ inline Status examine(const ldgf_fsr_snapshot::Snapshot::Resources& old,
     out.currentDepth!=out.previousDepth&&
     out.currentDepth!=out.motion&&out.previousDepth!=out.motion;
   s.sameDevice=owners;
+  s.sourceLayoutsVerified=owners;
   if(!owners||!sourceFrame||!generation||!oldClip||!nowClip)return s;
   s.measuredCadence=std::isfinite(measuredFrameTimeMs)&&
     measuredFrameTimeMs>=4.f&&measuredFrameTimeMs<=250.f;
