@@ -686,13 +686,16 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   }
   // Observe source claims only; no assumption that the producer's
   // generation or packet sequence equals Bridge Host event/command UIDs.
+  const bool cameraViewMatches=f.kind==ldgf_bridge::FrameObservedView&&
+     f.view==s->view;
   std::fprintf(logFile,
-   "LDGF_FRAME_ENVELOPE device=%u host_generation=%u uid=%u producer=%llu producer_generation=%u producer_frame=%llu producer_sequence=%llu kind=%u view=%llu extent=%u,%u flags=%u source_claimed=1 native_frame_verified=0 render_phase_verified=0 gpu_lease=0\n",
+   "LDGF_FRAME_ENVELOPE device=%u host_generation=%u uid=%u producer=%llu producer_generation=%u producer_frame=%llu producer_sequence=%llu kind=%u view=%llu extent=%u,%u flags=%u camera_view_match=%u source_claimed=1 native_frame_verified=0 render_phase_verified=0 gpu_lease=0\n",
    s->id,s->generation,m->uid,
    static_cast<unsigned long long>(f.producer),f.generation,
    static_cast<unsigned long long>(f.frame),
    static_cast<unsigned long long>(f.sequence),f.kind,
-   static_cast<unsigned long long>(f.view),f.width,f.height,f.flags);
+   static_cast<unsigned long long>(f.view),f.width,f.height,f.flags,
+   unsigned(cameraViewMatches));
   return;
  }
  if(m->type==ldgf_bridge::CameraType){
