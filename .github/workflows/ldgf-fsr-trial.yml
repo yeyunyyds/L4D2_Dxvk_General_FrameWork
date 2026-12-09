@@ -50,6 +50,10 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           set -euo pipefail
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          unset VK_LOADER_DRIVERS_SELECT
+          export VK_DRIVER_FILES="$icd"
           mkdir -p .research/fsr-vulkan/ci-smoke
           timeout 150s .research/fsr-vulkan/fsr_vulkan_smoke .research/fsr-vulkan/ci-smoke | tee .research/fsr-vulkan/ci-smoke/console.log
           grep -q '"status":"passed"' .research/fsr-vulkan/ci-smoke/console.log
@@ -71,6 +75,10 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           set -euo pipefail
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          unset VK_LOADER_DRIVERS_SELECT
+          export VK_DRIVER_FILES="$icd"
           c++ -std=c++17 -O2 -Wno-missing-field-initializers -Itools -I.research/sources/vulkan_headers/include tools/fsr_trial_backend_vulkan_smoke.cpp -lvulkan -ldl -o .research/fsr-backend/native-ldgf-trial/fsr_trial_backend_vulkan_smoke
           testbin=".research/fsr-backend/native-ldgf-trial/fsr_trial_backend_vulkan_smoke"
           library="$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)"
