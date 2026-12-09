@@ -19,7 +19,7 @@ def pe_machine(raw):
     if len(raw)<512 or raw[:2]!=b"MZ":
         return None
     offset=int.from_bytes(raw[0x3c:0x40],"little")
-    if offset<64 or offset+6>len(raw) or raw[offset:offset+4]!=b"PE\\x00\\x00":
+    if offset<64 or offset+6>len(raw) or raw[offset:offset+4]!=bytes([80,69,0,0]):
         return None
     return int.from_bytes(raw[offset+4:offset+6],"little")
 def assemble(bridge,producer,host,output):
