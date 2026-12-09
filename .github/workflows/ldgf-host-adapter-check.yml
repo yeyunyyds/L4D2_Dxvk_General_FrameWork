@@ -1,0 +1,35 @@
+name: LDGF pinned custom LDB Host adapter
+on:
+  push:
+    branches: [research/source-semantic-fg]
+    paths:
+      - 'integration/ldb/host-extension-adapter.lock.json'
+      - 'integration/host_extension/host_extension_api.h'
+      - 'integration/host_extension/host_extension_client_api.h'
+      - 'scripts/verify_ldgf_host_adapter.py'
+      - 'scripts/prepare_ldgf_host_adapter.py'
+      - 'tests/test_ldgf_host_adapter.py'
+      - '.github/workflows/ldgf-host-adapter-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pinned-custom-adapter:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout LDGF research branch
+        uses: actions/checkout@v4
+      - name: Checkout exact previous plugin-enabled LDB experiment
+        uses: actions/checkout@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: 84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee
+          path: .research/ldgf-v136-host-extension
+          persist-credentials: false
+      - name: Compare pinned adapter patch and both shared plugin ABI headers
+        run: python scripts/verify_ldgf_host_adapter.py --source .research/ldgf-v136-host-extension
+      - name: Run existing original LDB plugin interface contract test
+        working-directory: .research/ldgf-v136-host-extension
+        run: python -m unittest discover -s tests -p test_host_extension.py -v
+      - name: Run LDGF ABI drift regression
+        run: python -m unittest discover -s tests -p test_ldgf_host_adapter.py -v
