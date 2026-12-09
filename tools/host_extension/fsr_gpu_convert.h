@@ -466,6 +466,9 @@ public:
   bool neutralNearProtectedOff=false;
   VkFormat neutralFormat=VK_FORMAT_UNDEFINED;
   VkImageLayout neutralLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+  VkImageLayout convertedDepthLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+  VkImageLayout motionLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+  VkImageLayout maskLayout=VK_IMAGE_LAYOUT_UNDEFINED;
   VkImageLayout layout=VK_IMAGE_LAYOUT_GENERAL;
   uint32_t width=0,height=0;
   bool fenceComplete=false,historyUsed=false;
@@ -474,8 +477,13 @@ public:
   return {device,queue,depthPrevious.image,depthCurrent.image,
           motion.image,output.image,overlayMask.image,
           neutralNearBefore.image,neutralNearAfter.image,completed,
-          neutralNearBefore.format,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-          VK_IMAGE_LAYOUT_GENERAL,width,height,completed,usedHistory};
+          neutralNearBefore.format,
+          completed?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,
+          completed?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
+          completed?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
+          completed?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
+          completed?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
+          width,height,completed,usedHistory};
  }
  Result run(IDirect3DDevice9* d,const Resources& previous,
             const Resources& current,const Resources& present,
