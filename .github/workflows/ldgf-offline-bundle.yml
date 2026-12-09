@@ -53,5 +53,6 @@ jobs:
         with:
           name: ldgf-dual-plugin-offline-experiment
           path: output/LDGF-Offline-Experiment/
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
