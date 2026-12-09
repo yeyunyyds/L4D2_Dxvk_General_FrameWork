@@ -19,6 +19,8 @@ int main(){
  a.beforeHud.sequence=5;assert(!a.candidate());
  a.beforeHud=sample(4,6);assert(!a.candidate());
  a.beforeHud=sample(3,6);
+ a.beforeHud.rtFormat=22;assert(!a.candidate());
+ a.beforeHud=sample(3,6);
  a.beforeHud.depthFormat=99;assert(!a.candidate());
  a.beforeHud=sample(3,6);
  a.beforeHud.width=1279;assert(!a.candidate());
@@ -27,6 +29,12 @@ int main(){
  a.beforeHud=sample(3,6);
  a.depth.hasDepth=false;assert(!a.candidate());
  a.depth=sample(3,5);
+ assert(a.candidate());
+ a.beforeHud=sample(3,6);
+ a.beforeHud.device=7;assert(!a.candidate());
+ a.beforeHud=sample(3,6);
+ a.beforeHud.generation=3;assert(!a.candidate());
+ a.beforeHud=sample(3,6);
  assert(a.candidate());
  a.clear();assert(!a.candidate());
  return 0;
