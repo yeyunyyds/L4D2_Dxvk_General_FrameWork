@@ -28,6 +28,20 @@ LDGF_POSE_LEGACY device=3 generation=2 uid=19 view=23 kind=2 identity_hash=abcd 
         self.assertEqual(r["correlation_rejections"],{"correlation_4":1})
         self.assertEqual(r["legacy_unverified_poses"],1)
         self.assertFalse(r["native_present_verified"])
+    def test_pose_pair_and_unavailable_depth_not_gpu_motion(self):
+        sample="""LDGF_POSE_PAIRS view=3 frame=25 pairs=4 bones=335 moving_pairs=3 raw_handle_witness=1 certified=0
+LDGF_DEPTH_MARKER view=3 uid=42 kind=2 call=1 flags=0 available=0 extent=0,0 format=0
+LDGF_MOTION_ADMISSION view=3 frame=25 pairs=4 missing=0x1fc gpu_raster=0 fsr_dispatch=0
+"""
+        report=summarize(sample)
+        self.assertEqual(report["pose_pair_observations"],1)
+        self.assertEqual(report["paired_instance_observations"],4)
+        self.assertEqual(report["moving_paired_instance_observations"],3)
+        self.assertEqual(report["depth_markers"],1)
+        self.assertEqual(report["depth_available_markers"],0)
+        self.assertEqual(report["motion_admission_evaluations"],1)
+        self.assertEqual(report["motion_admitted"],0)
+        self.assertFalse(report["gpu_motion_verified"])
     def test_other_phases_not_counted_as_observed_view(self):
         sample="LDGF_FRAME_ENVELOPE device=1 host_generation=1 uid=2 kind=2 view=1 camera_view_match=1 correlation=0\n"
         self.assertEqual(summarize(sample)["observed_view_envelopes"],0)
