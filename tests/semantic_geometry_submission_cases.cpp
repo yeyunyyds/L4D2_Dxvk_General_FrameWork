@@ -128,6 +128,22 @@ int main(){
  Batch nativeBatch{};
  check(prepareNative(newNative,oldNative,obs,nativeProof,cache,canonical,nativeBatch)==Status::Prepared
        &&nativeBatch.valid(),"native handle matched palette and geometry");
+ ldgf_bridge::Pose witness{};
+ witness.h.version=ldgf_bridge::VerifiedPoseVersion;
+ witness.h.view=77; // RenderView ordinal, not the stable native view class
+ witness.h.kind=0;witness.h.identity=obs.refEHandle;
+ witness.h.checksum=obs.revision.checksum;witness.h.bones=1;
+ witness.h.lod=obs.lod;witness.h.body=obs.body;witness.h.skin=obs.skin;
+ witness.matrices[0]=1;
+ check(prepareNativeBound(newNative,oldNative,obs,witness,nativeProof,cache,canonical,nativeBatch)==Status::Prepared
+       &&nativeBatch.valid(),"verified pose bound to owned geometry");
+ witness.h.identity+=(1u<<12);
+ check(prepareNativeBound(newNative,oldNative,obs,witness,nativeProof,cache,canonical,nativeBatch)==Status::UnverifiedSource
+       &&!nativeBatch.valid(),"recycled handle rejected even with old history");
+ witness.h.identity=obs.refEHandle;witness.h.bones=2;
+ check(prepareNativeBound(newNative,oldNative,obs,witness,nativeProof,cache,canonical,nativeBatch)==Status::UnverifiedSource
+       &&!nativeBatch.valid(),"wrong palette size rejected");
+ witness.h.bones=1;
  nativeProof.opaqueDepthWriteVerified=false;
  check(prepareNative(newNative,oldNative,obs,nativeProof,cache,canonical,nativeBatch)==Status::UnverifiedSource
        &&!nativeBatch.valid(),"opaque request is not depth coverage");
