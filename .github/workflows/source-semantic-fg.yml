@@ -66,6 +66,8 @@ on:
       - 'tools/host_extension/fsr_present_cadence.h'
       - 'tests/semantic_fsr_present_cadence_cases.cpp'
       - 'tests/semantic_fsr_nonblocking_gpu_policy.py'
+      - 'tools/host_extension/fsr_retire_policy.h'
+      - 'tests/semantic_fsr_retire_policy_cases.cpp'
       - 'tests/semantic_fsr_sdk_input_lease_cases.cpp'
       - 'tools/fsr_empty_queue_vulkan_smoke.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
@@ -272,6 +274,11 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_empty_queue_vulkan_smoke.cpp -lvulkan -o /tmp/fsr-empty-queue-vulkan-smoke
           /tmp/fsr-empty-queue-vulkan-smoke
+      - name: Reject any early retirement of the captured FSR3 GPU resource graph
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_retire_policy_cases.cpp -o /tmp/semantic-fsr-retire-policy
+          /tmp/semantic-fsr-retire-policy
       - name: Enforce bounded GPU waits in opt-in snapshot and input conversion
         if: needs.changes.outputs.core == 'true'
         run: python3 tests/semantic_fsr_nonblocking_gpu_policy.py
