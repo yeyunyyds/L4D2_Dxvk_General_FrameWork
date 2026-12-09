@@ -783,7 +783,8 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   const bool parsed=verified?
       ldgf_bridge::verifiedPose(m->data,m->bytes,p):
       ldgf_bridge::pose(m->data,m->bytes,p);
-  if(!parsed||p.h.view!=s->view){++s->rejected;return;}
+  if(!parsed||p.h.view!=s->view){s->studioDraw.reset();++s->rejected;return;}
+  if(!verified)s->studioDraw.reset();
   ++s->poses;++s->poseSince;
   if(!verified){
    std::fprintf(logFile,"LDGF_POSE_LEGACY device=%u generation=%u uid=%u view=%u kind=%u identity_hash=%08x bones=%u verified_handle=0 history=0\n",
