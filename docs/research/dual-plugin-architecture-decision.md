@@ -55,3 +55,22 @@ The existing L4N Producer publishes a Camera (Type 1) followed by an unverified 
 A successful `correlation=0` proves only that the two observed messages were associated by this Host receiver. It **does not** prove native Present identity, producer truthfulness, true main-view draw coverage, mesh/pose lifetime, actual Vulkan image readiness or FSR3 SDK admission. Only Type 5 `FrameObservedView` is eligible for this correlation; no other declared phase marker can masquerade as RenderView evidence. Reset invalidates the correlator. This path is observational and adds no GPU submissions.
 
 The exact official LDB v1.3.6 release still needs extension ABI qualification. Public LDB source tree not containing the extension is not conclusive about binary exports or experimental distributions. The published v1.3.7 release does not automatically change the pinned v1.3.6 research baseline.
+
+## P8-F VerifiedPose association checkpoint
+
+The x64 Host now records `camera_envelope_associated=0/1` on the existing
+`LDGF_POSE_EHANDLE` log line. It is 1 only after a matching Camera + Type5
+observed-view envelope on the same Host device, with matching view/extent,
+increasing producer sequence and Host delivery UID. A new camera invalidates
+the old association; reset destroys it. The pose remains in the original
+bounded diagnostics history even if the association fails, so baseline
+behavior does not change. This is *association evidence*, not proven engine
+draw coverage, bone-to-bind convention or GPU visibility.
+
+CI #294: source-semantic native, Windows observer/Host, shader and engine
+tasks passed; resident-integration failed its pre-existing DXVK/Vulkan
+fixture, reporting validation issues involving image layouts and invalid image
+handles. Track this separately rather than altering the plugin ABI or
+silencing validation. Exact v1.3.6 release extension capability remains
+unverified; code-search absence in the public LDB main source does not
+prove absence in release binaries.
