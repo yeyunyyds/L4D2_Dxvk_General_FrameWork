@@ -16,16 +16,16 @@ The existing, PE-checked x86 Studio hook now publishes the new
 VerifiedPose, using the same `ldb_extension::IStream` lease and channel.
 The bounded wire transports exact raw EHANDLE (entry + serial), Studio
 RenderView ordinal, model checksum, LOD/body/skin, bone count, Studio flags,
-pinned caller RVA, and checked client class/handle status. No raw game
+pinned caller RVA, exact 64-byte model name, and checked client class/handle status. No raw game
 pointers are transported.
 
-The x64 Host keeps one pending candidate per device and uses a one-shot
-receipt that compares all pose identity and variant fields, plus increasing
+The x64 Host independently requires single DrawModel RVA 0x6a35d or direct Array2 RVA 0x6a7a1 (flags=1); the queued Array2 RVA 0x681ce is rejected.\n\nThe x64 Host keeps one pending candidate per device and uses a one-shot
+receipt that compares all pose identity and variant fields, the exact model-name bytes, plus increasing
 Host command UID. A new Camera, Reset, Present or interrupted pose clears
 the candidate; replay or wrong candidate cannot be promoted. Only an
 associated Camera/View envelope **and** matching Studio candidate can
 allow the bounded diagnostic Type3 pose into existing temporal history.
-`LDGF_STUDIO_DRAW` and `studio_draw_associated` identify results.
+`LDGF_STUDIO_DRAW` and `studio_draw_associated` identify results; the new Host log identifies itself as Schema 13.
 `scripts/analyze_ldgf_handoff.py` aggregates both counters.
 
 All values remain **Studio candidates**:
