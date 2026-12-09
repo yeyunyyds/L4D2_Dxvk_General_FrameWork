@@ -7,6 +7,7 @@ static SurfaceWitness sample(uint64_t frame,uint64_t seq){
  x.width=1280;x.height=720;
  x.rtFormat=21;x.depthFormat=75;
  x.rtSamples=x.depthSamples=0;
+ x.rtIdentity=0x1234;x.depthIdentity=0x5678;
  x.hasTarget=x.hasDepth=true;
  return x;
 }
@@ -20,6 +21,10 @@ int main(){
  a.beforeHud=sample(4,6);assert(!a.candidate());
  a.beforeHud=sample(3,6);
  a.beforeHud.rtFormat=22;assert(!a.candidate());
+ a.beforeHud=sample(3,6);
+ a.beforeHud.rtIdentity=0x9999;assert(!a.candidate());
+ a.beforeHud=sample(3,6);
+ a.beforeHud.depthIdentity=0x9999;assert(!a.candidate());
  a.beforeHud=sample(3,6);
  a.beforeHud.depthFormat=99;assert(!a.candidate());
  a.beforeHud=sample(3,6);
@@ -35,6 +40,9 @@ int main(){
  a.beforeHud=sample(3,6);
  a.beforeHud.generation=3;assert(!a.candidate());
  a.beforeHud=sample(3,6);
+ assert(a.candidate());
+ a.depth.rtIdentity=0;assert(!a.candidate());
+ a.depth=sample(3,5);
  assert(a.candidate());
  a.clear();assert(!a.candidate());
  return 0;
