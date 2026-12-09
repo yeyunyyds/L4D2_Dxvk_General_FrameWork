@@ -652,3 +652,45 @@ expensive experimental diagnostic and **not an appropriate per-frame
 production FG method**. The next engineering milestone requires
 proper asynchronous per-frame lifetime tracking tied to the DXVK
 consumer queue and engine-authenticated scene/HUD capture phases.
+
+
+## P8-E Bridge semantic source boundary → actual D3D9 surface metadata and one-shot GPU pixel copy
+
+The existing `integration/semantic` transport already has ordered
+`Main → WorldDepth → SceneBeforeHud → primary Present` marker semantics.
+Prior to this change, its Bridge receiver only validated marker syntax and
+order; it did **not** touch the D3D9 images bound when the markers arrived.
+
+The isolated `semantic_host.h` now examines the **actual server-side
+D3D9 render target 0 and bound depth stencil** at each accepted depth and
+pre-HUD marker. It records format, extent, no-MSAA and same-frame,
+same-device, increasing-sequence witnesses and rejects surface
+mismatches. The `semantic_surface_witness.h` contract and Linux tests
+are independent of Direct3D. The modified Bridge header is compiled
+against real Windows SDK D3D9 interfaces in the Host CI via a test-only
+logger shim. The pinned experimental Bridge preparation now installs
+the new header; no production LDB patch changes.
+
+There is also a separate, **default-disabled, one-shot research-only**
+GPU pixel-copy probe: set `LDGF_SEMANTIC_GPU_SCENE_PILOT=1` before
+loading the opt-in semantic Bridge server build. On the first well-formed
+`SceneBeforeHud` marker whose surface metadata matches the prior
+`WorldDepth` marker, it creates a separate non-MSAA D3D9 render target
+and calls `StretchRect` on the current RT. This records a real GPU-only
+copy at the serialized Bridge command boundary. No CPU readback, GPU
+fence wait, swapchain substitution or additional Present occurs.
+The temporary D3D surface is held through the native Present and
+released on Present/Reset/destroy. A failed copy permanently disables
+the one-shot probe for that Bridge device; ordinary gameplay does not
+enable it.
+
+**Critical remaining gap:** neither the marker producer's engine phase
+nor the resulting pixel copy is currently authenticated as an actual
+HUD-free final world image. The Bridge-side temporary image has no
+fenced Vulkan owner lease and is **not** exported to the Host SDK.
+`observer_only=1`, `gpu_copy_fenced=0` and
+`hud_phase_certified=0` remain explicit. This is a measurable stage
+towards real scene color, not an authorization for FSR3 Dispatch.
+A later step must connect an authenticated engine producer to the
+Bridge marker, then transfer the exact owned source snapshot and GPU
+completion proof into the Host frame graph.
