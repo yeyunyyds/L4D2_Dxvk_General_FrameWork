@@ -773,7 +773,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   }else{
    const bool associated=s->observedViews.verifiedPoseAssociated(p.h.view);
    // Association is a prerequisite for history, not just a log field.
-   const bool stored=associated&&s->currentPose.add(p);
+   const bool stored=ldgf_host_pose::addAssociated(s->currentPose,p,associated);
    std::fprintf(logFile,"LDGF_POSE_EHANDLE device=%u generation=%u uid=%u view=%u kind=%u raw=%08x entry=%u serial=%u checksum=%08x bones=%u stored=%u camera_envelope_associated=%u native_present_verified=0 depth_visibility_verified=0\n",
      s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,
      p.h.identity&0xfffu,p.h.identity>>12,p.h.checksum,p.h.bones,
