@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "description": "Pinned LDGF-custom LDB v1.3.6 Host extension branch; never official binary plugin ABI.",
+  "repository": "https://github.com/yeyunyyds/L4D2_Dxvk_32to64_Bridge.git",
+  "branch_reference": "research/v136-host-extension",
+  "commit": "84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee",
+  "patch": {
+    "path": "patches/l4d2-bridge.patch",
+    "git_blob": "9c9001e85808246f6c744aa5da484ba228a045a7"
+  },
+  "shared_headers": [
+    {
+      "adapter": "plugins/host/host_extension_api.h",
+      "ldgf": "integration/host_extension/host_extension_api.h",
+      "git_blob": "152358a3e7ebec6b796255b63e98c048f37083f0"
+    },
+    {
+      "adapter": "plugins/host/host_extension_client_api.h",
+      "ldgf": "integration/host_extension/host_extension_client_api.h",
+      "git_blob": "41de8d2b515b5df07297e98cf22714e8626326ae"
+    }
+  ],
+  "required_patch_tokens": [
+    "LDBHostExtensionGetApiV1",
+    "LDBHostExtensionOnMessageV1",
+    "Bridge_HostExtensionActivate = 0xff01",
+    "Bridge_HostExtensionMessage = 0xff02",
+    "server.plugins = False",
+    "m_hostExtensionThread!=tid"
+  ]
+}
