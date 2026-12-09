@@ -15,9 +15,10 @@ struct StudioDraw {
  uint32_t checksum=0,lod=0,body=0,skin=0,bones=0;
  uint32_t studioFlags=0,callerRva=0;
  uint32_t clientClass=0,handleStatus=0;
+ unsigned char modelName[64]{};
 };
 #pragma pack(pop)
-static_assert(sizeof(StudioDraw)==52,"Studio draw wire size");
+static_assert(sizeof(StudioDraw)==116,"Studio draw wire size");
 inline bool studioDraw(const void* data,size_t n,StudioDraw& out) noexcept {
  StudioDraw candidate{};
  if(!data||n!=sizeof(StudioDraw)){out={};return false;}
@@ -40,7 +41,8 @@ inline bool drawMatchesPose(const StudioDraw& d,const Pose& p) noexcept {
   d.view==p.h.view&&d.kind==p.h.kind&&
   d.refEHandle==p.h.identity&&d.checksum==p.h.checksum&&
   d.lod==p.h.lod&&d.body==p.h.body&&d.skin==p.h.skin&&
-  d.bones==p.h.bones&&d.studioFlags==p.h.flags;
+  d.bones==p.h.bones&&d.studioFlags==p.h.flags&&
+  !std::memcmp(d.modelName,p.h.modelName,64);
 }
 // Host command UID is an independent sequence domain from Studio view IDs.
 // A receipt may only match a later packet; no UID arithmetic is assumed.
