@@ -8,7 +8,7 @@ import json
 import pathlib
 import re
 
-ENTRY=re.compile(r"\b(LDGF_FRAME_ENVELOPE|LDGF_POSE_EHANDLE|LDGF_POSE_LEGACY|LDGF_POSE_PAIRS|LDGF_DEPTH_MARKER|LDGF_MOTION_ADMISSION)\b")
+ENTRY=re.compile(r"\b(LDGF_FRAME_ENVELOPE|LDGF_POSE_EHANDLE|LDGF_POSE_LEGACY|LDGF_POSE_PAIRS|LDGF_DEPTH_MARKER|LDGF_MOTION_ADMISSION|LDGF_STUDIO_DRAW)\b")
 VALUE=re.compile(r"([a-z_]+)=([^\s]+)")
 
 def summarize(text):
@@ -37,6 +37,10 @@ def summarize(text):
             else:
                 reasons["correlation_"+fields.get("correlation","missing")]+=1
         elif kind=="LDGF_POSE_EHANDLE":
+            if fields.get("studio_draw_associated")=="1":
+                counts["studio_draw_associated_poses"]+=1
+            elif "studio_draw_associated" in fields:
+                counts["studio_draw_unmatched_poses"]+=1
             if fields.get("stored")=="1":
                 counts["stored_verified_poses"]+=1
             if fields.get("camera_envelope_associated")=="1":
@@ -44,6 +48,8 @@ def summarize(text):
                 associated_poses.add((fields.get("device"),fields.get("generation"),fields.get("view")))
             else:
                 counts["unassociated_poses"]+=1
+        elif kind=="LDGF_STUDIO_DRAW":
+            counts["studio_draw_candidates"]+=1
         elif kind=="LDGF_POSE_PAIRS":
             counts["paired_observations"]+=1
             counts["total_paired_instances"]+=int(fields.get("pairs","0"))
@@ -74,6 +80,9 @@ def summarize(text):
         "distinct_matched_views":counts["distinct_matched_views"],
         "verified_ehandle_poses":counts["LDGF_POSE_EHANDLE"],
         "stored_verified_poses":counts["stored_verified_poses"],
+        "studio_draw_candidates":counts["studio_draw_candidates"],
+        "studio_draw_associated_poses":counts["studio_draw_associated_poses"],
+        "studio_draw_unmatched_poses":counts["studio_draw_unmatched_poses"],
         "camera_envelope_associated_poses":counts["associated_poses"],
         "unassociated_verified_poses":counts["unassociated_poses"],
         "legacy_unverified_poses":counts["LDGF_POSE_LEGACY"],
