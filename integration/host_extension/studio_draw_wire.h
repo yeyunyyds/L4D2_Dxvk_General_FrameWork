@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Type 6 is an OBSERVED Studio draw candidate and never a native main pass,
+// live asset revision, actual depth coverage or an authenticated Present.
+#include "diagnostic_wire.h"
+#include <cstdint>
+#include <cstddef>
+#include <cstring>
+namespace ldgf_bridge {
+constexpr uint32_t StudioDrawType=6u,StudioDrawVersion=1u;
+#pragma pack(push,4)
+struct StudioDraw {
+ uint32_t version=StudioDrawVersion;
+ uint32_t view=0,kind=0,refEHandle=0xffffffffu;
+ uint32_t checksum=0,lod=0,body=0,skin=0,bones=0;
+ uint32_t studioFlags=0,callerRva=0;
+ uint32_t clientClass=0,handleStatus=0;
+};
+#pragma pack(pop)
+static_assert(sizeof(StudioDraw)==52,"Studio draw wire size");
+inline bool studioDraw(const void* data,size_t n,StudioDraw& out) noexcept {
+ out={};
+ if(!data||n!=sizeof(StudioDraw))return false;
+ std::memcpy(&out,data,n);
+ return out.version==StudioDrawVersion&&out.view&&
+  (out.kind==0||out.kind==2)&&validRefEHandle(out.refEHandle)&&
+  out.checksum&&out.bones&&out.bones<=MaxBones&&
+  out.clientClass&&out.handleStatus==6u&&
+  out.callerRva!=0&&out.callerRva!=0xffffffffu;
+}
+inline bool drawMatchesPose(const StudioDraw& d,const Pose& p) noexcept {
+ return p.h.version==VerifiedPoseVersion&&
+  d.view==p.h.view&&d.kind==p.h.kind&&
+  d.refEHandle==p.h.identity&&d.checksum==p.h.checksum&&
+  d.lod==p.h.lod&&d.body==p.h.body&&d.skin==p.h.skin&&
+  d.bones==p.h.bones&&d.studioFlags==p.h.flags;
+}
+// Host command UID is an independent sequence domain from Studio view IDs.
+// A receipt may only match a later packet; no UID arithmetic is assumed.
+struct StudioDrawReceipt {
+ StudioDraw candidate{};
+ uint32_t uid=0;
+ bool pending=false;
+ void reset() noexcept {candidate={};uid=0;pending=false;}
+ void observe(const StudioDraw& d,uint32_t messageUid) noexcept {
+  candidate=d;uid=messageUid;pending=bool(messageUid);
+ }
+ bool consume(const Pose& p,uint32_t poseUid) noexcept {
+  const bool valid=pending&&poseUid>uid&&drawMatchesPose(candidate,p);
+  reset();
+  return valid;
+ }
+};
+} // namespace ldgf_bridge
