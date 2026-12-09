@@ -77,3 +77,39 @@ architecture fact, not an unresolved binary-qualification task.
 ## Baseline clarification — 2026-12-08
 
 Project owner confirms: official LDB **v1.3.7 is current** and official LDB **does not have a Host-plugin entry point**. LDGF adds it only in a separate custom research adapter. Stable v1.3.6 remains an acceptable compatibility baseline. Thus the gating question is no longer *whether official LDB contains the extension*, but *whether the matched LDGF-custom Client/Host adapter passes native ordering, lifecycle and GPU lease tests against its pinned LDB baseline*. Do not modify official LDB main, silently mix Host/Client versions, or treat experimental ABI as a shipped public contract.
+
+## Reused prior plugin-enabled LDB — verified repository provenance
+
+Located the actual prior experimental Bridge branch at
+`yeyunyyds/L4D2_Dxvk_32to64_Bridge@84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee`,
+branch `research/v136-host-extension` (v1.3.6-derived).
+It contains `plugins/host/host_extension_api.h`,
+`plugins/host/host_extension_client_api.h`,
+`tests/test_host_extension.py` and a patched Bridge with
+`Bridge_HostExtensionActivate`, `Bridge_HostExtensionMessage`,
+`LDBHostExtensionGetApiV1` and `LDBHostExtensionOnMessageV1`.
+
+Both experimental adapter header **Git blob IDs match byte-for-byte** the
+copies in `integration/host_extension` in this LDGF branch. The exact
+adapter commit, patch blob and header blobs are pinned in
+`integration/ldb/host-extension-adapter.lock.json`.
+
+Repeatable preparation:
+```powershell
+python scripts/prepare_ldgf_host_adapter.py
+python scripts/verify_ldgf_host_adapter.py --source .research/ldgf-v136-host-extension
+```
+The prepare script checks out only the pinned historical **custom** LDB
+repository commit; it neither builds nor installs anything. Build its matched
+Client/Host binaries using that checkout's own documented Windows MSVC workflow.
+The extension's `server.plugins` configuration is opt-in (default False).
+Use only with matching x86 Producer and x64 Host Plugin; never mix official
+LDB Client/Host with this experimental custom adapter.
+
+**Important separation:** `scripts/prepare_semantic_bridge.py` makes an
+older pinned GF Bridge semantic `IBoundaryStream` fixture using a DIFFERENT
+COM GUID and transport protocol. It cannot replace the verified
+`ldb_extension::IStream` custom Host-plugin adapter; do not silently mix the
+two pathways. This is a provenance/ABI resolution, not proof of live gameplay
+with the newest observation packets. Before true GPU motion output, gather
+matched experimental in-game messages and a verified Present/frame lease.
