@@ -12,7 +12,15 @@ struct Bound {
   BoundaryObserver observer;
   CapturedPhases surfaces{};
   uint64_t metadataSamples=0,metadataPairs=0,metadataRejected=0;
+  IDirect3DSurface9* pilotScene=nullptr;
+  bool pilotAttempted=false,pilotCopied=false;
   Bound(IDirect3DDevice9* d,uint64_t id):device(d),observer(id){}
+  Bound(const Bound&)=delete;
+  Bound& operator=(const Bound&)=delete;
+  ~Bound(){if(pilotScene)pilotScene->Release();}
+  void releasePilot() noexcept {
+   if(pilotScene){pilotScene->Release();pilotScene=nullptr;}
+  }
 };
 inline std::map<uint64_t,Bound>& states(){static std::map<uint64_t,Bound> s;return s;}
 // Read-only D3D9 surface metadata obtained at the actual bridge marker
@@ -42,15 +50,54 @@ inline SurfaceWitness inspect(const Bound& b,const wire::Marker& marker) noexcep
  rt->Release();
  return w;
 }
+inline bool gpuPilotEnabled() noexcept {
+ // One-shot per physical Bridge device, fully off unless explicitly enabled.
+ static const bool enabled=[]() noexcept {
+  wchar_t v[3]{};
+  const DWORD n=GetEnvironmentVariableW(L"LDGF_SEMANTIC_GPU_SCENE_PILOT",v,3);
+  return n==1&&v[0]==L'1'&&v[1]==L'\\0';
+ }();
+ return enabled;
+}
+// Only a private D3D9 render-target copy. The Bridge command dispatcher
+// records this after the claimed pre-HUD marker and before subsequent draws.
+// No CPU map, readback, GPU wait or extra Present; the copy is NOT an
+// authenticated engine HUD-free stage or an SDK/Vulkan resource lease.
+inline bool captureScene(Bound& b,const SurfaceWitness& witness) noexcept {
+ if(b.pilotAttempted||!gpuPilotEnabled()||!witness.valid()||
+    witness.width>2560||witness.height>1440)return false;
+ b.pilotAttempted=true;
+ IDirect3DSurface9* src=nullptr;
+ IDirect3DSurface9* dst=nullptr;
+ if(FAILED(b.device->GetRenderTarget(0,&src))||!src)return false;
+ D3DSURFACE_DESC d{};
+ const HRESULT desc=src->GetDesc(&d);
+ bool copied=false;
+ if(SUCCEEDED(desc)&&d.Width==witness.width&&d.Height==witness.height&&
+    uint32_t(d.Format)==witness.rtFormat&&
+    d.MultiSampleType==D3DMULTISAMPLE_NONE&&
+    SUCCEEDED(b.device->CreateRenderTarget(d.Width,d.Height,d.Format,
+      D3DMULTISAMPLE_NONE,0,FALSE,&dst,nullptr))&&dst){
+  copied=SUCCEEDED(b.device->StretchRect(src,nullptr,dst,nullptr,D3DTEXF_NONE));
+ }
+ src->Release();
+ if(copied){
+  b.releasePilot();
+  b.pilotScene=dst;
+  b.pilotCopied=true;
+ }else if(dst)dst->Release();
+ return copied;
+}
 inline void report(uint64_t id,const Bound& b,const char* event) noexcept {
   try {
     const auto s=b.observer.stats();
     char line[512]{};
-    std::snprintf(line,sizeof(line),"LDGF_SEMANTIC event=%s device=%llu generation=%llu accepted=%llu rejected=%llu presents=%llu complete=%llu partial=%llu failed=%llu unmarked=%llu resets=%llu surface_samples=%llu surface_pairs=%llu surface_rejected=%llu observer_only=1 gpu_copies=0 hud_phase_certified=0",
+    std::snprintf(line,sizeof(line),"LDGF_SEMANTIC event=%s device=%llu generation=%llu accepted=%llu rejected=%llu presents=%llu complete=%llu partial=%llu failed=%llu unmarked=%llu resets=%llu surface_samples=%llu surface_pairs=%llu surface_rejected=%llu gpu_pilot_attempted=%u gpu_pilot_copied=%u observer_only=1 gpu_copy_fenced=0 hud_phase_certified=0",
       event,(unsigned long long)id,(unsigned long long)b.observer.generation(),(unsigned long long)s.accepted,(unsigned long long)s.rejected,(unsigned long long)s.presents,(unsigned long long)s.complete,(unsigned long long)s.partial,(unsigned long long)s.failed,(unsigned long long)s.unmarked,(unsigned long long)s.resets,
       (unsigned long long)b.metadataSamples,
       (unsigned long long)b.metadataPairs,
-      (unsigned long long)b.metadataRejected);
+      (unsigned long long)b.metadataRejected,
+      unsigned(b.pilotAttempted),unsigned(b.pilotCopied));
     bridge_util::Logger::info(line);
   } catch(...) {}
 }
@@ -85,14 +132,17 @@ inline void submit(uint64_t id,const void* bytes,size_t size) noexcept {
   if(m.kind==wire::Kind::WorldDepth)b.surfaces.depth=sample;
   else {
     b.surfaces.beforeHud=sample;
-    if(b.surfaces.candidate())++b.metadataPairs;
-    else ++b.metadataRejected;
+    if(b.surfaces.candidate()){
+      ++b.metadataPairs;
+      captureScene(b,sample); // separately opted-in, at most once
+    }else ++b.metadataRejected;
   }
 }
 inline void present(uint64_t id,HRESULT hr) noexcept {
   auto it=states().find(id); if(it==states().end())return;
   it->second.observer.present(hr==D3D_OK);
   it->second.surfaces.clear();
+  it->second.releasePilot(); // after ordered native Present
   const auto s=it->second.observer.stats();
   if(s.presents<=3||(s.presents%120)==0)report(id,it->second,"present");
 }
@@ -104,13 +154,18 @@ inline void swapPresent(IDirect3DDevice9* device,IDirect3DSwapChain9* swap,HRESU
     const bool same=SUCCEEDED(result)&&primary==swap;
     if(primary)primary->Release();
     if(same)present(entry.first,hr);
-    else if(FAILED(result)){entry.second.observer.invalidate();entry.second.surfaces.clear();}
+    else if(FAILED(result)){
+      entry.second.observer.invalidate();
+      entry.second.surfaces.clear();
+      entry.second.releasePilot();
+    }
     return;
   }
 }
 inline void reset(uint64_t id) noexcept {
   auto it=states().find(id); if(it==states().end())return;
-  it->second.observer.reset();it->second.surfaces.clear();report(id,it->second,"reset");
+  it->second.observer.reset();it->second.surfaces.clear();
+  it->second.releasePilot();report(id,it->second,"reset");
 }
 inline void destroy(uint64_t id) noexcept {
   auto it=states().find(id);if(it==states().end())return;
