@@ -10,24 +10,31 @@ import pathlib
 import shutil
 
 PARTS=(
-    ("bridge","bin/dxvk_d3d9.dll","bin/dxvk_d3d9.dll"),
-    ("bridge","bin/.l4d2bridge/L4D2Bridge64.exe","bin/.l4d2bridge/L4D2Bridge64.exe"),
-    ("producer","bin/neko/plugins/LDGFStudioObserver.dll","bin/neko/plugins/LDGFStudioObserver.dll"),
-    ("host","HostPlugins/LDBHostExtension.dll","bin/.l4d2bridge/HostPlugins/LDBHostExtension.dll"),
+    ("bridge","bin/dxvk_d3d9.dll","bin/dxvk_d3d9.dll",0x14c),
+    ("bridge","bin/.l4d2bridge/L4D2Bridge64.exe","bin/.l4d2bridge/L4D2Bridge64.exe",0x8664),
+    ("producer","bin/neko/plugins/LDGFStudioObserver.dll","bin/neko/plugins/LDGFStudioObserver.dll",0x14c),
+    ("host","HostPlugins/LDBHostExtension.dll","bin/.l4d2bridge/HostPlugins/LDBHostExtension.dll",0x8664),
 )
+def pe_machine(raw):
+    if len(raw)<512 or raw[:2]!=b"MZ":
+        return None
+    offset=int.from_bytes(raw[0x3c:0x40],"little")
+    if offset<64 or offset+6>len(raw) or raw[offset:offset+4]!=b"PE\\x00\\x00":
+        return None
+    return int.from_bytes(raw[offset+4:offset+6],"little")
 def assemble(bridge,producer,host,output):
     roots={"bridge":pathlib.Path(bridge),"producer":pathlib.Path(producer),"host":pathlib.Path(host)}
     output=pathlib.Path(output)
     if output.exists():
         raise ValueError("Refusing to replace existing destination: "+str(output))
     manifest=[]
-    for role,source_rel,target_rel in PARTS:
+    for role,source_rel,target_rel,machine in PARTS:
         src=roots[role]/source_rel
         if not src.is_file():
             raise ValueError(f"Missing {role} binary: {src}")
         raw=src.read_bytes()
-        if len(raw)<1024 or raw[:2]!=b"MZ":
-            raise ValueError(f"Invalid PE binary ({role}): {src}")
+        if pe_machine(raw)!=machine:
+            raise ValueError(f"Invalid PE architecture/header ({role}): {src}")
         manifest.append((src,target_rel,len(raw),hashlib.sha256(raw).hexdigest()))
     output.mkdir(parents=True)
     for src,target,_,_ in manifest:
