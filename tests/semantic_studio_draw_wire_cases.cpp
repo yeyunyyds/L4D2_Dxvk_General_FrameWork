@@ -7,6 +7,7 @@ int main() {
  candidate.refEHandle=(17u<<12)|42u;
  candidate.checksum=0x1234;candidate.bones=3;candidate.callerRva=0x6a35d;
  candidate.handleStatus=6;candidate.clientClass=9;
+ std::memcpy(candidate.modelName,"models/infected/hunter.mdl",27);
  StudioDraw parsed{};
  assert(studioDraw(&candidate,sizeof(candidate),parsed));
  assert(studioDraw(&candidate,sizeof(candidate),candidate)); // alias-safe
@@ -18,7 +19,10 @@ int main() {
  pose.h.version=VerifiedPoseVersion;pose.h.view=101;pose.h.kind=0;
  pose.h.identity=candidate.refEHandle;pose.h.checksum=candidate.checksum;
  pose.h.bones=3;
+ std::memcpy(pose.h.modelName,candidate.modelName,64);
  assert(drawMatchesPose(candidate,pose));
+ auto wrongName=pose;wrongName.h.modelName[5]^=1;
+ assert(!drawMatchesPose(candidate,wrongName));
  StudioDrawReceipt receipt{};
  assert(!receipt.consume(pose,102));
  receipt.observe(candidate,100);
