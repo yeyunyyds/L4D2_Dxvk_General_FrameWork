@@ -3,6 +3,7 @@
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/frame_envelope.h"
 #include "../../integration/host_extension/view_correlator.h"
+#include "../../integration/semantic/pose_motion_admission.h"
 #include "depth_gpu.h"
 #include "pose_candidate.h"
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
@@ -530,9 +531,22 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(e->result==S_OK)++s->frames;
   if(e->result==S_OK&&ordered){
    ldgf_host_pose::Summary pairs{};
-   if(s->currentPose.count&&s->currentPose.view==s->view&&s->poseSince){
+   if(s->currentPose.count&&s->currentPose.view==s->view&&s->poseSince&&
+      s->observedViews.verifiedPoseAssociated(s->view)){
     pairs=ldgf_host_pose::pairs(s->currentPose,s->previousPose,s->frames);
     if(pairs.pairs)std::fprintf(logFile,"LDGF_POSE_PAIRS view=%u frame=%u pairs=%u bones=%u moving_pairs=%u raw_handle_witness=1 certified=0\n",s->view,s->frames,pairs.pairs,pairs.bones,pairs.moving);
+    if(pairs.pairs){
+     // Geometry ownership, actual Source draw phase, depth pixels and Vulkan
+     // queue/lifetime are all unverified. Never advertise the diagnostic
+     // pose pair as a GPU motion raster input.
+     ldgf::motion_admission::Evidence evidence{};
+     evidence.associatedPose=true;
+     evidence.temporalPair=true;
+     const auto missing=ldgf::motion_admission::missing(evidence);
+     std::fprintf(logFile,
+       "LDGF_MOTION_ADMISSION view=%u frame=%u pairs=%u missing=0x%03x gpu_raster=0 fsr_dispatch=0\\n",
+       s->view,s->frames,pairs.pairs,missing);
+    }
     s->currentPose.frame=s->frames;s->previousPose=s->currentPose;s->currentPose.clear();
    }else{s->currentPose.clear();s->previousPose.clear();}
    const auto& g=s->gpuHistory;
@@ -758,7 +772,8 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,p.h.bones);
   }else{
    const bool associated=s->observedViews.verifiedPoseAssociated(p.h.view);
-   const bool stored=s->currentPose.add(p);
+   // Association is a prerequisite for history, not just a log field.
+   const bool stored=associated&&s->currentPose.add(p);
    std::fprintf(logFile,"LDGF_POSE_EHANDLE device=%u generation=%u uid=%u view=%u kind=%u raw=%08x entry=%u serial=%u checksum=%08x bones=%u stored=%u camera_envelope_associated=%u native_present_verified=0 depth_visibility_verified=0\n",
      s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,
      p.h.identity&0xfffu,p.h.identity>>12,p.h.checksum,p.h.bones,
