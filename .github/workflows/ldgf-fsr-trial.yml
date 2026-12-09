@@ -7,6 +7,8 @@ on:
       - 'tools/fsr_backend.cpp'
       - 'tools/fsr_vulkan_smoke.cpp'
       - 'tools/fsr_trial_native_abi_smoke.cpp'
+      - 'tools/fsr_trial_backend_vulkan_smoke.cpp'
+      - 'tools/semantic_vulkan_fixture.h'
       - 'tools/fsr_component_backend.h'
       - 'tools/fsr_sdk_support.cpp'
       - 'scripts/build_fsr_backend.py'
@@ -63,6 +65,14 @@ jobs:
           set -euo pipefail
           c++ -std=c++17 -O2 -Itools -I.research/sources/vulkan_headers/include tools/fsr_trial_native_abi_smoke.cpp -ldl -o .research/fsr-backend/native-ldgf-trial/fsr_trial_native_abi_smoke
           .research/fsr-backend/native-ldgf-trial/fsr_trial_native_abi_smoke "$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)"
+      - name: Run actual experimental backend Vulkan dispatch on nine synthetic owned images
+        env:
+          VK_LOADER_DRIVERS_SELECT: "*lvp*"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          c++ -std=c++17 -O2 -Wno-missing-field-initializers -Itools -I.research/sources/vulkan_headers/include tools/fsr_trial_backend_vulkan_smoke.cpp -lvulkan -ldl -o .research/fsr-backend/native-ldgf-trial/fsr_trial_backend_vulkan_smoke
+          timeout 120s .research/fsr-backend/native-ldgf-trial/fsr_trial_backend_vulkan_smoke "$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)"
       - name: Cross-build isolated official LDGF trial DLL
         run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
       - name: Verify PE64 DLL and distinct experimental exports
