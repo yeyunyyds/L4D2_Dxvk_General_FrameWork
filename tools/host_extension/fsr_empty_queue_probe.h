@@ -34,8 +34,10 @@ public:
   if(inFlight&&queueIdle&&interop.p){
    // Never retire resources after a timed-out fence without queue drain.
    interop->LockSubmissionQueue();
-   queueIdle(queue);
+   const VkResult drained=queueIdle(queue);
    interop->ReleaseSubmissionQueue();
+   if(drained!=VK_SUCCESS)return; // fail closed: leak handles, never free in-flight work
+   inFlight=false;
   }
   if(fence&&destroyFence)destroyFence(device,fence,nullptr);
   if(pool&&destroyPool)destroyPool(device,pool,nullptr);
@@ -105,6 +107,9 @@ public:
    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    si.commandBufferCount=1;si.pCommandBuffers=&cmd;
    // The lock is held ONLY across Vulkan queue submit.
+   // A driver may report failure after partially accepting work. Mark
+   // uncertain in-flight *before* submit and drain before freeing a pool.
+   inFlight=true;
    interop->LockSubmissionQueue();
    VkResult status=vkQueueSubmit(queue,1,&si,fence);
    interop->ReleaseSubmissionQueue();
@@ -112,7 +117,7 @@ public:
     stages.submit(false);
     throw std::runtime_error("empty submit vkQueueSubmit failed");
    }
-   inFlight=true;stages.submit(true);r.submitted=true;
+   stages.submit(true);r.submitted=true;
    const VkResult waited=vkWaitForFences(device,1,&fence,VK_TRUE,5000000000ull);
    if(waited!=VK_SUCCESS){
     stages.fence(false);
