@@ -29,7 +29,7 @@ jobs:
       - name: Install build tools from runner's signed Ubuntu repositories
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libvulkan-dev git python3 glslang-tools spirv-tools mesa-vulkan-drivers vulkan-validationlayers vulkan-tools g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+          sudo apt-get install -y build-essential libvulkan-dev git python3 glslang-tools spirv-tools mesa-vulkan-drivers vulkan-validationlayers vulkan-tools gdb g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
       - name: Map system shader and Windows cross-tools into isolated build paths
         run: |
           set -euo pipefail
@@ -72,7 +72,13 @@ jobs:
         run: |
           set -euo pipefail
           c++ -std=c++17 -O2 -Wno-missing-field-initializers -Itools -I.research/sources/vulkan_headers/include tools/fsr_trial_backend_vulkan_smoke.cpp -lvulkan -ldl -o .research/fsr-backend/native-ldgf-trial/fsr_trial_backend_vulkan_smoke
-          timeout 120s .research/fsr-backend/native-ldgf-trial/fsr_trial_backend_vulkan_smoke "$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)"
+          testbin=".research/fsr-backend/native-ldgf-trial/fsr_trial_backend_vulkan_smoke"
+          library="$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)"
+          if ! timeout 120s "$testbin" "$library"; then
+            echo 'SDK dispatch failed; capture native backtrace'
+            timeout 45s gdb --batch -ex run -ex bt -ex 'frame 0' -ex 'info locals' --args "$testbin" "$library" || true
+            exit 1
+          fi
       - name: Cross-build isolated official LDGF trial DLL
         run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
       - name: Verify PE64 DLL and distinct experimental exports
