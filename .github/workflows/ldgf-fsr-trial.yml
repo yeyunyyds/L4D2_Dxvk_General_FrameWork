@@ -5,6 +5,8 @@ on:
     paths:
       - 'tools/ldgf_fsr_trial_*.h'
       - 'tools/fsr_backend.cpp'
+      - 'tools/fsr_vulkan_smoke.cpp'
+      - 'tools/fsr_trial_native_abi_smoke.cpp'
       - 'tools/fsr_component_backend.h'
       - 'tools/fsr_sdk_support.cpp'
       - 'scripts/build_fsr_backend.py'
@@ -56,6 +58,11 @@ jobs:
           python3 scripts/build_fsr_backend.py --target native --ldgf-trial
           test -s .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so
           nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetTrialInterface
+      - name: Verify experimental native DLL runtime ABI and reject wrong versions
+        run: |
+          set -euo pipefail
+          c++ -std=c++17 -O2 -Itools -I.research/sources/vulkan_headers/include tools/fsr_trial_native_abi_smoke.cpp -ldl -o .research/fsr-backend/native-ldgf-trial/fsr_trial_native_abi_smoke
+          .research/fsr-backend/native-ldgf-trial/fsr_trial_native_abi_smoke "$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)"
       - name: Cross-build isolated official LDGF trial DLL
         run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
       - name: Verify PE64 DLL and distinct experimental exports
