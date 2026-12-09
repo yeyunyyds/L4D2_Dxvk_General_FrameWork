@@ -609,6 +609,11 @@ jobs:
           cmake --build build/host-extension-gpu-pilot --config Release --target fsr_sdk_context_probe_test --parallel
           & build/host-extension-gpu-pilot/Release/fsr_sdk_context_probe_test.exe
           if ($LASTEXITCODE -ne 0) { throw 'FSR3 default-disabled loader contract failed' }
+      - name: Compile and run real Windows D3D9 semantic Host boundary probe
+        shell: pwsh
+        run: |
+          & build/host-extension/Release/semantic_bridge_host_compile_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Semantic Bridge Host D3D9 witness compile/run failed' }
       - name: Verify native DLL load, exports and bounded message decoding
         shell: pwsh
         run: |
