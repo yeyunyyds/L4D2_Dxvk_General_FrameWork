@@ -426,6 +426,7 @@ class Converter {
   ldgf_depth::check(vkResetFences(device,1,&fence),"FSR input reset fence");
  }
 public:
+ bool gpuPending() const noexcept {return pending;}
  Converter()=default;
  Converter(const Converter&)=delete;
  Converter& operator=(const Converter&)=delete;
