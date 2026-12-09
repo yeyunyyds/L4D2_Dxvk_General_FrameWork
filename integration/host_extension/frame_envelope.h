@@ -11,10 +11,11 @@
 namespace ldgf_bridge {
 constexpr uint32_t FrameEnvelopeType=5,FrameEnvelopeVersion=1;
 constexpr uint32_t FrameMain=1,FrameWorldDepth=2,FrameBeforeHud=3,
-                   FrameInvalidate=4;
+                   FrameInvalidate=4,FrameObservedView=5;
 #pragma pack(push,4)
 struct FrameEnvelope {
  uint32_t version=FrameEnvelopeVersion,kind=0;
+ // flags=1 only for FrameObservedView: frame is RenderView ordinal, not Present.
  uint32_t generation=0,width=0,height=0,flags=0;
  uint64_t frame=0,sequence=0,view=0;
  uint64_t producer=0;
@@ -30,9 +31,10 @@ inline bool frameEnvelope(const void* bytes,size_t size,FrameEnvelope& out) noex
  std::memcpy(&out,bytes,size);
  return out.version==FrameEnvelopeVersion&&
   (out.kind==FrameMain||out.kind==FrameWorldDepth||
-   out.kind==FrameBeforeHud||out.kind==FrameInvalidate)&&
+   out.kind==FrameBeforeHud||out.kind==FrameInvalidate||
+   out.kind==FrameObservedView)&&
   out.generation&&out.frame&&out.sequence&&out.view&&out.producer&&
   out.width>=64&&out.height>=64&&out.width<=16384&&out.height<=16384&&
-  out.flags==0;
+  (out.flags==0||(out.kind==FrameObservedView&&out.flags==1));
 }
 } // namespace ldgf_bridge
