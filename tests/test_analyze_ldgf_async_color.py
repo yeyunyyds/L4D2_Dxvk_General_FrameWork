@@ -78,6 +78,17 @@ class AsyncColorAcceptance(unittest.TestCase):
     def test_false_source_provenance(self):
         self.assertEqual(verify(complete_log().replace("depth_verified=0", "depth_verified=1", 1))["result"], "FAIL")
 
+    def test_failed_present_and_abort(self):
+        raw = complete_log()
+        self.assertEqual(verify(raw + "\nLDGF_ASYNC_COLOR_PRESENT_REFUSED present_uid=109 hr=1")["result"], "FAIL")
+        self.assertEqual(verify(raw + "\nLDGF_ASYNC_COLOR_ABORT outstanding=0")["result"], "FAIL")
+
+    def test_exclusive_sync_depth_gate(self):
+        self.assertEqual(
+            verify(complete_log().replace("sync_depth=0", "sync_depth=1"))["result"],
+            "FAIL",
+        )
+
     def test_retirement_inconsistent(self):
         self.assertEqual(verify(complete_log().replace("outstanding=2", "outstanding=9", 1))["result"], "FAIL")
 
