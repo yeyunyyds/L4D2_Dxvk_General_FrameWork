@@ -32,7 +32,7 @@ void require(bool value,const char* why) {
 void hr(HRESULT code,const char* why){require(SUCCEEDED(code),why);}
 void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool prewarm,
          bool idleDelay,bool observedWarmup,bool phaseClaims,
-         bool phaseSurfaces) {
+         bool phaseSurfaces,bool auditNoProducer) {
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_PRESENT",L"1")!=FALSE,
          "experimental Host flag");
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_MARKER_RETIRE",L"1")!=FALSE,
@@ -44,10 +44,10 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
          observedWarmup?L"1":L"0")!=FALSE,
          "six real application Presents admission opt-in");
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_WORLD_PHASE_AUDIT",
-         phaseClaims?L"1":L"0")!=FALSE,
+         (phaseClaims||auditNoProducer)?L"1":L"0")!=FALSE,
          "transport-only producer phase audit opt-in");
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_PHASE_SURFACE",
-         phaseSurfaces?L"1":L"0")!=FALSE,
+         (phaseSurfaces||auditNoProducer)?L"1":L"0")!=FALSE,
          "read-only native phase-surface observation opt-in");
  HMODULE dll=LoadLibraryW(dxvkPath);
  require(dll!=nullptr,"selected native DXVK missing");
@@ -103,7 +103,7 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
  require(query(ldb_host::Version,&api)!=FALSE&&api.onEvent,
          "Host extension V1 API unavailable");
  Ref<IDirect3DSurface9> depthA,depthB;
- if(phaseSurfaces){
+ if(phaseSurfaces||auditNoProducer){
   hr(device.get()->CreateDepthStencilSurface(Width,Height,D3DFMT_D24S8,
        D3DMULTISAMPLE_NONE,0,FALSE,depthA.put(),nullptr),
        "phase native depth attachment A");
@@ -129,7 +129,7 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
    TranslateMessage(&msg);DispatchMessageW(&msg);
   }
   hr(device.get()->Clear(0,nullptr,D3DCLEAR_TARGET|
-        (phaseSurfaces?D3DCLEAR_ZBUFFER:0u),
+        ((phaseSurfaces||auditNoProducer)?D3DCLEAR_ZBUFFER:0u),
         D3DCOLOR_XRGB((frame*13u)&255u,0x33u,0x44u),1.0f,0),
         "DXVK clear source");
   // Synthetic TRANSPORT messages, not engine source authority. Exercise
@@ -188,7 +188,8 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
                                   (observedWarmup?PrewarmPresents:0u))
           <<",\"observed_warmup_presents\":"<<(observedWarmup?PrewarmPresents:0u)
           <<",\"phase_claims\":"<<(phaseClaims?"true":"false")
-          <<",\"phase_surfaces\":"<<(phaseSurfaces?"true":"false")
+          <<",\"phase_surfaces\":"<<((phaseSurfaces||auditNoProducer)?"true":"false")
+          <<",\"audit_no_producer\":"<<(auditNoProducer?"true":"false")
           <<",\"prewarm_presents\":"<<(prewarm?PrewarmPresents:0u)
           <<",\"idle_delay_steps\":"<<(idleDelay?PrewarmPresents:0u)
           <<",\"total_presents\":"<<(Observations+ExtraPresents+
@@ -201,14 +202,14 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
 }
 int wmain(int argc,wchar_t** argv) {
  try {
-  if(argc<5||argc>9||std::wstring(argv[1])!=L"--dxvk"||
+  if(argc<5||argc>10||std::wstring(argv[1])!=L"--dxvk"||
      std::wstring(argv[3])!=L"--host")
    throw std::runtime_error(
      "usage: --dxvk <x64 d3d9.dll> --host <Host DLL>"
      " [--fast-marker] [--prewarm|--idle-delay|--observed-warmup]"
-     " [--phase-claims] [--phase-surfaces]");
+     " [--phase-claims] [--phase-surfaces] [--audit-no-producer]");
   bool fast=false,prewarm=false,idleDelay=false,observedWarmup=false,phaseClaims=false;
-  bool phaseSurfaces=false;
+  bool phaseSurfaces=false,auditNoProducer=false;
   for(int i=5;i<argc;++i){
    if(std::wstring(argv[i])==L"--fast-marker"&&!fast)fast=true;
    else if(std::wstring(argv[i])==L"--prewarm"&&!prewarm&&!idleDelay&&!observedWarmup)prewarm=true;
@@ -219,14 +220,18 @@ int wmain(int argc,wchar_t** argv) {
     phaseClaims=true;
    else if(std::wstring(argv[i])==L"--phase-surfaces"&&!phaseSurfaces)
     phaseSurfaces=true;
+   else if(std::wstring(argv[i])==L"--audit-no-producer"&&!auditNoProducer)
+    auditNoProducer=true;
    else throw std::runtime_error("duplicate or incompatible test flag");
   }
   if(phaseClaims&&!observedWarmup)
    throw std::runtime_error("synthetic phase-claim audit requires six genuine observed Presents");
-  if(phaseSurfaces&&!phaseClaims)
+  if(auditNoProducer&&(phaseClaims||prewarm||idleDelay||!observedWarmup))
+   throw std::runtime_error("no-producer control must only observe real Presents");
+  if(phaseSurfaces&&!phaseClaims&&!auditNoProducer)
    throw std::runtime_error("native surface audit requires synthetic phase-claim evidence");
   run(argv[2],argv[4],fast,prewarm,idleDelay,observedWarmup,phaseClaims,
-      phaseSurfaces);return 0;
+      phaseSurfaces,auditNoProducer);return 0;
  }catch(const std::exception& e) {
   std::cerr<<"Host DXVK async CI refused: "<<e.what()<<'\n';
   // Preserve any potentially live native owner on a test failure.
