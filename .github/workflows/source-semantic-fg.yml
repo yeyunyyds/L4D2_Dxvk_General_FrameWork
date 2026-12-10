@@ -82,7 +82,9 @@ on:
       - 'scripts/verify_dxvk_async_borrow.py'
       - 'scripts/analyze_ldgf_async_color.py'
       - 'scripts/verify_host_async_dxvk.py'
+      - 'scripts/summarize_ldgf_async_abba.py'
       - 'tests/test_analyze_ldgf_async_color.py'
+      - 'tests/test_summarize_ldgf_async_abba.py'
       - 'tests/semantic_fsr_async_fence_cases.cpp'
       - 'tests/semantic_fsr_source_pin_cases.cpp'
       - 'tests/semantic_fsr_source_return_cases.cpp'
@@ -147,6 +149,8 @@ jobs:
       - run: python -m unittest discover -s tests -p test_route_semantic_ci.py -v
       - name: Verify fail-closed Host async color log accounting
         run: python -m unittest discover -s tests -p test_analyze_ldgf_async_color.py -v
+      - name: Verify four-run DXVK Host ABBA source ownership and timing summary
+        run: python -m unittest discover -s tests -p test_summarize_ldgf_async_abba.py -v
       - name: Verify pinned experimental LDB Host adapter ABI
         run: python -m unittest discover -s tests -p test_ldgf_host_adapter.py -v
       - name: Check observed Producer/Host game diagnostic analyzer
