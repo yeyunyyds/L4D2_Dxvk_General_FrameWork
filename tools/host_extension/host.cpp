@@ -12,6 +12,7 @@
 #include "fsr_surface_identity.h"
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
 #include "fsr_async_present.h"
+#include "fsr_async_observed_warmup.h"
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #include "fsr_gpu_snapshot.h"
@@ -69,6 +70,7 @@ struct State {
  ldgf_fsr_surface::Tracker trialSurfaces;
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
  ldgf_fsr_async_present::Capture* asyncPresent=nullptr;
+ ldgf_fsr_observed_warmup::Gate asyncWarmup;
  bool asyncDisabled=false,asyncSummaryLogged=false;
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
@@ -97,6 +99,17 @@ std::array<State,8> states{};
 bool syncDepthPilot=false;
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
 bool asyncPresentPilot=false,markerRetirePilot=false,fastMarkerPilot=false;
+bool observedWarmupPilot=false;
+bool requestedObservedWarmupPilot() noexcept {
+#if defined(LDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP)
+ wchar_t v[3]{};
+ const DWORD n=GetEnvironmentVariableW(
+   L"LDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP",v,3);
+ return n==1u&&v[0]==L'1'&&v[1]==L'\0';
+#else
+ return false;
+#endif
+}
 bool requestedFastMarkerPilot() noexcept {
 #if defined(LDGF_HOST_FSR_ASYNC_FAST_MARKER)
  wchar_t v[3]{};
@@ -325,17 +338,39 @@ void dropAsyncPresent(State& s,bool liveDevice,
 }
 void captureAsyncPresent(State& s,IDirect3DDevice9* d,uint32_t uid) noexcept {
  if(!asyncPresentPilot||s.asyncDisabled)return;
+ const uint32_t physicalOrdinal=s.frames+1u;
+ if(observedWarmupPilot){
+  const auto admission=s.asyncWarmup.before(uid);
+  if(admission==ldgf_fsr_observed_warmup::Before::Observe)
+   return; // Only an existing application Present can advance the gate.
+  if(admission==ldgf_fsr_observed_warmup::Before::Refused){
+   s.asyncDisabled=true;
+   std::fprintf(logFile,
+     "LDGF_ASYNC_COLOR_REFUSED device=%u generation=%u reason=warmup_before_unpaired sdk_dispatch=0\n",
+     s.id,s.generation);
+   return;
+  }
+ }
+ const uint32_t observed=s.asyncWarmup.successful();
+ if(physicalOrdinal<=observed){
+  s.asyncDisabled=true;
+  std::fprintf(logFile,
+    "LDGF_ASYNC_COLOR_REFUSED device=%u generation=%u reason=warmup_physical_ordinal sdk_dispatch=0\n",
+    s.id,s.generation);
+  return;
+ }
+ const uint32_t captureOrdinal=physicalOrdinal-observed;
  try {
   if(!s.asyncPresent)s.asyncPresent=
      new ldgf_fsr_async_present::Capture(markerRetirePilot,fastMarkerPilot);
   const auto result=s.asyncPresent->beforePresent(
-      d,s.generation,s.frames+1u,uid);
+      d,s.generation,captureOrdinal,uid);
   if(result==ldgf_fsr_async_present::Outcome::Refused)
    s.asyncDisabled=true;
   if(result!=ldgf_fsr_async_present::Outcome::Disabled) {
    std::fprintf(logFile,
-    "LDGF_ASYNC_COLOR device=%u generation=%u frame=%u present_uid=%u state=%u copied=%u retired=%u dropped=%u outstanding=%u source_preui_verified=0 depth_verified=0 sdk_dispatch=0 reason=%s\n",
-    s.id,s.generation,s.frames+1u,uid,unsigned(result),
+    "LDGF_ASYNC_COLOR device=%u generation=%u frame=%u physical_present=%u present_uid=%u state=%u copied=%u retired=%u dropped=%u outstanding=%u source_preui_verified=0 depth_verified=0 sdk_dispatch=0 reason=%s\n",
+    s.id,s.generation,captureOrdinal,physicalOrdinal,uid,unsigned(result),
     s.asyncPresent->captures(),s.asyncPresent->retired(),
     s.asyncPresent->drops(),s.asyncPresent->outstanding(),
     s.asyncPresent->refusal());
@@ -517,6 +552,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+  s->asyncDisabled=true; // no new capture generation after a Reset
+  s->asyncWarmup.abandon();
   dropAsyncPresent(*s,true,e->device);
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
@@ -564,6 +601,19 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
   const bool ordered=s->before&&s->lastBefore==e->uid;
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+  if(observedWarmupPilot&&!s->asyncDisabled&&!s->asyncWarmup.ready()){
+   if(!s->asyncWarmup.after(e->uid,e->result==S_OK&&ordered)){
+    s->asyncDisabled=true;
+    std::fprintf(logFile,
+      "LDGF_ASYNC_COLOR_REFUSED device=%u generation=%u reason=warmup_after_failed_or_unpaired sdk_dispatch=0\n",
+      s->id,s->generation);
+   }else{
+    std::fprintf(logFile,
+      "LDGF_ASYNC_COLOR_WARMUP device=%u generation=%u frame=%u physical_present=%u present_uid=%u observed=1 gpu_borrowed=0 sdk_dispatch=0\n",
+      s->id,s->generation,s->asyncWarmup.successful(),
+      s->frames+1u,e->uid);
+   }
+  }
   if(s->asyncPresent&&
      !s->asyncPresent->afterPresent(e->device,e->uid,e->result==S_OK&&ordered)){
    s->asyncDisabled=true;
@@ -901,10 +951,12 @@ bool openLog(){
  asyncPresentPilot=requestedAsyncPresentPilot()&&!syncDepthPilot;
  markerRetirePilot=asyncPresentPilot&&requestedMarkerRetirePilot();
  fastMarkerPilot=markerRetirePilot&&requestedFastMarkerPilot();
+ observedWarmupPilot=asyncPresentPilot&&requestedObservedWarmupPilot();
  std::fprintf(logFile,
-  "LDGF_ASYNC_COLOR_CONFIG compiled=1 enabled=%u slots=3 max_observations=24 sync_depth=%u marker_retire=%u fast_marker=%u sdk_dispatch=0\n",
+  "LDGF_ASYNC_COLOR_CONFIG compiled=1 enabled=%u slots=3 max_observations=24 sync_depth=%u marker_retire=%u fast_marker=%u observed_warmup=%u sdk_dispatch=0\n",
   unsigned(asyncPresentPilot),unsigned(syncDepthPilot),
-  unsigned(markerRetirePilot),unsigned(fastMarkerPilot));
+  unsigned(markerRetirePilot),unsigned(fastMarkerPilot),
+  observedWarmupPilot?ldgf_fsr_observed_warmup::Count:0u);
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  gpuSnapshotPilot=requestedGpuSnapshotPilot()&&!syncDepthPilot;
