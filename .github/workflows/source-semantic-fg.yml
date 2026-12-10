@@ -90,8 +90,11 @@ on:
       - 'tests/semantic_fsr_async_fence_cases.cpp'
       - 'tests/semantic_fsr_observed_warmup_cases.cpp'
       - 'tests/semantic_fsr_world_phase_audit_cases.cpp'
+      - 'tests/semantic_fsr_phase_surface_cases.cpp'
       - 'scripts/verify_ldgf_world_phase.py'
+      - 'scripts/verify_ldgf_phase_surfaces.py'
       - 'tests/test_verify_ldgf_world_phase.py'
+      - 'tests/test_verify_ldgf_phase_surfaces.py'
       - 'tests/semantic_fsr_source_pin_cases.cpp'
       - 'tests/semantic_fsr_source_return_cases.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
@@ -163,6 +166,12 @@ jobs:
           /tmp/ldgf-world-phase-audit
       - name: Refuse false native world/depth phase authority in synthetic transcript
         run: python -m unittest discover -s tests -p test_verify_ldgf_world_phase.py -v
+      - name: Read-only native phase surface owner identity state machine
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Werror tests/semantic_fsr_phase_surface_cases.cpp -o /tmp/ldgf-phase-surfaces
+          /tmp/ldgf-phase-surfaces
+      - name: Verify bound native phase surface metadata and refuse false GPU authority
+        run: python -m unittest discover -s tests -p test_verify_ldgf_phase_surfaces.py -v
       - name: Verify fail-closed Host async color log accounting
         run: python -m unittest discover -s tests -p test_analyze_ldgf_async_color.py -v
       - name: Verify four-run DXVK Host ABBA source ownership and timing summary
@@ -763,6 +772,26 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/host-extension-world-phase -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON -DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON -DLDGF_HOST_FSR_ASYNC_FAST_MARKER=ON -DLDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON
           cmake --build build/host-extension-world-phase --config Release --target LDBHostExtension host_extension_test --parallel
+      - name: Compile independent native bound Color/Depth phase observer
+        run: |
+          cmake -S tools/host_extension -B build/host-extension-phase-surface -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON -DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON -DLDGF_HOST_FSR_ASYNC_FAST_MARKER=ON -DLDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON
+          cmake --build build/host-extension-phase-surface --config Release --target LDBHostExtension host_extension_test --parallel
+      - name: Verify native D3D9 phase identity gate defaults off and requires runtime opt-in
+        shell: pwsh
+        run: |
+          $dll=(Resolve-Path build/host-extension-phase-surface/Release/LDBHostExtension.dll).Path
+          $log='build/host-extension-phase-surface/Release/LDGFHost.log'
+          $env:LDGF_HOST_FSR_WORLD_PHASE_AUDIT='1'
+          $env:LDGF_HOST_FSR_PHASE_SURFACE='0'
+          & build/host-extension-phase-surface/Release/host_extension_test.exe $dll
+          if ($LASTEXITCODE -ne 0) { throw 'Native phase read-only ABI failed while disabled' }
+          if (-not (Select-String -Path $log -Pattern 'LDGF_WORLD_SURFACE_CONFIG compiled=1 enabled=0 ' -Quiet)) { throw 'Native phase observer unexpectedly active' }
+          $env:LDGF_HOST_FSR_PHASE_SURFACE='1'
+          & build/host-extension-phase-surface/Release/host_extension_test.exe $dll
+          if ($LASTEXITCODE -ne 0) { throw 'Native phase read-only ABI failed while enabled' }
+          if (-not (Select-String -Path $log -Pattern 'LDGF_WORLD_SURFACE_CONFIG compiled=1 enabled=1 ' -Quiet)) { throw 'Native phase observer opt-in missing' }
+          $env:LDGF_HOST_FSR_PHASE_SURFACE='0'
+          $env:LDGF_HOST_FSR_WORLD_PHASE_AUDIT='0'
       - name: Verify world-phase audit defaults off and requires runtime opt-in
         shell: pwsh
         run: |
@@ -852,11 +881,13 @@ jobs:
           New-Item -ItemType Directory -Force async-host-research/HostPluginsFastMarker | Out-Null
           New-Item -ItemType Directory -Force async-host-research/HostPluginsObserved | Out-Null
           New-Item -ItemType Directory -Force async-host-research/HostPluginsWorldPhase | Out-Null
+          New-Item -ItemType Directory -Force async-host-research/HostPluginsPhaseSurface | Out-Null
           Copy-Item build/host-extension-async-present/Release/LDBHostExtension.dll async-host-research/HostPlugins/
           Copy-Item build/host-extension-async-marker/Release/LDBHostExtension.dll async-host-research/HostPluginsMarker/
           Copy-Item build/host-extension-async-fast/Release/LDBHostExtension.dll async-host-research/HostPluginsFastMarker/
           Copy-Item build/host-extension-async-observed/Release/LDBHostExtension.dll async-host-research/HostPluginsObserved/
           Copy-Item build/host-extension-world-phase/Release/LDBHostExtension.dll async-host-research/HostPluginsWorldPhase/
+          Copy-Item build/host-extension-phase-surface/Release/LDBHostExtension.dll async-host-research/HostPluginsPhaseSurface/
           Copy-Item docs/research/ldgf-host-async-present-pilot-2026-12-10.md async-host-research/EXPERIMENT.md
           Copy-Item scripts/analyze_ldgf_async_color.py async-host-research/
       - uses: actions/upload-artifact@v4
