@@ -30,6 +30,12 @@ def complete_log(dropped_at=4):
             )
         )
     lines.append(
+        "LDGF_ASYNC_COLOR_CPU device=1 generation=2 captures={0} "
+        "source_flush_us=130 copy_lock_us=90 copy_submit_us=80 "
+        "return_flush_us=135 marker_lock_us=86 marker_submit_us=75 "
+        "gpu_duration_measured=0 sdk_dispatch=0".format(copied)
+    )
+    lines.append(
         "LDGF_ASYNC_COLOR_SUMMARY device=1 generation=2 "
         "captured={0} dropped={1} retired={0} outstanding=0 "
         "marker_retire=0 retired_while_dxvk_busy=0 "
@@ -57,6 +63,23 @@ class AsyncColorAcceptance(unittest.TestCase):
         raw = complete_log()
         self.assertEqual(verify(raw.replace("marker_retire=0", "marker_retire=1", 1))["result"], "FAIL")
         self.assertEqual(verify(raw.replace("retired_while_dxvk_busy=0", "retired_while_dxvk_busy=30"))["result"], "FAIL")
+
+    def test_cpu_stage_receipt(self):
+        raw = complete_log()
+        self.assertEqual(
+            verify(raw.replace("copy_lock_us=90", "copy_lock_us=-1"))["result"],
+            "FAIL",
+        )
+        self.assertEqual(
+            verify(raw.replace("gpu_duration_measured=0", "gpu_duration_measured=1"))["result"],
+            "FAIL",
+        )
+        self.assertEqual(
+            verify("\n".join(
+                line for line in raw.splitlines()
+                if not line.startswith("LDGF_ASYNC_COLOR_CPU")
+            ))["result"], "FAIL"
+        )
 
     def test_missing_summary(self):
         self.assertEqual(verify("\n".join(complete_log().splitlines()[:-1]))["result"], "FAIL")
