@@ -1,4 +1,4 @@
-"""Compare cold versus six-D3D9-Present prewarmed real Host/DXVK ABBA sessions.
+"""Compare cold, D3D9-Present warmup and matched idle-delay real Host ABBA sessions.
 
 This is an attribution experiment on Wine/llvmpipe, NOT a reliable GPU
 performance benchmark. Each session's lifetime and lock records must
@@ -13,9 +13,10 @@ from analyze_ldgf_async_color import read_events
 from summarize_ldgf_async_abba import ORDER, summarize
 
 
-def compare(cold, warmed):
+def compare(cold, warmed, idled=None):
     c = summarize(cold)
     w = summarize(warmed)
+    delay = summarize(idled) if idled is not None else None
     rows = {}
     for name in ORDER:
         coldrow, warmrow = c["traces"][name], w["traces"][name]
@@ -30,11 +31,22 @@ def compare(cold, warmed):
             "cold_owners_retired": coldrow["fully_retired"],
             "warm_owners_retired": warmrow["fully_retired"],
         }
+        if delay is not None:
+            delayed = delay["traces"][name]
+            rows[name].update({
+                "idle_worst": delayed["worst_lock_present"],
+                "idle_frame2_us": _at_frame(idled[name], 2),
+                "idle_p95_us": delayed["copy_lock_p95_us"],
+                "idle_owners_retired": delayed["fully_retired"],
+            })
+    stages = ("cold_frame2_us", "warm_frame2_us")
+    if delay is not None:
+        stages += ("idle_frame2_us",)
     medians = {
         label: {
             stage: statistics.median(rows[name][stage] for name in ORDER
                                      if rows[name]["mode"] == label)
-            for stage in ("cold_frame2_us", "warm_frame2_us")
+            for stage in stages
         }
         for label in ("marker", "fast")
     }
@@ -42,6 +54,7 @@ def compare(cold, warmed):
         "result": "PASS",
         "cold_prewarm_presents": 0,
         "warm_prewarm_presents": 6,
+        "idle_delay_steps": 6 if delay is not None else 0,
         "host_observations_per_run": 24,
         "runs": rows,
         "frame2_medians": medians,
@@ -69,15 +82,18 @@ def load(root):
 
 
 def main(root):
-    cold, warm = load(root), load(root / "warm")
-    for label, mode, expected in (("cold", cold, 0), ("warm", warm, 6)):
+    cold, warm, idle = load(root), load(root / "warm"), load(root / "idle")
+    for label, mode, expected_present, expected_idle in (
+            ("cold", cold, 0, 0), ("warm", warm, 6, 0),
+            ("idle", idle, 0, 6)):
         if len(mode) != 4:
             raise ValueError(f"{label}: missing ABBA Host trace")
         for name in ORDER:
             configs = [v for k, v in read_events(mode[name]) if k == "config"]
             if len(configs) != 1 or configs[0].get("enabled") != 1:
                 raise ValueError(f"{label}:{name} invalid Host config")
-            stdout = (root / ("warm" if expected else "") / name / "stdout.jsonl")
+            folder = "warm" if label == "warm" else "idle" if label == "idle" else ""
+            stdout = (root / folder / name / "stdout.jsonl")
             completed = []
             for line in stdout.read_text(encoding="utf-8", errors="replace").splitlines():
                 try:
@@ -87,11 +103,12 @@ def main(root):
                 if isinstance(record, dict) and record.get("event") == "host_async_dxvk_fixture_completed":
                     completed.append(record)
             if (len(completed) != 1 or
-                    completed[0].get("prewarm_presents") != expected or
+                    completed[0].get("prewarm_presents") != expected_present or
+                    completed[0].get("idle_delay_steps") != expected_idle or
                     completed[0].get("presents") != 36 or
-                    completed[0].get("total_presents") != 36 + expected):
-                raise ValueError(f"{label}:{name}: actual D3D9 prewarm identity mismatch")
-    print(json.dumps(compare(cold, warm), sort_keys=True, indent=2))
+                    completed[0].get("total_presents") != 36 + expected_present):
+                raise ValueError(f"{label}:{name}: actual startup control identity mismatch")
+    print(json.dumps(compare(cold, warm, idle), sort_keys=True, indent=2))
 
 
 if __name__ == "__main__":
