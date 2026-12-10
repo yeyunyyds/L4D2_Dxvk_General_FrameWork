@@ -42,6 +42,8 @@ class Capture {
  std::array<Slot,ldgf_fsr_async::slots> slots_{};
  uint32_t attempts_=0,captured_=0,dropped_=0,retired_=0;
  bool failed_=false,ambiguous_=false;
+ bool awaitingPresent_=false;
+ uint32_t awaitingUid_=0;
 #define PROC(x) PFN_##x x=nullptr
  PROC(vkCreateCommandPool);PROC(vkDestroyCommandPool);
  PROC(vkAllocateCommandBuffers);PROC(vkResetCommandBuffer);
@@ -219,7 +221,13 @@ public:
  }
  Outcome beforePresent(IDirect3DDevice9* d,uint32_t generation,
                        uint32_t ordinal,uint32_t uid) noexcept {
+  // A missing AfterPresent means actual D3D9 source continuity is unknown.
+  if(awaitingPresent_){
+   failed_=true;ambiguous_=true;return Outcome::Refused;
+  }
   if(failed_||attempts_>=MaxObservations)return Outcome::Disabled;
+  ldgf_fsr_async::Ticket acquired{};
+  bool transitionRequested=false;
   try{
    ldgf_depth::require(d&&generation&&ordinal&&uid,
                        "async Present invalid observation");
@@ -233,10 +241,13 @@ public:
    const auto ticket=ring_.reserve(key);
    if(!ticket){
     if(ring_.occupied()==ldgf_fsr_async::slots&&ring_.skipAtCapacity(key)){
-     ++attempts_;++dropped_;return Outcome::Dropped;
+     ++attempts_;++dropped_;
+     awaitingPresent_=true;awaitingUid_=uid;
+     return Outcome::Dropped;
     }
     throw std::runtime_error("async source lease refused");
    }
+   acquired=ticket;
    auto& s=slots_[ticket.slot];
    ldgf_depth::require(!s.submitted,"async source slot reused too early");
    if(s.used){
@@ -277,6 +288,10 @@ public:
    s.borrowed=surface.p;s.ticket=ticket;s.used=true;
    record(s,native);
    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+   // From here the DXVK CS thread or GPU may own this native image.
+   // A later failure must quarantine this slot, even if vkQueueSubmit
+   // never reports success.
+   transitionRequested=true;
    dxvk_->TransitionTextureLayout(texture.p,&range,layout,
                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
    dxvk_->FlushRenderingCommands(); // CS thread drain, not a GPU wait
@@ -302,14 +317,35 @@ public:
    ldgf_depth::check(marked,"async DXVK return marker");
    s.returnQueued=true;
    ++attempts_;++captured_;
+   awaitingPresent_=true;awaitingUid_=uid;
    return Outcome::Captured;
   }catch(...){
    failed_=true;
-   // The command may already be queued or the DXVK restore may be
-   // uncertain. Do not touch the device/resource owner at Reset.
-   ambiguous_=ring_.occupied()!=0;
+   if(!transitionRequested&&acquired){
+    // Native Vulkan work never began: return the slot and COM pins
+    // without pretending that any fence has retired.
+    auto& s=slots_[acquired.slot];
+    if(ring_.cancelUnsubmitted(acquired)){
+     s.pin.release();
+     s.borrowed=nullptr;
+     s.submitted=s.returnQueued=s.copyReady=false;
+    }else ambiguous_=true;
+   }
+   // A queued layout transition, failed submit, or poisoned ring has an
+   // uncertain owner. Never destruct its COM/Vulkan graph at teardown.
+   if(transitionRequested||ring_.poisoned())ambiguous_=true;
    return Outcome::Refused;
   }
+ }
+ // A failed or missing actual D3D9 Present invalidates history. No
+ // later ordinal may be captured, but already-submitted GPU work may
+ // still retire on a live-device AfterPresent/BeforeReset callback.
+ bool afterPresent(uint32_t uid,bool orderedAndSucceeded) noexcept {
+  if(!awaitingPresent_)return true;
+  const bool valid=orderedAndSucceeded&&uid==awaitingUid_;
+  awaitingPresent_=false;awaitingUid_=0;
+  if(!valid)failed_=true;
+  return valid;
  }
  bool drained() const noexcept{return !ambiguous_&&ring_.occupied()==0;}
  bool exhausted()const noexcept{return attempts_>=MaxObservations;}
