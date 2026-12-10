@@ -88,6 +88,7 @@ on:
       - 'tests/test_summarize_ldgf_async_abba.py'
       - 'tests/test_compare_ldgf_async_prewarm.py'
       - 'tests/semantic_fsr_async_fence_cases.cpp'
+      - 'tests/semantic_fsr_observed_warmup_cases.cpp'
       - 'tests/semantic_fsr_source_pin_cases.cpp'
       - 'tests/semantic_fsr_source_return_cases.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
@@ -149,6 +150,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python -m unittest discover -s tests -p test_route_semantic_ci.py -v
+      - name: Verify six real paired Present admission gate
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Werror tests/semantic_fsr_observed_warmup_cases.cpp -o /tmp/ldgf-observed-warmup-gate
+          /tmp/ldgf-observed-warmup-gate
       - name: Verify fail-closed Host async color log accounting
         run: python -m unittest discover -s tests -p test_analyze_ldgf_async_color.py -v
       - name: Verify four-run DXVK Host ABBA source ownership and timing summary
@@ -741,6 +746,30 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/host-extension-async-fast -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON -DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON -DLDGF_HOST_FSR_ASYNC_FAST_MARKER=ON
           cmake --build build/host-extension-async-fast --config Release --target LDBHostExtension host_extension_test --parallel
+      - name: Build independent six-observed-Present Host variant
+        run: |
+          cmake -S tools/host_extension -B build/host-extension-async-observed -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON -DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON -DLDGF_HOST_FSR_ASYNC_FAST_MARKER=ON -DLDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP=ON
+          cmake --build build/host-extension-async-observed --config Release --target LDBHostExtension host_extension_test --parallel
+      - name: Verify observed warmup needs independent runtime opt-in
+        shell: pwsh
+        run: |
+          $dll=(Resolve-Path build/host-extension-async-observed/Release/LDBHostExtension.dll).Path
+          $log='build/host-extension-async-observed/Release/LDGFHost.log'
+          $env:LDGF_HOST_FSR_ASYNC_PRESENT='1'
+          $env:LDGF_HOST_FSR_ASYNC_MARKER_RETIRE='1'
+          $env:LDGF_HOST_FSR_ASYNC_FAST_MARKER='1'
+          $env:LDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP='0'
+          & build/host-extension-async-observed/Release/host_extension_test.exe $dll
+          if ($LASTEXITCODE -ne 0) { throw 'Observed Host default-off ABI failed' }
+          if (-not (Select-String -Path $log -Pattern 'observed_warmup=0 ' -Quiet)) { throw 'Observed warmup unexpectedly active by default' }
+          $env:LDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP='1'
+          & build/host-extension-async-observed/Release/host_extension_test.exe $dll
+          if ($LASTEXITCODE -ne 0) { throw 'Observed Host enabled ABI failed' }
+          if (-not (Select-String -Path $log -Pattern 'observed_warmup=6 ' -Quiet)) { throw 'Observed warmup opt-in was not acknowledged' }
+          $env:LDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP='0'
+          $env:LDGF_HOST_FSR_ASYNC_PRESENT='0'
+          $env:LDGF_HOST_FSR_ASYNC_MARKER_RETIRE='0'
+          $env:LDGF_HOST_FSR_ASYNC_FAST_MARKER='0'
       - name: Verify fast marker cannot activate without both opt-ins
         shell: pwsh
         run: |
@@ -794,9 +823,11 @@ jobs:
           New-Item -ItemType Directory -Force async-host-research/HostPlugins | Out-Null
           New-Item -ItemType Directory -Force async-host-research/HostPluginsMarker | Out-Null
           New-Item -ItemType Directory -Force async-host-research/HostPluginsFastMarker | Out-Null
+          New-Item -ItemType Directory -Force async-host-research/HostPluginsObserved | Out-Null
           Copy-Item build/host-extension-async-present/Release/LDBHostExtension.dll async-host-research/HostPlugins/
           Copy-Item build/host-extension-async-marker/Release/LDBHostExtension.dll async-host-research/HostPluginsMarker/
           Copy-Item build/host-extension-async-fast/Release/LDBHostExtension.dll async-host-research/HostPluginsFastMarker/
+          Copy-Item build/host-extension-async-observed/Release/LDBHostExtension.dll async-host-research/HostPluginsObserved/
           Copy-Item docs/research/ldgf-host-async-present-pilot-2026-12-10.md async-host-research/EXPERIMENT.md
           Copy-Item scripts/analyze_ldgf_async_color.py async-host-research/
       - uses: actions/upload-artifact@v4
