@@ -194,3 +194,35 @@ Source drops must invalidate any would-be FSR3 temporal history;
 a skipped Present is not an eligible SDK frame.
 
 This experiment must pass CI before any Host migration is considered.
+
+### Rolling CI result and corrected fixture pacing
+
+The first rolling run [48503970712](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48503970712)
+failed the final **captured-frame minimum** in the software-renderer
+fixture (not a compilation error or a reported Vulkan VUID).
+The initial tight CPU loop produced 24 Presents without allowing the
+software GPU worker sufficient execution time for rolling reuse.
+
+The revised standalone fixture uses 8 ms Present pacing (roughly
+120 FPS) and reports exact capture/retirement/drop counters on failure.
+The pacing is independent of GPU fence completion and is **not part
+of the shipped/experimental Host**.
+
+[CI 48504387695](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48504387695)
+`resident-integration` passed all three modes:
+- synchronized pre-copy control: **6/6** copies;
+- no-pre-copy-wait nonrolling control: **6/6** copies;
+- asynchronous rolling no-precopy test: **23 captured, 1 dropped,
+  24 Presents**, three image slots, distinct source color verified,
+  copy and return fences retired, Vulkan validation accepted.
+
+This supports **slot recycling and backpressure under the exact CI
+configuration**. It does not establish DXVK-internal `FlushRenderingCommands`
+is CPU-nonblocking, nor certify depth, authoritative game phases,
+hardware driver behavior, Reset, or actual SDK consumer safety.
+
+Before enabling a continuous Host pilot, carry over its pinned native
+source lifetime, separate DXVK return fence, device-generation-aware
+quarantine on Reset, missing-frame Stream admission, and independent
+source/depth provenance. SDK Dispatch stays disabled until all required
+semantic and lifetime bits are independently verified.
