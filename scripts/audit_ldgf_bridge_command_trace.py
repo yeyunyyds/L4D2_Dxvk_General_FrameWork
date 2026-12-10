@@ -21,6 +21,7 @@ COUNTS = ("begin", "end", "set_rt0", "set_depth", "draw",
           "draw_indexed", "clear")
 SEQUENCE = ("first", "last", "last_target", "last_depth", "first_draw",
             "last_draw")
+SCENE = ("scenes", "last_scene_draws", "max_scene_draws", "last_scene_end")
 
 
 def parse(raw: str):
@@ -46,8 +47,11 @@ def audit(raw: str) -> dict:
     entries = parse(raw)
     errors = []
     threads = defaultdict(list)
+    schemas = {r.get("schema") for r in entries}
+    if len(schemas) > 1:
+        errors.append("multiple Client wire versions in one process-session log")
     for r in entries:
-        if r.get("schema") != 1 or r.get("origin") != "client_attempt":
+        if r.get("schema") not in (1, 2) or r.get("origin") != "client_attempt":
             errors.append("not the pinned Client-attempt wire schema")
         if any(r.get(k) != 0 for k in ZERO):
             errors.append("attempted D3D9 Client command elevated to renderer/GPU authority")
@@ -58,6 +62,11 @@ def audit(raw: str) -> dict:
             "epoch", "present_attempt", *COUNTS, *SEQUENCE,
         )):
             errors.append("invalid numeric Client event fields")
+            continue
+        if r["schema"] == 2 and any(
+            not isinstance(r.get(k), int) or r[k] < 0 for k in SCENE
+        ):
+            errors.append("invalid or missing schema-2 completed-scene fields")
             continue
         if r["epoch"] < 1 or r["present_attempt"] < 1 or (
             r.get("balanced") not in (0, 1)
@@ -71,6 +80,11 @@ def audit(raw: str) -> dict:
         "depth_binds": 0, "draw_attempts": 0,
         "draw_indexed_attempts": 0, "clear_attempts": 0,
         "scene_unbalanced_attempts": 0,
+        "completed_scene_attempts": 0,
+        "multi_scene_present_intervals": 0,
+        "present_intervals_with_scene_evidence": 0,
+        "peak_completed_scene_draws": 0,
+        "legacy_scene_evidence_unknown_intervals": 0,
     }
     for tid, rows in threads.items():
         if len(rows) > MAX_PRESENTS_PER_THREAD:
@@ -107,8 +121,28 @@ def audit(raw: str) -> dict:
                 errors.append("Draw attempt ordinal order invalid")
             if end - first + 1 != sum(row[k] for k in COUNTS) + 1:
                 errors.append("attempted Client command count does not match ordinal span")
-            if row["balanced"] and row["begin"] != row["end"]:
+            if row["balanced"] and (row["begin"] != row["end"] or row["begin"] == 0):
                 errors.append("balanced flag contradicts Begin/End count")
+            if row["schema"] == 2:
+                scenes = row["scenes"]
+                last_scene_draws = row["last_scene_draws"]
+                max_scene_draws = row["max_scene_draws"]
+                last_scene_end = row["last_scene_end"]
+                if (scenes > min(row["begin"], row["end"]) or
+                        (row["balanced"] == 1 and scenes == 0) or
+                        (scenes == 0 and (last_scene_draws or max_scene_draws or last_scene_end)) or
+                        (scenes > 0 and not first <= last_scene_end < end) or
+                        last_scene_draws > max_scene_draws or
+                        max_scene_draws > count_draws):
+                    errors.append("completed-scene Client counters contradict Present ordinal span")
+                total["completed_scene_attempts"] += scenes
+                total["multi_scene_present_intervals"] += scenes > 1
+                total["present_intervals_with_scene_evidence"] += scenes > 0
+                total["peak_completed_scene_draws"] = max(
+                    total["peak_completed_scene_draws"], max_scene_draws
+                )
+            else:
+                total["legacy_scene_evidence_unknown_intervals"] += 1
             total["begin_attempts"] += row["begin"]
             total["end_attempts"] += row["end"]
             total["rt0_binds"] += row["set_rt0"]
@@ -125,7 +159,8 @@ def audit(raw: str) -> dict:
     state = ("invalid_or_unavailable_command_attempt_log" if errors else
              "client_d3d9_attempts_only_no_gpu_or_render_phase_authority")
     return {
-        "schema": 1,
+        "schema": 2,
+        "wire_schema": next(iter(schemas)) if len(schemas) == 1 else None,
         "result": "FAIL" if errors else "PASS",
         "state": state,
         "producer_threads": len(threads),

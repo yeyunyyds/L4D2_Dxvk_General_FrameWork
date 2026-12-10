@@ -226,6 +226,14 @@ Analyze this file separately from the Host:
 python scripts/audit_ldgf_bridge_command_trace.py "D:\Steam\steamapps\common\Left 4 Dead 2\bin\LDBCommandTrace.log" > d3d9-attempt-audit.json
 ```
 
+The parser accepts legacy `schema=1` records but explicitly marks
+scene-cycle evidence as **unknown**, not zero. With the separate
+schema-2 Bridge observer it also verifies bounded completed-scene
+cycles, last completed-scene Draw count, peak completed-scene Draw
+count and EndScene ordinal against each Present interval. Multiple
+scene cycles may help choose future live rendering experiments, but
+they do **not** identify world, HUD or viewmodel passes.
+
 The parser fail-closes on command-order regressions, inconsistent
 binding/Draw counts, forged authority fields and multiple mixed
 Present sessions. Its `PASS` means the **attempt ledger is
