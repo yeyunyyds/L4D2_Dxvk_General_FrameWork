@@ -57,8 +57,11 @@ struct Procs {
  PFN_vkGetPhysicalDeviceMemoryProperties memoryProperties{};
  void load(VkInstance instance,VkDevice vk) {
   device=vk;
-  const auto lib=GetModuleHandleW(L"vulkan-1.dll");
-  if(!lib)throw std::runtime_error("vulkan-1.dll loader missing");
+  // DXVK may load Wine's Vulkan dispatch without a pre-existing
+  // vulkan-1.dll HMODULE. Load the public Vulkan loader explicitly,
+  // as the existing standalone Capture fixture already does.
+  const auto lib=LoadLibraryW(L"vulkan-1.dll");
+  if(!lib)throw std::runtime_error("vulkan-1.dll LoadLibrary failed");
   const auto gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(
     GetProcAddress(lib,"vkGetInstanceProcAddr"));
   if(!gipa)throw std::runtime_error("vkGetInstanceProcAddr missing");
