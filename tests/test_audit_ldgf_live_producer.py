@@ -93,6 +93,12 @@ class LiveProducerAudit(unittest.TestCase):
             "LDGF_WORLD_PHASE_CONFIG compiled=1 enabled=1",
             "LDGF_WORLD_PHASE_CONFIG compiled=1 enabled=0"
         )
+        # A disabled audit cannot legitimately emit a phase Stop receipt.
+        self.assertEqual(audit(raw)["producer_state"], "invalid_or_incomplete_log")
+        raw = "\\n".join(
+            line for line in raw.splitlines()
+            if not line.startswith("LDGF_WORLD_PHASE_STOP")
+        )
         self.assertEqual(audit(raw)["producer_state"], "phase_audit_not_enabled")
         self.assertFalse(audit(raw)["world_render_verified"])
 
