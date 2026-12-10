@@ -726,9 +726,13 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   }
   s->studioDraw.observe(d,m->uid);
   std::fprintf(logFile,
-    "LDGF_STUDIO_DRAW device=%u generation=%u uid=%u view=%u kind=%u raw=%08x checksum=%08x bones=%u caller_rva=%08x client_class=%u stage=studio_candidate native_main_pass_verified=0 revision_verified=0\n",
+    "LDGF_STUDIO_DRAW device=%u generation=%u uid=%u view=%u kind=%u raw=%08x checksum=%08x bones=%u caller_rva=%08x client_class=%u stage=studio_candidate native_main_pass_verified=0 revision_verified=0 model_hex=",
     s->id,s->generation,m->uid,d.view,d.kind,d.refEHandle,d.checksum,
     d.bones,d.callerRva,d.clientClass);
+  // Raw bounded model-name bytes only. Treat as a lookup hint, never
+  // definitive live-model provenance or authority over mount precedence.
+  for(unsigned char ch:d.modelName)std::fprintf(logFile,"%02x",unsigned(ch));
+  std::fprintf(logFile,"\n");
   return;
  }
  if(m->type==ldgf_bridge::CameraType){
