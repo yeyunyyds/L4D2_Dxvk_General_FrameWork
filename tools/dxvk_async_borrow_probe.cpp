@@ -23,7 +23,7 @@
 using namespace dxvk_capture;
 using namespace ldgf_fsr_async;
 namespace {
-constexpr uint32_t Count=6;
+constexpr uint32_t Count=6,RollingCount=24;
 constexpr uint32_t W=320,H=192;
 constexpr VkDeviceSize Bytes=VkDeviceSize(W)*H*4;
 struct Procs {
@@ -32,6 +32,7 @@ struct Procs {
  PFN_vkDestroyCommandPool destroyPool{};
  PFN_vkAllocateCommandBuffers allocCommands{};
  PFN_vkResetCommandPool resetPool{};
+ PFN_vkResetCommandBuffer resetCommand{};
  PFN_vkBeginCommandBuffer begin{};
  PFN_vkEndCommandBuffer end{};
  PFN_vkCmdPipelineBarrier barrier{};
@@ -73,6 +74,7 @@ struct Procs {
   GET(destroyPool,vkDestroyCommandPool)
   GET(allocCommands,vkAllocateCommandBuffers)
   GET(resetPool,vkResetCommandPool)
+  GET(resetCommand,vkResetCommandBuffer)
   GET(begin,vkBeginCommandBuffer)
   GET(end,vkEndCommandBuffer)
   GET(barrier,vkCmdPipelineBarrier)
@@ -128,9 +130,10 @@ struct Session {
  Ring ring;
  ID3D9VkInteropDevice* interop=nullptr;
  bool hasInFlight=false;
- uint32_t captures=0,retired=0,notReady=0;
- bool precopyWait=true;
- explicit Session(ID3D9VkInteropDevice* x,bool wait):interop(x),precopyWait(wait) {
+ uint32_t captures=0,retired=0,notReady=0,skipped=0;
+ bool precopyWait=true,rolling=false;
+ explicit Session(ID3D9VkInteropDevice* x,bool wait,bool rollingMode):
+     interop(x),precopyWait(wait),rolling(rollingMode) {
   x->GetVulkanHandles(&instance,&physical,&device);
   x->GetSubmissionQueue(&queue,nullptr,&family);
   if(!device||!queue||!physical)throw std::runtime_error("DXVK queue missing");
@@ -138,6 +141,7 @@ struct Session {
   vk.memoryProperties(physical,&memory);
   VkCommandPoolCreateInfo p{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   p.queueFamilyIndex=family;
+  p.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   vkcheck(vk.createPool(device,&p,nullptr,&pool),"command pool");
   VkCommandBufferAllocateInfo a{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   a.commandPool=pool;a.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
@@ -222,14 +226,29 @@ struct Session {
       VK_PIPELINE_STAGE_HOST_BIT,0,1,&b,0,nullptr,0,nullptr);
   vkcheck(vk.end(s.command),"private source end");
  }
- void capture(IDirect3DDevice9* d,uint32_t frame) {
-  const uint32_t n=(frame-1u)%slots;
-  auto& s=items[n];
-  if(s.pending)throw std::runtime_error("reused an unretired slot");
-  s.ticket=ring.reserve({1,frame,frame,
+ bool capture(IDirect3DDevice9* d,uint32_t frame) {
+  const Identity key{1,frame,frame,
      static_cast<uint64_t>(reinterpret_cast<uintptr_t>(device)),
-     static_cast<uint64_t>(reinterpret_cast<uintptr_t>(queue))});
-  if(!s.ticket||s.ticket.slot!=n)throw std::runtime_error("async ring reservation mismatch");
+     static_cast<uint64_t>(reinterpret_cast<uintptr_t>(queue))};
+  const Ticket ticket=ring.reserve(key);
+  if(!ticket){
+   // A real frame still Presents on overflow. Do not stamp a fake capture,
+   // overwrite an unretired image, or break the next view ordinal.
+   if(rolling&&ring.occupied()==slots&&ring.skipAtCapacity(key)){
+    ++skipped;return false;
+   }
+   throw std::runtime_error("async ring reservation refused");
+  }
+  auto& s=items[ticket.slot];
+  if(s.pending)throw std::runtime_error("reused an unretired slot");
+  // Rearm this slot only after native copy + return marker fence retire;
+  // other in-flight slots are never reset when one command is recycled.
+  if(s.frame){
+   vkcheck(vk.resetFences(device,1,&s.fence),"slot copy fence reset");
+   vkcheck(vk.resetFences(device,1,&s.returnFence),"slot return fence reset");
+   vkcheck(vk.resetCommand(s.command,0),"slot command buffer reset");
+  }
+  s.ticket=ticket;
   s.frame=frame;
   hr(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,s.source.put()),"backbuffer");
   const ImageInfo img=imageInfo(s.source.get(),s.texture);
@@ -267,6 +286,8 @@ struct Session {
   vkcheck(marked,"DXVK return queue marker");
   s.returnQueued=true;
   hasInFlight=true;
+  ++captures;
+  return true;
  }
  bool tryRetire(Slot& s) {
   if(!s.pending)return true;
@@ -298,6 +319,10 @@ struct Session {
   s.pending=s.returnQueued=s.copyReady=false;
   ++retired;
   return true;
+ }
+ // Polling on a subsequent frame never waits for the GPU.
+ void pollReady() {
+  for(auto& s:items)tryRetire(s);
  }
  void retireBatch() {
   const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
@@ -333,7 +358,7 @@ struct Session {
   cleanup();
  }
 };
-void run(const std::wstring& path,bool precopyWait) {
+void run(const std::wstring& path,bool precopyWait,bool rolling) {
  HMODULE dll=LoadLibraryW(path.c_str());
  if(!dll)throw std::runtime_error("selected D3D9 DLL unavailable");
  const auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(
@@ -359,11 +384,12 @@ void run(const std::wstring& path,bool precopyWait) {
  Com<ID3D9VkInteropDevice> interop;
  hr(device->QueryInterface(__uuidof(ID3D9VkInteropDevice),
     reinterpret_cast<void**>(interop.put())),"dxvk interop");
- Session session(interop.get(),precopyWait);
+ Session session(interop.get(),precopyWait,rolling);
  // Catch BEFORE unwinding Session and its source COM references. Otherwise
  // a failed GPU submission could outlive the RAII Slot::Com objects.
  try {
- for(uint32_t frame=1;frame<=Count;++frame) {
+ const uint32_t total=rolling?RollingCount:Count;
+ for(uint32_t frame=1;frame<=total;++frame) {
   MSG msg{};
   while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
    TranslateMessage(&msg);DispatchMessageW(&msg);
@@ -371,15 +397,24 @@ void run(const std::wstring& path,bool precopyWait) {
   const uint8_t red=uint8_t((frame*13u)&255u);
   const D3DCOLOR color=D3DCOLOR_XRGB(red,0x33,0x44);
   hr(device->Clear(0,nullptr,D3DCLEAR_TARGET,color,1.0f,0),"clear source");
+  // Keep the first three copies outstanding through frame 4 to force
+  // at least one real-frame backpressure skip; retirement begins at frame 5.
+  if(rolling&&frame>4)session.pollReady();
   session.capture(device.get(),frame);
   hr(device->Present(nullptr,nullptr,nullptr,nullptr),"async Present");
-  if(frame%slots==0u)session.retireBatch();
+  if(!rolling&&frame%slots==0u)session.retireBatch();
  }
- if(session.retired!=Count||!session.ring.resetIfDrained())
+ if(rolling)session.retireBatch(); // CI-only bounded shutdown drain
+ if(session.retired!=session.captures||
+    session.captures+session.skipped!=total||
+    (rolling&&(session.skipped==0||session.captures<6))||
+    !session.ring.resetIfDrained())
   throw std::runtime_error("DXVK async source owner leak");
  std::cout<<"{\"event\":\"async_dxvk_completed\",\"copies\":"
           <<session.retired<<",\"not_ready_polls\":"
           <<session.notReady<<",\"private_images\":3,"
+          <<"\"frames\":"<<total<<",\"skipped\":"<<session.skipped
+          <<",\"rolling\":"<<(rolling?"true":"false")<<","
           <<"\"native_dxvk_source\":true,\"precopy_wait\":"
           <<(precopyWait?"true":"false")<<","
           <<"\"postcopy_fence_wait\":false,"
@@ -395,10 +430,18 @@ void run(const std::wstring& path,bool precopyWait) {
 } // namespace
 int wmain(int argc,wchar_t** argv) {
  try {
-  if((argc!=3&&argc!=4)||std::wstring(argv[1])!=L"--dxvk"||
-     (argc==4&&std::wstring(argv[3])!=L"--no-precopy-wait"))
-   throw std::runtime_error("usage: --dxvk <absolute x64 d3d9.dll> [--no-precopy-wait]");
-  run(argv[2],argc==3);return 0;
+  if(argc<3||argc>5||std::wstring(argv[1])!=L"--dxvk")
+   throw std::runtime_error("usage: --dxvk <absolute x64 d3d9.dll> [--no-precopy-wait] [--rolling]");
+  bool precopyWait=true,rolling=false;
+  for(int i=3;i<argc;++i){
+   const std::wstring arg=argv[i];
+   if(arg==L"--no-precopy-wait"&&precopyWait)precopyWait=false;
+   else if(arg==L"--rolling"&&!rolling)rolling=true;
+   else throw std::runtime_error("invalid or duplicate experimental flag");
+  }
+  if(rolling&&precopyWait)
+   throw std::runtime_error("rolling mode requires --no-precopy-wait");
+  run(argv[2],precopyWait,rolling);return 0;
  }catch(const std::exception& e) {
   std::cerr<<"DXVK source async pilot refused: "<<e.what()<<'\n';
   // On a failure, do not destroy potentially live Vulkan resource owners.
