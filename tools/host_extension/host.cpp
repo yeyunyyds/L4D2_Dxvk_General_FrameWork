@@ -10,6 +10,9 @@
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
 #include "fsr_trial_receipt.h"
 #include "fsr_surface_identity.h"
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+#include "fsr_world_phase_audit.h"
+#endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
 #include "fsr_async_present.h"
 #include "fsr_async_observed_warmup.h"
@@ -68,6 +71,9 @@ struct State {
  ldgf_fsr_receipt::Tracker trialSource;
  uint32_t trialGpuChecks=0;
  ldgf_fsr_surface::Tracker trialSurfaces;
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+ ldgf_world_phase_audit::Gate phaseAudit;
+#endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
  ldgf_fsr_async_present::Capture* asyncPresent=nullptr;
  ldgf_fsr_observed_warmup::Gate asyncWarmup;
@@ -97,6 +103,15 @@ std::array<State,8> states{};
 // fences. It can be enabled explicitly for controlled profiling, but
 // must not contaminate the next baseline-vs-semantic FG comparison.
 bool syncDepthPilot=false;
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+bool worldPhaseAuditPilot=false;
+bool requestedWorldPhaseAudit() noexcept {
+ wchar_t v[3]{};
+ const DWORD n=GetEnvironmentVariableW(
+     L"LDGF_HOST_FSR_WORLD_PHASE_AUDIT",v,3);
+ return n==1u&&v[0]==L'1'&&v[1]==L'\0';
+}
+#endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
 bool asyncPresentPilot=false,markerRetirePilot=false,fastMarkerPilot=false;
 bool observedWarmupPilot=false;
@@ -573,6 +588,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.reset(s->generation);
   s->trialSurfaces.clear();
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+  s->phaseAudit.reset();
+#endif
 #endif
   // Keep session-wide attempt and burst caps across Reset; a new generation
   // cannot reuse a previous view/phase/texture.
@@ -582,6 +600,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(!primary(*e))break;
   if(s->before){++s->orphan;clearHistory(*s);}
   s->before=true;s->lastBefore=e->uid;
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+  if(worldPhaseAuditPilot){
+   const bool candidate=s->phaseAudit.beforePresent(e->uid);
+   if(candidate)std::fprintf(logFile,
+    "LDGF_WORLD_PHASE_BEFORE_PRESENT device=%u host_generation=%u present_uid=%u transport_candidate=1 world_render_verified=0 depth_gpu_owned=0 sdk_dispatch=0\n",
+    s->id,s->generation,e->uid);
+  }
+#endif
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.before(e->uid);
   trialGpuReadOnly(*s,e->device,e->uid,false,s->view);
@@ -600,6 +626,21 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(s->trialSnapshotPoisoned)retireTrialSnapshot(*s,true);
 #endif
   const bool ordered=s->before&&s->lastBefore==e->uid;
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+  if(worldPhaseAuditPilot){
+   const bool wasPending=s->phaseAudit.stage()==
+      ldgf_world_phase_audit::Stage::PresentPending;
+   const auto evidence=s->phaseAudit.afterPresent(
+       e->uid,e->result==S_OK&&ordered);
+   if(wasPending)std::fprintf(logFile,
+    "LDGF_WORLD_PHASE_PRESENT device=%u host_generation=%u present_uid=%u host_view=%u producer=%llu producer_generation=%u producer_frame=%llu transport_ordered=%u producer_authenticated=0 world_render_verified=0 native_color=0 native_depth=0 sdk_dispatch=0\n",
+    s->id,s->generation,e->uid,evidence.cameraView,
+    static_cast<unsigned long long>(evidence.producer),
+    evidence.producerGeneration,
+    static_cast<unsigned long long>(evidence.frame),
+    unsigned(evidence.transportOrdered));
+  }
+#endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
   if(observedWarmupPilot&&!s->asyncDisabled&&!s->asyncWarmup.ready()){
    if(!s->asyncWarmup.after(e->uid,e->result==S_OK&&ordered)){
@@ -961,6 +1002,12 @@ bool openLog(){
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  gpuSnapshotPilot=requestedGpuSnapshotPilot()&&!syncDepthPilot;
 #endif
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+ worldPhaseAuditPilot=requestedWorldPhaseAudit()&&!syncDepthPilot;
+ std::fprintf(logFile,
+  "LDGF_WORLD_PHASE_CONFIG compiled=1 enabled=%u world_render_verified=0 native_color=0 native_depth=0 sdk_dispatch=0\n",
+  unsigned(worldPhaseAuditPilot));
+#endif
  std::fprintf(logFile,"LDGF_HOST schema=13 x64 diagnostic_only=1 camera_core=1 live_raster_candidate=0 gpu_stats=0 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=2,1,1 world_depth_verified=0 sync_depth_pilot=%u\n",unsigned(syncDepthPilot));std::fflush(logFile);return true;
 }
 }
@@ -975,8 +1022,24 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
  if(m->type==ldgf_bridge::FrameEnvelopeType){
   ldgf_bridge::FrameEnvelope f{};
   if(!ldgf_bridge::frameEnvelope(m->data,m->bytes,f)){
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+   if(worldPhaseAuditPilot)s->phaseAudit.malformed();
+#endif
    ++s->rejected;return;
   }
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+  if(worldPhaseAuditPilot){
+   const auto status=s->phaseAudit.observe(f,m->uid);
+   if(f.kind!=ldgf_bridge::FrameObservedView)
+    std::fprintf(logFile,
+     "LDGF_WORLD_PHASE_PACKET device=%u host_generation=%u message_uid=%u producer=%llu producer_generation=%u producer_frame=%llu producer_sequence=%llu kind=%u stage=%u observation=%u producer_authenticated=0 world_render_verified=0 native_color=0 native_depth=0 sdk_dispatch=0\n",
+     s->id,s->generation,m->uid,
+     static_cast<unsigned long long>(f.producer),f.generation,
+     static_cast<unsigned long long>(f.frame),
+     static_cast<unsigned long long>(f.sequence),f.kind,
+     unsigned(s->phaseAudit.stage()),unsigned(status));
+  }
+#endif
   // Observe source claims only; no assumption that the producer's
   // generation or packet sequence equals Bridge Host event/command UIDs.
   const auto correlation=s->observedViews.observe(f,m->uid);
@@ -1015,6 +1078,10 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   if(s->view!=c.view)s->currentPose.clear();
   s->view=c.view;++s->cameras;++s->cameraSince;
   s->observedViews.camera(c,m->uid);
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+  if(worldPhaseAuditPilot)
+   s->phaseAudit.camera(s->generation,c.view,c.width,c.height,m->uid);
+#endif
   s->studioDraw.reset();
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.camera(s->generation,c.view,m->uid,c.width,c.height,c.kind,c.call,c.flags);
