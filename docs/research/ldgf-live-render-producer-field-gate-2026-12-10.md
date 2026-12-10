@@ -172,3 +172,24 @@ a synthetic test into a game renderer attestation.
 The final outstanding task remains genuine L4D2 command producer
 instrumentation; do not promote this diagnostic to a production
 FSR3 path.
+
+## Negative control: native depth with no phase producer
+
+A new bounded fixture option `--audit-no-producer` exercises the
+actual Windows Host and D3D9/DXVK depth attachment but **never**
+sends Camera, Main, WorldDepth or BeforeHUD packets. The phase
+and native surface auditors remain explicitly enabled in the
+isolated Host, so their final Stop receipts should report zero
+producer messages and zero claimed stage samples. The independently
+verified 24/24 asynchronous Color lease path still runs.
+
+The field classifier must report
+`producer_state=no_camera_or_phase_messages` even if the
+Present-bound D3D9 RT and depth/stencil surface are valid native
+images. This is a stricter, more practically relevant negative
+control than merely replacing one synthetic stage message with
+a malformed payload. Any pipeline that interprets visible depth
+alone as a pre-HUD world frame would fail this control.
+
+The test adds no game hooks, renderer classifications, extra game
+Presents, leaked implementation fields or official FSR3 dispatch.
