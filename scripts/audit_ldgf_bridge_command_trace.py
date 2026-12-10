@@ -22,6 +22,7 @@ COUNTS = ("begin", "end", "set_rt0", "set_depth", "draw",
 SEQUENCE = ("first", "last", "last_target", "last_depth", "first_draw",
             "last_draw")
 SCENE = ("scenes", "last_scene_draws", "max_scene_draws", "last_scene_end")
+WIRE = ("client_uid", "swapchain_id", "published")
 
 
 def parse(raw: str):
@@ -51,8 +52,20 @@ def audit(raw: str) -> dict:
     if len(schemas) > 1:
         errors.append("multiple Client wire versions in one process-session log")
     for r in entries:
-        if r.get("schema") not in (1, 2) or r.get("origin") != "client_attempt":
-            errors.append("not the pinned Client-attempt wire schema")
+        schema = r.get("schema")
+        if schema not in (1, 2, 3) or r.get("origin") != (
+                "client_publish" if schema == 3 else "client_attempt"):
+            errors.append("not a pinned Client attempt/publish wire schema")
+            continue
+        if schema == 3:
+            if any(not isinstance(r.get(k), int) or r[k] < 0 for k in WIRE):
+                errors.append("invalid published Present UID fields")
+                continue
+            if (r["client_uid"] > 0xffffffff or
+                    r["swapchain_id"] > 0xffffffff or r["published"] != 1):
+                errors.append("invalid Client published Present UID or status")
+        elif any(k in r for k in WIRE):
+            errors.append("legacy Client attempt schema cannot assert published IPC UID")
         if any(r.get(k) != 0 for k in ZERO):
             errors.append("attempted D3D9 Client command elevated to renderer/GPU authority")
         if not isinstance(r.get("thread"), int) or r["thread"] <= 0:
@@ -87,6 +100,7 @@ def audit(raw: str) -> dict:
         "present_intervals_with_scene_evidence": 0,
         "peak_completed_scene_draws": 0,
         "legacy_scene_evidence_unknown_intervals": 0,
+        "wire_published_present_attempts": 0,
     }
     for tid, rows in threads.items():
         if len(rows) > MAX_PRESENTS_PER_THREAD:
@@ -125,7 +139,7 @@ def audit(raw: str) -> dict:
                 errors.append("attempted Client command count does not match ordinal span")
             if row["balanced"] and (row["begin"] != row["end"] or row["begin"] == 0):
                 errors.append("balanced flag contradicts Begin/End count")
-            if row["schema"] == 2:
+            if row["schema"] >= 2:
                 scenes = row["scenes"]
                 last_scene_draws = row["last_scene_draws"]
                 max_scene_draws = row["max_scene_draws"]
@@ -145,6 +159,8 @@ def audit(raw: str) -> dict:
                 )
             else:
                 total["legacy_scene_evidence_unknown_intervals"] += 1
+            if row["schema"] == 3:
+                total["wire_published_present_attempts"] += 1
             total["begin_attempts"] += row["begin"]
             total["end_attempts"] += row["end"]
             total["rt0_binds"] += row["set_rt0"]
@@ -158,10 +174,14 @@ def audit(raw: str) -> dict:
             last_epoch = row["epoch"]
     if not entries:
         errors.append("no x86 Client command trace records")
+    uids = [r["client_uid"] for r in entries
+            if r.get("schema") == 3 and isinstance(r.get("client_uid"), int)]
+    if len(set(uids)) != len(uids):
+        errors.append("duplicate Client published Present IPC UID")
     state = ("invalid_or_unavailable_command_attempt_log" if errors else
              "client_d3d9_attempts_only_no_gpu_or_render_phase_authority")
     return {
-        "schema": 2,
+        "schema": 3,
         "wire_schema": next(iter(schemas)) if len(schemas) == 1 else None,
         "result": "FAIL" if errors else "PASS",
         "state": state,

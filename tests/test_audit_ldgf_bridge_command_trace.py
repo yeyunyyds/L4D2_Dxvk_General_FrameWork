@@ -127,6 +127,27 @@ class BridgeClientTrace(unittest.TestCase):
         self.assertEqual(audit(sample().replace("schema=2", "schema=1"))["result"], "FAIL")
         self.assertEqual(audit(sample() + "\n" + raw)["result"], "FAIL")
 
+    def test_schema3_records_include_real_publish_uid_but_never_gpu_proof(self):
+        lines = sample().splitlines()[:2]
+        uids = (314, 809)
+        published = []
+        for line, uid in zip(lines, uids):
+            published.append(line.replace("schema=2 origin=client_attempt",
+                     "schema=3 origin=client_publish").replace(
+                     "present_attempt=", "client_uid=%u swapchain_id=19 published=1 present_attempt=" % uid, 1))
+        r = audit("\n".join(published))
+        self.assertEqual(r["result"], "PASS", r["errors"])
+        self.assertEqual(r["wire_schema"], 3)
+        self.assertEqual(r["wire_published_present_attempts"], 2)
+        self.assertFalse(r["cross_process_uid_paired"])
+        self.assertFalse(r["world_render_verified"])
+        self.assertEqual(audit("\n".join(published).replace(
+            "client_uid=809", "client_uid=314"))["result"], "FAIL")
+        self.assertEqual(audit("\n".join(published).replace(
+            "published=1", "published=0", 1))["result"], "FAIL")
+        self.assertEqual(audit(sample().replace(
+            "origin=client_attempt", "origin=client_publish"))["result"], "FAIL")
+
     def test_silence_does_not_mean_producer_available(self):
         r = audit("")
         self.assertEqual(r["result"], "FAIL")
