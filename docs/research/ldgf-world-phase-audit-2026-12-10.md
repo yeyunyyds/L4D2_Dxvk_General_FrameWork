@@ -221,3 +221,17 @@ binding transitions under genuine game rendering messages.
 If the game supplies no world/depth/before-HUD markers, the existing
 `LDGF_WORLD_PHASE_STOP` counters will demonstrate a missing
 producer rather than incorrectly enabling FSR3.
+
+## Live-game producer evidence handoff
+
+The bounded source-claim and native-attachment experiments are now
+complemented by a field-oriented, file-only diagnostic:
+`scripts/audit_ldgf_live_producer.py`. Full compatibility requirements
+for the separately pinned custom Bridge Host adapter, real game capture
+instructions, explicit no-production/VAC assumptions, and the evidence
+thresholds for a genuine pre-HUD Color/Depth boundary are recorded in
+[the live producer field gate](ldgf-live-render-producer-field-gate-2026-12-10.md).
+
+This is the research handoff point: further simulated stage packets
+cannot establish engine renderer provenance. Until a real command
+producer is independently verified, FSR3 Dispatch remains disabled.
