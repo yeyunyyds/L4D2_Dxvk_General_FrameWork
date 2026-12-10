@@ -114,7 +114,8 @@ void run(){
   item[i].source=std::make_unique<Buffer>(d,bytes);
   item[i].target=std::make_unique<Buffer>(d,bytes);
   item[i].image=std::make_unique<Image>(d,VK_FORMAT_R8G8B8A8_UNORM,
-      VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+      VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|
+      VK_IMAGE_USAGE_SAMPLED_BIT); // test fixture creates an ImageView
   auto* src=static_cast<uint8_t*>(item[i].source->mapped);
   auto* dst=static_cast<uint8_t*>(item[i].target->mapped);
   for(size_t k=0;k<bytes;++k)src[k]=uint8_t((i*73u+k*5u)&255u);
