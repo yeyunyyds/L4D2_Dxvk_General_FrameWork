@@ -71,6 +71,7 @@ struct State {
  ldgf_fsr_snapshot::Snapshot* trialPreviousPresentColor=nullptr;
  ldgf_fsr_pair::Gate trialPair;
  ldgf_fsr_cadence::Tracker trialCadence;
+ ldgf_fsr_lease::Stream trialStream; // FSR3 receipts only, no dispatch
  uint32_t trialSnapshotAttempts=0,trialSnapshotLastView=0;
  ldgf_fsr_pair::SnapshotReceipt trialPending{};
  ldgf_fsr_convert::Converter* trialConverter=nullptr;
@@ -358,6 +359,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->trialPendingValid=false;
   s->trialPair.reset();
   s->trialCadence.reset();
+  s->trialStream.reset();
   s->trialNear.reset();
   // The same device cannot safely restart a one-shot pilot after a
   // timed-out queue submit, including across an ordinary D3D9 Reset.
@@ -410,6 +412,27 @@ void WINAPI onEvent(const ldb_host::Event* e){
        s->id,s->generation,receipt.view,receipt.presentUid,
        unsigned(state),s->trialSnapshotAttempts);
       if(state==ldgf_fsr_pair::Result::First){
+       // Fenced local GPU copies are not a certified main-world/UI source.
+       // Seed the source receipt stream without attributing engine authority.
+       ldgf_fsr_lease::Evidence first{};
+       first.generation=s->generation;
+       first.view=receipt.view;
+       first.presentTicket=receipt.presentUid;
+       if(s->trialSnapshot){
+        const auto owned=s->trialSnapshot->resources();
+        first.deviceIdentity=static_cast<uint64_t>(
+         reinterpret_cast<uintptr_t>(owned.device));
+        first.queueIdentity=static_cast<uint64_t>(
+         reinterpret_cast<uintptr_t>(owned.queue));
+        if(owned.complete)first.passed|=ldgf_fsr_lease::SameDevice;
+       }
+       if(s->trialPending.sourceRestored&&s->trialPending.copyFenceCompleted)
+        first.passed|=ldgf_fsr_lease::FencedCopies;
+       const auto seed=s->trialStream.observe(first);
+       std::fprintf(logFile,
+        "LDGF_FSR_STREAM generation=%u view=%u present_uid=%u state=%u prior_missing=%03x current_missing=%03x sdk_eligible=0 sdk_dispatch=0\n",
+        s->generation,receipt.view,receipt.presentUid,
+        unsigned(seed.state),seed.previousMissing,seed.currentMissing);
        std::memcpy(s->trialPreviousClip,s->trialPendingClip,
                    sizeof(s->trialPreviousClip));
       }else if(state==ldgf_fsr_pair::Result::Adjacent){
@@ -468,6 +491,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
         if(state==ldgf_fsr_pair::Result::Adjacent)
           lease.passed|=ldgf_fsr_lease::MonotonicPresent;
         const uint32_t blockers=leaseGate.missing(lease);
+        // A consecutive ticket is only an observation; its preceding
+        // frame must independently meet ALL SDK source/lifetime proofs.
+        const auto stream=s->trialStream.observe(lease);
+        std::fprintf(logFile,
+         "LDGF_FSR_STREAM generation=%u view=%u present_uid=%u state=%u prior_missing=%03x current_missing=%03x sdk_eligible=%u sdk_dispatch=0\n",
+         s->generation,receipt.view,receipt.presentUid,
+         unsigned(stream.state),stream.previousMissing,
+         stream.currentMissing,unsigned(stream.sdkEligible()));
         std::fprintf(logFile,
           "LDGF_FSR_RECORD_PREFLIGHT generation=%u view=%u blockers=%03x eligible=%u sdk_recorded=0 sdk_dispatch=0\n",
           s->generation,receipt.view,blockers,
