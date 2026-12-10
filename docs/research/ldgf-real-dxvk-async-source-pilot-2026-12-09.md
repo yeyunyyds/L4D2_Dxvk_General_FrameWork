@@ -143,3 +143,54 @@ this synthetic D3D9 fixture does not provide L4D2 main-world/GUI
 phase identity, real depth, pose-driven motion, or FSR3 output.
 There is no evidence that the same protocol is safe on every driver
 or when multiple game devices and wrappers interact.
+
+## Follow-up: explicit pre-copy wait removal (2026-12-10)
+
+The independent D3D9/DXVK program now has two separate test modes:
+the original control with `WaitForResource(surface,0)` before the
+Vulkan copy, and `--no-precopy-wait`, which relies on the verified
+same-graphics-queue submission ordering after DXVK
+`TransitionTextureLayout` + `FlushRenderingCommands`.
+Both still use separate native-copy and DXVK-return marker fences,
+pinned COM owners, and nonblocking status polling.
+
+[GitHub Actions 48503059659](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48503059659)
+completed successfully. Its `resident-integration` job ran and
+verified **six distinct DXVK backbuffer frames in each mode** and
+Vulkan validation, including the new no-pre-copy-wait mode.
+
+This is *not* proof of zero CPU/GPU synchronization cost:
+`FlushRenderingCommands` still synchronizes the DXVK CS thread.
+It also does not prove engine scene source boundary correctness or
+all driver/hardware configurations.
+
+## Follow-up: rolling source ownership experiment (2026-12-10)
+
+New optional `--no-precopy-wait --rolling` mode, isolated to the
+standalone DXVK executable:
+
+- Operates for 24 actual D3D9 Presents, not two batches of three.
+- Checks both copy and DXVK return marker fences without waiting at
+  the start of later Present frames.
+- Reuses **only an independently retired slot's** two Vulkan fences,
+  command buffer, and private destination image. Other slots can
+  remain in flight; the command pool is configured for per-command
+  reset.
+- Reserves in strict observed-frame order, but records a missed source
+  frame at **full capacity** without granting a fake capture or
+  corrupting a future frame's ordering. This intentionally forces at
+  least one dropped capture by holding the first three slots through
+  frame four.
+- Verifies every captured frame's distinctive readback color and
+  asserts `captured + dropped == 24`.
+- Keeps the bounded blocking drain only at standalone test **exit**;
+  there is still no per-Present blocking wait in the rolling mode.
+  Any uncertain GPU owner triggers fail-closed process termination.
+
+FSR3 dispatch remains forbidden. This does not run inside the game
+and does not certify main-world/UI scene boundaries, depth, native
+motion vectors, GPU/driver diversity, reset, or presentation pacing.
+Source drops must invalidate any would-be FSR3 temporal history;
+a skipped Present is not an eligible SDK frame.
+
+This experiment must pass CI before any Host migration is considered.
