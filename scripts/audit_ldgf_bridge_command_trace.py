@@ -87,6 +87,9 @@ def audit(raw: str) -> dict:
                 errors.append("Client Present attempts not contiguous on one thread")
             if row["epoch"] < last_epoch:
                 errors.append("Client Reset epoch regressed")
+            if (last_epoch and row["epoch"] > last_epoch and
+                    first - last_end - 1 < row["epoch"] - last_epoch):
+                errors.append("Client Reset epoch exceeds skipped command ordinals")
             for key in SEQUENCE[2:]:
                 value = row[key]
                 if value and not (first <= value < end):
