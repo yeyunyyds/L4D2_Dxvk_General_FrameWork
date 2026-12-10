@@ -46,9 +46,10 @@ class Capture {
  std::array<Slot,ldgf_fsr_async::slots> slots_{};
  uint32_t attempts_=0,captured_=0,dropped_=0,retired_=0;
  uint32_t copyNotReady_=0,returnNotReady_=0,dxvkStillBusy_=0;
- uint32_t markerRetireWhileBusy_=0,skippedDXVKBusyProbe_=0;
+ uint32_t markerRetireWhileBusy_=0,skippedDXVKBusyProbe_=0,busyQueryCalls_=0;
  uint64_t sourceFlushNs_=0,copyLockNs_=0,copySubmitNs_=0;
  uint64_t returnFlushNs_=0,markerLockNs_=0,markerSubmitNs_=0;
+ uint64_t busyQueryNs_=0,pollCpuNs_=0;
  bool markerRetire_=false,fastMarkerRetire_=false;
  using Clock=std::chrono::steady_clock;
  static uint64_t elapsedNs(Clock::time_point earlier) noexcept {
@@ -250,7 +251,10 @@ class Capture {
   if(fastMarkerRetire_){
    ++skippedDXVKBusyProbe_;
   }else{
+   const auto busyStart=Clock::now();
    const bool idle=dxvk_->WaitForResource(s.borrowed,D3DLOCK_DONOTWAIT);
+   busyQueryNs_+=elapsedNs(busyStart);
+   ++busyQueryCalls_;
    if(!idle){
     ++dxvkStillBusy_;
     if(!markerRetire_){
@@ -290,11 +294,19 @@ public:
   if(!ambiguous_&&!ring_.occupied())destroy();
  }
  bool poll() noexcept {
-  if(!device_||ambiguous_)return !ambiguous_&&ring_.occupied()==0;
+  const auto start=Clock::now();
+  if(!device_||ambiguous_){
+   pollCpuNs_+=elapsedNs(start);
+   return !ambiguous_&&ring_.occupied()==0;
+  }
   try{
    for(auto& slot:slots_)pollSlot(slot);
+   pollCpuNs_+=elapsedNs(start);
    return ring_.occupied()==0;
-  }catch(...){failed_=ambiguous_=true;return false;}
+  }catch(...){
+   pollCpuNs_+=elapsedNs(start);
+   failed_=ambiguous_=true;return false;
+  }
  }
  Outcome beforePresent(IDirect3DDevice9* d,uint32_t generation,
                        uint32_t ordinal,uint32_t uid) noexcept {
@@ -505,5 +517,8 @@ public:
  uint64_t returnFlushUs()const noexcept{return returnFlushNs_/1000u;}
  uint64_t markerLockUs()const noexcept{return markerLockNs_/1000u;}
  uint64_t markerSubmitUs()const noexcept{return markerSubmitNs_/1000u;}
+ uint64_t busyQueryUs()const noexcept{return busyQueryNs_/1000u;}
+ uint64_t pollCpuUs()const noexcept{return pollCpuNs_/1000u;}
+ uint32_t busyQueryCalls()const noexcept{return busyQueryCalls_;}
 };
 } // namespace ldgf_fsr_async_present
