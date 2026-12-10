@@ -134,6 +134,8 @@ class AsyncColorAcceptance(unittest.TestCase):
             base.replace("slot=0 other_owners=0 elapsed_ns=5000",
                          "slot=0 other_owners=3 elapsed_ns=5000"),
             base.replace("slot=0 other_owners=0 elapsed_ns=5000",
+                         "slot=0 other_owners=1 elapsed_ns=5000"),
+            base.replace("slot=0 other_owners=0 elapsed_ns=5000",
                          "slot=0 other_owners=0 elapsed_ns=5000000"),
             base.replace("present_uid=101 slot=0",
                          "present_uid=102 slot=0"),
