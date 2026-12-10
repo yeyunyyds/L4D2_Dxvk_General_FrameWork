@@ -77,6 +77,21 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(r["summary"]["models_attempted"],0)
             self.assertEqual(r["summary"]["host_keys_missing_observer_resources"],1)
             self.assertEqual(r["summary"]["unique_candidate_models"],0)
+    def test_unsupported_mdl_version_summarized_but_not_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            observed={(NAME,int(CHECKSUM,16)):127}
+            broken=fake_report(observed)
+            broken["models"][0]["status"]="unresolved"
+            broken["models"][0]["matches"]=[]
+            broken["models"][0]["attempts"]=[
+                {"source":"mod.vpk","error":"unsupported MDL version",
+                 "header_probe":{"mdl_version":48,"v49_geometry_compatible":False}}]
+            with mock.patch("ldgf_asset_audit.read_log",return_value=(observed,{})), \
+                 mock.patch("ldgf_asset_audit.run_assets",return_value=broken):
+                r=audit(root,host(),root/"observer.zip")
+            self.assertEqual(r["summary"]["unsupported_mdl_version_attempts"],{"48":1})
+            self.assertEqual(r["summary"]["unique_candidate_models"],0)
     def test_unterminated_hint_is_invalid(self):
         bad=("a"*64).encode("ascii").hex()
         data=f"LDGF_STUDIO_DRAW model_hex={bad} checksum=12ab34cd\n"
