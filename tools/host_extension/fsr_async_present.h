@@ -46,6 +46,35 @@ class Capture {
  bool awaitingPresent_=false;
  uint32_t awaitingUid_=0;
  char refusal_[128]{"none"};
+ // Check the live D3D9 interop object before ANY fence poll on a
+ // previously acquired native VkDevice. An unchanged Host device ID is
+ // not evidence that a wrapper preserved its internal GPU device.
+ bool nativeMatches(IDirect3DDevice9* d) noexcept {
+  if(!device_)return true; // No native work was possible yet.
+  Device live;
+  const bool queried=d&&SUCCEEDED(d->QueryInterface(
+       __uuidof(ID3D9VkInteropDevice),
+       reinterpret_cast<void**>(live.put())))&&live.p;
+  if(!queried){
+   std::snprintf(refusal_,sizeof(refusal_),"native_device_identity_unavailable");
+   failed_=ambiguous_=true;return false;
+  }
+  VkInstance actualInstance{};
+  VkPhysicalDevice actualPhysical{};
+  VkDevice actualDevice{};
+  VkQueue actualQueue{};
+  uint32_t actualFamily=0;
+  live->GetVulkanHandles(&actualInstance,&actualPhysical,&actualDevice);
+  live->GetSubmissionQueue(&actualQueue,nullptr,&actualFamily);
+  const bool match=actualInstance==instance_&&
+       actualPhysical==physical_&&actualDevice==device_&&
+       actualQueue==queue_&&actualFamily==family_;
+  if(!match){
+   std::snprintf(refusal_,sizeof(refusal_),"native_device_or_queue_changed");
+   failed_=ambiguous_=true;
+  }
+  return match;
+ }
 #define PROC(x) PFN_##x x=nullptr
  PROC(vkCreateCommandPool);PROC(vkDestroyCommandPool);
  PROC(vkAllocateCommandBuffers);PROC(vkResetCommandBuffer);
@@ -235,6 +264,8 @@ public:
    ldgf_depth::require(d&&generation&&ordinal&&uid,
                        "async Present invalid observation");
    if(!device_)init(d);
+   ldgf_depth::require(nativeMatches(d),
+                       "async native device identity changed");
    poll();
    ldgf_depth::require(!failed_,"async source polling failed");
    const ldgf_fsr_async::Identity key{
@@ -253,25 +284,6 @@ public:
    acquired=ticket;
    auto& s=slots_[ticket.slot];
    ldgf_depth::require(!s.submitted,"async source slot reused too early");
-   // Do not trust an unchanged Host deviceId or a borrowed source image
-   // handle to identify the same native VkDevice after a wrapper swap.
-   // Validate the live interop device/queue before every source borrow.
-   Device live;
-   ldgf_depth::require(SUCCEEDED(d->QueryInterface(
-       __uuidof(ID3D9VkInteropDevice),
-       reinterpret_cast<void**>(live.put())))&&live.p,
-       "async current DXVK interop unavailable");
-   VkInstance actualInstance{};
-   VkPhysicalDevice actualPhysical{};
-   VkDevice actualDevice{};
-   VkQueue actualQueue{};
-   uint32_t actualFamily=0;
-   live->GetVulkanHandles(&actualInstance,&actualPhysical,&actualDevice);
-   live->GetSubmissionQueue(&actualQueue,nullptr,&actualFamily);
-   ldgf_depth::require(actualInstance==instance_&&
-       actualPhysical==physical_&&actualDevice==device_&&
-       actualQueue==queue_&&actualFamily==family_,
-       "async native device or submission queue changed");
    if(s.used){
     ldgf_depth::check(vkResetFences(device_,1,&s.copyFence),
                       "async copy fence rearm");
@@ -372,9 +384,11 @@ public:
  // A failed or missing actual D3D9 Present invalidates history. No
  // later ordinal may be captured, but already-submitted GPU work may
  // still retire on a live-device AfterPresent/BeforeReset callback.
- bool afterPresent(uint32_t uid,bool orderedAndSucceeded) noexcept {
-  if(!awaitingPresent_)return true;
-  const bool valid=orderedAndSucceeded&&uid==awaitingUid_;
+ bool afterPresent(IDirect3DDevice9* d,uint32_t uid,
+                   bool orderedAndSucceeded) noexcept {
+  const bool sameDevice=nativeMatches(d);
+  if(!awaitingPresent_)return sameDevice;
+  const bool valid=sameDevice&&orderedAndSucceeded&&uid==awaitingUid_;
   awaitingPresent_=false;awaitingUid_=0;
   if(!valid){
    failed_=true;
@@ -383,6 +397,11 @@ public:
   return valid;
  }
  const char* refusal()const noexcept{return refusal_;}
+ // Only use with a valid Host callback's device. A reset with changed
+ // native handles must quarantine rather than poll the retired VkDevice.
+ bool liveDeviceMatches(IDirect3DDevice9* d)noexcept{
+  return nativeMatches(d);
+ }
  bool drained() const noexcept{return !ambiguous_&&ring_.occupied()==0;}
  bool exhausted()const noexcept{return attempts_>=MaxObservations;}
  bool failed()const noexcept{return failed_;}
