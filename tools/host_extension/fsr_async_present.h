@@ -17,6 +17,7 @@ enum class Outcome : uint8_t { Disabled, Captured, Dropped, Refused };
 constexpr uint32_t MaxObservations=24u;
 
 class Capture {
+ enum class Waiting:uint8_t {None, CopyFence, ReturnFence, DXVKResource};
  using Surface=ldgf_depth::Ref<IDirect3DSurface9>;
  using Texture=ldgf_depth::Ref<ID3D9VkInteropTexture>;
  using Device=ldgf_depth::Ref<ID3D9VkInteropDevice>;
@@ -29,6 +30,7 @@ class Capture {
   IDirect3DSurface9* borrowed=nullptr;
   ldgf_fsr_async::Ticket ticket{};
   bool submitted=false,returnQueued=false,copyReady=false,used=false;
+  Waiting waiting=Waiting::None;
  };
  Device dxvk_;
  VkInstance instance_{};
@@ -42,6 +44,7 @@ class Capture {
  ldgf_fsr_async::Ring ring_{};
  std::array<Slot,ldgf_fsr_async::slots> slots_{};
  uint32_t attempts_=0,captured_=0,dropped_=0,retired_=0;
+ uint32_t copyNotReady_=0,returnNotReady_=0,dxvkStillBusy_=0;
  bool failed_=false,ambiguous_=false;
  bool awaitingPresent_=false;
  uint32_t awaitingUid_=0;
@@ -203,23 +206,32 @@ class Capture {
  bool pollSlot(Slot& s) {
   if(!s.submitted)return true;
   const VkResult copy=vkGetFenceStatus(device_,s.copyFence);
-  if(copy==VK_NOT_READY)return false;
+  if(copy==VK_NOT_READY){
+   s.waiting=Waiting::CopyFence;++copyNotReady_;return false;
+  }
   ldgf_depth::check(copy,"async copy completion");
   if(!s.copyReady){
    ldgf_depth::require(ring_.copyFence(s.ticket,ldgf_fsr_async::Fence::Signaled),
                        "async copy ticket mismatch");
    s.copyReady=true;
   }
-  if(!s.returnQueued)return false;
+  if(!s.returnQueued){
+   s.waiting=Waiting::ReturnFence;return false;
+  }
   const VkResult returned=vkGetFenceStatus(device_,s.returnFence);
-  if(returned==VK_NOT_READY)return false;
+  if(returned==VK_NOT_READY){
+   s.waiting=Waiting::ReturnFence;++returnNotReady_;return false;
+  }
   ldgf_depth::check(returned,"async DXVK return marker");
-  if(!dxvk_->WaitForResource(s.borrowed,D3DLOCK_DONOTWAIT))return false;
+  if(!dxvk_->WaitForResource(s.borrowed,D3DLOCK_DONOTWAIT)){
+   s.waiting=Waiting::DXVKResource;++dxvkStillBusy_;return false;
+  }
   ldgf_depth::require(ring_.discardCompleted(s.ticket),
                       "async source owner retirement refused");
   s.pin.release();
   s.borrowed=nullptr;
   s.submitted=s.returnQueued=s.copyReady=false;
+  s.waiting=Waiting::None;
   ++retired_;
   return true;
  }
@@ -320,6 +332,7 @@ public:
    ldgf_depth::require(s.pin.hold(surface.p,texture.p),
                        "async source COM pin refused");
    s.borrowed=surface.p;s.ticket=ticket;s.used=true;
+   s.waiting=Waiting::None;
    record(s,native);
    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
    // From here the DXVK CS thread or GPU may own this native image.
@@ -412,5 +425,23 @@ public:
  uint32_t drops()const noexcept{return dropped_;}
  uint32_t retired()const noexcept{return retired_;}
  uint32_t outstanding()const noexcept{return ring_.occupied();}
+ uint32_t waitingCopy()const noexcept {
+  uint32_t n=0;for(const auto& s:slots_)
+   if(s.submitted&&s.waiting==Waiting::CopyFence)++n;
+  return n;
+ }
+ uint32_t waitingReturn()const noexcept {
+  uint32_t n=0;for(const auto& s:slots_)
+   if(s.submitted&&s.waiting==Waiting::ReturnFence)++n;
+  return n;
+ }
+ uint32_t waitingDXVK()const noexcept {
+  uint32_t n=0;for(const auto& s:slots_)
+   if(s.submitted&&s.waiting==Waiting::DXVKResource)++n;
+  return n;
+ }
+ uint32_t copyNotReadyPolls()const noexcept{return copyNotReady_;}
+ uint32_t returnNotReadyPolls()const noexcept{return returnNotReady_;}
+ uint32_t dxvkBusyPolls()const noexcept{return dxvkStillBusy_;}
 };
 } // namespace ldgf_fsr_async_present
