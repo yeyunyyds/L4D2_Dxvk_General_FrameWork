@@ -9,7 +9,7 @@ from analyze_ldgf_async_color import verify, read_events
 from verify_resident_runtime_fixture import verify_validation_layer
 
 
-def main(root: Path, host_log: Path, fast_marker: bool = False):
+def main(root: Path, host_log: Path, fast_marker: bool = False, prewarm: bool = False):
     stdout = (root / "stdout.jsonl").read_text(encoding="utf-8", errors="replace")
     stderr = (root / "stderr.log").read_text(encoding="utf-8", errors="replace")
     verify_validation_layer(stdout, stderr)
@@ -23,6 +23,13 @@ def main(root: Path, host_log: Path, fast_marker: bool = False):
             completed.append(event)
     assert len(completed) == 1, "actual Host/DXVK fixture did not complete exactly once"
     assert completed[0].get("presents") == 36, "unexpected synthetic Host Present count"
+    expected_prewarm = 6 if prewarm else 0
+    assert completed[0].get("prewarm_presents") == expected_prewarm, (
+        "D3D9 pre-Host warmup was missing or unrequested"
+    )
+    assert completed[0].get("total_presents") == 36 + expected_prewarm, (
+        "unexpected total device Presents after Host-only accounting"
+    )
     assert completed[0].get("sdk_dispatch") is False
     assert completed[0].get("game") == "unrun"
 
@@ -52,6 +59,8 @@ def main(root: Path, host_log: Path, fast_marker: bool = False):
         "captured": report["captured"],
         "skipped": report["dropped"],
         "presents": completed[0]["presents"],
+        "prewarm_presents": expected_prewarm,
+        "total_presents": completed[0]["total_presents"],
         "retired_while_dxvk_busy": summaries[0].get("retired_while_dxvk_busy"),
         "marker_retire": True,
         "fast_marker": fast_marker,
@@ -87,9 +96,14 @@ def main(root: Path, host_log: Path, fast_marker: bool = False):
 
 
 if __name__ == "__main__":
-    if (len(sys.argv) not in (3, 4) or
-            (len(sys.argv) == 4 and sys.argv[3] != "--fast-marker")):
+    flags = sys.argv[3:]
+    if (len(sys.argv) < 3 or len(sys.argv) > 5 or
+            len(set(flags)) != len(flags) or
+            not set(flags).issubset({"--fast-marker", "--prewarm"})):
         raise SystemExit(
-            "usage: verify_host_async_dxvk.py <fixture-dir> <actual-Host-log> [--fast-marker]"
+            "usage: verify_host_async_dxvk.py <fixture-dir> <actual-Host-log>"
+            " [--fast-marker] [--prewarm]"
         )
-    main(Path(sys.argv[1]), Path(sys.argv[2]), fast_marker=len(sys.argv) == 4)
+    main(Path(sys.argv[1]), Path(sys.argv[2]),
+         fast_marker="--fast-marker" in flags,
+         prewarm="--prewarm" in flags)
