@@ -248,12 +248,13 @@ void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
 }
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
-void dropAsyncPresent(State& s,bool liveDevice) noexcept {
+void dropAsyncPresent(State& s,bool liveDevice,
+                      IDirect3DDevice9* current=nullptr) noexcept {
  if(!s.asyncPresent)return;
  auto* owner=s.asyncPresent;
  // BeforeReset is the only guaranteed point to query a live VkDevice.
  // DeviceDestroy may already invalidate the native queue; do NOT poll.
- if(liveDevice)owner->poll();
+ if(liveDevice&&owner->liveDeviceMatches(current))owner->poll();
  const bool safe=liveDevice&&owner->drained();
  std::fprintf(logFile,
   "LDGF_ASYNC_COLOR_STOP device=%u generation=%u copied=%u retired=%u dropped=%u outstanding=%u quarantine=%u sdk_dispatch=0\n",
@@ -452,7 +453,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
-  dropAsyncPresent(*s,true);
+  dropAsyncPresent(*s,true,e->device);
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   retireTrialSnapshot(*s,true); // BeforeReset, VkDevice still live
@@ -500,7 +501,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   const bool ordered=s->before&&s->lastBefore==e->uid;
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
   if(s->asyncPresent&&
-     !s->asyncPresent->afterPresent(e->uid,e->result==S_OK&&ordered)){
+     !s->asyncPresent->afterPresent(e->device,e->uid,e->result==S_OK&&ordered)){
    s->asyncDisabled=true;
    std::fprintf(logFile,
     "LDGF_ASYNC_COLOR_PRESENT_REFUSED device=%u generation=%u present_uid=%u hr=%08x ordered=%u sdk_dispatch=0\n",
