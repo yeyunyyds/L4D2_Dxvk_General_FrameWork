@@ -258,7 +258,7 @@ jobs:
   shaders:
     needs: changes
     if: needs.changes.outputs.host == 'true' || needs.changes.outputs.replay == 'true' || needs.changes.outputs.benchmark == 'true' || needs.changes.outputs.interval == 'true' || needs.changes.outputs.core == 'true'
-    runs-on: ubuntu-latest
+    # Apt/Vulkan/Mingw packages are validated on 24.04; ubuntu-latest shifted to 26.04 with incomplete apt sources.\n    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
@@ -402,7 +402,7 @@ jobs:
   resident-integration:
     needs: changes
     if: needs.changes.outputs.resident == 'true'
-    runs-on: ubuntu-latest
+    # Apt/Vulkan/Mingw packages are validated on 24.04; ubuntu-latest shifted to 26.04 with incomplete apt sources.\n    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
