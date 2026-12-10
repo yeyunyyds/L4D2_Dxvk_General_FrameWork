@@ -251,3 +251,35 @@ The old `integration/ldb/host-extension-adapter.lock.json`
 continues to point to the prior verified adapter commit;
 the new command-trace branch is a **separate experiment**,
 not a silently updated dependency.
+
+## Research-only published Present UID join (2026-12-10)
+
+The separate Bridge command-trace research branch can now emit schema-3
+`client_publish` rows at the **actual successfully published swapchain
+Present message**, with the existing Client-side command UID. This
+includes direct additional-swapchain publication, unlike the earlier
+Device::Present attempt counter. The Host extension has a separately
+compiled and runtime-enabled `LDGF_HOST_WIRE_PRESENT=1` receipt, capped
+at 64 native primary Present callbacks per device generation. Both
+observations are file-only and disabled by default.
+
+Once a matching, nonproduction **single-device, pre-Reset session** has
+been collected and exited normally, run:
+
+```powershell
+python scripts/audit_ldgf_wire_pair.py "D:\LDGF-Research\LDBCommandTrace.log" "D:\LDGF-Research\LDGFHost.log"
+```
+
+The strict audit requires identical ordered Client-published and
+Host-dispatched UIDs, one producer thread/swapchain, complete Host
+Before/AfterPresent receipts, successful backend HRESULTs, no truncated
+or missing final receipt and no claimed GPU/world/HUD/FSR3 authority.
+Even a PASS is **only agreement of two untrusted log sources**:
+there is not yet a cryptographically authenticated same-session
+handshake, engine render-phase producer or same-frame GPU Color+Depth
+ownership. Mixed runs or production/experimental binaries are not
+supported and must not be used as evidence.
+
+The original `audit_ldgf_bridge_command_trace.py` remains usable
+for legacy schema-1/2 attempt-only logs; those logs cannot join
+the Host by UID.
