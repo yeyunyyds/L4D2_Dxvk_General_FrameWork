@@ -6,11 +6,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from analyze_ldgf_async_color import verify
 
 
-def complete_log(dropped_at=4, fast_marker=False):
+def complete_log(dropped_at=4, fast_marker=False, observed_warmup=False):
     lines = [
         "LDGF_ASYNC_COLOR_CONFIG compiled=1 enabled=1 slots=3 "
-        "max_observations=24 sync_depth=0 marker_retire={0} fast_marker={0} sdk_dispatch=0".format(int(fast_marker))
+        "max_observations=24 sync_depth=0 marker_retire={0} fast_marker={0} "
+        "observed_warmup={1} sdk_dispatch=0".format(
+            int(fast_marker), 6 if observed_warmup else 0
+        )
     ]
+    if observed_warmup:
+        for frame in range(1, 7):
+            lines.append(
+                "LDGF_ASYNC_COLOR_WARMUP device=1 generation=2 "
+                "frame={0} physical_present={0} present_uid={1} "
+                "observed=1 gpu_borrowed=0 sdk_dispatch=0".format(frame, 100 + frame)
+            )
+    offset = 6 if observed_warmup else 0
     copied = skipped = 0
     captured_frames = []
     for frame in range(1, 25):
@@ -24,12 +35,13 @@ def complete_log(dropped_at=4, fast_marker=False):
                    else max(0, copied - 2))
         outstanding = copied - retired
         if state == 1:
-            captured_frames.append((frame, 100 + frame, outstanding))
+            captured_frames.append((frame, 100 + frame + offset, outstanding))
         lines.append(
-            "LDGF_ASYNC_COLOR device=1 generation=2 frame={0} "
+            "LDGF_ASYNC_COLOR device=1 generation=2 frame={0} physical_present={7} "
             "present_uid={1} state={2} copied={3} retired={4} dropped={5} "
             "outstanding={6} source_preui_verified=0 depth_verified=0 sdk_dispatch=0".format(
-                frame, 100 + frame, state, copied, retired, skipped, outstanding
+                frame, 100 + frame + offset, state, copied, retired, skipped,
+                outstanding, frame + offset
             )
         )
     # Exact bounded 23- or 24-copy fixture. P50=3us, P95=6us,
@@ -83,6 +95,20 @@ class AsyncColorAcceptance(unittest.TestCase):
 
     def test_complete_without_drop(self):
         self.assertEqual(verify(complete_log(dropped_at=-1))["result"], "PASS")
+
+    def test_six_existing_presents_precede_first_gpu_copy(self):
+        raw = complete_log(dropped_at=-1, fast_marker=True, observed_warmup=True)
+        self.assertEqual(verify(raw)["result"], "PASS", verify(raw)["errors"])
+        self.assertEqual(verify(raw.replace("observed_warmup=6", "observed_warmup=0"))["result"], "FAIL")
+        self.assertEqual(verify(raw.replace("physical_present=7 present_uid=107",
+                                            "physical_present=6 present_uid=107"))["result"], "FAIL")
+        self.assertEqual(verify(raw.replace("gpu_borrowed=0", "gpu_borrowed=1", 1))["result"], "FAIL")
+        self.assertEqual(verify(raw.replace("present_uid=107 state=1",
+                                            "present_uid=106 state=1", 1))["result"], "FAIL")
+        self.assertEqual(verify("\n".join(
+            line for line in raw.splitlines()
+            if not ("LDGF_ASYNC_COLOR_WARMUP" in line and "frame=3 " in line)
+        ))["result"], "FAIL")
 
     def test_missing_or_disabled_config(self):
         raw = complete_log()
