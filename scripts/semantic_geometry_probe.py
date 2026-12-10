@@ -60,6 +60,7 @@ def read_log(path, evidence=None):
         raw = path.read_bytes()
     assets, samples = {}, collections.defaultdict(list)
     periodic_names, periodic_rows = {}, []
+    runtime_headers = {}
     if evidence is not None:
         evidence.update({"sha256":hashlib.sha256(raw).hexdigest(),"observer_schema":None,"periodic_palette_rows":0,"cohort_rows":0,"cohort_full_palette_rows":0})
     for line in raw.decode("ascii", "replace").splitlines():
@@ -80,6 +81,19 @@ def read_log(path, evidence=None):
                 ck = uint(h, 8)
                 require(ck == int(kv["checksum"], 16), "log checksum")
                 assets[(name, ck)] = uint(h, 156)
+                if evidence is not None:
+                    # RESOURCE is a bounded 240-byte memory snapshot.
+                    # Version and bone-count are observations, NOT loaded
+                    # whole-file fingerprints or proof of mount precedence.
+                    fingerprint=(name,ck)
+                    record=runtime_headers.setdefault(fingerprint,{
+                        "name":name,"checksum":"%08x"%ck,
+                        "mdl_versions":set(),"bone_counts":set(),
+                        "header_sha256":set(),"resource_rows":0})
+                    record["mdl_versions"].add(uint(h,4))
+                    record["bone_counts"].add(uint(h,156))
+                    record["header_sha256"].add(hashlib.sha256(h).hexdigest())
+                    record["resource_rows"]+=1
                 key=(kv.get('kind'),kv.get('index'),ck)
                 if key in periodic_names and periodic_names[key]!=name:
                     periodic_names[key]=None
@@ -118,6 +132,14 @@ def read_log(path, evidence=None):
         samples[(name,ck)].append(kv)
     if evidence is not None:
         evidence["periodic_unmatched_resource_rows"]=unmatched
+        evidence["runtime_resource_headers"]=[
+            {"name":record["name"],"checksum":record["checksum"],
+             "mdl_versions":sorted(record["mdl_versions"]),
+             "bone_counts":sorted(record["bone_counts"]),
+             "header_sha256":sorted(record["header_sha256"]),
+             "resource_rows":record["resource_rows"],
+             "whole_file_identity_verified":False}
+            for _,record in sorted(runtime_headers.items())]
     return assets, samples
 
 class Vpk:
