@@ -93,6 +93,13 @@ def read_log(path, evidence=None):
                     record["mdl_versions"].add(uint(h,4))
                     record["bone_counts"].add(uint(h,156))
                     record["header_sha256"].add(hashlib.sha256(h).hexdigest())
+                    versionless=bytearray(h)
+                    versionless[4:8]=b"\\0"*4
+                    record.setdefault("versionless_header_sha256",set()).add(
+                        hashlib.sha256(versionless).hexdigest())
+                    versionless[156:160]=b"\\0"*4
+                    record.setdefault("version_and_bone_countless_header_sha256",set()).add(
+                        hashlib.sha256(versionless).hexdigest())
                     record["resource_rows"]+=1
                 key=(kv.get('kind'),kv.get('index'),ck)
                 if key in periodic_names and periodic_names[key]!=name:
@@ -137,6 +144,9 @@ def read_log(path, evidence=None):
              "mdl_versions":sorted(record["mdl_versions"]),
              "bone_counts":sorted(record["bone_counts"]),
              "header_sha256":sorted(record["header_sha256"]),
+             "versionless_header_sha256":sorted(record["versionless_header_sha256"]),
+             "version_and_bone_countless_header_sha256":sorted(
+                 record["version_and_bone_countless_header_sha256"]),
              "resource_rows":record["resource_rows"],
              "whole_file_identity_verified":False}
             for _,record in sorted(runtime_headers.items())]
@@ -537,6 +547,14 @@ def mdl_revision_probe(m, v, x, expected_checksum):
     """Bounded header-only diagnosis, not proof of compatible Studio layout."""
     def field(blob, offset):
         return uint(blob, offset) if len(blob) >= offset + 4 else None
+    versionless_sha = None
+    version_and_bone_countless_sha = None
+    if len(m)>=240:
+        header=bytearray(m[:240])
+        header[4:8]=b"\\0"*4
+        versionless_sha=hashlib.sha256(header).hexdigest()
+        header[156:160]=b"\\0"*4
+        version_and_bone_countless_sha=hashlib.sha256(header).hexdigest()
     return {
         "mdl_magic": m[:4].hex(),
         "mdl_version": field(m, 4),
@@ -545,6 +563,8 @@ def mdl_revision_probe(m, v, x, expected_checksum):
         "mdl_actual_bytes": len(m),
         "mdl_declared_bytes_hint": field(m, 76),
         "mdl_bones_header_hint": field(m, 156),
+        "mdl_versionless_first240_sha256":versionless_sha,
+        "mdl_version_and_bonesless_first240_sha256":version_and_bone_countless_sha,
         "vvd_version_hint": field(v, 4),
         "vvd_checksum_hint": field(v, 8),
         "vtx_version_hint": field(x, 0),
