@@ -79,7 +79,8 @@ struct State {
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
  ldgf_phase_surface::Gate phaseSurface;
  IDirect3DDevice9* phaseDevice=nullptr; // borrowed identity, never AddRef
- uint32_t phaseSurfaceCalls=0;
+ uint32_t phaseSurfaceCalls=0,phaseLastView=0;
+ uint64_t phaseLastFrame=0;
 #endif
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
@@ -621,6 +622,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
  auto* s=find(e->deviceId,e->kind==ldb_host::DeviceCreated);if(!s)return;
  switch(e->kind){
  case ldb_host::DeviceCreated:
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  s->phaseDevice=e->device;
+#endif
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.reset(s->generation);
   s->trialGpuChecks=0;
@@ -628,6 +632,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
   report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(phaseSurfacePilot)std::fprintf(logFile,
+   "LDGF_WORLD_SURFACE_STOP device=%u host_generation=%u calls=%u samples=%u complete_pairs=%u invalid=%u world_render_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+   s->id,s->generation,s->phaseSurfaceCalls,
+   s->phaseSurface.samples(),s->phaseSurface.complete(),
+   s->phaseSurface.invalid());
+  s->phaseSurface.clear();s->phaseDevice=nullptr;
+#endif
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   if(worldPhaseAuditPilot)std::fprintf(logFile,
    "LDGF_WORLD_PHASE_STOP device=%u host_generation=%u cameras=%u packets=%u transport_pairs=%u rejected=%u producer_authenticated=0 world_render_verified=0 native_color=0 native_depth=0 sdk_dispatch=0\n",
@@ -644,6 +656,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
   std::fprintf(logFile,"LDGF_GPU_SUMMARY device=%u bursts=%u attempted=%u completed=%u accepted=%u skipped=%u disabled=%u\n",s->id,s->gpuBursts,s->gpuAttempts,s->gpuCompleted,s->gpuAccepted,s->gpuSkipped,unsigned(s->gpuDisabled));
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(phaseSurfacePilot)std::fprintf(logFile,
+   "LDGF_WORLD_SURFACE_STOP device=%u host_generation=%u calls=%u samples=%u complete_pairs=%u invalid=%u world_render_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+   s->id,s->generation,s->phaseSurfaceCalls,
+   s->phaseSurface.samples(),s->phaseSurface.complete(),
+   s->phaseSurface.invalid());
+  s->phaseSurface.clear();s->phaseDevice=nullptr;
+#endif
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   if(worldPhaseAuditPilot)std::fprintf(logFile,
    "LDGF_WORLD_PHASE_STOP device=%u host_generation=%u cameras=%u packets=%u transport_pairs=%u rejected=%u producer_authenticated=0 world_render_verified=0 native_color=0 native_depth=0 sdk_dispatch=0\n",
@@ -675,6 +695,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->trialSurfaces.clear();
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   s->phaseAudit.reset();
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  s->phaseSurface.clear();
+  s->phaseSurfaceCalls=s->phaseLastView=0;s->phaseLastFrame=0;
+  s->phaseDevice=e->device;
+#endif
 #endif
 #endif
   // Keep session-wide attempt and burst caps across Reset; a new generation
@@ -688,6 +713,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   if(worldPhaseAuditPilot){
    const bool candidate=s->phaseAudit.beforePresent(e->uid);
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+   if(phaseSurfacePilot){
+    if(candidate&&s->phaseDevice==e->device&&s->phaseSurfaceCalls<24){
+     ++s->phaseSurfaceCalls;
+     const auto pair=readBoundPhasePair(e->device);
+     const auto comparison=s->phaseSurface.present(
+       s->generation,s->phaseLastView,e->uid,pair);
+     phaseSurfaceLog(*s,"present",e->uid,pair,comparison,
+                     s->phaseLastView,s->phaseLastFrame);
+    }else s->phaseSurface.clear();
+   }
+#endif
    if(candidate)std::fprintf(logFile,
     "LDGF_WORLD_PHASE_BEFORE_PRESENT device=%u host_generation=%u present_uid=%u transport_candidate=1 world_render_verified=0 depth_gpu_owned=0 sdk_dispatch=0\n",
     s->id,s->generation,e->uid);
@@ -1093,6 +1130,13 @@ bool openLog(){
   "LDGF_WORLD_PHASE_CONFIG compiled=1 enabled=%u world_render_verified=0 native_color=0 native_depth=0 sdk_dispatch=0\n",
   unsigned(worldPhaseAuditPilot));
 #endif
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+ phaseSurfacePilot=worldPhaseAuditPilot&&
+    requestedPhaseSurfacePilot();
+ std::fprintf(logFile,
+  "LDGF_WORLD_SURFACE_CONFIG compiled=1 enabled=%u max_samples=24 interop=readonly producer_authenticated=0 world_render_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+  unsigned(phaseSurfacePilot));
+#endif
  std::fprintf(logFile,"LDGF_HOST schema=13 x64 diagnostic_only=1 camera_core=1 live_raster_candidate=0 gpu_stats=0 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=2,1,1 world_depth_verified=0 sync_depth_pilot=%u\n",unsigned(syncDepthPilot));std::fflush(logFile);return true;
 }
 }
@@ -1109,12 +1153,49 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   if(!ldgf_bridge::frameEnvelope(m->data,m->bytes,f)){
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
    if(worldPhaseAuditPilot)s->phaseAudit.malformed();
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+   if(phaseSurfacePilot)s->phaseSurface.clear();
+#endif
 #endif
    ++s->rejected;return;
   }
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   if(worldPhaseAuditPilot){
    const auto status=s->phaseAudit.observe(f,m->uid);
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+   if(phaseSurfacePilot&&f.kind!=ldgf_bridge::FrameObservedView){
+    if(s->phaseDevice!=m->device){
+     s->phaseSurface.clear();s->phaseAudit.malformed();
+     ++s->rejected;
+     std::fprintf(logFile,
+      "LDGF_WORLD_SURFACE_REFUSED device=%u reason=wrong_device world_render_verified=0 sdk_dispatch=0\n",
+       s->id);
+     return;
+    }
+    const bool atDepth=status==
+       ldgf_world_phase_audit::Observation::AcceptedDepth;
+    const bool atHud=status==
+       ldgf_world_phase_audit::Observation::AcceptedBeforeHud;
+    if((atDepth||atHud)&&s->phaseSurfaceCalls<24){
+     ++s->phaseSurfaceCalls;
+     const auto pair=readBoundPhasePair(m->device);
+     ldgf_phase_surface::Comparison comparison{};
+     if(atDepth){
+      const bool full=s->phaseSurface.depth(
+        s->generation,uint32_t(f.view),f.frame,m->uid,pair);
+      comparison.sampled=true;comparison.complete=full;
+     }else comparison=s->phaseSurface.hud(
+       s->generation,uint32_t(f.view),f.frame,m->uid,pair);
+     s->phaseLastView=uint32_t(f.view);s->phaseLastFrame=f.frame;
+     phaseSurfaceLog(*s,atDepth?"depth":"hud",m->uid,
+                    pair,comparison,uint32_t(f.view),f.frame);
+    }else if((atDepth||atHud)&&s->phaseSurfaceCalls>=24)
+     s->phaseSurface.clear();
+    else if(status==ldgf_world_phase_audit::Observation::Rejected||
+            status==ldgf_world_phase_audit::Observation::Invalidated)
+     s->phaseSurface.clear();
+   }
+#endif
    if(f.kind!=ldgf_bridge::FrameObservedView)
     std::fprintf(logFile,
      "LDGF_WORLD_PHASE_PACKET device=%u host_generation=%u message_uid=%u producer=%llu producer_generation=%u producer_frame=%llu producer_sequence=%llu kind=%u stage=%u observation=%u producer_authenticated=0 world_render_verified=0 native_color=0 native_depth=0 sdk_dispatch=0\n",
@@ -1166,6 +1247,9 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   if(worldPhaseAuditPilot)
    s->phaseAudit.camera(s->generation,c.view,c.width,c.height,m->uid);
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(phaseSurfacePilot)s->phaseSurface.clear();
+#endif
 #endif
   s->studioDraw.reset();
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
