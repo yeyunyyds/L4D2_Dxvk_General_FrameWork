@@ -178,3 +178,46 @@ Authenticated game render-phase provenance, actual pre-HUD source
 ownership, and same-frame GPU Color+Depth **copies** are not yet
 available. Those are mandatory gates before enabling motion and
 FSR3 Dispatch.
+
+## DXVK native RT/DS identity sampling validated
+
+[GitHub CI #48537288094](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48537288094)
+completed the actual Windows Host DLL build and separately gated
+read-only native D3D9/DXVK phase-resource experiment under pinned
+DXVK 2.6.1 and Vulkan Validation. The new real-GPU-handle metadata
+observation returned:
+
+```text
+bound_surface_samples=9
+native_depth_hud_pairs_complete=3
+native_identity_observed=true
+world_render_verified=false
+pre_hud_verified=false
+depth_pixels_verified=false
+fsr3_dispatch=false
+errors=[]
+result=PASS
+```
+
+Three of the six synthetic-claim frames had a valid transport
+sequence and real native Color/Depth image metadata. The test
+program deliberately replaced the *actual D3D9 depth/stencil
+attachment* just before one `BeforeHud` claim, and the strict
+log validator rejected a false same-depth identity in that frame.
+The other two unchanged controls also retain exact identity checks.
+The 24/24 asynchronous Color copy/return leases passed independently
+in the same CI run; there were no Vulkan validation errors.
+
+This is **stronger than textual frame-envelope correlation**:
+bound DXVK images were actually queried and their identities
+compared in Host memory (no opaque handles persisted to logs).
+It is **not** enough to establish a main-world draw boundary
+because the messages were intentionally synthetic. The Host did
+not copy world Depth into private GPU storage, preserve a
+Depth source lease or establish scene-pixel contents.
+
+The next engine-independent diagnostic should observe such
+binding transitions under genuine game rendering messages.
+If the game supplies no world/depth/before-HUD markers, the existing
+`LDGF_WORLD_PHASE_STOP` counters will demonstrate a missing
+producer rather than incorrectly enabling FSR3.
