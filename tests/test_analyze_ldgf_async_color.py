@@ -34,7 +34,10 @@ def complete_log(dropped_at=4, fast_marker=False):
         "source_flush_us=130 copy_lock_us=90 copy_submit_us=80 "
         "return_flush_us=135 marker_lock_us=86 marker_submit_us=75 "
         "dxvk_busy_query_us={1} dxvk_busy_query_calls={2} "
-        "poll_cpu_us=500 gpu_duration_measured=0 sdk_dispatch=0".format(
+        "poll_cpu_us=500 copy_lock_samples={0} copy_lock_first_us=5 "
+        "copy_lock_rest_us=85 copy_lock_p50_us=3 copy_lock_p95_us=6 "
+        "copy_lock_max_us=7 copy_lock_slow1ms=0 "
+        "gpu_duration_measured=0 sdk_dispatch=0".format(
             copied, 0 if fast_marker else 190, 0 if fast_marker else copied
         )
     )
@@ -84,6 +87,19 @@ class AsyncColorAcceptance(unittest.TestCase):
         raw = complete_log()
         self.assertEqual(verify(raw.replace("marker_retire=0", "marker_retire=1", 1))["result"], "FAIL")
         self.assertEqual(verify(raw.replace("retired_while_dxvk_busy=0", "retired_while_dxvk_busy=30"))["result"], "FAIL")
+
+    def test_copy_lock_long_tail_receipt(self):
+        base = complete_log()
+        self.assertEqual(verify(base)["result"], "PASS", verify(base)["errors"])
+        cases = (
+            base.replace("copy_lock_samples=23", "copy_lock_samples=22"),
+            base.replace("copy_lock_rest_us=85", "copy_lock_rest_us=1"),
+            base.replace("copy_lock_p95_us=6", "copy_lock_p95_us=10"),
+            base.replace("copy_lock_max_us=7", "copy_lock_max_us=9000"),
+            base.replace("copy_lock_slow1ms=0", "copy_lock_slow1ms=1"),
+        )
+        for bad in cases:
+            self.assertEqual(verify(bad)["result"], "FAIL", bad)
 
     def test_no_busy_query_fast_contract(self):
         raw = complete_log(fast_marker=True)
