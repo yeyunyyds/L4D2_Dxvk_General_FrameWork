@@ -134,6 +134,17 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(r["bone_counts"],[116])
             self.assertEqual(r["resource_rows"],1)
             self.assertFalse(r["whole_file_identity_verified"])
+            disk=bytearray(h)
+            put(disk,4,"I",53)
+            header=mdl_revision_probe(disk,bytearray(16),bytearray(24),123)
+            self.assertIn(header["mdl_versionless_first240_sha256"],
+                          r["versionless_header_sha256"])
+            put(disk,156,"I",99)
+            altered=mdl_revision_probe(disk,bytearray(16),bytearray(24),123)
+            self.assertNotIn(altered["mdl_versionless_first240_sha256"],
+                             r["versionless_header_sha256"])
+            self.assertIn(altered["mdl_version_and_bonesless_first240_sha256"],
+                          r["version_and_bone_countless_header_sha256"])
 
     def test_runtime_alias_palettes(self):
         with tempfile.TemporaryDirectory() as tmp:
