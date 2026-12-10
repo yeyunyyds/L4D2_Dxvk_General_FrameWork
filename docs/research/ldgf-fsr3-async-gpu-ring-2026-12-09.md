@@ -91,3 +91,23 @@ capture implementation. The independent real Vulkan three-slot fixture
 is the necessary validation step before replacing the existing
 per-frame WaitForResource / WaitForFences workflow with a real
 rolling DXVK-aware image queue.
+
+## CI empirical result
+
+The first headless Vulkan run failed real synchronization validation
+at `VUID-VkImageViewCreateInfo-image-04441`: the shared test `Image`
+wrapper always creates an image view, but its transfer-only image
+usage did not include any legal image-view usage flag. This was fixed
+by adding `VK_IMAGE_USAGE_SAMPLED_BIT` in the standalone test only;
+production Host image usage was unchanged.
+
+The corrected run **48496448480** passed:
+- strict three-slot async lifetime and failure contract;
+- three real private RGBA8 Vulkan images, one copy producer command
+  and independent readback consumer per image, with separately polled
+  copy/consumer fences;
+- byte-for-byte GPU-to-CPU pixel equality;
+- zero Vulkan validation errors.
+The feature-off Host build is unaffected. Experimental Host compile
+and cleanup behavior are tracked separately from the isolated Vulkan
+result; do not infer real-game asynchronous capture or SDK dispatch.
