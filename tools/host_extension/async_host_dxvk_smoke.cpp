@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: MIT
+// Standalone native D3D9/DXVK driver for the REAL Windows-built opt-in Host.
+// No game injection, main-world assertion or FSR3 dispatch. Executes under
+// Wine + pinned DXVK in CI, with a live GPU-owned Host extension lifecycle.
+#define NOMINMAX
+#include "../../integration/host_extension/host_extension_api.h"
+#include <windows.h>
+#include <d3d9.h>
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+namespace {
+constexpr UINT Width=320,Height=192;
+constexpr unsigned Observations=24,ExtraPresents=12;
+template<class T> struct Ref {
+ T* p=nullptr;
+ ~Ref(){if(p)p->Release();}
+ T** put(){return &p;}
+ T* get()const{return p;}
+ Ref(const Ref&)=delete;Ref& operator=(const Ref&)=delete;
+ Ref()=default;
+};
+void require(bool value,const char* why) {
+ if(!value)throw std::runtime_error(why);
+}
+void hr(HRESULT code,const char* why){require(SUCCEEDED(code),why);}
+void run(const wchar_t* dxvkPath,const wchar_t* hostPath) {
+ require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_PRESENT",L"1")!=FALSE,
+         "experimental Host flag");
+ HMODULE dll=LoadLibraryW(dxvkPath);
+ require(dll!=nullptr,"selected native DXVK missing");
+ const auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(
+     GetProcAddress(dll,"Direct3DCreate9"));
+ require(create!=nullptr,"DXVK Direct3DCreate9 unavailable");
+ WNDCLASSW wc{};
+ wc.lpfnWndProc=DefWindowProcW;wc.hInstance=GetModuleHandleW(nullptr);
+ wc.lpszClassName=L"LDGFHostAsyncSourceCI";
+ require(RegisterClassW(&wc)!=0,"D3D9 CI window class");
+ HWND hwnd=CreateWindowW(wc.lpszClassName,L"LDGF Host async native",
+    WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,340,240,
+    nullptr,nullptr,wc.hInstance,nullptr);
+ require(hwnd!=nullptr,"D3D9 CI window");
+ ShowWindow(hwnd,SW_SHOW);
+ Ref<IDirect3D9> d3d;
+ *d3d.put()=create(D3D_SDK_VERSION);
+ require(d3d.get()!=nullptr,"Direct3DCreate9");
+ D3DPRESENT_PARAMETERS pp{};
+ pp.BackBufferWidth=Width;pp.BackBufferHeight=Height;
+ pp.BackBufferFormat=D3DFMT_A8R8G8B8;pp.BackBufferCount=1;
+ pp.SwapEffect=D3DSWAPEFFECT_DISCARD;pp.Windowed=TRUE;
+ pp.hDeviceWindow=hwnd;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
+ Ref<IDirect3DDevice9> device;
+ hr(d3d.get()->CreateDevice(0,D3DDEVTYPE_HAL,hwnd,
+      D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,device.put()),"DXVK D3D9 device");
+ HMODULE host=LoadLibraryW(hostPath);
+ require(host!=nullptr,"built experimental Host DLL unavailable");
+ const auto query=reinterpret_cast<ldb_host::Query>(
+     GetProcAddress(host,"LDBHostExtensionGetApiV1"));
+ require(query!=nullptr,"Host API query missing");
+ ldb_host::Api api{};
+ require(query(ldb_host::Version,&api)!=FALSE&&api.onEvent,
+         "Host extension V1 API unavailable");
+ ldb_host::Event event{};
+ event.device=device.get();event.deviceId=1;
+ event.kind=ldb_host::DeviceCreated;event.uid=1;
+ api.onEvent(&event);
+ // The first 24 D3D9 Presents are sampled; later Presents are polling
+ // opportunities with no new native capture. No GPU waits are introduced.
+ for(unsigned frame=1;frame<=Observations+ExtraPresents;++frame) {
+  MSG msg{};
+  while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){
+   TranslateMessage(&msg);DispatchMessageW(&msg);
+  }
+  hr(device.get()->Clear(0,nullptr,D3DCLEAR_TARGET,
+        D3DCOLOR_XRGB((frame*13u)&255u,0x33u,0x44u),1.0f,0),
+        "DXVK clear source");
+  event.uid=100+frame;event.result=S_OK;
+  event.kind=ldb_host::BeforePresent;
+  api.onEvent(&event);
+  const HRESULT presented=device.get()->Present(nullptr,nullptr,nullptr,nullptr);
+  hr(presented,"D3D9 Present");
+  event.kind=ldb_host::AfterPresent;event.result=presented;
+  api.onEvent(&event);
+  std::this_thread::sleep_for(std::chrono::milliseconds(8));
+ }
+ event.kind=ldb_host::DeviceDestroy;
+ event.uid=100+Observations+ExtraPresents+1;
+ event.result=S_OK;
+ api.onEvent(&event);
+ std::cout<<"{\"event\":\"host_async_dxvk_fixture_completed\","
+          <<"\"presents\":"<<(Observations+ExtraPresents)
+          <<",\"sdk_dispatch\":false,\"game\":\"unrun\"}\n";
+ // Host itself stays loaded until the synthetic process exits. An
+ // uncertain native owner must never be force-destroyed on this path.
+}
+}
+int wmain(int argc,wchar_t** argv) {
+ try {
+  if(argc!=5||std::wstring(argv[1])!=L"--dxvk"||
+     std::wstring(argv[3])!=L"--host")
+   throw std::runtime_error(
+     "usage: --dxvk <absolute x64 d3d9.dll> --host <absolute Host DLL>");
+  run(argv[2],argv[4]);return 0;
+ }catch(const std::exception& e) {
+  std::cerr<<"Host DXVK async CI refused: "<<e.what()<<'\n';
+  // Preserve any potentially live native owner on a test failure.
+  std::_Exit(3);
+ }
+}
