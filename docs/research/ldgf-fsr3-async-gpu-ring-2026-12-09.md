@@ -65,3 +65,29 @@ The next actual integration needs:
    FSR3 command is recorded.
 
 No changes to official LDB, released GF, game files, or FSR3 dispatch.
+
+## Host failure cleanup follow-up
+
+A separate conservative improvement modifies the **existing opt-in
+Host-only** `Snapshot` and `Converter` objects. They still use the
+original bounded **250 ms synchronous fence wait** during first
+submission; no source image transition/copy ordering or FSR3 dispatch
+was changed.
+
+On a fence timeout, the Host no longer immediately nulls out the
+whole dependent resource graph. It retains the owner pointers,
+disables all further trial snapshots for this device generation and,
+only on a live-device `AfterPresent` or `BeforeReset` callback,
+queries each failed producer/consumer fence with
+`vkGetFenceStatus`. If **every submitted fence has signaled**, it
+can destroy the owner objects and their private images without another
+blocking call. Otherwise the graph remains quarantined. DeviceDestroy
+does not poll because the VkDevice may already be invalid; any
+unretired allocation is deliberately leaked rather than use-after-free
+or an unbounded D3D9 stall.
+
+This is a failure-path ownership improvement, **not** an asynchronous
+capture implementation. The independent real Vulkan three-slot fixture
+is the necessary validation step before replacing the existing
+per-frame WaitForResource / WaitForFences workflow with a real
+rolling DXVK-aware image queue.
