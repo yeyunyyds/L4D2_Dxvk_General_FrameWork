@@ -1104,6 +1104,23 @@ jobs:
           python scripts/verify_ldgf_world_phase.py "$log" "$dir/stdout.jsonl" | tee "$dir/phase-summary.json"
           cp "$log" "$dir/host.log"
           echo 'world phase transport-only Host DXVK synthetic PASS'
+          # Read bound DXVK RT/DS on three valid claimed phase frames.
+          # Synthetic native depth changes on frame 11 BeforeHUD. This
+          # observes real GPU image identities, NOT game content/provenance.
+          host="$(realpath async-host-research/HostPluginsPhaseSurface/LDBHostExtension.dll)"
+          log="$(realpath -m async-host-research/HostPluginsPhaseSurface/LDGFHost.log)"
+          dir="$(realpath -m host-async-run/phase-surfaces)"
+          mkdir -p "$dir"
+          export WINEPREFIX="$dir/wine"
+          (
+            cd "$dir"
+            timeout 240 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probe" --dxvk "$dll" --host "$host" --fast-marker --observed-warmup --phase-claims --phase-surfaces >stdout.jsonl 2>stderr.log
+          )
+          python scripts/verify_host_async_dxvk.py "$dir" "$log" --fast-marker --observed-warmup
+          python scripts/verify_ldgf_world_phase.py "$log" "$dir/stdout.jsonl" | tee "$dir/phase-summary.json"
+          python scripts/verify_ldgf_phase_surfaces.py "$log" "$dir/stdout.jsonl" | tee "$dir/native-surface-summary.json"
+          cp "$log" "$dir/host.log"
+          echo 'real DXVK native Color/Depth phase identity observation PASS (world authority still false)'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1130,6 +1147,11 @@ jobs:
             host-async-run/world-phase/stderr.log
             host-async-run/world-phase/host.log
             host-async-run/world-phase/phase-summary.json
+            host-async-run/phase-surfaces/stdout.jsonl
+            host-async-run/phase-surfaces/stderr.log
+            host-async-run/phase-surfaces/host.log
+            host-async-run/phase-surfaces/phase-summary.json
+            host-async-run/phase-surfaces/native-surface-summary.json
             async-host-research/HostPluginsMarker/LDGFHost.log
             async-host-research/HostPluginsFastMarker/LDGFHost.log
           if-no-files-found: ignore
