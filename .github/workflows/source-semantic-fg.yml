@@ -535,11 +535,30 @@ jobs:
           probeDir="$(realpath -m resident-runtime/native-async)"
           mkdir -p "$probeDir"
           export WINEPREFIX="$probeDir/wine"
-          (
+          if (
             cd "$probeDir"
             timeout 180 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probeExe" --dxvk "$dll" >capture.jsonl 2>stderr.log
-          )
-          python scripts/verify_dxvk_async_borrow.py "$probeDir"
+          ); then
+            python scripts/verify_dxvk_async_borrow.py "$probeDir" || {
+              echo "DXVK async source verification FAILED"
+              tail -n 70 "$probeDir/stderr.log"
+              tail -n 30 "$probeDir/capture.jsonl"
+              exit 1
+            }
+          else
+            echo "DXVK native async source executable FAILED"
+            tail -n 70 "$probeDir/stderr.log"
+            tail -n 30 "$probeDir/capture.jsonl"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ldgf-dxvk-async-source-debug
+          path: |
+            resident-runtime/native-async/capture.jsonl
+            resident-runtime/native-async/stderr.log
+          if-no-files-found: ignore
   motion-replay-windows:
     needs: [changes, shaders]
     if: needs.changes.outputs.replay == 'true' || needs.changes.outputs.benchmark == 'true'
