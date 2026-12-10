@@ -95,3 +95,51 @@ After this succeeds, test a second experimental variant that removes
 only the pre-copy `WaitForResource` and verifies queue ordering with
 actual DXVK render submissions. Gate it as a *separate test mode*,
 not a production optimization.
+
+## CI verification: actual DXVK 2.6.1 async source succeeded
+
+GitHub Actions
+[48500495960](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48500495960)
+has **completed successfully** across all selected CI jobs. The
+`resident-integration` log shows the new standalone program completed
+with the exact acceptance summary:
+
+```json
+{"captures":6,"fsr3_dispatch":false,"game":"unrun",
+ "result":"DXVK source async pilot verified","slots":3}
+```
+
+The same run passed the original legacy, control and direct D3D9/DXVK
+fixture modes, the host-extension x64 build, shaders, Observer, engine
+evidence and Windows motion replay checks. The acceptance verifier
+checked **Vulkan validation activation** and refused any `VUID-` or
+`Validation Error` markers in either captured stream.
+
+The first real-execution attempt failed before GPU capture because
+the standalone probe assumed `vulkan-1.dll` was already loaded;
+Wine/DXVK did not preload a Windows module under that name. We
+corrected the program to explicitly use `LoadLibraryW`, matching
+the established synchronous capture diagnostic. The next run passed.
+
+A final safety correction moved exception handling **inside** the
+lifetime of the `Session` resource owner. If a native submit/return
+fails, the test now exits the process before C++ stack unwinding can
+destroy `Slot::Com` references still owned by an uncertain GPU
+submission. That correction is separately CI-validated.
+
+### Interpretation
+
+The post-copy Vulkan Fence wait has been removed **for the six-frame
+independent D3D9/DXVK test**, and copy/return GPU completion is
+verified later by `vkGetFenceStatus`, a separate return-queue marker
+Fence, and DXVK `WaitForResource(D3DLOCK_DONOTWAIT)`. The **pre-copy**
+`WaitForResource(surface,0)` is still blocking. This is a valid
+partial asynchronous milestone, **not yet a continuously nonblocking
+render pipeline**.
+
+The DXVK source is a real D3D9 backbuffer and the test has exercised
+its render, native Vulkan copy, return, and Present. Nevertheless
+this synthetic D3D9 fixture does not provide L4D2 main-world/GUI
+phase identity, real depth, pose-driven motion, or FSR3 output.
+There is no evidence that the same protocol is safe on every driver
+or when multiple game devices and wrappers interact.
