@@ -32,26 +32,34 @@ jobs:
         run: |
           gh run download 48280410663 -R ${{ github.repository }} -n ldgf-studio-observer-l4n-x86 -D inputs/producer
           if ($LASTEXITCODE -ne 0) { throw "Cannot retrieve pinned Producer" }
-          gh run download 48280388956 -R ${{ github.repository }} -n ldgf-ldb-host-x64 -D inputs/host
+          gh run download 48451782578 -R ${{ github.repository }} -n ldgf-ldb-host-x64 -D inputs/host
           if ($LASTEXITCODE -ne 0) { throw "Cannot retrieve pinned Host extension" }
       - name: Assemble matched research-only experiment
         shell: pwsh
         run: |
           python scripts/assemble_ldgf_dual_plugin_experiment.py --bridge inputs/bridge --producer inputs/producer --host inputs/host --output output/LDGF-Offline-Experiment
           if ($LASTEXITCODE -ne 0) { throw "Research bundle refused mismatched parts" }
+      - name: Include offline analysis scripts (not game components)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force output/LDGF-Offline-Experiment/OfflineTools | Out-Null
+          Copy-Item scripts/semantic_geometry_probe.py output/LDGF-Offline-Experiment/OfflineTools/
+          Copy-Item scripts/semantic_studio_asset_join.py output/LDGF-Offline-Experiment/OfflineTools/
+          Copy-Item scripts/analyze_ldgf_handoff.py output/LDGF-Offline-Experiment/OfflineTools/
+          Copy-Item docs/research/studio-draw-offline-asset-join.md output/LDGF-Offline-Experiment/OfflineTools/README.md
       - name: Record immutable source CI run receipts
         shell: pwsh
         run: |
           @'
           Bridge: workflow 48273906180, experimental custom v1.3.6-derived @84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee
           Producer: workflow 48280410663, LDGF research commit 912f6564750d35f589335875cb95670f20aa6212
-          Host: workflow 48280388956, LDGF research commit 590d7aaf596676d9525b7671109647e4fe01fcea
-          New Type6 Studio Draw candidate + Type3 VerifiedPose, schema13 Host diagnostics.\n          This package was assembled only from prior successful CI artifacts.
+          Host: workflow 48451782578, LDGF research commit b4e022d811d6d340e1aef769f1b9a06be10c11a4
+          New Type6 Studio Draw candidate + Type3 VerifiedPose; bounded model_hex evidence; FSR3 disabled.\n          This package was assembled only from prior successful CI artifacts.
           Does not include full Bridge configuration or DXVK. No FSR3 dispatch.
           '@ | Set-Content output/LDGF-Offline-Experiment/SOURCE-RUNS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ldgf-studio-draw-witness-offline-experiment
+          name: ldgf-studio-asset-fingerprint-offline-experiment
           path: output/LDGF-Offline-Experiment/
           include-hidden-files: true
           if-no-files-found: error
