@@ -28,7 +28,8 @@ void require(bool value,const char* why) {
  if(!value)throw std::runtime_error(why);
 }
 void hr(HRESULT code,const char* why){require(SUCCEEDED(code),why);}
-void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool prewarm,bool idleDelay) {
+void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool prewarm,
+         bool idleDelay,bool observedWarmup) {
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_PRESENT",L"1")!=FALSE,
          "experimental Host flag");
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_MARKER_RETIRE",L"1")!=FALSE,
@@ -36,6 +37,9 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_FAST_MARKER",
          fastMarker?L"1":L"0")!=FALSE,
          "independent fast-marker opt-in");
+ require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP",
+         observedWarmup?L"1":L"0")!=FALSE,
+         "six real application Presents admission opt-in");
  HMODULE dll=LoadLibraryW(dxvkPath);
  require(dll!=nullptr,"selected native DXVK missing");
  const auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(
@@ -95,7 +99,8 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
  api.onEvent(&event);
  // The first 24 D3D9 Presents are sampled; later Presents are polling
  // opportunities with no new native capture. No GPU waits are introduced.
- for(unsigned frame=1;frame<=Observations+ExtraPresents;++frame) {
+ for(unsigned frame=1;frame<=Observations+ExtraPresents+
+                                  (observedWarmup?PrewarmPresents:0u);++frame) {
   MSG msg{};
   while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){
    TranslateMessage(&msg);DispatchMessageW(&msg);
@@ -117,11 +122,14 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
  event.result=S_OK;
  api.onEvent(&event);
  std::cout<<"{\"event\":\"host_async_dxvk_fixture_completed\","
-          <<"\"presents\":"<<(Observations+ExtraPresents)
+          <<"\"presents\":"<<(Observations+ExtraPresents+
+                                  (observedWarmup?PrewarmPresents:0u))
+          <<",\"observed_warmup_presents\":"<<(observedWarmup?PrewarmPresents:0u)
           <<",\"prewarm_presents\":"<<(prewarm?PrewarmPresents:0u)
           <<",\"idle_delay_steps\":"<<(idleDelay?PrewarmPresents:0u)
           <<",\"total_presents\":"<<(Observations+ExtraPresents+
-                                       (prewarm?PrewarmPresents:0u))
+                                       (prewarm?PrewarmPresents:0u)+
+                                       (observedWarmup?PrewarmPresents:0u))
           <<",\"sdk_dispatch\":false,\"game\":\"unrun\"}\n";
  // Host itself stays loaded until the synthetic process exits. An
  // uncertain native owner must never be force-destroyed on this path.
@@ -133,15 +141,17 @@ int wmain(int argc,wchar_t** argv) {
      std::wstring(argv[3])!=L"--host")
    throw std::runtime_error(
      "usage: --dxvk <x64 d3d9.dll> --host <Host DLL>"
-     " [--fast-marker] [--prewarm|--idle-delay]");
-  bool fast=false,prewarm=false,idleDelay=false;
+     " [--fast-marker] [--prewarm|--idle-delay|--observed-warmup]");
+  bool fast=false,prewarm=false,idleDelay=false,observedWarmup=false;
   for(int i=5;i<argc;++i){
    if(std::wstring(argv[i])==L"--fast-marker"&&!fast)fast=true;
-   else if(std::wstring(argv[i])==L"--prewarm"&&!prewarm&&!idleDelay)prewarm=true;
-   else if(std::wstring(argv[i])==L"--idle-delay"&&!idleDelay&&!prewarm)idleDelay=true;
+   else if(std::wstring(argv[i])==L"--prewarm"&&!prewarm&&!idleDelay&&!observedWarmup)prewarm=true;
+   else if(std::wstring(argv[i])==L"--idle-delay"&&!idleDelay&&!prewarm&&!observedWarmup)idleDelay=true;
+   else if(std::wstring(argv[i])==L"--observed-warmup"&&!observedWarmup&&!prewarm&&!idleDelay)
+    observedWarmup=true;
    else throw std::runtime_error("duplicate or incompatible test flag");
   }
-  run(argv[2],argv[4],fast,prewarm,idleDelay);return 0;
+  run(argv[2],argv[4],fast,prewarm,idleDelay,observedWarmup);return 0;
  }catch(const std::exception& e) {
   std::cerr<<"Host DXVK async CI refused: "<<e.what()<<'\n';
   // Preserve any potentially live native owner on a test failure.
