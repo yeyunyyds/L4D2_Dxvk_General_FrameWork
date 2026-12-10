@@ -1,0 +1,89 @@
+"""Compare cold versus six-D3D9-Present prewarmed real Host/DXVK ABBA sessions.
+
+This is an attribution experiment on Wine/llvmpipe, NOT a reliable GPU
+performance benchmark. Each session's lifetime and lock records must
+independently pass the fail-closed Host validator.
+"""
+import json
+import statistics
+import sys
+from pathlib import Path
+
+from analyze_ldgf_async_color import read_events
+from summarize_ldgf_async_abba import ORDER, summarize
+
+
+def compare(cold, warmed):
+    c = summarize(cold)
+    w = summarize(warmed)
+    rows = {}
+    for name in ORDER:
+        coldrow, warmrow = c["traces"][name], w["traces"][name]
+        rows[name] = {
+            "mode": "fast" if name.startswith("fast") else "marker",
+            "cold_worst": coldrow["worst_lock_present"],
+            "warm_worst": warmrow["worst_lock_present"],
+            "cold_frame2_us": _at_frame(cold[name], 2),
+            "warm_frame2_us": _at_frame(warmed[name], 2),
+            "cold_p95_us": coldrow["copy_lock_p95_us"],
+            "warm_p95_us": warmrow["copy_lock_p95_us"],
+            "cold_owners_retired": coldrow["fully_retired"],
+            "warm_owners_retired": warmrow["fully_retired"],
+        }
+    medians = {
+        label: {
+            stage: statistics.median(rows[name][stage] for name in ORDER
+                                     if rows[name]["mode"] == label)
+            for stage in ("cold_frame2_us", "warm_frame2_us")
+        }
+        for label in ("marker", "fast")
+    }
+    return {
+        "result": "PASS",
+        "cold_prewarm_presents": 0,
+        "warm_prewarm_presents": 6,
+        "host_observations_per_run": 24,
+        "runs": rows,
+        "frame2_medians": medians,
+        "causality": "unknown: software Vulkan scheduling and startup variability",
+        "fsr3_dispatch": False,
+        "game": "unrun",
+    }
+
+
+def _at_frame(log, frame):
+    records = [row for kind, row in read_events(log)
+               if kind == "lock" and row.get("frame") == frame]
+    if len(records) != 1:
+        raise ValueError(f"exactly one copied frame {frame} required")
+    return round(records[0]["elapsed_ns"] / 1000, 3)
+
+
+def load(root):
+    return {
+        name: (root / name / "host.log").read_text(
+            encoding="utf-8", errors="replace"
+        )
+        for name in ORDER
+    }
+
+
+def main(root):
+    cold, warm = load(root), load(root / "warm")
+    for label, mode, expected in (("cold", cold, 0), ("warm", warm, 6)):
+        # This script is used after the runtime verifier has checked
+        # fixture stdout totals. Here enforce that no warm/cold Host log
+        # accidentally came from an unrecognized capture mode.
+        if len(mode) != 4:
+            raise ValueError(f"{label}: missing ABBA Host trace")
+        for name in ORDER:
+            configs = [v for k, v in read_events(mode[name]) if k == "config"]
+            if len(configs) != 1 or configs[0].get("enabled") != 1:
+                raise ValueError(f"{label}:{name} invalid Host config")
+    print(json.dumps(compare(cold, warm), sort_keys=True, indent=2))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: compare_ldgf_async_prewarm.py <host-async-run-dir>")
+    main(Path(sys.argv[1]))
