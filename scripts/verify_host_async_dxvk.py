@@ -10,7 +10,8 @@ from verify_resident_runtime_fixture import verify_validation_layer
 
 
 def main(root: Path, host_log: Path, fast_marker: bool = False,
-         prewarm: bool = False, idle_delay: bool = False):
+         prewarm: bool = False, idle_delay: bool = False,
+         observed_warmup: bool = False):
     stdout = (root / "stdout.jsonl").read_text(encoding="utf-8", errors="replace")
     stderr = (root / "stderr.log").read_text(encoding="utf-8", errors="replace")
     verify_validation_layer(stdout, stderr)
@@ -23,17 +24,25 @@ def main(root: Path, host_log: Path, fast_marker: bool = False,
         if isinstance(event, dict) and event.get("event") == "host_async_dxvk_fixture_completed":
             completed.append(event)
     assert len(completed) == 1, "actual Host/DXVK fixture did not complete exactly once"
-    assert completed[0].get("presents") == 36, "unexpected synthetic Host Present count"
-    assert not (prewarm and idle_delay), "mutually exclusive startup controls"
+    assert sum((prewarm, idle_delay, observed_warmup)) <= 1, (
+        "incompatible startup or in-Host observation controls"
+    )
     expected_prewarm = 6 if prewarm else 0
     expected_delay = 6 if idle_delay else 0
+    expected_observed = 6 if observed_warmup else 0
+    assert completed[0].get("presents") == 36 + expected_observed, (
+        "unexpected genuine Host D3D9 Present count"
+    )
+    assert completed[0].get("observed_warmup_presents") == expected_observed, (
+        "Host-native observation count was absent or incorrect"
+    )
     assert completed[0].get("prewarm_presents") == expected_prewarm, (
         "D3D9 pre-Host warmup was missing or unrequested"
     )
     assert completed[0].get("idle_delay_steps") == expected_delay, (
         "time-only startup control was missing or unrequested"
     )
-    assert completed[0].get("total_presents") == 36 + expected_prewarm, (
+    assert completed[0].get("total_presents") == 36 + expected_prewarm + expected_observed, (
         "unexpected total device Presents after Host-only accounting"
     )
     assert completed[0].get("sdk_dispatch") is False
@@ -48,7 +57,8 @@ def main(root: Path, host_log: Path, fast_marker: bool = False,
     expected_fast = int(fast_marker)
     assert (len(configs) == 1
             and configs[0].get("marker_retire") == 1
-            and configs[0].get("fast_marker") == expected_fast), (
+            and configs[0].get("fast_marker") == expected_fast
+            and configs[0].get("observed_warmup") == expected_observed), (
         "actual Host DLL or separately gated fast-marker mode did not match"
     )
     assert (len(summaries) == 1
@@ -65,6 +75,7 @@ def main(root: Path, host_log: Path, fast_marker: bool = False,
         "captured": report["captured"],
         "skipped": report["dropped"],
         "presents": completed[0]["presents"],
+        "observed_warmup_presents": expected_observed,
         "prewarm_presents": expected_prewarm,
         "idle_delay_steps": expected_delay,
         "total_presents": completed[0]["total_presents"],
@@ -107,13 +118,17 @@ if __name__ == "__main__":
     if (len(sys.argv) < 3 or len(sys.argv) > 5 or
             len(set(flags)) != len(flags) or
             not set(flags).issubset(
-                {"--fast-marker", "--prewarm", "--idle-delay"}
-            ) or {"--prewarm", "--idle-delay"}.issubset(set(flags))):
+                {"--fast-marker", "--prewarm", "--idle-delay",
+                 "--observed-warmup"}
+            ) or len(set(flags) & {
+                "--prewarm", "--idle-delay", "--observed-warmup"
+            }) > 1):
         raise SystemExit(
             "usage: verify_host_async_dxvk.py <fixture-dir> <actual-Host-log>"
-            " [--fast-marker] [--prewarm|--idle-delay]"
+            " [--fast-marker] [--prewarm|--idle-delay|--observed-warmup]"
         )
     main(Path(sys.argv[1]), Path(sys.argv[2]),
          fast_marker="--fast-marker" in flags,
          prewarm="--prewarm" in flags,
-         idle_delay="--idle-delay" in flags)
+         idle_delay="--idle-delay" in flags,
+         observed_warmup="--observed-warmup" in flags)
