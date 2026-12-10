@@ -63,6 +63,8 @@ def audit(raw: str) -> dict:
         )):
             errors.append("invalid numeric Client event fields")
             continue
+        if r["schema"] == 1 and any(k in r for k in SCENE):
+            errors.append("legacy schema cannot assert completed-scene evidence")
         if r["schema"] == 2 and any(
             not isinstance(r.get(k), int) or r[k] < 0 for k in SCENE
         ):

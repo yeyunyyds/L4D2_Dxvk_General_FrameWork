@@ -124,6 +124,7 @@ class BridgeClientTrace(unittest.TestCase):
         self.assertEqual(result["result"], "PASS", result["errors"])
         self.assertEqual(result["wire_schema"], 1)
         self.assertEqual(result["legacy_scene_evidence_unknown_intervals"], 3)
+        self.assertEqual(audit(sample().replace("schema=2", "schema=1"))["result"], "FAIL")
         self.assertEqual(audit(sample() + "\n" + raw)["result"], "FAIL")
 
     def test_silence_does_not_mean_producer_available(self):
