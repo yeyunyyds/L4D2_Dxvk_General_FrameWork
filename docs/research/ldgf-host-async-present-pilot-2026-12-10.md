@@ -432,3 +432,57 @@ about D3D9 initialization, not proof for real L4D2 hardware.
 The active production branch, main/release builds, FSR3 Dispatch,
 true pre-HUD world source semantics and matched depth remain
 unchanged.
+
+## DXVK Host queue warmup — eight validated synthetic sessions
+
+[CI 48524660707](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48524660707)
+passed every Windows Host compile and eight independent
+Wine/DXVK 2.6.1/llvmpipe synthetic runtime sessions (four ABBA
+without warmup, four ABBA with six D3D9 Clears and Presents
+**before loading Host**). Each session captured and retired 24/24
+native color images, preserved both external copy and DXVK layout-return
+fences, and had no Vulkan validation rejection.
+
+| Host copy queue-lock frame 2 | Cold, us | Pre-Host Present-warmed, us |
+| --- | ---: | ---: |
+| marker-a | 96,663.6 | 28.3 |
+| fast-a | 5,787.6 | 31.3 |
+| fast-b | 4,965.0 | 32.8 |
+| marker-b | 49.2 | 41.2 |
+
+All four prewarmed sessions had **no individual copy-lock exceeding
+1 ms**. Median second-frame wait changed from 48,356.4 to
+34.75 us in marker mode and 5,376.3 to 32.05 us in fast mode.
+In this same run, conservative marker busy queries also fell from
+roughly 7–8 ms total over 24 frames to approximately 0.66 ms.
+These are only synthetic software-device observations.
+
+This supports startup/initial submission-queue state as an explanation
+for the repeated frame-2 tail and argues against GPU source-ring
+backpressure (the offending frame-2 observations had
+`other_owners=0`). However, six extra D3D9 Presents also advance
+time and the driver's scheduling. That does **not** prove the
+underlying mechanism or justify injecting extra Presents into L4D2.
+
+### Next negative control: time without GPU work
+
+A separate build-fixture mode `--idle-delay` sleeps for six 8 ms
+intervals before the Host DLL is loaded, but performs **no** extra
+D3D9 Clear, Present, Vulkan copy or native texture borrowing.
+Its fixture receipt records `idle_delay_steps=6`,
+`prewarm_presents=0`, `total_presents=36` and
+`presents=36`. This can be compared against the 42-Present
+prewarm and 36-Present cold controls.
+
+The workflow now performs three independently checked ABBA blocks:
+cold, D3D9 prewarmed and idle-only, for 12 separate Host/DXVK
+sessions. Every block must pass full 24/24 owner-return, native queue
+fence and Vulkan validation gates. The combined comparison reports
+frame-2 queue-lock latency by mode, while preserving source
+identity/provenance refusal and `sdk_dispatch=0`.
+
+Even if the negative control points to real D3D9 warmup rather than
+elapsed time, that is **not** authority to add invisible Presents to
+the real game's rendering loop: initialization, swapchain, DWM
+and game state must be assessed separately. No production code
+or FSR3 SDK dispatch has been changed.
