@@ -44,7 +44,7 @@ class Snapshot {
  SNAP_FN(vkCreateCommandPool);SNAP_FN(vkDestroyCommandPool);
  SNAP_FN(vkAllocateCommandBuffers);SNAP_FN(vkBeginCommandBuffer);
  SNAP_FN(vkEndCommandBuffer);SNAP_FN(vkCreateFence);SNAP_FN(vkDestroyFence);
- SNAP_FN(vkWaitForFences);SNAP_FN(vkQueueSubmit);
+ SNAP_FN(vkWaitForFences);SNAP_FN(vkGetFenceStatus);SNAP_FN(vkQueueSubmit);
  SNAP_FN(vkCreateImage);SNAP_FN(vkDestroyImage);
  SNAP_FN(vkGetImageMemoryRequirements);SNAP_FN(vkAllocateMemory);
  SNAP_FN(vkFreeMemory);SNAP_FN(vkBindImageMemory);
@@ -105,6 +105,7 @@ class Snapshot {
   SNAP_LOAD(vkAllocateCommandBuffers);SNAP_LOAD(vkBeginCommandBuffer);
   SNAP_LOAD(vkEndCommandBuffer);SNAP_LOAD(vkCreateFence);
   SNAP_LOAD(vkDestroyFence);SNAP_LOAD(vkWaitForFences);
+  SNAP_LOAD(vkGetFenceStatus);
   SNAP_LOAD(vkQueueSubmit);
   SNAP_LOAD(vkCreateImage);SNAP_LOAD(vkDestroyImage);
   SNAP_LOAD(vkGetImageMemoryRequirements);SNAP_LOAD(vkAllocateMemory);
@@ -223,6 +224,15 @@ public:
           completed?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,
           completed&&!colorOnly?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,
           completed};
+ }
+ // A previously timed-out copy can retire on a later valid Host frame.
+ // Never poll an expired VkDevice and never infer success from VK_NOT_READY.
+ // This only makes an already-submitted private copy safe to destroy.
+ bool pollRetiredFence() noexcept {
+  if(!pending)return true;
+  if(!device||!fence||!vkGetFenceStatus)return false;
+  if(vkGetFenceStatus(device,fence)!=VK_SUCCESS)return false;
+  pending=false;return true;
  }
  bool gpuPending() const noexcept {return pending;}
  Snapshot()=default;
