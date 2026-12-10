@@ -208,3 +208,25 @@ without removing queue-order guarantees. Then validate an opt-in
 same-frame **depth** owner using the same independent fences and
 device-generation quarantine; derive neither a world phase boundary
 nor an FSR3-ready flag solely from GPU completion.
+
+## Bounded CPU-stage timing instrumentation
+
+New research-only `LDGF_ASYNC_COLOR_CPU` logs report cumulative
+**CPU-side microseconds** for six distinct intervals:
+
+- `source_flush_us`: source layout transition request and DXVK CS Flush;
+- `copy_lock_us`: waiting to acquire DXVK's external graphics-queue lock;
+- `copy_submit_us`: Vulkan copy submission and queue lock release;
+- `return_flush_us`: original image-layout restoration and DXVK CS Flush;
+- `marker_lock_us`: waiting for the return marker's queue lock;
+- `marker_submit_us`: empty return-marker submit and lock release.
+
+Values are accumulated over the bounded captures and are never
+interpreted as GPU execution times. The runtime trace verifier now
+requires a matching CPU receipt with nonnegative values, the same
+device/generation and the same captured-frame count. This will
+distinguish residual DXVK command-stream or queue-lock serialization
+from actual image transfer work **without** weakening the ordering
+protocol. No performance conclusion is claimed before the updated
+CI log is observed; the controlled software GPU numbers are not
+L4D2 frame-time measurements.
