@@ -225,6 +225,7 @@ public:
                        uint32_t ordinal,uint32_t uid) noexcept {
   // A missing AfterPresent means actual D3D9 source continuity is unknown.
   if(awaitingPresent_){
+   std::snprintf(refusal_,sizeof(refusal_),"missing_AfterPresent");
    failed_=true;ambiguous_=true;return Outcome::Refused;
   }
   if(failed_||attempts_>=MaxObservations)return Outcome::Disabled;
@@ -341,6 +342,16 @@ public:
    awaitingPresent_=true;awaitingUid_=uid;
    return Outcome::Captured;
   }catch(...){
+   // Capture the precise refusal before the native exception is swallowed
+   // by this noexcept Host callback. Stable single-token text for logs.
+   try{throw;}
+   catch(const std::exception& error){
+    std::snprintf(refusal_,sizeof(refusal_),"%s",error.what());
+   }catch(...){
+    std::snprintf(refusal_,sizeof(refusal_),"unknown_native_failure");
+   }
+   for(char* p=refusal_;*p;++p)
+    if(*p==' '||*p=='\n'||*p=='\r'||*p=='\t')*p='_';
    failed_=true;
    if(!transitionRequested&&acquired){
     // Native Vulkan work never began: return the slot and COM pins
@@ -365,9 +376,13 @@ public:
   if(!awaitingPresent_)return true;
   const bool valid=orderedAndSucceeded&&uid==awaitingUid_;
   awaitingPresent_=false;awaitingUid_=0;
-  if(!valid)failed_=true;
+  if(!valid){
+   failed_=true;
+   std::snprintf(refusal_,sizeof(refusal_),"Present_failed_or_unpaired");
+  }
   return valid;
  }
+ const char* refusal()const noexcept{return refusal_;}
  bool drained() const noexcept{return !ambiguous_&&ring_.occupied()==0;}
  bool exhausted()const noexcept{return attempts_>=MaxObservations;}
  bool failed()const noexcept{return failed_;}
