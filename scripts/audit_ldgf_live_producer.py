@@ -65,6 +65,15 @@ def audit(raw: str, *, declared_origin: str = "unverified"):
     presents = get("LDGF_FSR_SURFACE")
     async_config = get("LDGF_ASYNC_COLOR_CONFIG")
     async_cpu = get("LDGF_ASYNC_COLOR_CPU")
+    # Bound target at Present is real D3D9/DXVK metadata, but it can be
+    # post-HUD color or a stale depth buffer. Count without certification.
+    present_color_samples = sum(d.get("color") == 1 for d in presents)
+    present_depth_samples = sum(d.get("depth") == 1 for d in presents)
+    present_image_pairs = sum(d.get("image_pair") == 1 for d in presents)
+    depth_formats = sorted({
+        d.get("depth_format") for d in presents
+        if d.get("depth") == 1 and isinstance(d.get("depth_format"), int)
+    })
 
     errors = []
     phase_enabled = bool(phase_configs) and all(
@@ -182,6 +191,10 @@ def audit(raw: str, *, declared_origin: str = "unverified"):
             d.get("complete") == 1 for d in surfaces
         ),
         "unqualified_present_rt_ds_observations": len(presents),
+        "present_color_visible": present_color_samples,
+        "present_depth_visible": present_depth_samples,
+        "present_native_pairs_visible": present_image_pairs,
+        "present_depth_formats": depth_formats,
         "async_source_cpu_summaries": len(async_cpu),
         "producer_authenticated": False, "world_render_verified": False,
         "pre_hud_verified": False, "depth_pixels_verified": False,
@@ -228,12 +241,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path,
                         help="single LDGFHost.log, folder, or ZIP archive")
+    parser.add_argument("--origin", choices=("unverified", "synthetic",
+                                              "game-reported"),
+                        default="unverified",
+                        help="label supplied by operator; NOT renderer authentication")
     args = parser.parse_args()
     reports = []
     for name, raw in _load(args.source):
         if "LDGF_HOST" not in raw and "LDGF_WORLD_PHASE" not in raw:
             continue
-        reports.append({"file": name, **audit(raw)})
+        reports.append({"file": name, **audit(raw,
+            declared_origin=args.origin)})
     if not reports:
         raise SystemExit("no Host diagnostic logs in source")
     result = {"schema": 1, "result": "PASS" if all(
