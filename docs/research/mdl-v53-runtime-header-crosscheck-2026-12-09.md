@@ -82,3 +82,60 @@ normalized **240-byte** window matches.
 Next genuine motion-vector stages still require exact loaded-resource
 revision attestation plus native main-world, depth and GPU fence/image
 lifetime verification. FSR3 stays disabled. Official LDB untouched.
+
+## Verified local v7 audit results (uploaded by tester)
+
+The local re-run generated `audit-summary.json` and
+`geometry-evidence.json` with matching schema and updated diagnostics.
+**These counts are from those artifacts, not a native GPU validation.**
+
+- Five v53 VPK MDLs, all five matching Studio path/checksum identity but
+  observed `RESOURCE` MDL header version 49.
+- The first 240 bytes do NOT match any runtime `RESOURCE` prefix, even
+  when the version field alone or the version plus bone-count field
+  are normalized: `v53_first240_only_version_diff_count=0` and
+  `v53_first240_only_version_and_bones_diff_count=0`.
+- Three local v53 models have legacy +156 bone counts matching Observer
+  and pass a bounded geometry walk when only the version check is
+  patched in memory:
+  - `survivor_coach.mdl`: 114 bones, 53,763 candidate vertices, 20
+    variants, LOD count 1;
+  - `survivor_manager.mdl`: 126 bones, 126,050 candidate vertices,
+    38 variants, LOD count 1;
+  - `survivor_producer.mdl`: 128 bones, 68,022 candidate vertices,
+    24 variants, LOD count 1.
+  The walk is an *offset-compatibility hypothesis*, not certification.
+- Two custom secondary-path models have **zero** at the v49 bone-count
+  field, despite runtime snapshots reporting positive bone counts:
+  - `ko_eku_svsanta/3.mdl`: disk v53 +156 bone hint **0** versus
+    runtime v49 **128**; MDL declared/actual length **876,624** bytes.
+  - `ko_gf2_suomissr0102_fight/3.mdl`: disk v53 +156 bone hint **0**
+    versus runtime v49 **116**; MDL declared/actual length **499,488**
+    bytes.
+  Both fail `MDL header` even when the specific Observer bone-count
+  comparison is skipped, because the legacy parser rejects zero bones.
+  This proves **incompatibility with the currently assumed v49 layout**;
+  it does not prove author error or corrupt v53 content.
+- All five offline MDL/VVD/VTX header checksums match their observed
+  header checksum. These are Source-format checksum fields, **not**
+  cryptographic proof of byte-for-byte match to the resource actually
+  loaded. The distinct 240-byte prefixes reinforce this caveat.
+- Stable original coverage remains **16/21** local candidate models,
+  **226/273** candidate draw observations and **273/273** Studio
+  Draw/Pose witness joins. `v53_geometry_admitted=false`,
+  `gpu_motion_verified=false` and `fsr3_dispatch_verified=false`.
+
+### Development decision
+
+**Do not globally whitelist v53 or rewrite the v49 path**. The three
+apparently compatible VPK models should be held in a *diagnostic-only*
+bucket until mount provenance and bind-pose semantics can be proven.
+The two zero-bone v53 models should be quarantined as unsupported
+legacy layout; model author/compiler mistakes are a possibility, but
+a version-specific or wrapper model format and a different loaded
+resource also fit current evidence.
+
+With the broad IPC/pose pairing chain already captured, prioritise
+the actual loaded-resource identity, native main-world/depth and Vulkan
+lifetime proof over chasing two unusual custom assets. No additional
+gameplay log is necessary solely to re-establish the five failures.
