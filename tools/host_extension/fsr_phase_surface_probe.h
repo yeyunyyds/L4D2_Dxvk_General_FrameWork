@@ -32,7 +32,7 @@ class Gate {
  uint32_t hostGen_=0,view_=0,depthUid_=0,hudUid_=0;
  uint64_t frame_=0;
  Pair depth_{},hud_{};
- bool armed_=false,hudSeen_=false;
+ bool armed_=false,hudSeen_=false,hudComplete_=false;
  uint32_t samples_=0,complete_=0,invalid_=0;
  static bool extent(const Pair& a,const Pair& b)noexcept{
   return a.color.width==b.color.width&&a.color.height==b.color.height&&
@@ -53,7 +53,7 @@ class Gate {
 public:
  void clear()noexcept{
   hostGen_=view_=depthUid_=hudUid_=0;frame_=0;
-  depth_={};hud_={};armed_=hudSeen_=false;
+  depth_={};hud_={};armed_=hudSeen_=hudComplete_=false;
  }
  bool depth(uint32_t hostGen,uint32_t view,uint64_t frame,
             uint32_t msgUid,const Pair& snapshot)noexcept{
@@ -75,6 +75,7 @@ public:
   }
   hud_=snapshot;hudUid_=msgUid;hudSeen_=true;
   r=compare(depth_,hud_);r.ordered=true;
+  hudComplete_=r.complete;
   if(!r.complete)++invalid_;else ++complete_;
   return r;
  }
@@ -85,7 +86,9 @@ public:
       !presentUid||!depthUid_){
    ++invalid_;clear();return r;
   }
-  r=compare(hud_,snapshot);r.ordered=true;
+  if(hudComplete_)r=compare(hud_,snapshot);
+  else r.sampled=true;
+  r.ordered=true;
   if(!r.complete)++invalid_;
   clear();return r;
  }
