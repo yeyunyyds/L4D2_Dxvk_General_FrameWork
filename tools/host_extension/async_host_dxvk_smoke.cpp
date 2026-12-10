@@ -31,6 +31,8 @@ void hr(HRESULT code,const char* why){require(SUCCEEDED(code),why);}
 void run(const wchar_t* dxvkPath,const wchar_t* hostPath) {
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_PRESENT",L"1")!=FALSE,
          "experimental Host flag");
+ require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_MARKER_RETIRE",L"1")!=FALSE,
+         "independent DXVK marker-retirement opt-in");
  HMODULE dll=LoadLibraryW(dxvkPath);
  require(dll!=nullptr,"selected native DXVK missing");
  const auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(
