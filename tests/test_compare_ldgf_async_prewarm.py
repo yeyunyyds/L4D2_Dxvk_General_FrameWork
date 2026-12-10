@@ -45,6 +45,26 @@ class PrewarmComparator(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare(cold, warm, idle)
 
+    def test_observed_six_real_presents_preserve_24_source_leases(self):
+        cold, warm, idle = fixtures(), fixtures(), fixtures()
+        natural = {
+            name: complete_log(dropped_at=-1, fast_marker=name.startswith("fast"),
+                               observed_warmup=True)
+            for name in ORDER
+        }
+        result = compare(cold, warm, idle, natural)
+        self.assertEqual(result["result"], "PASS")
+        self.assertEqual(result["observed_host_presents"], 42)
+        self.assertEqual(result["observed_unborrowed_presents"], 6)
+        self.assertEqual(result["frame2_medians"]["fast"]["observed_frame2_us"], 3)
+        self.assertTrue(result["runs"]["marker-a"]["observed_owners_retired"])
+        self.assertFalse(result["fsr3_dispatch"])
+        natural["marker-a"] = natural["marker-a"].replace(
+            "observed_warmup=6", "observed_warmup=0"
+        )
+        with self.assertRaises(ValueError):
+            compare(cold, warm, idle, natural)
+
     def test_mismatched_mode_refused(self):
         cold, warm = fixtures(), fixtures()
         warm["fast-a"] = complete_log(dropped_at=-1, fast_marker=False)
