@@ -728,6 +728,19 @@ jobs:
           $env:LDGF_HOST_FSR_ASYNC_PRESENT='0'
           & build/host-extension-async-present/Release/host_extension_test.exe (Resolve-Path build/host-extension-async-present/Release/LDBHostExtension.dll).Path
           if ($LASTEXITCODE -ne 0) { throw 'Host async Present default-disabled lifecycle failed' }
+      - name: Stage isolated async Present Host for manual research only
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force async-host-research/HostPlugins | Out-Null
+          Copy-Item build/host-extension-async-present/Release/LDBHostExtension.dll async-host-research/HostPlugins/
+          Copy-Item docs/research/ldgf-host-async-present-pilot-2026-12-10.md async-host-research/EXPERIMENT.md
+          Copy-Item scripts/analyze_ldgf_async_color.py async-host-research/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldgf-host-async-present-research-not-release
+          path: async-host-research/
+          if-no-files-found: error
+          retention-days: 7
       - name: Execute isolated Host FSR3 partial-resource lease tests
         run: |
           cmake --build build/host-extension-gpu-pilot --config Release --target fsr_trial_stage_test --parallel
