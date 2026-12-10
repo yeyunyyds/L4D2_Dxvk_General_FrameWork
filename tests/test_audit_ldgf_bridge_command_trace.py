@@ -80,7 +80,9 @@ class BridgeClientTrace(unittest.TestCase):
                   "first_draw=13 last_draw=13")
         r = audit(raw)
         self.assertEqual(r["result"], "PASS", r["errors"])
-        incomplete = raw.replace("first=13 last=14", "first=11 last=12")
+        incomplete = raw.replace("first=13 last=14", "first=11 last=12").replace(
+            "first_draw=13 last_draw=13", "first_draw=11 last_draw=11"
+        )
         self.assertEqual(audit(incomplete)["result"], "FAIL")
 
     def test_silence_does_not_mean_producer_available(self):
