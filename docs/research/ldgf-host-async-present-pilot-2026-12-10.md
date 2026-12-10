@@ -108,3 +108,56 @@ not valid main-world or motion-vector capture.
    FSR3 Dispatch even be considered.
 
 The normal GF and LDB packages remain untouched.
+
+## Genuine Windows Host/DXVK runtime integration (Dec 10)
+
+The isolated test now loads the **Windows MSVC-built experimental Host DLL**
+under Wine + pinned DXVK 2.6.1, sends real D3D9 Create/Clear/BeforePresent/
+Present/AfterPresent/Destroy callbacks and uses Vulkan validation.
+The synthetic test submits 24 native-source captures followed by additional
+Presents to allow nonblocking resource retirement. This does **not** run the
+game and does not attest any main-world/UI render phase.
+
+[CI 48510787014](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48510787014)
+completed 24 native copies with **23 retired and one outstanding at Destroy**.
+The Host quarantined the final slot, correctly refusing a premature free.
+This is an important integration finding, not successful 24-frame admission.
+
+### Why a valid native source can still report busy
+
+Pinned DXVK D3D9 `WaitForResource(...,D3DLOCK_DONOTWAIT)` tests whether
+DXVK's internal resource is *currently in use*; it is not a receipt that
+only our external Vulkan copy remains outstanding. A continuously reused
+backbuffer may have later rendering operations pending even after our
+original layout has already been restored.
+
+The same pinned DXVK source shows that `lockSubmission()` first calls
+`m_submissionQueue.synchronize()` and then locks the device queue.
+Combined with `TransitionTextureLayout` -> `FlushRenderingCommands`,
+this gives the external empty return-marker submit explicit queue-order
+semantics. It is **not** interchangeable with the producer-copy fence:
+the return marker is a separate queue submit after DXVK has flushed the
+layout restore and synchronized its internal submission queue.
+
+### Experimental alternative: marker-return retirement
+
+The conservative Host source-retirement rule remains the default and still
+requires nonblocking DXVK `WaitForResource` success. A second, explicitly
+isolated build enables `LDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON`; that build is
+**also inert** unless the exact process environment variable
+`LDGF_HOST_FSR_ASYNC_MARKER_RETIRE=1` is set alongside
+`LDGF_HOST_FSR_ASYNC_PRESENT=1`.
+
+With both flags enabled, the owner still waits nonblockingly for **both**
+private copy and independent DXVK-return marker fences; it may then release
+its own COM pin even if the resource is busy with *later DXVK rendering*.
+It logs `marker_retire=1` and `retired_while_dxvk_busy` to make this
+assumption visible. This experiment is pinned to the inspected DXVK 2.6.1
+implementation: another DXVK version, queue family, wrapper, driver or
+invalidated native device is **not** automatically authorized.
+
+A separate `HostPluginsMarker` research DLL is built only in CI, alongside
+the unchanged conservative `HostPlugins` experiment; neither is a release
+artifact. The synthetic actual-Host DXVK job tests the marker-retire variant
+with its own strict 24-frame accounting and Vulkan validation. **Do not
+interpret these tests as real-game or SDK input semantic certification.**
