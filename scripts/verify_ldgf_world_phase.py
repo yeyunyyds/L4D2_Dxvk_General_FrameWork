@@ -40,6 +40,7 @@ def verify(raw, fixture):
     packets = [r for k, r in rows if k == "PACKET"]
     before = [r for k, r in rows if k == "BEFORE_PRESENT"]
     completed = [r for k, r in rows if k == "PRESENT"]
+    stopped = [r for k, r in rows if k == "STOP"]
     errors = []
     if len(configs) != 1 or any(configs[0].get(k) != v for k, v in {
         "compiled": 1, "enabled": 1, "world_render_verified": 0,
@@ -55,6 +56,13 @@ def verify(raw, fixture):
         errors.append("fixture did not run 42 real observed Presents and synthetic claims")
     if len(packets) != 17:
         errors.append("expected exactly 17 synthetic packet observations")
+    if len(stopped) != 1 or any(stopped[0].get(k) != v for k, v in {
+        "device": 1, "host_generation": 1, "cameras": 6, "packets": 17,
+        "transport_pairs": 3, "rejected": 6, "producer_authenticated": 0,
+        "world_render_verified": 0, "native_color": 0, "native_depth": 0,
+        "sdk_dispatch": 0,
+    }.items()):
+        errors.append("missing or contradictory final phase-audit accounting")
     for label, rows_to_check in (
         ("PACKET", packets), ("BEFORE_PRESENT", before), ("PRESENT", completed)
     ):
@@ -109,6 +117,8 @@ def verify(raw, fixture):
         "result": "PASS" if not errors else "FAIL",
         "synthetic_claim_frames": len(by_frame),
         "transport_pairs": len(completed),
+        "phase_packets": len(packets),
+        "phase_rejected": stopped[0].get("rejected") if len(stopped) == 1 else None,
         "producer_authenticated": False, "world_render_verified": False,
         "gpu_color_depth_owned": False, "game": "unrun", "fsr3_dispatch": False,
         "errors": sorted(set(errors)),
