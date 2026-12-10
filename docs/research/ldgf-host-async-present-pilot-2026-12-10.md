@@ -161,3 +161,50 @@ the unchanged conservative `HostPlugins` experiment; neither is a release
 artifact. The synthetic actual-Host DXVK job tests the marker-retire variant
 with its own strict 24-frame accounting and Vulkan validation. **Do not
 interpret these tests as real-game or SDK input semantic certification.**
+
+## Validation: actual Windows Host, DXVK return marker policy
+
+[CI 48512495418](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48512495418)
+successfully executed the independent `host-dxvk-async-runtime` job,
+using the **actual Windows-built marker-retirement experimental Host DLL**
+with pinned DXVK 2.6.1, Wine, Mesa llvmpipe and Vulkan validation.
+
+The strict runtime verifier reported:
+
+```json
+{
+  "result": "real Windows Host async source owner verified on DXVK fixture",
+  "captured": 24,
+  "skipped": 0,
+  "presents": 36,
+  "marker_retire": true,
+  "retired_while_dxvk_busy": 11,
+  "authoritative_world_source": false,
+  "fsr3_dispatch": false,
+  "game": "unrun"
+}
+```
+
+All **24/24** source copies were fully retired. Eleven external
+source-owner releases occurred while DXVK `WaitForResource(DONOTWAIT)`
+still regarded the source as being used. The test program did not hang,
+the Host completed its strict resource-lifetime accounting, the
+Vulkan validation layer was positively detected and the verifier
+rejected any VUID/Validation Error.
+
+This directly addresses the previous **23 retired / one quarantined**
+conservative Host trial in the same synthetic D3D9/DXVK environment.
+A successful isolated GPU-owner return protocol must not be confused
+with certified in-game scene provenance. In particular this test does
+not exercise L4D2, true main-world depth, pre-HUD color, camera motion,
+GPU motion vectors, D3D9 Reset on live in-flight slots, multiple
+wrappers/driver versions, or official FSR3 Dispatch.
+
+### Next technical gate
+
+Measure CPU time in DXVK `FlushRenderingCommands`,
+`LockSubmissionQueue`, copy submission and return-marker submission
+without removing queue-order guarantees. Then validate an opt-in
+same-frame **depth** owner using the same independent fences and
+device-generation quarantine; derive neither a world phase boundary
+nor an FSR3-ready flag solely from GPU completion.
