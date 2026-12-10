@@ -272,14 +272,17 @@ void reportAsyncCpuTiming(State& s,const ldgf_fsr_async_present::Capture& owner)
  // Sums in microseconds across successful/attempted bounded source stages.
  // These are CPU-side API/queue costs, not GPU frame times or FSR3 output.
  std::fprintf(logFile,
-  "LDGF_ASYNC_COLOR_CPU device=%u generation=%u captures=%u source_flush_us=%llu copy_lock_us=%llu copy_submit_us=%llu return_flush_us=%llu marker_lock_us=%llu marker_submit_us=%llu gpu_duration_measured=0 sdk_dispatch=0\n",
+  "LDGF_ASYNC_COLOR_CPU device=%u generation=%u captures=%u source_flush_us=%llu copy_lock_us=%llu copy_submit_us=%llu return_flush_us=%llu marker_lock_us=%llu marker_submit_us=%llu dxvk_busy_query_us=%llu dxvk_busy_query_calls=%u poll_cpu_us=%llu gpu_duration_measured=0 sdk_dispatch=0\n",
   s.id,s.generation,owner.captures(),
   static_cast<unsigned long long>(owner.sourceFlushUs()),
   static_cast<unsigned long long>(owner.copyLockUs()),
   static_cast<unsigned long long>(owner.copySubmitUs()),
   static_cast<unsigned long long>(owner.returnFlushUs()),
   static_cast<unsigned long long>(owner.markerLockUs()),
-  static_cast<unsigned long long>(owner.markerSubmitUs()));
+  static_cast<unsigned long long>(owner.markerSubmitUs()),
+  static_cast<unsigned long long>(owner.busyQueryUs()),
+  owner.busyQueryCalls(),
+  static_cast<unsigned long long>(owner.pollCpuUs()));
 }
 void dropAsyncPresent(State& s,bool liveDevice,
                       IDirect3DDevice9* current=nullptr) noexcept {
