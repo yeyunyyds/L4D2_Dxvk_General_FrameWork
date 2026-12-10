@@ -65,6 +65,8 @@ def verify(raw, fixture):
         errors.append("expected exactly nine bound surface observations")
     complete = 0
     invalid = 0
+    depth_swap_detected = False
+    unchanged_pairs = 0
     rows_by_frame = {}
     for row in samples:
         frame = row.get("producer_frame")
@@ -110,8 +112,16 @@ def verify(raw, fixture):
         if p.get("same_color") or p.get("same_depth"):
             if not all(x.get("complete") for x in rows):
                 errors.append("Present image match missing earlier depth proof")
-        if frame == 11 and d.get("complete") and h.get("complete") and h.get("same_depth") != 0:
-            errors.append("native switched depth attachment unexpectedly matched")
+        if frame in (7, 10) and d.get("complete") and h.get("complete") and (
+                h.get("same_color") != 1 or h.get("same_depth") != 1):
+            errors.append("stable DXVK native image pair unexpectedly changed")
+        if d.get("complete") and h.get("complete") and (
+                h.get("same_color") == 1 and h.get("same_depth") == 1):
+            unchanged_pairs += 1
+        if frame == 11 and d.get("complete") and h.get("complete"):
+            depth_swap_detected = h.get("same_depth") == 0
+            if not depth_swap_detected:
+                errors.append("native switched depth attachment unexpectedly matched")
     if set(rows_by_frame) != set(FRAMES):
         errors.append("out-of-frame native image observations")
     if len(stops) != 1 or any(stops[0].get(k) != v for k, v in {
@@ -125,6 +135,8 @@ def verify(raw, fixture):
         "bound_surface_samples": len(samples),
         "native_depth_hud_pairs_complete": complete,
         "native_identity_observed": native,
+        "native_depth_swap_detected": depth_swap_detected,
+        "native_stable_pairs_observed": unchanged_pairs,
         "world_render_verified": False, "pre_hud_verified": False,
         "depth_pixels_verified": False, "fsr3_dispatch": False,
         "game": "unrun", "errors": sorted(set(errors)),
