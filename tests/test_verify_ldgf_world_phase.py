@@ -58,6 +58,11 @@ def log():
                 "world_render_verified=0 native_color=0 native_depth=0 "
                 "sdk_dispatch=0".format(100 + frame, frame)
             )
+    lines.append(
+        "LDGF_WORLD_PHASE_STOP device=1 host_generation=1 cameras=6 "
+        "packets=17 transport_pairs=3 rejected=6 producer_authenticated=0 "
+        "world_render_verified=0 native_color=0 native_depth=0 sdk_dispatch=0"
+    )
     return "\n".join(lines)
 
 
@@ -91,6 +96,17 @@ class WorldPhaseAudit(unittest.TestCase):
         self.assertEqual(verify(log().replace("world_render_verified=0",
                                                "world_render_verified=1", 1),
                                 FIXTURE)["result"], "FAIL")
+
+    def test_requires_complete_final_accounting_even_without_gpu_authority(self):
+        self.assertEqual(
+            verify(log().replace("transport_pairs=3 rejected=6",
+                                 "transport_pairs=4 rejected=6"), FIXTURE)["result"],
+            "FAIL",
+        )
+        self.assertEqual(verify("\n".join(
+            line for line in log().splitlines()
+            if not line.startswith("LDGF_WORLD_PHASE_STOP")
+        ), FIXTURE)["result"], "FAIL")
 
     def test_refuses_extra_or_replayed_phase(self):
         raw = log()
