@@ -815,8 +815,8 @@ bool openLog(){
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
  asyncPresentPilot=requestedAsyncPresentPilot()&&!syncDepthPilot;
  std::fprintf(logFile,
-  "LDGF_ASYNC_COLOR_CONFIG compiled=1 enabled=%u slots=3 max_observations=24 sync_depth=0 sdk_dispatch=0\n",
-  unsigned(asyncPresentPilot));
+  "LDGF_ASYNC_COLOR_CONFIG compiled=1 enabled=%u slots=3 max_observations=24 sync_depth=%u sdk_dispatch=0\n",
+  unsigned(asyncPresentPilot),unsigned(syncDepthPilot));
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  gpuSnapshotPilot=requestedGpuSnapshotPilot()&&!syncDepthPilot;
