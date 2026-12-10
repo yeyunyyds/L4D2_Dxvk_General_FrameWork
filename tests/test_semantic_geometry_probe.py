@@ -119,9 +119,9 @@ class GeometryTests(unittest.TestCase):
             put(h,4,"2I",49,123)
             h[12:12+len(b"survivors/custom.mdl")]=b"survivors/custom.mdl"
             put(h,156,"I",116)
-            text=("LDGF_STUDIO_OBSERVER schema=15 x86\\n"
+            text=("LDGF_STUDIO_OBSERVER schema=15 x86\n"
                   f"RESOURCE kind=0 index=0 checksum=0000007b "
-                  f"header_bytes=240 header={h.hex()}\\n")
+                  f"header_bytes=240 header={h.hex()}\n")
             p.write_text(text,encoding="ascii")
             evidence={}
             assets,_=read_log(p,evidence)
