@@ -10,6 +10,9 @@
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
 #include "fsr_trial_receipt.h"
 #include "fsr_surface_identity.h"
+#if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+#include "fsr_async_present.h"
+#endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #include "fsr_gpu_snapshot.h"
 #include "fsr_gpu_pair.h"
@@ -64,6 +67,10 @@ struct State {
  ldgf_fsr_receipt::Tracker trialSource;
  uint32_t trialGpuChecks=0;
  ldgf_fsr_surface::Tracker trialSurfaces;
+#if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+ ldgf_fsr_async_present::Capture* asyncPresent=nullptr;
+ bool asyncDisabled=false,asyncSummaryLogged=false;
+#endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  ldgf_fsr_snapshot::Snapshot* trialSnapshot=nullptr;
  ldgf_fsr_snapshot::Snapshot* trialPreviousSnapshot=nullptr;
@@ -88,6 +95,14 @@ std::array<State,8> states{};
 // fences. It can be enabled explicitly for controlled profiling, but
 // must not contaminate the next baseline-vs-semantic FG comparison.
 bool syncDepthPilot=false;
+#if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+bool asyncPresentPilot=false;
+bool requestedAsyncPresentPilot() noexcept {
+ wchar_t v[3]{};
+ const DWORD n=GetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_PRESENT",v,3);
+ return n==1u&&v[0]==L'1'&&v[1]==L'\0';
+}
+#endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 bool gpuSnapshotPilot=false;
 bool requestedGpuSnapshotPilot() noexcept {
@@ -232,6 +247,59 @@ void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
  std::fflush(logFile);
 }
 #endif
+#if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+void dropAsyncPresent(State& s,bool liveDevice) noexcept {
+ if(!s.asyncPresent)return;
+ auto* owner=s.asyncPresent;
+ // BeforeReset is the only guaranteed point to query a live VkDevice.
+ // DeviceDestroy may already invalidate the native queue; do NOT poll.
+ if(liveDevice)owner->poll();
+ const bool safe=liveDevice&&owner->drained();
+ std::fprintf(logFile,
+  "LDGF_ASYNC_COLOR_STOP device=%u generation=%u copied=%u retired=%u dropped=%u outstanding=%u quarantine=%u sdk_dispatch=0\n",
+  s.id,s.generation,owner->captures(),owner->retired(),
+  owner->drops(),owner->outstanding(),unsigned(!safe));
+ if(safe)delete owner;
+ // Otherwise intentionally detach and quarantine the entire owner,
+ // including COM refs and Vulkan memory; never destroy uncertain work.
+ s.asyncPresent=nullptr;s.asyncDisabled=true;
+}
+void captureAsyncPresent(State& s,IDirect3DDevice9* d,uint32_t uid) noexcept {
+ if(!asyncPresentPilot||s.asyncDisabled)return;
+ try {
+  if(!s.asyncPresent)s.asyncPresent=new ldgf_fsr_async_present::Capture;
+  const auto result=s.asyncPresent->beforePresent(
+      d,s.generation,s.frames+1u,uid);
+  if(result==ldgf_fsr_async_present::Outcome::Refused)
+   s.asyncDisabled=true;
+  if(result!=ldgf_fsr_async_present::Outcome::Disabled) {
+   std::fprintf(logFile,
+    "LDGF_ASYNC_COLOR device=%u generation=%u frame=%u present_uid=%u state=%u copied=%u retired=%u dropped=%u outstanding=%u source_preui_verified=0 depth_verified=0 sdk_dispatch=0\n",
+    s.id,s.generation,s.frames+1u,uid,unsigned(result),
+    s.asyncPresent->captures(),s.asyncPresent->retired(),
+    s.asyncPresent->drops(),s.asyncPresent->outstanding());
+  }
+ }catch(...){
+  s.asyncDisabled=true;
+  std::fprintf(logFile,
+   "LDGF_ASYNC_COLOR_REFUSED device=%u generation=%u reason=host_exception sdk_dispatch=0\n",
+   s.id,s.generation);
+ }
+}
+void pollAsyncPresent(State& s) noexcept {
+ if(!s.asyncPresent)return;
+ s.asyncPresent->poll();
+ if(s.asyncPresent->failed())s.asyncDisabled=true;
+ if(!s.asyncSummaryLogged&&s.asyncPresent->exhausted()&&
+    s.asyncPresent->drained()){
+  s.asyncSummaryLogged=true;
+  std::fprintf(logFile,
+   "LDGF_ASYNC_COLOR_SUMMARY device=%u generation=%u captured=%u dropped=%u retired=%u outstanding=0 source_qualified=0 sdk_dispatch=0\n",
+   s.id,s.generation,s.asyncPresent->captures(),
+   s.asyncPresent->drops(),s.asyncPresent->retired());
+ }
+}
+#endif
 bool requestedSyncDepthPilot() noexcept {
  wchar_t value[3]{};
  const DWORD n=GetEnvironmentVariableW(L"LDGF_HOST_SYNC_DEPTH_PILOT",value,3);
@@ -358,9 +426,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   retireTrialSnapshot(*s);
 #endif
+#if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+  dropAsyncPresent(*s,false);
+#endif
   std::fprintf(logFile,"LDGF_GPU_SUMMARY device=%u bursts=%u attempted=%u completed=%u accepted=%u skipped=%u disabled=%u\n",s->id,s->gpuBursts,s->gpuAttempts,s->gpuCompleted,s->gpuAccepted,s->gpuSkipped,unsigned(s->gpuDisabled));
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
+#if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+  dropAsyncPresent(*s,true);
+#endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   retireTrialSnapshot(*s,true); // BeforeReset, VkDevice still live
   s->trialPendingValid=false;
@@ -394,12 +468,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
   captureTrialPresentColor(*s,e->device,e->uid);
 #endif
 #endif
+#if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+  captureAsyncPresent(*s,e->device,e->uid);
+#endif
   break;
  case ldb_host::AfterPresent:{
   if(!primary(*e))break;
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   // Bounded status checks; do not restart an experiment after timeout.
   if(s->trialSnapshotPoisoned)retireTrialSnapshot(*s,true);
+#endif
+#if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+  pollAsyncPresent(*s);
 #endif
   const bool ordered=s->before&&s->lastBefore==e->uid;
   if(!ordered)++s->orphan;
@@ -726,6 +806,9 @@ bool openLog(){
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
  if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
  syncDepthPilot=requestedSyncDepthPilot();
+#if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+ asyncPresentPilot=requestedAsyncPresentPilot()&&!syncDepthPilot;
+#endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  gpuSnapshotPilot=requestedGpuSnapshotPilot()&&!syncDepthPilot;
 #endif
