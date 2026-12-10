@@ -95,11 +95,19 @@ bool requestedGpuSnapshotPilot() noexcept {
  DWORD n=GetEnvironmentVariableW(L"LDGF_HOST_FSR_GPU_SNAPSHOT",v,3);
  return n==1u&&v[0]==L'1'&&v[1]==L'\0';
 }
-void retireTrialSnapshot(State& s) noexcept {
+void retireTrialSnapshot(State& s,bool pollFences=false) noexcept {
  // A converter timeout may leave GPU commands reading all four owned
  // private snapshot images. Never free any part of this dependency graph
  // unless every submitted fence has retired. This is a bounded one-shot
- // research pilot; an unsafe graph is quarantined until device teardown.
+ // research pilot; on live-device callbacks we may query fence status
+ // without waiting. DeviceDestroy must NOT query a potentially dead VkDevice.
+ if(pollFences){
+  if(s.trialConverter)s.trialConverter->pollRetiredFence();
+  if(s.trialSnapshot)s.trialSnapshot->pollRetiredFence();
+  if(s.trialPreviousSnapshot)s.trialPreviousSnapshot->pollRetiredFence();
+  if(s.trialPresentColor)s.trialPresentColor->pollRetiredFence();
+  if(s.trialPreviousPresentColor)s.trialPreviousPresentColor->pollRetiredFence();
+ }
  const ldgf_fsr_retire::Pending owners{
      s.trialConverter&&s.trialConverter->gpuPending(),
      s.trialSnapshot&&s.trialSnapshot->gpuPending(),
@@ -109,9 +117,8 @@ void retireTrialSnapshot(State& s) noexcept {
  const bool inFlight=ldgf_fsr_retire::quarantine(owners);
  if(inFlight){
    s.trialSnapshotPoisoned=true;
-   s.trialConverter=nullptr;
-   s.trialSnapshot=s.trialPreviousSnapshot=nullptr;
-   s.trialPresentColor=s.trialPreviousPresentColor=nullptr;
+   // Retain all owners for a later nonblocking fence check.
+   // An unretired graph cannot be destroyed or replaced.
    s.trialSnapshotAttempts=2;
    return;
  }
@@ -355,7 +362,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
-  retireTrialSnapshot(*s);
+  retireTrialSnapshot(*s,true); // BeforeReset, VkDevice still live
   s->trialPendingValid=false;
   s->trialPair.reset();
   s->trialCadence.reset();
@@ -390,6 +397,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
   break;
  case ldb_host::AfterPresent:{
   if(!primary(*e))break;
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  // Bounded status checks; do not restart an experiment after timeout.
+  if(s->trialSnapshotPoisoned)retireTrialSnapshot(*s,true);
+#endif
   const bool ordered=s->before&&s->lastBefore==e->uid;
   if(!ordered)++s->orphan;
   s->before=false;
