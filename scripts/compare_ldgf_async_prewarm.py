@@ -71,15 +71,26 @@ def load(root):
 def main(root):
     cold, warm = load(root), load(root / "warm")
     for label, mode, expected in (("cold", cold, 0), ("warm", warm, 6)):
-        # This script is used after the runtime verifier has checked
-        # fixture stdout totals. Here enforce that no warm/cold Host log
-        # accidentally came from an unrecognized capture mode.
         if len(mode) != 4:
             raise ValueError(f"{label}: missing ABBA Host trace")
         for name in ORDER:
             configs = [v for k, v in read_events(mode[name]) if k == "config"]
             if len(configs) != 1 or configs[0].get("enabled") != 1:
                 raise ValueError(f"{label}:{name} invalid Host config")
+            stdout = (root / ("warm" if expected else "") / name / "stdout.jsonl")
+            completed = []
+            for line in stdout.read_text(encoding="utf-8", errors="replace").splitlines():
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(record, dict) and record.get("event") == "host_async_dxvk_fixture_completed":
+                    completed.append(record)
+            if (len(completed) != 1 or
+                    completed[0].get("prewarm_presents") != expected or
+                    completed[0].get("presents") != 36 or
+                    completed[0].get("total_presents") != 36 + expected):
+                raise ValueError(f"{label}:{name}: actual D3D9 prewarm identity mismatch")
     print(json.dumps(compare(cold, warm), sort_keys=True, indent=2))
 
 
