@@ -30,7 +30,7 @@ class Converter {
  CVT_FN(vkAllocateCommandBuffers);CVT_FN(vkResetCommandPool);
  CVT_FN(vkBeginCommandBuffer);CVT_FN(vkEndCommandBuffer);
  CVT_FN(vkCreateFence);CVT_FN(vkDestroyFence);CVT_FN(vkResetFences);
- CVT_FN(vkWaitForFences);CVT_FN(vkQueueSubmit);
+ CVT_FN(vkWaitForFences);CVT_FN(vkGetFenceStatus);CVT_FN(vkQueueSubmit);
  CVT_FN(vkCreateImage);CVT_FN(vkDestroyImage);
  CVT_FN(vkGetImageMemoryRequirements);CVT_FN(vkAllocateMemory);
  CVT_FN(vkFreeMemory);CVT_FN(vkBindImageMemory);
@@ -126,7 +126,7 @@ class Converter {
   CVT_LOAD(vkAllocateCommandBuffers);CVT_LOAD(vkResetCommandPool);
   CVT_LOAD(vkBeginCommandBuffer);CVT_LOAD(vkEndCommandBuffer);
   CVT_LOAD(vkCreateFence);CVT_LOAD(vkDestroyFence);CVT_LOAD(vkResetFences);
-  CVT_LOAD(vkWaitForFences);CVT_LOAD(vkQueueSubmit);
+  CVT_LOAD(vkWaitForFences);CVT_LOAD(vkGetFenceStatus);CVT_LOAD(vkQueueSubmit);
   CVT_LOAD(vkCreateImage);CVT_LOAD(vkDestroyImage);
   CVT_LOAD(vkGetImageMemoryRequirements);CVT_LOAD(vkAllocateMemory);
   CVT_LOAD(vkFreeMemory);CVT_LOAD(vkBindImageMemory);
@@ -426,6 +426,14 @@ class Converter {
   ldgf_depth::check(vkResetFences(device,1,&fence),"FSR input reset fence");
  }
 public:
+ // A previously timed-out converter may later finish; checking its fence
+ // is a nonblocking ownership query, not evidence of FSR3 source validity.
+ bool pollRetiredFence() noexcept {
+  if(!pending)return true;
+  if(!device||!fence||!vkGetFenceStatus)return false;
+  if(vkGetFenceStatus(device,fence)!=VK_SUCCESS)return false;
+  pending=false;return true;
+ }
  bool gpuPending() const noexcept {return pending;}
  Converter()=default;
  Converter(const Converter&)=delete;
