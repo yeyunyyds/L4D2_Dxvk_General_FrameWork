@@ -101,3 +101,36 @@ and FSR3 SDK dispatch testing.
 No game binaries or engine implementations are imported
 for the transport-only gate. Production/main,
 LDB, and default Host behavior are unchanged.
+
+## Confirmed CI outcome
+
+[Research CI #48534253455](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48534253455)
+fully passed, including separate Windows Host build, runtime activation
+gate, actual Host OnMessage callback execution on DXVK 2.6.1,
+independent 24/24 native Color resource lifetime validation, and Vulkan
+Validation. The final packet-audit report was:
+
+```text
+synthetic_claim_frames=6
+phase_packets=17
+phase_rejected=6
+transport_pairs=3
+producer_authenticated=false
+world_render_verified=false
+gpu_color_depth_owned=false
+fsr3_dispatch=false
+errors=[]
+result=PASS
+```
+
+The native Host now reports the final camera/packet/paired/rejected
+counters at DeviceDestroy and BeforeReset; the verifier rejects
+missing or contradictory summaries. These results establish the
+instrumentation and fail-closed transport semantics, not actual
+L4D2 producer support, pre-HUD GPU ownership, or FSR3 input quality.
+
+**Release decision:** remain exclusively on
+`research/source-semantic-fg`; both compile-time and runtime flags
+remain disabled by default. The next step requires evidence from a
+verified main-world rendering producer rather than further synthetic
+packet successes.
