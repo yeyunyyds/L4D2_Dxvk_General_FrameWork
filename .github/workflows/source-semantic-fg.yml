@@ -142,6 +142,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python -m unittest discover -s tests -p test_route_semantic_ci.py -v
+      - name: Verify fail-closed Host async color log accounting
+        run: python -m unittest discover -s tests -p test_analyze_ldgf_async_color.py -v
       - name: Verify pinned experimental LDB Host adapter ABI
         run: python -m unittest discover -s tests -p test_ldgf_host_adapter.py -v
       - name: Check observed Producer/Host game diagnostic analyzer
