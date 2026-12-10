@@ -90,6 +90,8 @@ def verify(raw: str):
             errors.append("private GPU owner count exceeded three slots")
         elif isinstance(retired, int) and outstanding != count_capture - retired:
             errors.append("in-flight owner count differs from copy-retirement ledger")
+        if state == 2 and outstanding != SLOTS:
+            errors.append("backpressure drop without three occupied private slots")
         if a.get("source_preui_verified") != 0 or a.get("depth_verified") != 0:
             errors.append("unverified world/depth authority was claimed")
         if a.get("sdk_dispatch") != 0:
@@ -105,6 +107,8 @@ def verify(raw: str):
             errors.append("final resource retirement/semantic proof invalid")
     if count_capture + count_drop != TOTAL:
         errors.append("not all Presents were accounted for")
+    if count_capture < 6:
+        errors.append("insufficient GPU copy evidence for rolling acceptance")
     return {
         "result": "PASS" if not errors else "FAIL",
         "observed": len(frames),
