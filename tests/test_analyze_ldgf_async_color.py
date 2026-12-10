@@ -19,11 +19,12 @@ def complete_log(dropped_at=4, fast_marker=False):
             skipped += 1
         else:
             copied += 1
-            captured_frames.append((frame, 100 + frame))
         # Mock some overlapping GPU work while maintaining <=3 owners.
         retired = (0 if dropped_at == 4 and frame <= 4
                    else max(0, copied - 2))
         outstanding = copied - retired
+        if state == 1:
+            captured_frames.append((frame, 100 + frame, outstanding))
         lines.append(
             "LDGF_ASYNC_COLOR device=1 generation=2 frame={0} "
             "present_uid={1} state={2} copied={3} retired={4} dropped={5} "
@@ -51,7 +52,7 @@ def complete_log(dropped_at=4, fast_marker=False):
             total, total - 5
         )
     )
-    for index, ((frame, uid), duration) in enumerate(
+    for index, ((frame, uid, outstanding), duration) in enumerate(
             zip(captured_frames, lock_us), start=1):
         lines.append(
             "LDGF_ASYNC_COLOR_LOCK device=1 generation=2 "
@@ -59,7 +60,7 @@ def complete_log(dropped_at=4, fast_marker=False):
             "other_owners={4} elapsed_ns={5} "
             "gpu_duration_measured=0 sdk_dispatch=0".format(
                 index, frame, uid, (index - 1) % 3,
-                min(index - 1, 2), duration * 1000
+                outstanding - 1, duration * 1000
             )
         )
     lines.append(
