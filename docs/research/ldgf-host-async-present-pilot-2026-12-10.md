@@ -588,3 +588,42 @@ Even when software-DXVK regression passes, the effect on real GPUs
 and any compatibility impact on the producer, game and platform
 Present hooks must still be measured before a production decision.
 No FSR3 Dispatch was enabled.
+
+## First real Host original-Present admission integration PASS
+
+[CI 48529451966](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48529451966)
+compiled and exercised the independent Windows
+`HostPluginsObserved/LDBHostExtension.dll` through real D3D9/DXVK
+callbacks in Wine + DXVK 2.6.1 + llvmpipe. All four additional
+observed-only ABBA sessions passed the fail-closed source-owner
+verifier and Vulkan Validation:
+
+- exactly **42 real application Presents** in each observed run;
+- **six** ordered `LDGF_ASYNC_COLOR_WARMUP` receipts with
+  `gpu_borrowed=0`, followed by **24/24** captured and retired
+  native color sources and 12 continued Present opportunities;
+- source capture ordinals 1–24 mapped to physical Present ordinals
+  7–30, with original UIDs unchanged and no SDK Dispatch;
+- independent compile and runtime opt-in gates still default off.
+
+| Worst native copy-queue lock in 24 captures | Cold Host | Original-Present observed Host |
+| --- | ---: | ---: |
+| Marker A | 92,705 us | **168 us** |
+| Fast A | 4,705 us | **222 us** |
+| Fast B | 4,629 us | **173 us** |
+| Marker B | 276 us | **376 us** |
+
+All observed-Host runs had **zero locks >=1 ms**. One non-warmed
+Marker control also lacked a severe tail, so this is descriptive
+evidence of a recurring startup behavior, **not** a statistical
+guarantee or a claim of increased game FPS. The observed integration
+is materially stronger than a standalone pre-Host warmup: it tests
+the actual Host's callback pairing, physical-to-captured UID mapping,
+native DXVK ownership and return-marker fence retirement under the
+same bounded 42-Present application workload.
+
+It does **not** establish main-world pre-HUD source authority,
+same-frame world depth, native motion vectors, official FSR3 Dispatch,
+or GPU performance under L4D2/DWM/driver and anti-cheat conditions.
+Those require a separate game-side validation gate. Production
+Host/LDB and the main branch remain unchanged.
