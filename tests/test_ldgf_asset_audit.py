@@ -161,7 +161,9 @@ class AuditTests(unittest.TestCase):
                 "source":"custom.vpk",
                 "asset_name":NAME,
                 "error":"unsupported MDL version",
-                "header_probe":{"mdl_version":53,"mdl_bones_header_hint":55},
+                "header_probe":{"mdl_version":53,"mdl_bones_header_hint":55,
+                    "mdl_versionless_first240_sha256":"b"*64,
+                    "mdl_version_and_bonesless_first240_sha256":"c"*64},
                 "v53_legacy_layout_probe":{
                     "legacy_layout_walk":"rejected",
                     "reason":"v53 bone field mismatch",
@@ -175,6 +177,8 @@ class AuditTests(unittest.TestCase):
                 evidence["runtime_resource_headers"]=[{
                     "name":NAME,"checksum":CHECKSUM,"mdl_versions":[49],
                     "bone_counts":[127],"resource_rows":3,
+                    "versionless_header_sha256":["a"*64],
+                    "version_and_bone_countless_header_sha256":["c"*64],
                     "whole_file_identity_verified":False}]
                 return observed,{}
             with mock.patch("ldgf_asset_audit.read_log",side_effect=read), \
@@ -187,6 +191,11 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(diag["runtime_header_versions"],[49])
             self.assertEqual(diag["runtime_header_bones"],[127])
             self.assertEqual(diag["header_bones_hint"],55)
+            self.assertFalse(diag["first240_equal_except_version"])
+            self.assertTrue(diag["first240_equal_except_version_and_bones"])
+            self.assertFalse(diag["first240_comparison_entire_asset_verified"])
+            self.assertEqual(summary["v53_first240_only_version_diff_count"],0)
+            self.assertEqual(summary["v53_first240_only_version_and_bones_diff_count"],1)
             self.assertEqual(diag["legacy_layout_without_bone_agreement"],"rejected")
             self.assertEqual(diag["layout_rejection_reason"],"MDL header")
             self.assertEqual(diag["nearby_observed_bones_offset_hints"],[160])
