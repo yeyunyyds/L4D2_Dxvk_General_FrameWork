@@ -23,6 +23,12 @@ MDL/VVD/VTX binaries or full geometry evidence JSON were supplied.
 | Host final rejected/orphan | 0 / 0 |
 | Observer final Bridge send failed | 0 |
 
+The observer reports `BRIDGE t=180 mode=1 sent=991 failed=0`. This
+matches the Host's packet inventory **exactly**:
+183 Camera + 183 Type5 + 273 Type6 + 273 Type3 + 79 Type2 = **991**.
+This is packet-count consistency, not GPU frame synchronization or an
+independent packet-by-packet integrity proof.
+
 Studio Draw candidate RVAs are pinned single DrawModel (`0x6a35d`) and
 direct Array2 (`0x6a7a1`); recorded kinds are 185 single / 88 Array2.
 The exact 64-byte `model_hex` is populated and cross-checks against
