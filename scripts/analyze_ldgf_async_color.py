@@ -1,0 +1,131 @@
+"""Fail-closed acceptance of the research Host native-DXVK async color pilot.
+
+Only tests log identity/lifetime accounting. A passing report does NOT verify
+actual world/UI source provenance, native depth or FSR3 frame generation.
+"""
+import argparse
+import json
+from pathlib import Path
+
+TOTAL = 24
+SLOTS = 3
+
+
+def read_events(raw: str):
+    events = []
+    kinds = {
+        "LDGF_ASYNC_COLOR": "frame",
+        "LDGF_ASYNC_COLOR_SUMMARY": "summary",
+        "LDGF_ASYNC_COLOR_STOP": "stop",
+        "LDGF_ASYNC_COLOR_REFUSED": "refused",
+    }
+    for line in raw.splitlines():
+        parts = line.strip().split()
+        if not parts or parts[0] not in kinds:
+            continue
+        attrs = {}
+        for word in parts[1:]:
+            if "=" not in word:
+                continue
+            key, value = word.split("=", 1)
+            try:
+                attrs[key] = int(value, 0) if value.startswith("0x") else int(value)
+            except ValueError:
+                attrs[key] = value
+        events.append((kinds[parts[0]], attrs))
+    return events
+
+
+def verify(raw: str):
+    events = read_events(raw)
+    errors = []
+    frames = [a for k, a in events if k == "frame"]
+    summaries = [a for k, a in events if k == "summary"]
+    stopped = [a for k, a in events if k == "stop"]
+    refused = [a for k, a in events if k == "refused"]
+    if refused:
+        errors.append("capture refused")
+    if len(frames) != TOTAL:
+        errors.append(f"expected {TOTAL} observed Present frames, got {len(frames)}")
+    if len(summaries) != 1:
+        errors.append("expected one complete retirement summary")
+    if stopped and any(a.get("quarantine") != 0 for a in stopped):
+        errors.append("unretired resources quarantined at Reset/Destroy")
+    device = generation = previous_uid = previous_frame = None
+    count_capture = count_drop = 0
+    previous_retired = 0
+    for a in frames:
+        if device is None:
+            device, generation = a.get("device"), a.get("generation")
+        if a.get("device") != device or a.get("generation") != generation:
+            errors.append("mixed device/generation in single acceptance log")
+        frame = a.get("frame")
+        uid = a.get("present_uid")
+        if not isinstance(frame, int) or frame <= 0:
+            errors.append("invalid frame ordinal")
+        if previous_frame is not None and frame != previous_frame + 1:
+            errors.append("frame ordinal gap/regression")
+        if not isinstance(uid, int) or uid <= 0:
+            errors.append("invalid Present UID")
+        if previous_uid is not None and (not isinstance(uid, int) or uid <= previous_uid):
+            errors.append("Present UID gap/regression")
+        previous_frame, previous_uid = frame, uid
+        state = a.get("state")
+        if state == 1:
+            count_capture += 1
+        elif state == 2:
+            count_drop += 1
+        else:
+            errors.append(f"invalid frame admission state {state!r}")
+        copied, retired, dropped, outstanding = (
+            a.get("copied"), a.get("retired"), a.get("dropped"),
+            a.get("outstanding"))
+        if copied != count_capture or dropped != count_drop:
+            errors.append("copy/drop count inconsistent with observed frames")
+        if not isinstance(retired, int) or retired < previous_retired or retired > count_capture:
+            errors.append("GPU retirement count invalid")
+        else:
+            previous_retired = retired
+        if not isinstance(outstanding, int) or not 0 <= outstanding <= SLOTS:
+            errors.append("private GPU owner count exceeded three slots")
+        elif isinstance(retired, int) and outstanding != count_capture - retired:
+            errors.append("in-flight owner count differs from copy-retirement ledger")
+        if a.get("source_preui_verified") != 0 or a.get("depth_verified") != 0:
+            errors.append("unverified world/depth authority was claimed")
+        if a.get("sdk_dispatch") != 0:
+            errors.append("FSR3 dispatch must remain disabled")
+    if summaries:
+        s = summaries[0]
+        if s.get("device") != device or s.get("generation") != generation:
+            errors.append("summary device/generation mismatch")
+        if (s.get("captured") != count_capture or s.get("dropped") != count_drop
+                or s.get("retired") != count_capture
+                or s.get("outstanding") != 0 or s.get("sdk_dispatch") != 0
+                or s.get("source_qualified") != 0):
+            errors.append("final resource retirement/semantic proof invalid")
+    if count_capture + count_drop != TOTAL:
+        errors.append("not all Presents were accounted for")
+    return {
+        "result": "PASS" if not errors else "FAIL",
+        "observed": len(frames),
+        "captured": count_capture,
+        "dropped": count_drop,
+        "fully_retired": bool(summaries) and not errors,
+        "native_source_provenance_verified": False,
+        "fsr3_dispatch": False,
+        "errors": list(dict.fromkeys(errors)),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host_log", type=Path)
+    args = parser.parse_args()
+    result = verify(args.host_log.read_text(encoding="utf-8", errors="replace"))
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
+    if result["result"] != "PASS":
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
