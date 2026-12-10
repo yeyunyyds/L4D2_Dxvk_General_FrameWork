@@ -898,6 +898,7 @@ jobs:
               exit 1
             fi
           done
+          python scripts/summarize_ldgf_async_abba.py host-async-run | tee host-async-run/abba-summary.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -906,6 +907,7 @@ jobs:
             host-async-run/*/stdout.jsonl
             host-async-run/*/stderr.log
             host-async-run/*/host.log
+            host-async-run/abba-summary.json
             async-host-research/HostPluginsMarker/LDGFHost.log
             async-host-research/HostPluginsFastMarker/LDGFHost.log
           if-no-files-found: ignore
