@@ -45,6 +45,8 @@ class Capture {
  std::array<Slot,ldgf_fsr_async::slots> slots_{};
  uint32_t attempts_=0,captured_=0,dropped_=0,retired_=0;
  uint32_t copyNotReady_=0,returnNotReady_=0,dxvkStillBusy_=0;
+ uint32_t markerRetireWhileBusy_=0;
+ bool markerRetire_=false;
  bool failed_=false,ambiguous_=false;
  bool awaitingPresent_=false;
  uint32_t awaitingUid_=0;
@@ -223,8 +225,20 @@ class Capture {
    s.waiting=Waiting::ReturnFence;++returnNotReady_;return false;
   }
   ldgf_depth::check(returned,"async DXVK return marker");
-  if(!dxvk_->WaitForResource(s.borrowed,D3DLOCK_DONOTWAIT)){
-   s.waiting=Waiting::DXVKResource;++dxvkStillBusy_;return false;
+  // D3D9 backbuffer may stay busy due to *later* game rendering.
+  // That is not the external copy/return lease still being alive.
+  // In the separate marker-retirement research variant, the copy fence
+  // and independent return marker have BOTH signaled. DXVK 2.6.1
+  // lockSubmission() synchronizes the internal submission queue before
+  // acquiring the graphics queue lock, so a marker after return Flush
+  // cannot overtake that restore's Vulkan submission on this queue.
+  const bool idle=dxvk_->WaitForResource(s.borrowed,D3DLOCK_DONOTWAIT);
+  if(!idle){
+   ++dxvkStillBusy_;
+   if(!markerRetire_){
+    s.waiting=Waiting::DXVKResource;return false;
+   }
+   ++markerRetireWhileBusy_;
   }
   ldgf_depth::require(ring_.discardCompleted(s.ticket),
                       "async source owner retirement refused");
@@ -247,7 +261,7 @@ class Capture {
   if(pool_&&vkDestroyCommandPool)vkDestroyCommandPool(device_,pool_,nullptr);
  }
 public:
- Capture()=default;
+ explicit Capture(bool markerRetire=false):markerRetire_(markerRetire){}
  Capture(const Capture&)=delete;
  Capture& operator=(const Capture&)=delete;
  ~Capture(){
@@ -443,5 +457,9 @@ public:
  uint32_t copyNotReadyPolls()const noexcept{return copyNotReady_;}
  uint32_t returnNotReadyPolls()const noexcept{return returnNotReady_;}
  uint32_t dxvkBusyPolls()const noexcept{return dxvkStillBusy_;}
+ bool markerRetirement()const noexcept{return markerRetire_;}
+ uint32_t markerRetiresWhileBusy()const noexcept {
+  return markerRetireWhileBusy_;
+ }
 };
 } // namespace ldgf_fsr_async_present
