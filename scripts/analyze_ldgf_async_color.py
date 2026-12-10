@@ -16,6 +16,8 @@ def read_events(raw: str):
     kinds = {
         "LDGF_ASYNC_COLOR": "frame",
         "LDGF_ASYNC_COLOR_CONFIG": "config",
+        "LDGF_ASYNC_COLOR_ABORT": "abort",
+        "LDGF_ASYNC_COLOR_PRESENT_REFUSED": "present_refused",
         "LDGF_ASYNC_COLOR_SUMMARY": "summary",
         "LDGF_ASYNC_COLOR_STOP": "stop",
         "LDGF_ASYNC_COLOR_REFUSED": "refused",
@@ -45,16 +47,23 @@ def verify(raw: str):
     summaries = [a for k, a in events if k == "summary"]
     stopped = [a for k, a in events if k == "stop"]
     refused = [a for k, a in events if k == "refused"]
+    aborted = [a for k, a in events if k == "abort"]
+    present_refused = [a for k, a in events if k == "present_refused"]
     if len(configs) != 1 or (
         configs and (configs[0].get("compiled") != 1
                      or configs[0].get("enabled") != 1
                      or configs[0].get("slots") != SLOTS
                      or configs[0].get("max_observations") != TOTAL
+                     or configs[0].get("sync_depth") != 0
                      or configs[0].get("sdk_dispatch") != 0)
     ):
         errors.append("missing/inactive/mismatched experimental Host runtime opt-in")
     if refused:
         errors.append("capture refused")
+    if aborted:
+        errors.append("capture aborted before retirement or admission completion")
+    if present_refused:
+        errors.append("failed or unordered native Present")
     if len(frames) != TOTAL:
         errors.append(f"expected {TOTAL} observed Present frames, got {len(frames)}")
     if len(summaries) != 1:
