@@ -402,14 +402,26 @@ void run(const std::wstring& path,bool precopyWait,bool rolling) {
   if(rolling&&frame>4)session.pollReady();
   session.capture(device.get(),frame);
   hr(device->Present(nullptr,nullptr,nullptr,nullptr),"async Present");
+  // Synthetic llvmpipe can drain >24 CPU-side Presents before its worker
+  // completes a copy. Pace the standalone fixture at ~120 Hz to test
+  // frame-by-frame polling; this is NOT a GPU fence or production delay.
+  if(rolling)std::this_thread::sleep_for(std::chrono::milliseconds(8));
   if(!rolling&&frame%slots==0u)session.retireBatch();
  }
  if(rolling)session.retireBatch(); // CI-only bounded shutdown drain
- if(session.retired!=session.captures||
-    session.captures+session.skipped!=total||
-    (rolling&&(session.skipped==0||session.captures<6))||
-    !session.ring.resetIfDrained())
-  throw std::runtime_error("DXVK async source owner leak");
+ const bool drained=session.ring.occupied()==0;
+ const bool totalsOk=session.retired==session.captures&&
+    session.captures+session.skipped==total;
+ const bool rollingOk=!rolling||(session.skipped>0&&session.captures>=6);
+ if(!drained||!totalsOk||!rollingOk){
+  std::cerr<<"DXVK rolling diagnostic: captured="<<session.captures
+           <<" retired="<<session.retired<<" skipped="<<session.skipped
+           <<" frames="<<total<<" occupied="<<session.ring.occupied()
+           <<" nonready="<<session.notReady<<'\n';
+  throw std::runtime_error("DXVK async rolling admission/lifetime refused");
+ }
+ if(!session.ring.resetIfDrained())
+  throw std::runtime_error("DXVK async source owner reset failed");
  std::cout<<"{\"event\":\"async_dxvk_completed\",\"copies\":"
           <<session.retired<<",\"not_ready_polls\":"
           <<session.notReady<<",\"private_images\":3,"
