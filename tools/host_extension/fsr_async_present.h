@@ -7,6 +7,7 @@
 #include "depth_gpu.h"
 #include "fsr_async_fences.h"
 #include "fsr_source_pin.h"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -50,6 +51,10 @@ class Capture {
  uint64_t sourceFlushNs_=0,copyLockNs_=0,copySubmitNs_=0;
  uint64_t returnFlushNs_=0,markerLockNs_=0,markerSubmitNs_=0;
  uint64_t busyQueryNs_=0,pollCpuNs_=0;
+ // Bounded one-sample-per-capture latency histogram. It is immutable
+ // until the owner retires and never stores native GPU handles.
+ std::array<uint64_t,MaxObservations> copyLockSamplesNs_{};
+ uint32_t copyLockSampleCount_=0;
  bool markerRetire_=false,fastMarkerRetire_=false;
  using Clock=std::chrono::steady_clock;
  static uint64_t elapsedNs(Clock::time_point earlier) noexcept {
@@ -394,7 +399,10 @@ public:
    copy.commandBufferCount=1;copy.pCommandBuffers=&s.command;
    stage=Clock::now();
    dxvk_->LockSubmissionQueue();
-   copyLockNs_+=elapsedNs(stage);
+   const uint64_t lockCostNs=elapsedNs(stage);
+   copyLockNs_+=lockCostNs;
+   if(copyLockSampleCount_<copyLockSamplesNs_.size())
+    copyLockSamplesNs_[copyLockSampleCount_++]=lockCostNs;
    stage=Clock::now();
    s.submitted=true; // even a failed submission must be quarantined
    const VkResult submitted=vkQueueSubmit(queue_,1,&copy,s.copyFence);
@@ -513,6 +521,40 @@ public:
  // separately; a queue-lock operation can internally synchronize DXVK.
  uint64_t sourceFlushUs()const noexcept{return sourceFlushNs_/1000u;}
  uint64_t copyLockUs()const noexcept{return copyLockNs_/1000u;}
+ uint32_t copyLockSamples()const noexcept{return copyLockSampleCount_;}
+ uint64_t copyLockFirstUs()const noexcept{
+  return copyLockSampleCount_?copyLockSamplesNs_[0]/1000u:0;
+ }
+ uint64_t copyLockRestUs()const noexcept{
+  return copyLockSampleCount_>1?
+    (copyLockNs_-copyLockSamplesNs_[0])/1000u:0;
+ }
+ uint64_t copyLockMaxUs()const noexcept{
+  uint64_t maximum=0;
+  for(uint32_t i=0;i<copyLockSampleCount_;++i)
+   maximum=std::max(maximum,copyLockSamplesNs_[i]);
+  return maximum/1000u;
+ }
+ uint32_t copyLockSlow1ms()const noexcept{
+  uint32_t n=0;
+  for(uint32_t i=0;i<copyLockSampleCount_;++i)
+   if(copyLockSamplesNs_[i]>=1000000u)++n;
+  return n;
+ }
+ uint64_t copyLockPercentileUs(uint32_t percentile)const noexcept{
+  if(!copyLockSampleCount_||percentile<1||percentile>100)return 0;
+  auto sorted=copyLockSamplesNs_;
+  std::sort(sorted.begin(),sorted.begin()+copyLockSampleCount_);
+  const uint32_t rank=
+    (copyLockSampleCount_*percentile+99u)/100u-1u;
+  return sorted[rank]/1000u;
+ }
+ uint64_t copyLockP50Us()const noexcept{
+  return copyLockPercentileUs(50);
+ }
+ uint64_t copyLockP95Us()const noexcept{
+  return copyLockPercentileUs(95);
+ }
  uint64_t copySubmitUs()const noexcept{return copySubmitNs_/1000u;}
  uint64_t returnFlushUs()const noexcept{return returnFlushNs_/1000u;}
  uint64_t markerLockUs()const noexcept{return markerLockNs_/1000u;}
