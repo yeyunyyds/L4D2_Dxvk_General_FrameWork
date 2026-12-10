@@ -72,6 +72,22 @@ int main(){
  Stream queue;
  assert(queue.observe(Evidence{1,1,1,100,200,All}).state==StreamState::Seed);
  assert(queue.observe(Evidence{2,2,2,100,200,All}).state==StreamState::Refused);
+ // Backpressure drops are missing SDK inputs, not discontinuous Presents
+ // and not eligible temporal sources. Two new complete frames are needed.
+ Stream dropped;
+ assert(dropped.observe(Evidence{5,10,20,100,200,All}).state==StreamState::Seed);
+ assert(dropped.observe(Evidence{5,11,21,100,200,All}).sdkEligible());
+ auto drop=dropped.observeDropped(Evidence{5,12,22,100,200,All});
+ assert(drop.state==StreamState::ObservedPair&&!drop.sdkEligible());
+ assert(drop.currentMissing==All&&!dropped.poisoned());
+ auto afterDrop=dropped.observe(Evidence{5,13,23,100,200,All});
+ assert(afterDrop.state==StreamState::ObservedPair&&!afterDrop.sdkEligible());
+ assert(afterDrop.previousMissing==All);
+ assert(dropped.observe(Evidence{5,14,24,100,200,All}).sdkEligible());
+ assert(dropped.observedFrames()==5);
+ Stream droppedGap;
+ assert(droppedGap.observe(Evidence{5,1,1,100,200,All}).state==StreamState::Seed);
+ assert(droppedGap.observeDropped(Evidence{5,3,3,100,200,All}).poisoned);
  Stream zero;
  assert(zero.observe(Evidence{1,1,1,0,200,All}).state==StreamState::Refused);
  assert(zero.poisoned());
