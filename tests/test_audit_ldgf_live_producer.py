@@ -82,6 +82,8 @@ class LiveProducerAudit(unittest.TestCase):
         self.assertEqual(report["result"], "PASS", report["errors"])
         self.assertEqual(report["producer_state"], "camera_present_no_phase_producer")
         self.assertEqual(report["phase_packets"], 0)
+        self.assertEqual(report["present_depth_visible"], 1)
+        self.assertEqual(report["present_native_pairs_visible"], 0)
         self.assertFalse(report["fsr3_dispatch_eligible"])
 
     def test_no_camera_or_phase_and_disabled_config(self):
@@ -118,6 +120,15 @@ class LiveProducerAudit(unittest.TestCase):
                          "bound_native_color_depth_seen_no_scene_authority")
         self.assertFalse(report["depth_pixels_verified"])
         self.assertFalse(report["pre_hud_verified"])
+
+    def test_synthetic_or_game_reported_origin_is_not_provenance(self):
+        synthetic = audit(base(native=True), declared_origin="synthetic")
+        purported = audit(base(native=True), declared_origin="game-reported")
+        self.assertEqual(synthetic["origin"], "synthetic")
+        self.assertEqual(purported["origin"], "game-reported")
+        for row in (synthetic, purported):
+            self.assertFalse(row["world_render_verified"])
+            self.assertFalse(row["fsr3_dispatch_eligible"])
 
     def test_unavailable_native_depth_not_certified(self):
         report = audit(base(native=True, valid_native=False))
