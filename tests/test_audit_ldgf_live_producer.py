@@ -95,7 +95,7 @@ class LiveProducerAudit(unittest.TestCase):
         )
         # A disabled audit cannot legitimately emit a phase Stop receipt.
         self.assertEqual(audit(raw)["producer_state"], "invalid_or_incomplete_log")
-        raw = "\\n".join(
+        raw = "\n".join(
             line for line in raw.splitlines()
             if not line.startswith("LDGF_WORLD_PHASE_STOP")
         )
