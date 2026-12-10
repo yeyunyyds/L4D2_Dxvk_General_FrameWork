@@ -1,0 +1,103 @@
+# LDGF: transport-only world/depth/before-HUD phase gate (research)
+
+This is a **provenance gap audit**, not a render pipeline or FSR3 Dispatch
+implementation. It is designed to make missing evidence explicit rather than
+mistake producer-provided phase strings for native engine authority.
+
+## Existing inputs and the missing evidence
+
+The existing optional Host V1 message channel can carry
+`FrameEnvelopeType=5` with `FrameMain`, `FrameWorldDepth`, and
+`FrameBeforeHud`. A producer can declare these events, but V1 does not
+authenticate which engine render pass emitted them, grant access to a
+pre-HUD GPU image, or certify that any depth surface contains the scene
+depth pixels for that same color frame. The only real Host lifecycle
+callbacks available are DeviceCreated/Destroy, Before/AfterPresent and
+Before/AfterReset.
+
+A completed **transcript** means only that Host observed the sequence:
+
+```text
+Camera message (view V, extent W x H)
+  -> FrameMain (producer P, frame F, view V, generation G)
+  -> FrameWorldDepth (same P/F/V/G/W/H, increasing sequence/UID)
+  -> FrameBeforeHud (same P/F/V/G/W/H, increasing sequence/UID)
+  -> native BeforePresent (one matching Present callback)
+  -> native AfterPresent (same UID, success)
+```
+
+The source/target packet is treated as an untrusted claim, including
+its producer identity, frame number, stage name and dimensions. Host
+message UIDs are checked only within their own message sequence;
+the producer sequence is checked within its producer domain; the native
+Present UID is paired only with its corresponding Before/After callback.
+**These separate identifier domains must never be equated.**
+
+On a missing/reordered stage, replayed producer sequence or frame,
+changed producer/extent/view, missing camera, intervening new camera,
+failed Present or Reset, the current transcript is refused and no
+source qualification is emitted.
+
+## Actual implementation
+
+`tools/host_extension/fsr_world_phase_audit.h` is a portable, bounded
+state machine with no GPU calls, dynamic image owners or SDK reference.
+`host.cpp` builds the gate only when both
+`LDGF_HOST_FSR_SOURCE_RECEIPT=ON` and
+`LDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON` are set; it remains inert unless
+`LDGF_HOST_FSR_WORLD_PHASE_AUDIT=1` is explicitly set at runtime.
+
+Logs use `LDGF_WORLD_PHASE_CONFIG`, `_PACKET`,
+`_BEFORE_PRESENT` and `_PRESENT`. Even a matched transcript always
+includes:
+
+```text
+transport_ordered=1
+producer_authenticated=0
+world_render_verified=0
+native_color=0
+native_depth=0
+sdk_dispatch=0
+```
+
+No event in this audit may trigger a source copy, alter existing DXVK
+queue locking, or release a borrowed image. The existing async Color
+lease owner is a **separate** experiment. A Present backbuffer can
+already contain HUD or composition; comparing opaque packet identities
+to the backbuffer does not solve that.
+
+## Testing strategy
+
+`tests/semantic_fsr_world_phase_audit_cases.cpp` covers full
+transcript pairing and failure of wrong order, missing depth,
+producer frame/sequence replay, changed extent/producer, wrong Present,
+intervening camera, invalidation and Reset.
+
+A separately built Windows Host DLL exercises the actual optional
+`LDBHostExtensionOnMessageV1` API in the existing pinned
+DXVK/Wine/Mesa llvmpipe fixture. Synthetic camera and Main/Depth/HUD
+packets are deliberately injected into the message API. Exactly three
+test frames have a complete transcript; three test frames intentionally
+have missing depth, wrong extent, or stale sequence. The strict
+`scripts/verify_ldgf_world_phase.py` analyzer rejects any false GPU
+or renderer authority and cross-checks this against the separately
+validated 24/24 async Color source-retirement test.
+
+**Passing synthetic packets is not evidence that L4D2 actually emits
+these events, nor that a Main/Depth/BeforeHUD source is GPU-owned.**
+
+## What real-game evidence is needed next
+
+The next blocker is a game-side or verified D3D9 command-stream
+producer that can attest, in order, actual world draw completion,
+the specific pre-HUD color resource and depth attachment, and their
+GPU ownership/fence semantics. It must preserve same-device/queue,
+generation, camera, frame, extent and native Present association,
+including game Reset, map switch and secondary views. Only then can
+the already validated asynchronous GPU lease machinery be adapted
+to a real world Color+Depth pair, followed by motion qualification
+and FSR3 SDK dispatch testing.
+
+No game binaries or leaked engine source are required or included
+in this repository for the transport-only gate. Production/main,
+LDB, and default Host behavior are unchanged.
