@@ -782,7 +782,7 @@ jobs:
           cmake --build build/host-extension-world-phase --config Release --target LDBHostExtension host_extension_test --parallel
       - name: Compile independent native bound Color/Depth phase observer
         run: |
-          cmake -S tools/host_extension -B build/host-extension-phase-surface -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON -DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON -DLDGF_HOST_FSR_ASYNC_FAST_MARKER=ON -DLDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON
+          cmake -S tools/host_extension -B build/host-extension-phase-surface -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON -DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON -DLDGF_HOST_FSR_ASYNC_FAST_MARKER=ON -DLDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_WIRE_PRESENT=ON
           cmake --build build/host-extension-phase-surface --config Release --target LDBHostExtension host_extension_test --parallel
       - name: Verify native D3D9 phase identity gate defaults off and requires runtime opt-in
         shell: pwsh
@@ -1115,6 +1115,7 @@ jobs:
           # Read bound DXVK RT/DS on three valid claimed phase frames.
           # Synthetic native depth changes on frame 11 BeforeHUD. This
           # observes real GPU image identities, NOT game content/provenance.
+          export LDGF_HOST_WIRE_PRESENT=1
           host="$(realpath async-host-research/HostPluginsPhaseSurface/LDBHostExtension.dll)"
           log="$(realpath -m async-host-research/HostPluginsPhaseSurface/LDGFHost.log)"
           dir="$(realpath -m host-async-run/phase-surfaces)"

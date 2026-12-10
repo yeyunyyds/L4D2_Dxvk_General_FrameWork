@@ -59,6 +59,9 @@ struct GpuHistory {
 };
 struct State {
  uint32_t id=0,generation=1,view=0,frames=0,cameras=0,poses=0,rejected=0,orphan=0;
+#if defined(LDGF_HOST_WIRE_PRESENT)
+ uint32_t wireSeen=0,wireLogged=0,wireUnpaired=0;
+#endif
  uint32_t cameraSince=0,poseSince=0,lastBefore=0,depthOk=0,depthWidth=0,depthHeight=0,depthFormat=0;
  bool before=false;
  bool gpuDisabled=false;
@@ -112,6 +115,14 @@ std::array<State,8> states{};
 // fences. It can be enabled explicitly for controlled profiling, but
 // must not contaminate the next baseline-vs-semantic FG comparison.
 bool syncDepthPilot=false;
+#if defined(LDGF_HOST_WIRE_PRESENT)
+bool wirePresentPilot=false;
+bool requestedWirePresentPilot() noexcept {
+ wchar_t value[3]{};
+ const DWORD size=GetEnvironmentVariableW(L"LDGF_HOST_WIRE_PRESENT",value,3);
+ return size==1&&value[0]==L'1'&&value[1]==L'\0';
+}
+#endif
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
 bool worldPhaseAuditPilot=false;
 bool requestedWorldPhaseAudit() noexcept {
@@ -610,6 +621,15 @@ void report(const char* event,const State& s,uint32_t uid,int32_t result=0){
  event,s.id,s.generation,uid,uint32_t(result),s.view,s.frames,s.cameras,s.poses,s.rejected,s.orphan,s.cameraSince,s.poseSince,s.depthOk,s.depthWidth,s.depthHeight,s.depthFormat);
  std::fflush(logFile);
 }
+#if defined(LDGF_HOST_WIRE_PRESENT)
+void reportWireStop(const State& s){
+ std::fprintf(logFile,
+   "LDGF_HOST_WIRE_STOP schema=1 device=%u host_generation=%u observed=%u logged=%u unpaired=%u truncated=%u native_gpu_executed=0 world_verified=0 prehud_verified=0 depth_pixels_verified=0 sdk_dispatch=0\n",
+   s.id,s.generation,s.wireSeen,s.wireLogged,s.wireUnpaired,
+   unsigned(s.wireSeen>s.wireLogged));
+ std::fflush(logFile);
+}
+#endif
 bool primary(const ldb_host::Event& e){
  if(!(e.flags&ldb_host::SwapChain))return true;
  if(!e.swapchain)return false;
@@ -654,6 +674,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
   dropAsyncPresent(*s,false);
 #endif
   std::fprintf(logFile,"LDGF_GPU_SUMMARY device=%u bursts=%u attempted=%u completed=%u accepted=%u skipped=%u disabled=%u\n",s->id,s->gpuBursts,s->gpuAttempts,s->gpuCompleted,s->gpuAccepted,s->gpuSkipped,unsigned(s->gpuDisabled));
+#if defined(LDGF_HOST_WIRE_PRESENT)
+  if(wirePresentPilot)reportWireStop(*s);
+#endif
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
@@ -688,6 +711,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->trialSnapshotAttempts=s->trialSnapshotPoisoned?2u:0u;
   s->trialSnapshotLastView=0;
   s->trialContextAttempted=false;
+#endif
+#if defined(LDGF_HOST_WIRE_PRESENT)
+  if(wirePresentPilot)reportWireStop(*s);
+  s->wireSeen=s->wireLogged=s->wireUnpaired=0;
 #endif
   report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;s->observedViews.reset();s->studioDraw.reset();clearHistory(*s);
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
@@ -748,6 +775,20 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(s->trialSnapshotPoisoned)retireTrialSnapshot(*s,true);
 #endif
   const bool ordered=s->before&&s->lastBefore==e->uid;
+#if defined(LDGF_HOST_WIRE_PRESENT)
+  if(wirePresentPilot){
+   if(s->wireSeen<0xffffffffu)++s->wireSeen;
+   if(!ordered&&s->wireUnpaired<0xffffffffu)++s->wireUnpaired;
+   if(s->wireLogged<64){
+    ++s->wireLogged;
+    std::fprintf(logFile,
+     "LDGF_HOST_WIRE_PRESENT schema=1 origin=host_dispatch device=%u host_generation=%u uid=%u ordinal=%u paired=%u backend_hr=%u native_gpu_executed=0 world_verified=0 prehud_verified=0 depth_pixels_verified=0 sdk_dispatch=0\n",
+     s->id,s->generation,e->uid,s->wireLogged,unsigned(ordered),
+     static_cast<uint32_t>(e->result));
+    std::fflush(logFile);
+   }
+  }
+#endif
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   if(worldPhaseAuditPilot){
    const bool wasPending=s->phaseAudit.stage()==
@@ -1109,6 +1150,12 @@ bool openLog(){
  wchar_t* tail=wcsrchr(path,L'\\');
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
  if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
+#if defined(LDGF_HOST_WIRE_PRESENT)
+ wirePresentPilot=requestedWirePresentPilot();
+ std::fprintf(logFile,
+  "LDGF_HOST_WIRE_CONFIG schema=1 compiled=1 enabled=%u max_samples=64 native_gpu_executed=0 world_verified=0 prehud_verified=0 depth_pixels_verified=0 sdk_dispatch=0\n",
+  unsigned(wirePresentPilot));
+#endif
  syncDepthPilot=requestedSyncDepthPilot();
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
  asyncPresentPilot=requestedAsyncPresentPilot()&&!syncDepthPilot;
