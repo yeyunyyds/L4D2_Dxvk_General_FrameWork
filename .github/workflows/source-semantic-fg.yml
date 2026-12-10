@@ -1128,6 +1128,24 @@ jobs:
           python scripts/audit_ldgf_live_producer.py "$log" --origin synthetic | tee "$dir/field-evidence.json"
           cp "$log" "$dir/host.log"
           echo 'real DXVK native Color/Depth phase identity observation PASS (world authority still false)'
+          # Opposite control: real RT and D24S8 are bound, but NO camera
+          # and NO synthetic world/Depth/HUD messages are ever sent.
+          # A real producer absence must be reported as such, not as
+          # a renderer-authorized scene source.
+          host="$(realpath async-host-research/HostPluginsPhaseSurface/LDBHostExtension.dll)"
+          log="$(realpath -m async-host-research/HostPluginsPhaseSurface/LDGFHost.log)"
+          dir="$(realpath -m host-async-run/no-producer)"
+          mkdir -p "$dir"
+          export WINEPREFIX="$dir/wine"
+          (
+            cd "$dir"
+            timeout 240 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probe" --dxvk "$dll" --host "$host" --fast-marker --observed-warmup --audit-no-producer >stdout.jsonl 2>stderr.log
+          )
+          python scripts/verify_host_async_dxvk.py "$dir" "$log" --fast-marker --observed-warmup
+          python scripts/audit_ldgf_live_producer.py "$log" --origin synthetic | tee "$dir/field-evidence.json"
+          python -c 'import json,sys; d=json.load(open(sys.argv[1])); a=d["logs"][0]; assert a["result"]=="PASS" and a["producer_state"]=="no_camera_or_phase_messages" and a["phase_packets"]==0 and a["phase_paired_presents"]==0 and a["native_surface_samples"]==0 and a["present_depth_visible"]>0 and a["present_native_pairs_visible"]>0 and not a["fsr3_dispatch_eligible"], a' "$dir/field-evidence.json"
+          cp "$log" "$dir/host.log"
+          echo 'no-producer real DXVK depth and Present-only audit PASS'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1160,6 +1178,10 @@ jobs:
             host-async-run/phase-surfaces/phase-summary.json
             host-async-run/phase-surfaces/native-surface-summary.json
             host-async-run/phase-surfaces/field-evidence.json
+            host-async-run/no-producer/stdout.jsonl
+            host-async-run/no-producer/stderr.log
+            host-async-run/no-producer/host.log
+            host-async-run/no-producer/field-evidence.json
             async-host-research/HostPluginsMarker/LDGFHost.log
             async-host-research/HostPluginsFastMarker/LDGFHost.log
           if-no-files-found: ignore
