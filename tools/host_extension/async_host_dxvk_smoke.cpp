@@ -28,11 +28,14 @@ void require(bool value,const char* why) {
  if(!value)throw std::runtime_error(why);
 }
 void hr(HRESULT code,const char* why){require(SUCCEEDED(code),why);}
-void run(const wchar_t* dxvkPath,const wchar_t* hostPath) {
+void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker) {
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_PRESENT",L"1")!=FALSE,
          "experimental Host flag");
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_MARKER_RETIRE",L"1")!=FALSE,
          "independent DXVK marker-retirement opt-in");
+ require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_FAST_MARKER",
+         fastMarker?L"1":L"0")!=FALSE,
+         "independent fast-marker opt-in");
  HMODULE dll=LoadLibraryW(dxvkPath);
  require(dll!=nullptr,"selected native DXVK missing");
  const auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(
@@ -102,11 +105,12 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath) {
 }
 int wmain(int argc,wchar_t** argv) {
  try {
-  if(argc!=5||std::wstring(argv[1])!=L"--dxvk"||
-     std::wstring(argv[3])!=L"--host")
+  if((argc!=5&&argc!=6)||std::wstring(argv[1])!=L"--dxvk"||
+     std::wstring(argv[3])!=L"--host"||
+     (argc==6&&std::wstring(argv[5])!=L"--fast-marker"))
    throw std::runtime_error(
-     "usage: --dxvk <absolute x64 d3d9.dll> --host <absolute Host DLL>");
-  run(argv[2],argv[4]);return 0;
+     "usage: --dxvk <absolute x64 d3d9.dll> --host <absolute Host DLL> [--fast-marker]");
+  run(argv[2],argv[4],argc==6);return 0;
  }catch(const std::exception& e) {
   std::cerr<<"Host DXVK async CI refused: "<<e.what()<<'\n';
   // Preserve any potentially live native owner on a test failure.
