@@ -71,3 +71,48 @@ Inspect `audit-summary.json`'s
 Keep GPU/FSR3 off until actual loaded model bytes, main-world render
 phase, Vulkan queue/image lifetime and depth coverage are independently
 verified. Official LDB v1.3.7 unaffected.
+
+## 3/5 real-field result and failure attribution
+
+A subsequent user-run summary returned:
+- `unsupported_mdl_version_attempts = {"53":5}`
+- `v53_legacy_layout_diagnostic_walks = {"passed":3,"rejected":2}`
+- `v53_geometry_admitted = false`
+- `unique_candidate_models = 16`, unchanged.
+
+**These are diagnostic attempts, not validated v53 geometry.**
+The summary alone does not identify which two asset files were rejected
+or their rejection reasons. The detailed reasons already exist in
+`geometry-evidence.json` under the per-model
+`attempts[].v53_legacy_layout_probe.reason`; there is no reason to
+run the game or rescan the VPKs merely to display those details.
+
+Local PowerShell extraction from the existing v6 JSON:
+
+```powershell
+$G = Get-Content ".\LDGF-Asset-Audit-v6\geometry-evidence.json" -Raw | ConvertFrom-Json
+$G.models | Where-Object { $_.status -eq "unresolved" } | ForEach-Object {
+  $name = $_.name
+  $_.attempts | ForEach-Object {
+    [pscustomobject]@{
+      Model = $name
+      Source = $_.source
+      Version = $_.header_probe.mdl_version
+      Walk = $_.v53_legacy_layout_probe.legacy_layout_walk
+      Reason = $_.v53_legacy_layout_probe.reason
+    }
+  }
+} | Format-Table -Wrap -AutoSize
+```
+
+Follow-up improvements to the offline audit summarize
+`v53_model_diagnostics` (source/model/walk/reason/version),
+`v53_rejected_reasons`, and maintain `v53_geometry_admitted=false`.
+These fields are **not** present in the original v6 summary; the
+PowerShell extraction above works without rerunning the audit.
+
+Interpretation should distinguish unsupported version alone,
+legacy-layout bone count offset mismatch, and structural index/strip
+rejections. If `v53_legacy_layout_probe` is `passed`, that does not
+justify changing the v49 parser's admission rule.
+
