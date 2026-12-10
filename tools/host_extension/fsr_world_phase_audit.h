@@ -31,7 +31,7 @@ class Gate {
  uint64_t producer_=0,frame_=0,lastFrame_=0,lastSequence_=0;
  uint64_t frameProducer_=0,frameNumber_=0;
  bool hasCamera_=false;
- uint32_t completed_=0,rejected_=0;
+ uint32_t completed_=0,rejected_=0,cameras_=0,packets_=0;
  void refuse() noexcept {
   stage_=Stage::Refused;pendingPresentUid_=0;++rejected_;
  }
@@ -42,16 +42,18 @@ public:
   // Another camera boundary invalidates any partially assembled frame.
   if(stage_!=Stage::Empty&&stage_!=Stage::Refused)++rejected_;
   stage_=Stage::Empty;pendingPresentUid_=0;
+  ++cameras_;
   hostGeneration_=hostGeneration;cameraView_=view;cameraUid_=messageUid;
   width_=width;height_=height;lastMessageUid_=messageUid;
   hasCamera_=hostGeneration&&view&&width>=64&&height>=64&&
      width<=16384&&height<=16384&&messageUid;
  }
- void malformed() noexcept {refuse();}
+ void malformed() noexcept {++packets_;refuse();}
  Observation observe(const ldgf_bridge::FrameEnvelope& e,
                      uint32_t messageUid) noexcept {
   if(e.kind==ldgf_bridge::FrameObservedView)
-   return Observation::Ignored; // existing view correlation has its own gate
+   return Observation::Ignored;
+  ++packets_; // existing view correlation has its own gate
   if(e.kind==ldgf_bridge::FrameInvalidate){
    stage_=Stage::Empty;hasCamera_=false;pendingPresentUid_=0;
    return Observation::Invalidated;
@@ -114,6 +116,8 @@ public:
  Stage stage()const noexcept{return stage_;}
  uint32_t completed()const noexcept{return completed_;}
  uint32_t rejected()const noexcept{return rejected_;}
+ uint32_t cameras()const noexcept{return cameras_;}
+ uint32_t packets()const noexcept{return packets_;}
 private:
  ldgf_bridge::FrameEnvelope scratch_{};
 };
