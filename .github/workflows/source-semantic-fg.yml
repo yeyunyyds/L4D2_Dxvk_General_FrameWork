@@ -505,13 +505,16 @@ jobs:
           export LDGF_FIXTURE_GENERIC_BOUNDARY=1
           probeExe="$(realpath generated-resident/dxvk_async_borrow_probe.exe)"
           failures=0
-          for probeMode in native-async native-async-no-precopy; do
+          for probeMode in native-async native-async-no-precopy native-async-rolling; do
             probeDir="$(realpath -m resident-runtime/$probeMode)"
             mkdir -p "$probeDir"
             export WINEPREFIX="$probeDir/wine"
             probeArgs=()
-            if [ "$probeMode" = native-async-no-precopy ]; then
+            if [ "$probeMode" != native-async ]; then
               probeArgs+=(--no-precopy-wait)
+            fi
+            if [ "$probeMode" = native-async-rolling ]; then
+              probeArgs+=(--rolling)
             fi
             if (
               cd "$probeDir"
@@ -561,6 +564,8 @@ jobs:
             resident-runtime/native-async/stderr.log
             resident-runtime/native-async-no-precopy/capture.jsonl
             resident-runtime/native-async-no-precopy/stderr.log
+            resident-runtime/native-async-rolling/capture.jsonl
+            resident-runtime/native-async-rolling/stderr.log
           if-no-files-found: ignore
   motion-replay-windows:
     needs: [changes, shaders]
