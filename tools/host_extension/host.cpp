@@ -532,7 +532,7 @@ void phaseSurfaceLog(State& s,const char* stage,uint32_t uid,
                      const ldgf_phase_surface::Comparison& comparison,
                      uint32_t view,uint64_t frame) {
  std::fprintf(logFile,
-  "LDGF_WORLD_SURFACE device=%u host_generation=%u stage=%s uid=%u view=%u producer_frame=%llu color=%u depth=%u complete=%u sampled=%u ordered=%u same_color=%u same_depth=%u same_extent=%u same_formats=%u same_layouts=%u world_render_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\\n",
+  "LDGF_WORLD_SURFACE device=%u host_generation=%u stage=%s uid=%u view=%u producer_frame=%llu color=%u depth=%u complete=%u sampled=%u ordered=%u same_color=%u same_depth=%u same_extent=%u same_formats=%u same_layouts=%u world_render_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
   s.id,s.generation,stage,uid,view,
   static_cast<unsigned long long>(frame),
   unsigned(pair.color.available),unsigned(pair.depth.available),
