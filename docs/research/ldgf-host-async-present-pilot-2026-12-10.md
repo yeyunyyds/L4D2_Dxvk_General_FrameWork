@@ -351,3 +351,42 @@ the same distribution, without pretending that Wine/llvmpipe is
 a real game frame-time benchmark.
 
 This still does not establish FSR3-qualified world/depth/motion inputs.
+
+## Source queue lock: the extreme latency is a single later-frame tail
+
+[CI 48521697858](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48521697858)
+passed the full Windows Host and DXVK synthetic ABBA experiment,
+including 24/24 captured and retired per run. Its first-frame
+versus latency-distribution instrumentation reported:
+
+| 24 copy-lock observations | Marker A | Fast A | Fast B | Marker B |
+| --- | ---: | ---: | ---: | ---: |
+| First lock (us) | 26 | 56 | 27 | 40 |
+| Median lock (us) | 28 | 27 | 28 | 30 |
+| P95 lock (us) | 39 | 56 | 39 | 40 |
+| Maximum lock (us) | **422,810** | 6,046 | 5,646 | 40 |
+| Locks of at least 1 ms | 1 | 1 | 1 | 0 |
+
+This disproves the narrow hypothesis that the giant queue-lock
+total is caused solely by the **first** copy lock. In the first run,
+almost the entire 423 ms aggregate is a **single later** lock event.
+The common median and P95 across the four variants are tens of
+microseconds, regardless of whether the DXVK busy query is enabled.
+Do not claim this is a per-frame constant barrier or that fast marker
+removes the lock's long tail.
+
+The subsequent bounded diagnostics attach each lock observation to
+its **exact Present ordinal and UID, resource slot, and number of
+other GPU-owned slots**. They emit 24 trace rows only *after*
+the GPU-owner pilot has drained; no file I/O is added to the
+timed Present callback. Acceptance requires exact matching
+of those rows to the 24 actual captured Presents, their
+in-flight owner ledger, and the aggregate CPU histogram.
+The ABBA summary now explicitly lists the worst offending
+frame and every lock exceeding 1 ms.
+
+Only after the updated runtime traces pass should we decide
+whether a queue scheduling change is worth testing. The
+`LockSubmissionQueue` and `FlushRenderingCommands` ordering
+must remain intact until an independently validated replacement
+guarantees producer completion and borrowed-source return.
