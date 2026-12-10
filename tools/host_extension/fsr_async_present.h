@@ -286,12 +286,15 @@ public:
    s.submitted=true; // even a failed submission must be quarantined
    const VkResult submitted=vkQueueSubmit(queue_,1,&copy,s.copyFence);
    dxvk_->ReleaseSubmissionQueue();
-   ldgf_depth::check(submitted,"async native source submit");
-   ldgf_depth::require(ring_.submitted(ticket,true),
-                       "async source ring submit refused");
+   // Even on a failed native submit, request the original DXVK layout
+   // back before checking status. The whole slot remains quarantined if
+   // submission status or the return marker is uncertain.
    dxvk_->TransitionTextureLayout(texture.p,&range,
       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,layout);
    dxvk_->FlushRenderingCommands();
+   ldgf_depth::check(submitted,"async native source submit");
+   ldgf_depth::require(ring_.submitted(ticket,true),
+                       "async source ring submit refused");
    VkSubmitInfo marker{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    dxvk_->LockSubmissionQueue();
    const VkResult marked=vkQueueSubmit(queue_,1,&marker,s.returnFence);
