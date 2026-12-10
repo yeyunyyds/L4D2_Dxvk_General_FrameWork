@@ -193,3 +193,53 @@ alone as a pre-HUD world frame would fail this control.
 
 The test adds no game hooks, renderer classifications, extra game
 Presents, leaked implementation fields or official FSR3 dispatch.
+
+## Real D3D9 Client command-attempt instrumentation now implemented
+
+The independently pinned custom Bridge adapter has a **separate**
+research branch:
+[research/ldgf-d3d9-command-trace](https://github.com/yeyunyyds/L4D2_Dxvk_32to64_Bridge/tree/research/ldgf-d3d9-command-trace).
+Its default-off x86 Client observer can be reversibly applied to
+the exact pinned Bridge source checkout. The
+[Bridge CI #48644993480](https://github.com/yeyunyyds/L4D2_Dxvk_32to64_Bridge/actions/runs/48644993480)
+passed a genuine pinned upstream source apply/revert cycle,
+Windows x86 observer compilation and log writing, and a portable
+command-attempt order test. **No actual L4D2 game command
+trace has yet been supplied.**
+
+No production binaries, LDB `main` release, default D3D9 command
+stream, or IPC message format were modified.
+
+On the isolated, specially rebuilt x86 Client, setting
+`LDGF_BRIDGE_D3D9_COMMAND_TRACE=1` **before game launch**
+writes `LDBCommandTrace.log` next to that Client DLL (normally
+`bin`). The file is overwritten for the next Client process
+session to prevent mixing reused command/thread ordinals.
+The observer records only up to 64 Present-attempt aggregates
+**per producer thread**, not per-Draw disk writes. It records
+Begin/EndScene, RT0/Depth binds, Draw/DrawIndexed and UP variants,
+Clear, Present/PresentEx, and Reset/ResetEx ordinals.
+
+Analyze this file separately from the Host:
+
+```powershell
+python scripts/audit_ldgf_bridge_command_trace.py "D:\Steam\steamapps\common\Left 4 Dead 2\bin\LDBCommandTrace.log" > d3d9-attempt-audit.json
+```
+
+The parser fail-closes on command-order regressions, inconsistent
+binding/Draw counts, forged authority fields and multiple mixed
+Present sessions. Its `PASS` means the **attempt ledger is
+internally consistent**, not that any game frame, GPU completion or
+pre-HUD world Color/Depth has been established.
+
+A Client attempt sequence and the Host's D3D9 command/Present
+UIDs are **separate domains**. The present observer does NOT
+transmit or validate an IPC UID. Matching records by clock
+time alone would be ungrounded. More work is required on
+paired, verified Bridge command transport before the true
+world-to-HUD boundary can be identified.
+
+The old `integration/ldb/host-extension-adapter.lock.json`
+continues to point to the prior verified adapter commit;
+the new command-trace branch is a **separate experiment**,
+not a silently updated dependency.
