@@ -62,4 +62,8 @@ int main(){
  // Reset invalidates old borrowed image IDs; cumulative counts remain.
  assert(!t.present(3,15,115,pair()).sampled);
  assert(t.invalid()>0);
+ t.reset();
+ assert(t.samples()==0&&t.complete()==0&&t.invalid()==0);
+ assert(!t.present(4,1,1,pair()).sampled);
+ assert(t.samples()==1&&t.invalid()==1);
 }
