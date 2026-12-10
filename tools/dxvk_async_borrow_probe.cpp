@@ -359,6 +359,9 @@ void run(const std::wstring& path) {
  hr(device->QueryInterface(__uuidof(ID3D9VkInteropDevice),
     reinterpret_cast<void**>(interop.put())),"dxvk interop");
  Session session(interop.get());
+ // Catch BEFORE unwinding Session and its source COM references. Otherwise
+ // a failed GPU submission could outlive the RAII Slot::Com objects.
+ try {
  for(uint32_t frame=1;frame<=Count;++frame) {
   MSG msg{};
   while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
@@ -380,6 +383,12 @@ void run(const std::wstring& path) {
           <<"\"postcopy_fence_wait\":false,"
           <<"\"dxvk_restore_confirmed\":true,"
           <<"\"fsr3_dispatch\":false}\n";
+ }catch(const std::exception& e){
+  std::cerr<<"DXVK async GPU owner quarantine: "<<e.what()<<'\n';
+  // Do not unwind Session: source COM refs and native Vulkan memory may
+  // still be referenced by an in-flight queue submission.
+  std::_Exit(4);
+ }
 }
 } // namespace
 int wmain(int argc,wchar_t** argv) {
