@@ -41,6 +41,10 @@ class GeometryTests(unittest.TestCase):
             geometry(v53,vvd,vtx,123)
         hypothesis_bad=probe_v53_legacy_layout(v53,vvd,vtx,123,2)
         self.assertEqual(hypothesis_bad["legacy_layout_walk"],"rejected")
+        self.assertEqual(hypothesis_bad["reason"],"v53 bone field mismatch")
+        self.assertEqual(hypothesis_bad["legacy_header_bones_hint"],1)
+        self.assertEqual(hypothesis_bad["observed_bones"],2)
+        self.assertEqual(hypothesis_bad["legacy_layout_without_bone_agreement"],"passed")
         self.assertFalse(hypothesis_bad["geometry_eligible"])
         geo,bind=geometry(mdl,vvd,vtx,123,mesh)
         blob=encode_cache(123,["12"*32,"34"*32,"56"*32],mesh,bind)
@@ -108,6 +112,29 @@ class GeometryTests(unittest.TestCase):
             self.assertEqual(evidence["cohort_rows"],1)
             self.assertEqual(evidence["cohort_full_palette_rows"],0)
             self.assertEqual(len(evidence["sha256"]),64)
+    def test_runtime_resource_header_provenance_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"snapshot.log"
+            h=bytearray(240);h[:4]=b"IDST"
+            put(h,4,"2I",49,123)
+            h[12:12+len(b"survivors/custom.mdl")]=b"survivors/custom.mdl"
+            put(h,156,"I",116)
+            text=("LDGF_STUDIO_OBSERVER schema=15 x86\\n"
+                  f"RESOURCE kind=0 index=0 checksum=0000007b "
+                  f"header_bytes=240 header={h.hex()}\\n")
+            p.write_text(text,encoding="ascii")
+            evidence={}
+            assets,_=read_log(p,evidence)
+            self.assertEqual(assets[("models/survivors/custom.mdl",123)],116)
+            self.assertEqual(len(evidence["runtime_resource_headers"]),1)
+            r=evidence["runtime_resource_headers"][0]
+            self.assertEqual(r["name"],"models/survivors/custom.mdl")
+            self.assertEqual(r["checksum"],"0000007b")
+            self.assertEqual(r["mdl_versions"],[49])
+            self.assertEqual(r["bone_counts"],[116])
+            self.assertEqual(r["resource_rows"],1)
+            self.assertFalse(r["whole_file_identity_verified"])
+
     def test_runtime_alias_palettes(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/"alias.log"
