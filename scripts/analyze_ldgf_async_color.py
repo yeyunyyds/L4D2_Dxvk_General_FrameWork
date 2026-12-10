@@ -168,7 +168,7 @@ def verify(raw: str):
     # The lock histogram is not a generic average; each sampled lock
     # belongs to one specific captured Present, COM source identity and
     # GPU-owner backlog. Match every observation to the captured frame.
-    captures = [(x["frame"], x["present_uid"])
+    captures = [(x["frame"], x["present_uid"], x.get("outstanding"))
                 for x in frames
                 if x.get("state") == 1 and
                 isinstance(x.get("frame"), int) and
@@ -181,7 +181,8 @@ def verify(raw: str):
         for index, (lock, expected) in enumerate(zip(locks, captures), start=1):
             ns = lock.get("elapsed_ns")
             if (lock.get("capture_index") != index or
-                    (lock.get("frame"), lock.get("present_uid")) != expected or
+                    (lock.get("frame"), lock.get("present_uid")) != expected[:2] or
+                    lock.get("other_owners") != expected[2] - 1 or
                     lock.get("device") != device or
                     lock.get("generation") != generation or
                     not isinstance(ns, int) or ns < 0 or
