@@ -868,12 +868,13 @@ jobs:
           test -f "$VK_DRIVER_FILES"
           export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_DEBUG=layer DXVK_DEBUG=validation
           export DXVK_FILTER_DEVICE_NAME=llvmpipe DXVK_HUD=0
-          # Identical 36-Present workload, independent Wine profiles and Host
-          # DLL directories. Do not infer a game FPS speedup from CI timing.
-          for mode in marker fast; do
+          # ABBA crossover controls for mode order and Wine cold-start bias.
+          # Each of four runs has an independent Wine prefix and 36 Presents.
+          # No speedup threshold: llvmpipe scheduler timings are descriptive.
+          for mode in marker-a fast-a fast-b marker-b; do
             flags=()
             plugin=HostPluginsMarker
-            if [ "$mode" = fast ]; then
+            if [[ "$mode" == fast-* ]]; then
               plugin=HostPluginsFastMarker
               flags+=(--fast-marker)
             fi
@@ -888,6 +889,7 @@ jobs:
               timeout 240 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probe" --dxvk "$dll" --host "$host" "${flags[@]}" >stdout.jsonl 2>stderr.log
             )
             if python scripts/verify_host_async_dxvk.py "$dir" "$log" "${flags[@]}"; then
+              cp "$log" "$dir/host.log"
               echo "actual Host DXVK $mode PASS"
             else
               echo "actual Host DXVK $mode FAIL"
@@ -897,15 +899,14 @@ jobs:
             fi
           done
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
-          name: ldgf-actual-host-dxvk-async-debug
+          name: ldgf-actual-host-dxvk-async-abba-not-release
           path: |
-            host-async-run/marker/stdout.jsonl
-            host-async-run/marker/stderr.log
-            host-async-run/fast/stdout.jsonl
-            host-async-run/fast/stderr.log
-            async-host-research/HostPlugins/LDGFHost.log
+            host-async-run/*/stdout.jsonl
+            host-async-run/*/stderr.log
+            host-async-run/*/host.log
             async-host-research/HostPluginsMarker/LDGFHost.log
             async-host-research/HostPluginsFastMarker/LDGFHost.log
           if-no-files-found: ignore
+          retention-days: 7
