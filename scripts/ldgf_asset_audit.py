@@ -62,6 +62,9 @@ def audit(game, host_log, observer_log, cache_dir=None):
     v53_walks = collections.Counter()
     v53_failure_reasons = collections.Counter()
     v53_model_diagnostics = []
+    runtime_resource_by_key = {
+        (row["name"],row["checksum"]):row
+        for row in evidence.get("runtime_resource_headers", [])}
     for item in probe["models"]:
         for attempt in item.get("attempts", []):
             evidence53=attempt.get("v53_legacy_layout_probe")
@@ -73,6 +76,8 @@ def audit(game, host_log, observer_log, cache_dir=None):
             if state!="passed":
                 v53_failure_reasons[reason]+=1
             hdr=attempt.get("header_probe",{})
+            runtime=runtime_resource_by_key.get((item["name"],item["checksum"]), {})
+            runtime_versions=runtime.get("mdl_versions",[])
             v53_model_diagnostics.append({
                 "model":item["name"],
                 "asset_name":attempt.get("asset_name"),
@@ -82,6 +87,17 @@ def audit(game, host_log, observer_log, cache_dir=None):
                 "vtx_version":hdr.get("vtx_version_hint"),
                 "observed_bones":item.get("observed_bones"),
                 "header_bones_hint":hdr.get("mdl_bones_header_hint"),
+                "runtime_header_versions":runtime_versions,
+                "runtime_header_bones":runtime.get("bone_counts",[]),
+                "runtime_resource_rows":runtime.get("resource_rows",0),
+                "disk_runtime_version_disagreement":bool(
+                    runtime_versions and hdr.get("mdl_version") not in runtime_versions),
+                "legacy_layout_without_bone_agreement":evidence53.get(
+                    "legacy_layout_without_bone_agreement","not_recorded"),
+                "legacy_header_bones_hint":evidence53.get("legacy_header_bones_hint"),
+                "nearby_observed_bones_offset_hints":evidence53.get(
+                    "nearby_observed_bones_offset_hints",[]),
+                "layout_rejection_reason":evidence53.get("layout_rejection_reason"),
                 "legacy_layout_walk":state,
                 "reason":reason,
                 "geometry_eligible":False,
@@ -108,6 +124,9 @@ def audit(game, host_log, observer_log, cache_dir=None):
         "v53_legacy_layout_diagnostic_walks": dict(sorted(v53_walks.items())),
         "v53_rejected_reasons": dict(sorted(v53_failure_reasons.items())),
         "v53_model_diagnostics": v53_model_diagnostics,
+        "v53_disk_runtime_version_disagreements": sum(
+            bool(row["disk_runtime_version_disagreement"]) for row in v53_model_diagnostics),
+        "observer_resource_header_models":len(runtime_resource_by_key),
         "v53_geometry_admitted": False,
         "source_scan_errors": len(probe.get("scan_errors", [])),
         "studio_draw_pose_matched": joined["counters"].get("matched_draw_pose", 0),
