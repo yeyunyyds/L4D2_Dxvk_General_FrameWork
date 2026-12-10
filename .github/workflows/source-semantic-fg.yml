@@ -722,6 +722,22 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/host-extension-async-present -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON
           cmake --build build/host-extension-async-present --config Release --target LDBHostExtension host_extension_test --parallel
+      - name: Compile separately gated Host DXVK marker-retirement experiment
+        run: |
+          cmake -S tools/host_extension -B build/host-extension-async-marker -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON -DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON
+          cmake --build build/host-extension-async-marker --config Release --target LDBHostExtension host_extension_test --parallel
+      - name: Verify marker-retirement requires both compile and runtime opt-in
+        shell: pwsh
+        run: |
+          $env:LDGF_HOST_FSR_ASYNC_PRESENT='1'
+          $env:LDGF_HOST_FSR_ASYNC_MARKER_RETIRE='1'
+          & build/host-extension-async-marker/Release/host_extension_test.exe (Resolve-Path build/host-extension-async-marker/Release/LDBHostExtension.dll).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Host marker-retire experiment ABI failed' }
+          if (-not (Select-String -Path build/host-extension-async-marker/Release/LDGFHost.log -Pattern 'marker_retire=1 ' -Quiet)) {
+            throw 'Host marker-retirement opt-in receipt missing'
+          }
+          $env:LDGF_HOST_FSR_ASYNC_MARKER_RETIRE='0'
+          $env:LDGF_HOST_FSR_ASYNC_PRESENT='0'
       - name: Validate async Host variant loading and default-disabled lifecycle
         shell: pwsh
         run: |
@@ -743,7 +759,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force async-host-research/HostPlugins | Out-Null
+          New-Item -ItemType Directory -Force async-host-research/HostPluginsMarker | Out-Null
           Copy-Item build/host-extension-async-present/Release/LDBHostExtension.dll async-host-research/HostPlugins/
+          Copy-Item build/host-extension-async-marker/Release/LDBHostExtension.dll async-host-research/HostPluginsMarker/
           Copy-Item docs/research/ldgf-host-async-present-pilot-2026-12-10.md async-host-research/EXPERIMENT.md
           Copy-Item scripts/analyze_ldgf_async_color.py async-host-research/
       - uses: actions/upload-artifact@v4
@@ -813,8 +831,8 @@ jobs:
           set -euo pipefail
           probe="$(realpath host-async-run/async_host_dxvk_smoke.exe)"
           dll="$(realpath host-async-run/dxvk-2.6.1/x64/d3d9.dll)"
-          host="$(realpath async-host-research/HostPlugins/LDBHostExtension.dll)"
-          log="$(realpath -m async-host-research/HostPlugins/LDGFHost.log)"
+          host="$(realpath async-host-research/HostPluginsMarker/LDBHostExtension.dll)"
+          log="$(realpath -m async-host-research/HostPluginsMarker/LDGFHost.log)"
           test -f "$dll" && test -f "$host"
           wine=/usr/lib/wine/wine64
           if [ ! -x "$wine" ]; then wine="$(command -v wine64 || command -v wine)"; fi
@@ -843,4 +861,5 @@ jobs:
             host-async-run/stdout.jsonl
             host-async-run/stderr.log
             async-host-research/HostPlugins/LDGFHost.log
+            async-host-research/HostPluginsMarker/LDGFHost.log
           if-no-files-found: ignore
