@@ -77,6 +77,35 @@ int main(){
  assert(consumerFail.consumerSubmitted(f,true));
  assert(!consumerFail.consumerFence(f,Fence::Error));
  assert(consumerFail.poisoned());
+ Ring rolling;
+ Ticket held[3]{};
+ for(uint32_t v=1;v<=3;++v){
+  held[v-1]=rolling.reserve(key(v));
+  assert(held[v-1]&&rolling.submitted(held[v-1],true));
+ }
+ assert(!rolling.reserve(key(4))); // full, no invalidation
+ assert(rolling.skipAtCapacity(key(4)));
+ assert(rolling.skipAtCapacity(key(5)));
+ assert(rolling.occupied()==3&&!rolling.poisoned());
+ assert(rolling.copyFence(held[0],Fence::Signaled));
+ assert(rolling.discardCompleted(held[0]));
+ auto rollingNew=rolling.reserve(key(6));assert(rollingNew);
+ assert(rollingNew.slot==held[0].slot&&rollingNew.serial!=held[0].serial);
+ assert(rolling.submitted(rollingNew,true));
+ assert(!rolling.skipAtCapacity(key(8))); // skipped a Present UID/view
+ assert(rolling.poisoned());
+ assert(rolling.state(rollingNew)==Phase::Quarantined);
+ Ring skipNotFull;
+ auto slot=skipNotFull.reserve(key(1));assert(slot);
+ assert(!skipNotFull.skipAtCapacity(key(2)));
+ assert(skipNotFull.poisoned());
+ Ring skippedIdentity;
+ for(uint32_t v=1;v<=3;++v){
+  auto lease=skippedIdentity.reserve(key(v));
+  assert(lease&&skippedIdentity.submitted(lease,true));
+ }
+ assert(!skippedIdentity.skipAtCapacity(key(4,4))); // generation switch
+ assert(skippedIdentity.poisoned());
  Ring clean;
  f=clean.reserve(key(1));assert(f&&clean.submitted(f,true));
  assert(clean.copyFence(f,Fence::Signaled)&&clean.discardCompleted(f));
