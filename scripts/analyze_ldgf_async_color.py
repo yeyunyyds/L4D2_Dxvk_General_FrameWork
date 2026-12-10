@@ -76,7 +76,8 @@ def verify(raw: str):
         errors.append("expected one complete retirement summary")
     fields = (
         "source_flush_us", "copy_lock_us", "copy_submit_us",
-        "return_flush_us", "marker_lock_us", "marker_submit_us"
+        "return_flush_us", "marker_lock_us", "marker_submit_us",
+        "dxvk_busy_query_us", "poll_cpu_us"
     )
     if len(cpu) != 1 or cpu[0].get("gpu_duration_measured") != 0:
         errors.append("missing or invalid bounded CPU stage timing receipt")
@@ -135,6 +136,17 @@ def verify(raw: str):
                 cpu[0].get("captures") != count_capture or
                 cpu[0].get("sdk_dispatch") != 0):
         errors.append("CPU timing receipt device/capture identity invalid")
+    if cpu and configs:
+        busy_calls = cpu[0].get("dxvk_busy_query_calls")
+        fast = configs[0].get("fast_marker") == 1
+        if (not isinstance(busy_calls, int)
+                or (fast and (busy_calls != 0
+                              or cpu[0].get("dxvk_busy_query_us") != 0))
+                or (not fast and busy_calls < count_capture)
+                or (isinstance(cpu[0].get("poll_cpu_us"), int)
+                    and isinstance(cpu[0].get("dxvk_busy_query_us"), int)
+                    and cpu[0]["poll_cpu_us"] < cpu[0]["dxvk_busy_query_us"])):
+            errors.append("DXVK busy-query CPU counter or fast-path proof invalid")
     if summaries:
         s = summaries[0]
         if s.get("device") != device or s.get("generation") != generation:
