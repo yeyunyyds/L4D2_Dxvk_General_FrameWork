@@ -96,7 +96,17 @@ std::array<State,8> states{};
 // must not contaminate the next baseline-vs-semantic FG comparison.
 bool syncDepthPilot=false;
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
-bool asyncPresentPilot=false,markerRetirePilot=false;
+bool asyncPresentPilot=false,markerRetirePilot=false,fastMarkerPilot=false;
+bool requestedFastMarkerPilot() noexcept {
+#if defined(LDGF_HOST_FSR_ASYNC_FAST_MARKER)
+ wchar_t v[3]{};
+ const DWORD n=GetEnvironmentVariableW(
+    L"LDGF_HOST_FSR_ASYNC_FAST_MARKER",v,3);
+ return n==1u&&v[0]==L'1'&&v[1]==L'\0';
+#else
+ return false;
+#endif
+}
 bool requestedMarkerRetirePilot() noexcept {
 #if defined(LDGF_HOST_FSR_ASYNC_MARKER_RETIRE)
  wchar_t v[3]{};
@@ -280,12 +290,13 @@ void dropAsyncPresent(State& s,bool liveDevice,
  if(liveDevice&&owner->liveDeviceMatches(current))owner->poll();
  const bool safe=liveDevice&&owner->drained();
  std::fprintf(logFile,
-  "LDGF_ASYNC_COLOR_STOP device=%u generation=%u copied=%u retired=%u dropped=%u outstanding=%u quarantine=%u wait_copy=%u wait_return=%u wait_dxvk=%u polls_copy=%u polls_return=%u polls_dxvk=%u marker_retire=%u retired_while_dxvk_busy=%u sdk_dispatch=0\n",
+  "LDGF_ASYNC_COLOR_STOP device=%u generation=%u copied=%u retired=%u dropped=%u outstanding=%u quarantine=%u wait_copy=%u wait_return=%u wait_dxvk=%u polls_copy=%u polls_return=%u polls_dxvk=%u marker_retire=%u fast_marker=%u busy_probe_skipped=%u retired_while_dxvk_busy=%u sdk_dispatch=0\n",
   s.id,s.generation,owner->captures(),owner->retired(),
   owner->drops(),owner->outstanding(),unsigned(!safe),
   owner->waitingCopy(),owner->waitingReturn(),owner->waitingDXVK(),
   owner->copyNotReadyPolls(),owner->returnNotReadyPolls(),
   owner->dxvkBusyPolls(),unsigned(owner->markerRetirement()),
+  unsigned(owner->fastMarkerRetirement()),owner->skippedDXVKBusyProbes(),
   owner->markerRetiresWhileBusy());
  reportAsyncCpuTiming(s,*owner);
  if(safe)delete owner;
@@ -297,7 +308,7 @@ void captureAsyncPresent(State& s,IDirect3DDevice9* d,uint32_t uid) noexcept {
  if(!asyncPresentPilot||s.asyncDisabled)return;
  try {
   if(!s.asyncPresent)s.asyncPresent=
-     new ldgf_fsr_async_present::Capture(markerRetirePilot);
+     new ldgf_fsr_async_present::Capture(markerRetirePilot,fastMarkerPilot);
   const auto result=s.asyncPresent->beforePresent(
       d,s.generation,s.frames+1u,uid);
   if(result==ldgf_fsr_async_present::Outcome::Refused)
@@ -337,10 +348,12 @@ void pollAsyncPresent(State& s) noexcept {
     s.asyncPresent->drained()){
   s.asyncSummaryLogged=true;
   std::fprintf(logFile,
-   "LDGF_ASYNC_COLOR_SUMMARY device=%u generation=%u captured=%u dropped=%u retired=%u outstanding=0 marker_retire=%u retired_while_dxvk_busy=%u source_qualified=0 sdk_dispatch=0\n",
+   "LDGF_ASYNC_COLOR_SUMMARY device=%u generation=%u captured=%u dropped=%u retired=%u outstanding=0 marker_retire=%u fast_marker=%u busy_probe_skipped=%u retired_while_dxvk_busy=%u source_qualified=0 sdk_dispatch=0\n",
    s.id,s.generation,s.asyncPresent->captures(),
    s.asyncPresent->drops(),s.asyncPresent->retired(),
    unsigned(s.asyncPresent->markerRetirement()),
+   unsigned(s.asyncPresent->fastMarkerRetirement()),
+   s.asyncPresent->skippedDXVKBusyProbes(),
    s.asyncPresent->markerRetiresWhileBusy());
   reportAsyncCpuTiming(s,*s.asyncPresent);
   // This callback still owns a live VkDevice. All native copies and
@@ -868,10 +881,11 @@ bool openLog(){
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
  asyncPresentPilot=requestedAsyncPresentPilot()&&!syncDepthPilot;
  markerRetirePilot=asyncPresentPilot&&requestedMarkerRetirePilot();
+ fastMarkerPilot=markerRetirePilot&&requestedFastMarkerPilot();
  std::fprintf(logFile,
-  "LDGF_ASYNC_COLOR_CONFIG compiled=1 enabled=%u slots=3 max_observations=24 sync_depth=%u marker_retire=%u sdk_dispatch=0\n",
+  "LDGF_ASYNC_COLOR_CONFIG compiled=1 enabled=%u slots=3 max_observations=24 sync_depth=%u marker_retire=%u fast_marker=%u sdk_dispatch=0\n",
   unsigned(asyncPresentPilot),unsigned(syncDepthPilot),
-  unsigned(markerRetirePilot));
+  unsigned(markerRetirePilot),unsigned(fastMarkerPilot));
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  gpuSnapshotPilot=requestedGpuSnapshotPilot()&&!syncDepthPilot;
