@@ -274,10 +274,11 @@ void captureAsyncPresent(State& s,IDirect3DDevice9* d,uint32_t uid) noexcept {
    s.asyncDisabled=true;
   if(result!=ldgf_fsr_async_present::Outcome::Disabled) {
    std::fprintf(logFile,
-    "LDGF_ASYNC_COLOR device=%u generation=%u frame=%u present_uid=%u state=%u copied=%u retired=%u dropped=%u outstanding=%u source_preui_verified=0 depth_verified=0 sdk_dispatch=0\n",
+    "LDGF_ASYNC_COLOR device=%u generation=%u frame=%u present_uid=%u state=%u copied=%u retired=%u dropped=%u outstanding=%u source_preui_verified=0 depth_verified=0 sdk_dispatch=0 reason=%s\n",
     s.id,s.generation,s.frames+1u,uid,unsigned(result),
     s.asyncPresent->captures(),s.asyncPresent->retired(),
-    s.asyncPresent->drops(),s.asyncPresent->outstanding());
+    s.asyncPresent->drops(),s.asyncPresent->outstanding(),
+    s.asyncPresent->refusal());
   }
  }catch(...){
   s.asyncDisabled=true;
