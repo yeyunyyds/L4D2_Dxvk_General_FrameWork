@@ -89,6 +89,7 @@ on:
       - 'tests/test_compare_ldgf_async_prewarm.py'
       - 'tests/semantic_fsr_async_fence_cases.cpp'
       - 'tests/semantic_fsr_observed_warmup_cases.cpp'
+      - 'tests/semantic_fsr_world_phase_audit_cases.cpp'
       - 'tests/semantic_fsr_source_pin_cases.cpp'
       - 'tests/semantic_fsr_source_return_cases.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
@@ -154,6 +155,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -pedantic -Werror tests/semantic_fsr_observed_warmup_cases.cpp -o /tmp/ldgf-observed-warmup-gate
           /tmp/ldgf-observed-warmup-gate
+      - name: Verify world/depth/pre-HUD phase packets never become GPU-source authority
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Werror tests/semantic_fsr_world_phase_audit_cases.cpp -o /tmp/ldgf-world-phase-audit
+          /tmp/ldgf-world-phase-audit
       - name: Verify fail-closed Host async color log accounting
         run: python -m unittest discover -s tests -p test_analyze_ldgf_async_color.py -v
       - name: Verify four-run DXVK Host ABBA source ownership and timing summary
