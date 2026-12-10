@@ -903,6 +903,38 @@ jobs:
             fi
           done
           python scripts/summarize_ldgf_async_abba.py host-async-run | tee host-async-run/abba-summary.json
+          # Repeat exact ABBA mode order with six D3D9 Clears/Present
+          # BEFORE the Host DLL is loaded; each run gets an independent
+          # Wine prefix. Prewarming must not be counted as Host capture.
+          for mode in marker-a fast-a fast-b marker-b; do
+            flags=(--prewarm)
+            plugin=HostPluginsMarker
+            if [[ "$mode" == fast-* ]]; then
+              plugin=HostPluginsFastMarker
+              flags+=(--fast-marker)
+            fi
+            host="$(realpath async-host-research/$plugin/LDBHostExtension.dll)"
+            log="$(realpath -m async-host-research/$plugin/LDGFHost.log)"
+            dir="$(realpath -m host-async-run/warm/$mode)"
+            mkdir -p "$dir"
+            export WINEPREFIX="$dir/wine"
+            test -f "$host"
+            (
+              cd "$dir"
+              timeout 240 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probe" --dxvk "$dll" --host "$host" "${flags[@]}" >stdout.jsonl 2>stderr.log
+            )
+            if python scripts/verify_host_async_dxvk.py "$dir" "$log" "${flags[@]}"; then
+              cp "$log" "$dir/host.log"
+              echo "prewarmed Host DXVK $mode PASS"
+            else
+              echo "prewarmed Host DXVK $mode FAIL"
+              tail -n 100 "$dir/stderr.log"
+              tail -n 70 "$log" || true
+              exit 1
+            fi
+          done
+          python scripts/summarize_ldgf_async_abba.py host-async-run/warm | tee host-async-run/warm/abba-summary.json
+          python scripts/compare_ldgf_async_prewarm.py host-async-run | tee host-async-run/prewarm-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -912,6 +944,11 @@ jobs:
             host-async-run/*/stderr.log
             host-async-run/*/host.log
             host-async-run/abba-summary.json
+            host-async-run/warm/*/stdout.jsonl
+            host-async-run/warm/*/stderr.log
+            host-async-run/warm/*/host.log
+            host-async-run/warm/abba-summary.json
+            host-async-run/prewarm-comparison.json
             async-host-research/HostPluginsMarker/LDGFHost.log
             async-host-research/HostPluginsFastMarker/LDGFHost.log
           if-no-files-found: ignore
