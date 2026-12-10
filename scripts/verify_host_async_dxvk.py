@@ -57,6 +57,15 @@ def main(root: Path, host_log: Path, fast_marker: bool = False):
         "fast_marker": fast_marker,
         "busy_probe_skipped": summaries[0].get("busy_probe_skipped"),
         "dxvk_busy_query_calls": cpu_receipts[0].get("dxvk_busy_query_calls"),
+        "copy_lock_distribution": {
+            key: cpu_receipts[0][key]
+            for key in (
+                "copy_lock_samples", "copy_lock_first_us",
+                "copy_lock_rest_us", "copy_lock_p50_us",
+                "copy_lock_p95_us", "copy_lock_max_us",
+                "copy_lock_slow1ms"
+            )
+        },
         "cpu_stage_us": {stage: cpu_receipts[0][stage] for stage in (
             "source_flush_us", "copy_lock_us", "copy_submit_us",
             "return_flush_us", "marker_lock_us", "marker_submit_us",
