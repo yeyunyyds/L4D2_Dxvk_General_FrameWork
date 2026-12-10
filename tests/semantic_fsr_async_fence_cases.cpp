@@ -43,6 +43,19 @@ int main(){
  assert(r.reserve(key(1,4)));
  assert(r.resetIfDrained()==false); // reserved owner not discarded
 
+ Ring canceled;
+ auto neverSubmitted=canceled.reserve(key(1));
+ assert(neverSubmitted&&canceled.state(neverSubmitted)==Phase::Reserved);
+ assert(canceled.cancelUnsubmitted(neverSubmitted));
+ assert(canceled.occupied()==0&&!canceled.poisoned());
+ assert(!canceled.cancelUnsubmitted(neverSubmitted)); // stale ticket
+ auto following=canceled.reserve(key(2));assert(following);
+ assert(following.serial!=neverSubmitted.serial);
+ assert(canceled.submitted(following,true));
+ assert(!canceled.cancelUnsubmitted(following)); // GPU may already own it
+ assert(canceled.copyFence(following,Fence::Signaled));
+ assert(canceled.discardCompleted(following));
+ assert(canceled.resetIfDrained());
  Ring gap;
  auto a=gap.reserve(key(1));assert(a&&gap.submitted(a,true));
  assert(!gap.reserve(key(3)));
