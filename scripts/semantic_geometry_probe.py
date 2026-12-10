@@ -531,6 +531,38 @@ def mdl_revision_probe(m, v, x, expected_checksum):
         "live_asset_revision_verified": False,
     }
 
+def probe_v53_legacy_layout(mdl, vvd, vtx, ck, observed_bones):
+    """Diagnostic only: can legacy offsets explain the actual v53 bytes?
+
+    Rewrites the version in an ephemeral copy to exercise the v49 parser.
+    Never returns a mesh/cache, never changes the model on disk, and never
+    changes validated_lod0 / SHA256 admission.
+    """
+    report={"actual_mdl_version":53,"hypothesis":"v49 offset/layout equivalence",
+            "legacy_layout_probe_only":True,"geometry_eligible":False,
+            "live_resource_verified":False}
+    try:
+        require(mdl[:4]==b"IDST" and uint(mdl,4)==53 and uint(mdl,8)==ck,
+                "v53 header identity")
+        require(uint(mdl,156)==observed_bones, "v53 bone field mismatch")
+        require(vvd[:4]==b"IDSV" and uint(vvd,8)==ck,"v53 VVD identity")
+        require(uint(vtx,16)==ck,"v53 VTX identity")
+        probe=bytearray(mdl)
+        struct.pack_into("<I",probe,4,49)
+        # No mesh export: even a successful walk does not prove v53 fields
+        # retain the same semantics as v49.
+        geometry_info, bind = geometry(probe,vvd,vtx,ck)
+        require(geometry_info["bones"]==observed_bones, "v53 bone count")
+        report.update({"legacy_layout_walk":"passed",
+            "observed_bones":observed_bones,
+            "referenced_vertices_hint":geometry_info["referenced_vertices"],
+            "lods_hint":geometry_info["lods"],
+            "variant_count_hint":len(geometry_info["variants"]),
+            "reason":"compatibility hypothesis only; independent v53 field proofs missing"})
+    except (ValueError, KeyError, IndexError, struct.error) as exc:
+        report.update({"legacy_layout_walk":"rejected","reason":str(exc)})
+    return report
+
 def run_assets(game, assets, samples, evidence, cache_dir=None):
     if cache_dir is not None:
         cache_dir.mkdir(parents=True,exist_ok=True)
@@ -569,6 +601,8 @@ def run_assets(game, assets, samples, evidence, cache_dir=None):
                     if isinstance(m, bytes) and isinstance(v, bytes) and isinstance(x, bytes):
                         if str(e) in ("unsupported MDL version","MDL identity"):
                             detail["header_probe"]=mdl_revision_probe(m,v,x,ck)
+                            if detail["header_probe"]["mdl_version"]==53 and str(e)=="unsupported MDL version":
+                                detail["v53_legacy_layout_probe"]=probe_v53_legacy_layout(m,v,x,ck,bones)
                     item["attempts"].append(detail)
         item["matches"] = list(seen.values())
         item["status"] = "validated_lod0" if len(seen)==1 else "ambiguous" if seen else "unresolved"
