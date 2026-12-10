@@ -15,7 +15,7 @@
 
 namespace {
 constexpr UINT Width=320,Height=192;
-constexpr unsigned Observations=24,ExtraPresents=12;
+constexpr unsigned Observations=24,ExtraPresents=12,PrewarmPresents=6;
 template<class T> struct Ref {
  T* p=nullptr;
  ~Ref(){if(p)p->Release();}
@@ -28,7 +28,7 @@ void require(bool value,const char* why) {
  if(!value)throw std::runtime_error(why);
 }
 void hr(HRESULT code,const char* why){require(SUCCEEDED(code),why);}
-void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker) {
+void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool prewarm) {
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_PRESENT",L"1")!=FALSE,
          "experimental Host flag");
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_MARKER_RETIRE",L"1")!=FALSE,
@@ -61,6 +61,20 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker) {
  Ref<IDirect3DDevice9> device;
  hr(d3d.get()->CreateDevice(0,D3DDEVTYPE_HAL,hwnd,
       D3DCREATE_HARDWARE_VERTEXPROCESSING,&pp,device.put()),"DXVK D3D9 device");
+ // Warm the D3D9 rendering/presentation path WITHOUT installing any
+ // Host callback or borrowing native Vulkan resources. This separates
+ // DXVK's ordinary D3D9 startup from first external submission.
+ // The six warmup Presents are never counted as captured Host frames.
+ if(prewarm){
+  for(unsigned i=0;i<PrewarmPresents;++i){
+   hr(device.get()->Clear(0,nullptr,D3DCLEAR_TARGET,
+      D3DCOLOR_XRGB((i*37u)&255u,0x22u,0x66u),1.0f,0),
+      "pre-Host DXVK D3D9 clear");
+   hr(device.get()->Present(nullptr,nullptr,nullptr,nullptr),
+      "pre-Host DXVK D3D9 Present");
+   std::this_thread::sleep_for(std::chrono::milliseconds(8));
+  }
+ }
  HMODULE host=LoadLibraryW(hostPath);
  require(host!=nullptr,"built experimental Host DLL unavailable");
  const auto query=reinterpret_cast<ldb_host::Query>(
@@ -98,6 +112,9 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker) {
  api.onEvent(&event);
  std::cout<<"{\"event\":\"host_async_dxvk_fixture_completed\","
           <<"\"presents\":"<<(Observations+ExtraPresents)
+          <<",\"prewarm_presents\":"<<(prewarm?PrewarmPresents:0u)
+          <<",\"total_presents\":"<<(Observations+ExtraPresents+
+                                       (prewarm?PrewarmPresents:0u))
           <<",\"sdk_dispatch\":false,\"game\":\"unrun\"}\n";
  // Host itself stays loaded until the synthetic process exits. An
  // uncertain native owner must never be force-destroyed on this path.
@@ -105,12 +122,17 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker) {
 }
 int wmain(int argc,wchar_t** argv) {
  try {
-  if((argc!=5&&argc!=6)||std::wstring(argv[1])!=L"--dxvk"||
-     std::wstring(argv[3])!=L"--host"||
-     (argc==6&&std::wstring(argv[5])!=L"--fast-marker"))
+  if(argc<5||argc>7||std::wstring(argv[1])!=L"--dxvk"||
+     std::wstring(argv[3])!=L"--host")
    throw std::runtime_error(
-     "usage: --dxvk <absolute x64 d3d9.dll> --host <absolute Host DLL> [--fast-marker]");
-  run(argv[2],argv[4],argc==6);return 0;
+     "usage: --dxvk <x64 d3d9.dll> --host <Host DLL> [--fast-marker] [--prewarm]");
+  bool fast=false,prewarm=false;
+  for(int i=5;i<argc;++i){
+   if(std::wstring(argv[i])==L"--fast-marker"&&!fast)fast=true;
+   else if(std::wstring(argv[i])==L"--prewarm"&&!prewarm)prewarm=true;
+   else throw std::runtime_error("duplicate or unsupported test flag");
+  }
+  run(argv[2],argv[4],fast,prewarm);return 0;
  }catch(const std::exception& e) {
   std::cerr<<"Host DXVK async CI refused: "<<e.what()<<'\n';
   // Preserve any potentially live native owner on a test failure.
