@@ -5,7 +5,7 @@ Never confuses a D3D9 synthetic source with L4D2 main-world evidence.
 import json
 import sys
 from pathlib import Path
-from analyze_ldgf_async_color import verify
+from analyze_ldgf_async_color import verify, read_events
 from verify_resident_runtime_fixture import verify_validation_layer
 
 
@@ -26,7 +26,17 @@ def main(root: Path, host_log: Path):
     assert completed[0].get("sdk_dispatch") is False
     assert completed[0].get("game") == "unrun"
 
-    report = verify(host_log.read_text(encoding="utf-8", errors="replace"))
+    actual_log = host_log.read_text(encoding="utf-8", errors="replace")
+    events = read_events(actual_log)
+    configs = [data for kind, data in events if kind == "config"]
+    summaries = [data for kind, data in events if kind == "summary"]
+    assert len(configs) == 1 and configs[0].get("marker_retire") == 1, (
+        "marker-only Host experiment was not independently enabled"
+    )
+    assert len(summaries) == 1 and summaries[0].get("marker_retire") == 1, (
+        "marker-only retirement summary is missing"
+    )
+    report = verify(actual_log)
     assert report["result"] == "PASS", report["errors"]
     assert report["observed"] == 24 and report["fully_retired"]
     assert not report["fsr3_dispatch"]
@@ -35,6 +45,8 @@ def main(root: Path, host_log: Path):
         "captured": report["captured"],
         "skipped": report["dropped"],
         "presents": completed[0]["presents"],
+        "retired_while_dxvk_busy": summaries[0].get("retired_while_dxvk_busy"),
+        "marker_retire": True,
         "game": "unrun",
         "authoritative_world_source": False,
         "fsr3_dispatch": False,
