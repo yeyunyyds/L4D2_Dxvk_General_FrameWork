@@ -5,7 +5,25 @@ import json
 from pathlib import Path
 
 def events(path):
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    # Wine/DXVK can write informational "info:", "warn:" or driver
+    # diagnostics to the same captured stdout stream as our JSONL records.
+    # Only lines starting with a structured JSON object are fixture
+    # records. Never ignore a malformed structured line.
+    records = []
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or not line.startswith("{"):
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise AssertionError(
+                f"{path}:{number}: malformed fixture JSON record"
+            ) from error
+        if not isinstance(record, dict) or not isinstance(record.get("event"), str):
+            raise AssertionError(f"{path}:{number}: missing fixture event")
+        records.append(record)
+    return records
 
 def verify(root, direct):
     out=events(root/"capture.jsonl")
