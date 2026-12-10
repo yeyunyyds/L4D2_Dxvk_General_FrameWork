@@ -134,3 +134,47 @@ L4D2 producer support, pre-HUD GPU ownership, or FSR3 input quality.
 remain disabled by default. The next step requires evidence from a
 verified main-world rendering producer rather than further synthetic
 packet successes.
+
+## Second-stage read-only native Color/Depth identity observation
+
+A further strictly opt-in experiment introduces
+`LDGF_HOST_FSR_PHASE_SURFACE=ON` (which requires
+`LDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON` and source receipts), and runtime
+`LDGF_HOST_FSR_PHASE_SURFACE=1`. All are disabled by default.
+
+At an *accepted* `FrameWorldDepth` packet, `FrameBeforeHud` packet
+and matching native `BeforePresent`, the Windows Host samples the
+currently bound D3D9 render target 0 and depth/stencil surface. It
+queries DXVK interop image handles, creation format, image extent and
+layout using read-only interface methods. Each observation is
+correlated with the same device identity, Host generation, producer
+view/frame and message/Present UID. This probe is limited to **24
+surface checks per device generation** and resets on intervening
+cameras, incorrect messages, Reset and teardown.
+
+The log `LDGF_WORLD_SURFACE` reports whether bound Color and
+Depth were available and whether the anonymous native GPU image
+identities, extents, formats and layouts were unchanged across
+Depth → BeforeHUD → Present. Raw handles are **never printed**.
+The probe never acquires resource ownership, modifies layouts,
+submits Vulkan work, locks GPU queues, or enables FSR3.
+
+A separate synthetic DXVK fixture now binds *real* D3D9 depth
+attachments, then replaces the depth surface for one claimed
+BeforeHUD frame. This tests that the Host observes resource identity
+changes instead of merely trusting text labels. The fail-closed
+validator reports genuine image availability independently:
+an unavailable depth interop image must remain **unverified**, not
+be represented as a successful pair. The original asynchronous
+Color source owner still independently requires all 24/24 GPU copy
+leases and both return-fence completions.
+
+Critical epistemic limit: an image bound at a *claimed* renderer
+marker is a real D3D9/DXVK resource observation but is **not**
+automatically world-color or pre-HUD-depth content. The same image
+may be reused and overwritten by draws between stages, and
+identity/format equality cannot prove unchanged pixel contents.
+Authenticated game render-phase provenance, actual pre-HUD source
+ownership, and same-frame GPU Color+Depth **copies** are not yet
+available. Those are mandatory gates before enabling motion and
+FSR3 Dispatch.
