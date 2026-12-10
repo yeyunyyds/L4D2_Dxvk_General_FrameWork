@@ -45,8 +45,10 @@ jobs:
           New-Item -ItemType Directory -Force output/LDGF-Offline-Experiment/scripts | Out-Null
           Copy-Item scripts/semantic_geometry_probe.py output/LDGF-Offline-Experiment/scripts/
           Copy-Item scripts/semantic_studio_asset_join.py output/LDGF-Offline-Experiment/scripts/
+          Copy-Item scripts/ldgf_asset_audit.py output/LDGF-Offline-Experiment/scripts/
           Copy-Item scripts/analyze_ldgf_handoff.py output/LDGF-Offline-Experiment/scripts/
           Copy-Item docs/research/studio-draw-offline-asset-join.md output/LDGF-Offline-Experiment/OFFLINE-ASSET-JOIN.md
+          Copy-Item docs/research/studio-model-asset-audit.md output/LDGF-Offline-Experiment/LOCAL-ASSET-AUDIT.md
       - name: Record immutable source CI run receipts
         shell: pwsh
         run: |
@@ -59,7 +61,7 @@ jobs:
           '@ | Set-Content output/LDGF-Offline-Experiment/SOURCE-RUNS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ldgf-studio-asset-fingerprint-offline-experiment
+          name: ldgf-local-model-asset-audit-experiment
           path: output/LDGF-Offline-Experiment/
           include-hidden-files: true
           if-no-files-found: error
