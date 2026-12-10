@@ -1,0 +1,97 @@
+# LDGF: real DXVK native-source return pilot (isolated D3D9 app)
+
+**Research branch only; no L4D2 injection or FSR3 dispatch.**
+
+## Why a new test was necessary
+
+The existing `fsr_source_borrow_vulkan_smoke.cpp` proved correct
+native-image borrow/return for a Vulkan-owned emulated render target,
+but not a target created and scheduled by DXVK's D3D9 renderer.
+Therefore it did not prove queue ownership across DXVK's internal CS
+thread and external Vulkan commands.
+
+The pinned upstream DXVK **2.6.1** interop source explicitly explains:
+
+- `TransitionTextureLayout()` queues `ctx->transformImage` on the
+  DXVK command stream. The interface says synchronization is left to
+  the caller.
+- `FlushRenderingCommands()` executes both `Flush()` and
+  `SynchronizeCsThread(SynchronizeAll)`: synchronization of the
+  command-stream thread is **not** the same as waiting for a GPU fence.
+- `LockSubmissionQueue()` / `ReleaseSubmissionQueue()` lock the
+  Vulkan queue for the *short duration of an external vkQueueSubmit*.
+  D3D9 methods must not be called with this lock held.
+- `WaitForResource(...,D3DLOCK_DONOTWAIT)` may return false with an
+  implicit weak flush, but its result **cannot replace an external
+  Vulkan copy fence**.
+
+Relevant pinned interfaces:
+[DXVK D3D9 interface](https://github.com/doitsujin/dxvk/blob/2b1a284f8453baa2bd193709b67e5183074c74ba/src/d3d9/d3d9_interfaces.h)
+and
+[DXVK interop implementation](https://github.com/doitsujin/dxvk/blob/2b1a284f8453baa2bd193709b67e5183074c74ba/src/d3d9/d3d9_interop.cpp).
+
+## New test program
+
+`tools/dxvk_async_borrow_probe.cpp` uses the exact DXVK backend
+selected by path and renders **six distinct D3D9 frames** to an
+actual DXVK-created backbuffer. It separately owns three private
+Vulkan RGBA8 images, three readback buffers and two GPU fences per
+slot.
+
+Each source frame:
+
+1. Queries the real backbuffer's `ID3D9VkInteropTexture`,
+   `VkImage`, immutable image creation properties and expected
+   original layout. Its source COM objects are pinned in the slot.
+2. Requests `original -> TRANSFER_SRC` via DXVK and calls
+   `FlushRenderingCommands`. **This first experiment deliberately
+   retains the original synchronous pre-copy
+   `WaitForResource(surface,0)`.**
+3. Submits Vulkan image-to-image and image-to-buffer copies on the
+   locked graphics queue, immediately releasing the submission lock.
+   It does **not** call `vkWaitForFences` after this submission.
+4. Immediately requests `TRANSFER_SRC -> original` through DXVK
+   and flushes the DXVK CS thread; then enqueues a *separate empty
+   Vulkan marker submit with its own fence* on the same queue.
+5. Presents the D3D9 frame with neither Vulkan fence waited on.
+   Only after the batch of three frames does the test poll the two
+   fences with `vkGetFenceStatus` plus DXVK
+   `WaitForResource(D3DLOCK_DONOTWAIT)`.
+6. Compares distinctive source-color readback bytes. Every slot's
+   COM references, private GPU memory and command buffer remain
+   retained until copy completion **and** source-return evidence
+   are received. The three slots are reused for a second batch;
+   frame continuity is strictly enforced.
+
+If the GPU/return cannot retire within the **CI-only bounded poll
+deadline**, the test process exits without destroying uncertain
+GPU owners. FSR3 remains disabled, and there is no claim of true
+main-world/UI source provenance.
+
+## CI
+
+The pinned DXVK binary (`v2.6.1`, SHA-256 verified) runs under Wine
+and Mesa llvmpipe with the Vulkan validation layer explicitly
+enabled. `scripts/verify_dxvk_async_borrow.py` requires exactly one
+completion receipt, six copies, three slots, confirmation of the
+pre-copy wait being retained and the post-copy wait being absent,
+native DXVK source, restored layout, and no FSR3 Dispatch. It rejects
+VUID messages in either stdout or stderr.
+
+No public release artifact is produced. This is an isolated CI
+executable, not a new LDB/LDGF runtime plugin.
+
+## Known limits and next decisions
+
+A passing run proves the *scoped* source-copy/return protocol for
+pinned DXVK + Wine llvmpipe. It does **not** establish correctness
+for all DXVK versions, AMD/NVIDIA hardware, swapchain modes, D3D9
+Reset, independent queue families, DWM, L4D2 main-world phase, UI,
+or depth ownership. An empty return marker can demonstrate queue
+ordering only under the explicitly verified DXVK submission contract.
+Do not silently replace the proven Host synchronous snapshot yet.
+
+After this succeeds, test a second experimental variant that removes
+only the pre-copy `WaitForResource` and verifies queue ordering with
+actual DXVK render submissions. Gate it as a *separate test mode*,
+not a production optimization.
