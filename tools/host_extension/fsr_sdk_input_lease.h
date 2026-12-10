@@ -54,4 +54,56 @@ public:
  bool spent() const noexcept {return used_;}
  // A new admission object is required on Reset. No in-place rearming.
 };
+// Multi-frame, receipt-only continuity owner for a later SDK consumer.
+// A monotonic observed pair is NOT a semantically qualified source pair.
+// Missing proof from the preceding frame must never be retroactively
+// satisfied by a fully qualified current frame.
+enum class StreamState:uint32_t { Refused=0, Seed=1, ObservedPair=2, QualifiedPair=3 };
+struct StreamReceipt {
+ StreamState state=StreamState::Refused;
+ uint32_t previousMissing=All,currentMissing=All;
+ bool poisoned=false;
+ bool sdkEligible() const noexcept{return state==StreamState::QualifiedPair;}
+};
+class Stream {
+ Evidence previous_{};
+ bool have_=false,poisoned_=false;
+ uint32_t observed_=0;
+ static constexpr uint32_t maxObserved=120;
+ static bool valid(const Evidence& e) noexcept {
+  return e.generation&&e.view&&e.presentTicket&&e.deviceIdentity&&e.queueIdentity;
+ }
+ static uint32_t missingLocal(const Evidence& e) noexcept {
+  uint32_t m=All&~e.passed;
+  if(!valid(e))m|=SameDevice|ConsumerQueueLease;
+  return m;
+ }
+public:
+ StreamReceipt observe(const Evidence& e) noexcept {
+  StreamReceipt result{};
+  result.currentMissing=missingLocal(e);
+  result.previousMissing=have_?missingLocal(previous_):All;
+  if(poisoned_||observed_>=maxObserved||!valid(e)){
+   poisoned_=true;result.poisoned=true;return result;
+  }
+  if(have_){
+   if(previous_.generation!=e.generation||
+      previous_.view==UINT32_MAX||e.view!=previous_.view+1||
+      e.presentTicket<=previous_.presentTicket||
+      previous_.deviceIdentity!=e.deviceIdentity||
+      previous_.queueIdentity!=e.queueIdentity){
+    poisoned_=true;result.poisoned=true;return result;
+   }
+   result.state=!(result.currentMissing|result.previousMissing)?
+     StreamState::QualifiedPair:StreamState::ObservedPair;
+  }else result.state=StreamState::Seed;
+  previous_=e;have_=true;++observed_;
+  return result;
+ }
+ bool poisoned()const noexcept{return poisoned_;}
+ uint32_t observedFrames()const noexcept{return observed_;}
+ // Must be called from explicit device reset/session teardown only.
+ void reset()noexcept{previous_={};have_=poisoned_=false;observed_=0;}
+};
+
 } // namespace ldgf_fsr_lease
