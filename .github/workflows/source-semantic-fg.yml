@@ -75,6 +75,8 @@ on:
       - 'tests/semantic_fsr_retire_policy_cases.cpp'
       - 'tests/semantic_fsr_sdk_input_lease_cases.cpp'
       - 'tools/fsr_empty_queue_vulkan_smoke.cpp'
+      - 'tools/fsr_async_ring_vulkan_smoke.cpp'
+      - 'tests/semantic_fsr_async_fence_cases.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
       - 'tools/host_extension/fsr_sdk_context_probe_test.cpp'
       - 'tools/host_extension/fsr_near_contract.h'
@@ -316,6 +318,16 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_empty_queue_vulkan_smoke.cpp -lvulkan -o /tmp/fsr-empty-queue-vulkan-smoke
           /tmp/fsr-empty-queue-vulkan-smoke
+      - name: Bounded three-slot asynchronous image/fence lifetime contract
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_async_fence_cases.cpp -o /tmp/semantic-fsr-async-fence
+          /tmp/semantic-fsr-async-fence
+      - name: Real private Vulkan producer and consumer image copy with nonblocking fence polling
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_async_ring_vulkan_smoke.cpp -lvulkan -o /tmp/fsr-async-ring-vulkan-smoke
+          /tmp/fsr-async-ring-vulkan-smoke
       - name: Reject any early retirement of the captured FSR3 GPU resource graph
         if: needs.changes.outputs.core == 'true'
         run: |
