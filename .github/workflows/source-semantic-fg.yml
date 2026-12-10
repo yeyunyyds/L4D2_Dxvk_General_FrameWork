@@ -504,26 +504,27 @@ jobs:
           export LDB_FG_FAST_INPUTS=0 LDB_FG_AUTO_CAPTURE=0 LDB_FG_HUD_BYPASS=0
           export LDGF_FIXTURE_GENERIC_BOUNDARY=1
           probeExe="$(realpath generated-resident/dxvk_async_borrow_probe.exe)"
-          probeDir="$(realpath -m resident-runtime/native-async)"
-          mkdir -p "$probeDir"
-          export WINEPREFIX="$probeDir/wine"
-          if (
-            cd "$probeDir"
-            timeout 180 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probeExe" --dxvk "$dll" >capture.jsonl 2>stderr.log
-          ); then
-            python scripts/verify_dxvk_async_borrow.py "$probeDir" || {
-              echo "DXVK async source verification FAILED"
+          failures=0
+          for probeMode in native-async native-async-no-precopy; do
+            probeDir="$(realpath -m resident-runtime/$probeMode)"
+            mkdir -p "$probeDir"
+            export WINEPREFIX="$probeDir/wine"
+            probeArgs=()
+            if [ "$probeMode" = native-async-no-precopy ]; then
+              probeArgs+=(--no-precopy-wait)
+            fi
+            if (
+              cd "$probeDir"
+              timeout 180 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probeExe" --dxvk "$dll" "${probeArgs[@]}" >capture.jsonl 2>stderr.log
+            ) && python scripts/verify_dxvk_async_borrow.py "$probeDir" "${probeArgs[@]}"; then
+              echo "DXVK async source PASS $probeMode"
+            else
+              failures=$((failures+1))
+              echo "DXVK async source FAIL $probeMode"
               tail -n 70 "$probeDir/stderr.log"
               tail -n 30 "$probeDir/capture.jsonl"
-              exit 1
-            }
-          else
-            echo "DXVK native async source executable FAILED"
-            tail -n 70 "$probeDir/stderr.log"
-            tail -n 30 "$probeDir/capture.jsonl"
-            exit 1
-          fi
-          failures=0
+            fi
+          done
           for mode in legacy control direct; do
             dir="$(realpath -m resident-runtime/$mode)"
             exe="$sourceExe"
@@ -558,6 +559,8 @@ jobs:
           path: |
             resident-runtime/native-async/capture.jsonl
             resident-runtime/native-async/stderr.log
+            resident-runtime/native-async-no-precopy/capture.jsonl
+            resident-runtime/native-async-no-precopy/stderr.log
           if-no-files-found: ignore
   motion-replay-windows:
     needs: [changes, shaders]
