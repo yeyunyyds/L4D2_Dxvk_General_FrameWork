@@ -1,0 +1,47 @@
+"""Verify the actual Windows Host DLL on synthetic DXVK/D3D9 GPU work.
+
+Never confuses a D3D9 synthetic source with L4D2 main-world evidence.
+"""
+import json
+import sys
+from pathlib import Path
+from analyze_ldgf_async_color import verify
+from verify_resident_runtime_fixture import verify_validation_layer
+
+
+def main(root: Path, host_log: Path):
+    stdout = (root / "stdout.jsonl").read_text(encoding="utf-8", errors="replace")
+    stderr = (root / "stderr.log").read_text(encoding="utf-8", errors="replace")
+    verify_validation_layer(stdout, stderr)
+    completed = []
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("event") == "host_async_dxvk_fixture_completed":
+            completed.append(event)
+    assert len(completed) == 1, "actual Host/DXVK fixture did not complete exactly once"
+    assert completed[0].get("presents") == 36, "unexpected synthetic Host Present count"
+    assert completed[0].get("sdk_dispatch") is False
+    assert completed[0].get("game") == "unrun"
+
+    report = verify(host_log.read_text(encoding="utf-8", errors="replace"))
+    assert report["result"] == "PASS", report["errors"]
+    assert report["observed"] == 24 and report["fully_retired"]
+    assert not report["fsr3_dispatch"]
+    print(json.dumps({
+        "result": "real Windows Host async source owner verified on DXVK fixture",
+        "captured": report["captured"],
+        "skipped": report["dropped"],
+        "presents": completed[0]["presents"],
+        "game": "unrun",
+        "authoritative_world_source": False,
+        "fsr3_dispatch": False,
+    }, sort_keys=True))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: verify_host_async_dxvk.py <fixture-dir> <actual-Host-log>")
+    main(Path(sys.argv[1]), Path(sys.argv[2]))
