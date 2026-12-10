@@ -729,6 +729,28 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/host-extension-async-marker -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON -DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON
           cmake --build build/host-extension-async-marker --config Release --target LDBHostExtension host_extension_test --parallel
+      - name: Compile separately gated fast marker (no DXVK busy query) variant
+        run: |
+          cmake -S tools/host_extension -B build/host-extension-async-fast -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON -DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON -DLDGF_HOST_FSR_ASYNC_FAST_MARKER=ON
+          cmake --build build/host-extension-async-fast --config Release --target LDBHostExtension host_extension_test --parallel
+      - name: Verify fast marker cannot activate without both opt-ins
+        shell: pwsh
+        run: |
+          $dll = (Resolve-Path build/host-extension-async-fast/Release/LDBHostExtension.dll).Path
+          $log = 'build/host-extension-async-fast/Release/LDGFHost.log'
+          $env:LDGF_HOST_FSR_ASYNC_PRESENT='1'
+          $env:LDGF_HOST_FSR_ASYNC_MARKER_RETIRE='0'
+          $env:LDGF_HOST_FSR_ASYNC_FAST_MARKER='1'
+          & build/host-extension-async-fast/Release/host_extension_test.exe $dll
+          if ($LASTEXITCODE -ne 0) { throw 'Fast marker ABI gate failed' }
+          if (-not (Select-String -Path $log -Pattern 'marker_retire=0 fast_marker=0 ' -Quiet)) { throw 'Fast marker missing parent gate' }
+          $env:LDGF_HOST_FSR_ASYNC_MARKER_RETIRE='1'
+          & build/host-extension-async-fast/Release/host_extension_test.exe $dll
+          if ($LASTEXITCODE -ne 0) { throw 'Fast marker enabled ABI failed' }
+          if (-not (Select-String -Path $log -Pattern 'marker_retire=1 fast_marker=1 ' -Quiet)) { throw 'Fast marker opt-in not observed' }
+          $env:LDGF_HOST_FSR_ASYNC_PRESENT='0'
+          $env:LDGF_HOST_FSR_ASYNC_MARKER_RETIRE='0'
+          $env:LDGF_HOST_FSR_ASYNC_FAST_MARKER='0'
       - name: Verify marker-retirement requires both compile and runtime opt-in
         shell: pwsh
         run: |
@@ -763,8 +785,10 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force async-host-research/HostPlugins | Out-Null
           New-Item -ItemType Directory -Force async-host-research/HostPluginsMarker | Out-Null
+          New-Item -ItemType Directory -Force async-host-research/HostPluginsFastMarker | Out-Null
           Copy-Item build/host-extension-async-present/Release/LDBHostExtension.dll async-host-research/HostPlugins/
           Copy-Item build/host-extension-async-marker/Release/LDBHostExtension.dll async-host-research/HostPluginsMarker/
+          Copy-Item build/host-extension-async-fast/Release/LDBHostExtension.dll async-host-research/HostPluginsFastMarker/
           Copy-Item docs/research/ldgf-host-async-present-pilot-2026-12-10.md async-host-research/EXPERIMENT.md
           Copy-Item scripts/analyze_ldgf_async_color.py async-host-research/
       - uses: actions/upload-artifact@v4
@@ -834,9 +858,7 @@ jobs:
           set -euo pipefail
           probe="$(realpath host-async-run/async_host_dxvk_smoke.exe)"
           dll="$(realpath host-async-run/dxvk-2.6.1/x64/d3d9.dll)"
-          host="$(realpath async-host-research/HostPluginsMarker/LDBHostExtension.dll)"
-          log="$(realpath -m async-host-research/HostPluginsMarker/LDGFHost.log)"
-          test -f "$dll" && test -f "$host"
+          test -f "$dll"
           wine=/usr/lib/wine/wine64
           if [ ! -x "$wine" ]; then wine="$(command -v wine64 || command -v wine)"; fi
           test -x "$wine"
@@ -846,23 +868,44 @@ jobs:
           test -f "$VK_DRIVER_FILES"
           export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_DEBUG=layer DXVK_DEBUG=validation
           export DXVK_FILTER_DEVICE_NAME=llvmpipe DXVK_HUD=0
-          export WINEPREFIX="$(realpath -m host-async-run/wine)"
-          (
-            cd host-async-run
-            timeout 240 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probe" --dxvk "$dll" --host "$host" >stdout.jsonl 2>stderr.log
-          )
-          python scripts/verify_host_async_dxvk.py host-async-run "$log" || {
-            tail -n 90 host-async-run/stderr.log
-            tail -n 80 "$log" || true
-            exit 1
-          }
+          # Identical 36-Present workload, independent Wine profiles and Host
+          # DLL directories. Do not infer a game FPS speedup from CI timing.
+          for mode in marker fast; do
+            flags=()
+            plugin=HostPluginsMarker
+            if [ "$mode" = fast ]; then
+              plugin=HostPluginsFastMarker
+              flags+=(--fast-marker)
+            fi
+            host="$(realpath async-host-research/$plugin/LDBHostExtension.dll)"
+            log="$(realpath -m async-host-research/$plugin/LDGFHost.log)"
+            dir="$(realpath -m host-async-run/$mode)"
+            mkdir -p "$dir"
+            export WINEPREFIX="$dir/wine"
+            test -f "$host"
+            (
+              cd "$dir"
+              timeout 240 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probe" --dxvk "$dll" --host "$host" "${flags[@]}" >stdout.jsonl 2>stderr.log
+            )
+            if python scripts/verify_host_async_dxvk.py "$dir" "$log" "${flags[@]}"; then
+              echo "actual Host DXVK $mode PASS"
+            else
+              echo "actual Host DXVK $mode FAIL"
+              tail -n 100 "$dir/stderr.log"
+              tail -n 70 "$log" || true
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: ldgf-actual-host-dxvk-async-debug
           path: |
-            host-async-run/stdout.jsonl
-            host-async-run/stderr.log
+            host-async-run/marker/stdout.jsonl
+            host-async-run/marker/stderr.log
+            host-async-run/fast/stdout.jsonl
+            host-async-run/fast/stderr.log
             async-host-research/HostPlugins/LDGFHost.log
             async-host-research/HostPluginsMarker/LDGFHost.log
+            async-host-research/HostPluginsFastMarker/LDGFHost.log
           if-no-files-found: ignore
