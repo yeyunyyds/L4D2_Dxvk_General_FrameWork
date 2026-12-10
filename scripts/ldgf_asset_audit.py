@@ -59,6 +59,12 @@ def audit(game, host_log, observer_log, cache_dir=None):
     joined = analyze(host_log, probe)
     host_summary = summarize(host_log)
     model_counts = collections.Counter(x["status"] for x in probe["models"])
+    v53_walks = collections.Counter()
+    for item in probe["models"]:
+        for attempt in item.get("attempts", []):
+            evidence53=attempt.get("v53_legacy_layout_probe")
+            if evidence53:
+                v53_walks[evidence53.get("legacy_layout_walk","unknown")]+=1
     unsupported_versions = collections.Counter()
     for item in probe["models"]:
         for attempt in item.get("attempts", []):
@@ -76,6 +82,8 @@ def audit(game, host_log, observer_log, cache_dir=None):
         "models_attempted": len(wanted),
         "file_model_status": dict(sorted(model_counts.items())),
         "unsupported_mdl_version_attempts": dict(sorted(unsupported_versions.items())),
+        "v53_legacy_layout_diagnostic_walks": dict(sorted(v53_walks.items())),
+        "v53_geometry_admitted": False,
         "source_scan_errors": len(probe.get("scan_errors", [])),
         "studio_draw_pose_matched": joined["counters"].get("matched_draw_pose", 0),
         "unique_candidate_draw_observations": joined["counters"].get("unique_offline_asset_candidate", 0),
