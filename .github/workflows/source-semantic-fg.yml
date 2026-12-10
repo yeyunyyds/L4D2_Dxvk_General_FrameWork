@@ -938,6 +938,36 @@ jobs:
             fi
           done
           python scripts/summarize_ldgf_async_abba.py host-async-run/warm | tee host-async-run/warm/abba-summary.json
+          # Negative control with the same 6*8ms elapsed startup period,
+          # but no extra rendering, GPU work, DXVK Present or Host callback.
+          for mode in marker-a fast-a fast-b marker-b; do
+            flags=(--idle-delay)
+            plugin=HostPluginsMarker
+            if [[ "$mode" == fast-* ]]; then
+              plugin=HostPluginsFastMarker
+              flags+=(--fast-marker)
+            fi
+            host="$(realpath async-host-research/$plugin/LDBHostExtension.dll)"
+            log="$(realpath -m async-host-research/$plugin/LDGFHost.log)"
+            dir="$(realpath -m host-async-run/idle/$mode)"
+            mkdir -p "$dir"
+            export WINEPREFIX="$dir/wine"
+            test -f "$host"
+            (
+              cd "$dir"
+              timeout 240 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probe" --dxvk "$dll" --host "$host" "${flags[@]}" >stdout.jsonl 2>stderr.log
+            )
+            if python scripts/verify_host_async_dxvk.py "$dir" "$log" "${flags[@]}"; then
+              cp "$log" "$dir/host.log"
+              echo "idle-delay Host DXVK $mode PASS"
+            else
+              echo "idle-delay Host DXVK $mode FAIL"
+              tail -n 100 "$dir/stderr.log"
+              tail -n 70 "$log" || true
+              exit 1
+            fi
+          done
+          python scripts/summarize_ldgf_async_abba.py host-async-run/idle | tee host-async-run/idle/abba-summary.json
           python scripts/compare_ldgf_async_prewarm.py host-async-run | tee host-async-run/prewarm-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
@@ -952,6 +982,10 @@ jobs:
             host-async-run/warm/*/stderr.log
             host-async-run/warm/*/host.log
             host-async-run/warm/abba-summary.json
+            host-async-run/idle/*/stdout.jsonl
+            host-async-run/idle/*/stderr.log
+            host-async-run/idle/*/host.log
+            host-async-run/idle/abba-summary.json
             host-async-run/prewarm-comparison.json
             async-host-research/HostPluginsMarker/LDGFHost.log
             async-host-research/HostPluginsFastMarker/LDGFHost.log
