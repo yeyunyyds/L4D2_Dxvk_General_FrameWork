@@ -257,9 +257,12 @@ void dropAsyncPresent(State& s,bool liveDevice,
  if(liveDevice&&owner->liveDeviceMatches(current))owner->poll();
  const bool safe=liveDevice&&owner->drained();
  std::fprintf(logFile,
-  "LDGF_ASYNC_COLOR_STOP device=%u generation=%u copied=%u retired=%u dropped=%u outstanding=%u quarantine=%u sdk_dispatch=0\n",
+  "LDGF_ASYNC_COLOR_STOP device=%u generation=%u copied=%u retired=%u dropped=%u outstanding=%u quarantine=%u wait_copy=%u wait_return=%u wait_dxvk=%u polls_copy=%u polls_return=%u polls_dxvk=%u sdk_dispatch=0\n",
   s.id,s.generation,owner->captures(),owner->retired(),
-  owner->drops(),owner->outstanding(),unsigned(!safe));
+  owner->drops(),owner->outstanding(),unsigned(!safe),
+  owner->waitingCopy(),owner->waitingReturn(),owner->waitingDXVK(),
+  owner->copyNotReadyPolls(),owner->returnNotReadyPolls(),
+  owner->dxvkBusyPolls());
  if(safe)delete owner;
  // Otherwise intentionally detach and quarantine the entire owner,
  // including COM refs and Vulkan memory; never destroy uncertain work.
