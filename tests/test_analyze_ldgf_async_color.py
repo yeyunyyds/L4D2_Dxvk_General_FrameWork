@@ -33,7 +33,10 @@ def complete_log(dropped_at=4, fast_marker=False):
         "LDGF_ASYNC_COLOR_CPU device=1 generation=2 captures={0} "
         "source_flush_us=130 copy_lock_us=90 copy_submit_us=80 "
         "return_flush_us=135 marker_lock_us=86 marker_submit_us=75 "
-        "gpu_duration_measured=0 sdk_dispatch=0".format(copied)
+        "dxvk_busy_query_us={1} dxvk_busy_query_calls={2} "
+        "poll_cpu_us=500 gpu_duration_measured=0 sdk_dispatch=0".format(
+            copied, 0 if fast_marker else 190, 0 if fast_marker else copied
+        )
     )
     lines.append(
         "LDGF_ASYNC_COLOR_SUMMARY device=1 generation=2 "
@@ -81,6 +84,20 @@ class AsyncColorAcceptance(unittest.TestCase):
         raw = complete_log()
         self.assertEqual(verify(raw.replace("marker_retire=0", "marker_retire=1", 1))["result"], "FAIL")
         self.assertEqual(verify(raw.replace("retired_while_dxvk_busy=0", "retired_while_dxvk_busy=30"))["result"], "FAIL")
+
+    def test_no_busy_query_fast_contract(self):
+        raw = complete_log(fast_marker=True)
+        self.assertEqual(verify(raw)["result"], "PASS", verify(raw)["errors"])
+        self.assertEqual(verify(
+            raw.replace("dxvk_busy_query_calls=0", "dxvk_busy_query_calls=1")
+        )["result"], "FAIL")
+        self.assertEqual(verify(
+            raw.replace("dxvk_busy_query_us=0", "dxvk_busy_query_us=1")
+        )["result"], "FAIL")
+        self.assertEqual(verify(
+            complete_log().replace("dxvk_busy_query_calls=23",
+                                   "dxvk_busy_query_calls=22")
+        )["result"], "FAIL")
 
     def test_cpu_stage_receipt(self):
         raw = complete_log()
