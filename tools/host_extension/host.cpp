@@ -289,7 +289,19 @@ void captureAsyncPresent(State& s,IDirect3DDevice9* d,uint32_t uid) noexcept {
 void pollAsyncPresent(State& s) noexcept {
  if(!s.asyncPresent)return;
  s.asyncPresent->poll();
- if(s.asyncPresent->failed())s.asyncDisabled=true;
+ if(s.asyncPresent->failed()){
+  s.asyncDisabled=true;
+  if(s.asyncPresent->drained()){
+   std::fprintf(logFile,
+    "LDGF_ASYNC_COLOR_ABORT device=%u generation=%u copied=%u retired=%u dropped=%u outstanding=0 sdk_dispatch=0\n",
+    s.id,s.generation,s.asyncPresent->captures(),
+    s.asyncPresent->retired(),s.asyncPresent->drops());
+   // The failed pilot has no outstanding native owners. This callback
+   // still has a valid device, so release now rather than at Destroy.
+   delete s.asyncPresent;s.asyncPresent=nullptr;
+  }
+  return;
+ }
  if(!s.asyncSummaryLogged&&s.asyncPresent->exhausted()&&
     s.asyncPresent->drained()){
   s.asyncSummaryLogged=true;
@@ -484,10 +496,17 @@ void WINAPI onEvent(const ldb_host::Event* e){
   // Bounded status checks; do not restart an experiment after timeout.
   if(s->trialSnapshotPoisoned)retireTrialSnapshot(*s,true);
 #endif
+  const bool ordered=s->before&&s->lastBefore==e->uid;
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+  if(s->asyncPresent&&
+     !s->asyncPresent->afterPresent(e->uid,e->result==S_OK&&ordered)){
+   s->asyncDisabled=true;
+   std::fprintf(logFile,
+    "LDGF_ASYNC_COLOR_PRESENT_REFUSED device=%u generation=%u present_uid=%u hr=%08x ordered=%u sdk_dispatch=0\n",
+    s->id,s->generation,e->uid,uint32_t(e->result),unsigned(ordered));
+  }
   pollAsyncPresent(*s);
 #endif
-  const bool ordered=s->before&&s->lastBefore==e->uid;
   if(!ordered)++s->orphan;
   s->before=false;
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
