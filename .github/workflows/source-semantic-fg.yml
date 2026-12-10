@@ -80,6 +80,7 @@ on:
       - 'tools/fsr_source_borrow_vulkan_smoke.cpp'
       - 'tests/semantic_fsr_async_fence_cases.cpp'
       - 'tests/semantic_fsr_source_pin_cases.cpp'
+      - 'tests/semantic_fsr_source_return_cases.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
       - 'tools/host_extension/fsr_sdk_context_probe_test.cpp'
       - 'tools/host_extension/fsr_near_contract.h'
@@ -331,6 +332,11 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_source_pin_cases.cpp -o /tmp/semantic-fsr-source-pin
           /tmp/semantic-fsr-source-pin
+      - name: Reject source owner release until both Vulkan copy and DXVK layout return are proven
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/semantic_fsr_source_return_cases.cpp -o /tmp/semantic-fsr-source-return
+          /tmp/semantic-fsr-source-return
       - name: Real private Vulkan producer and consumer image copy with nonblocking fence polling
         if: needs.changes.outputs.core == 'true'
         run: |
