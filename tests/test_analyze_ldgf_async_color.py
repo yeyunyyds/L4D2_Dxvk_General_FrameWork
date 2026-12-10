@@ -122,6 +122,29 @@ class AsyncColorAcceptance(unittest.TestCase):
         for bad in cases:
             self.assertEqual(verify(bad)["result"], "FAIL", bad)
 
+    def test_exact_per_frame_lock_identity_and_backlog(self):
+        base = complete_log()
+        self.assertEqual(verify(base)["result"], "PASS", verify(base)["errors"])
+        cases = (
+            base.replace("capture_index=1 frame=1", "capture_index=2 frame=1"),
+            base.replace("capture_index=1 frame=1", "capture_index=1 frame=2"),
+            base.replace("slot=0 other_owners=0 elapsed_ns=5000",
+                         "slot=3 other_owners=0 elapsed_ns=5000"),
+            base.replace("slot=0 other_owners=0 elapsed_ns=5000",
+                         "slot=0 other_owners=3 elapsed_ns=5000"),
+            base.replace("slot=0 other_owners=0 elapsed_ns=5000",
+                         "slot=0 other_owners=0 elapsed_ns=5000000"),
+            base.replace("present_uid=101 slot=0",
+                         "present_uid=102 slot=0"),
+        )
+        for bad in cases:
+            self.assertEqual(verify(bad)["result"], "FAIL", bad)
+        self.assertEqual(verify("\n".join(
+            line for line in base.splitlines()
+            if "LDGF_ASYNC_COLOR_LOCK" not in line
+            or "capture_index=5 " not in line
+        ))["result"], "FAIL")
+
     def test_no_busy_query_fast_contract(self):
         raw = complete_log(fast_marker=True)
         self.assertEqual(verify(raw)["result"], "PASS", verify(raw)["errors"])
