@@ -1000,6 +1000,35 @@ jobs:
           done
           python scripts/summarize_ldgf_async_abba.py host-async-run/idle | tee host-async-run/idle/abba-summary.json
           python scripts/compare_ldgf_async_prewarm.py host-async-run | tee host-async-run/prewarm-comparison.json
+          # Critical fourth control: all Presents remain ordinary
+          # application Presents, but Host observes the first six
+          # successful paired callbacks and borrows no native resources.
+          # 42 physical Presents -> 6 verified no-borrow receipts,
+          # then precisely 24 source leases + 12 retirement opportunities.
+          for mode in marker-a fast-a fast-b marker-b; do
+            flags=(--observed-warmup)
+            if [[ "$mode" == fast-* ]]; then flags+=(--fast-marker); fi
+            host="$(realpath async-host-research/HostPluginsObserved/LDBHostExtension.dll)"
+            log="$(realpath -m async-host-research/HostPluginsObserved/LDGFHost.log)"
+            dir="$(realpath -m host-async-run/observed/$mode)"
+            mkdir -p "$dir"
+            export WINEPREFIX="$dir/wine"
+            test -f "$host"
+            (
+              cd "$dir"
+              timeout 240 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probe" --dxvk "$dll" --host "$host" "${flags[@]}" >stdout.jsonl 2>stderr.log
+            )
+            if python scripts/verify_host_async_dxvk.py "$dir" "$log" "${flags[@]}"; then
+              cp "$log" "$dir/host.log"
+              echo "observed-only Host DXVK $mode PASS"
+            else
+              echo "observed-only Host DXVK $mode FAIL"
+              tail -n 100 "$dir/stderr.log"
+              tail -n 70 "$log" || true
+              exit 1
+            fi
+          done
+          python scripts/summarize_ldgf_async_abba.py host-async-run/observed | tee host-async-run/observed/abba-summary.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -1018,6 +1047,10 @@ jobs:
             host-async-run/idle/*/host.log
             host-async-run/idle/abba-summary.json
             host-async-run/prewarm-comparison.json
+            host-async-run/observed/*/stdout.jsonl
+            host-async-run/observed/*/stderr.log
+            host-async-run/observed/*/host.log
+            host-async-run/observed/abba-summary.json
             async-host-research/HostPluginsMarker/LDGFHost.log
             async-host-research/HostPluginsFastMarker/LDGFHost.log
           if-no-files-found: ignore
