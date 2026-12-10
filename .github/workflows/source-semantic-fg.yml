@@ -1125,7 +1125,7 @@ jobs:
           python scripts/verify_ldgf_phase_surfaces.py "$log" "$dir/stdout.jsonl" | tee "$dir/native-surface-summary.json"
           # Reuse the field-facing audit on actual Host/DXVK evidence;
           # its conclusion remains explicit: image binding != game world.
-          python scripts/audit_ldgf_live_producer.py "$log" | tee "$dir/field-evidence.json"
+          python scripts/audit_ldgf_live_producer.py "$log" --origin synthetic | tee "$dir/field-evidence.json"
           cp "$log" "$dir/host.log"
           echo 'real DXVK native Color/Depth phase identity observation PASS (world authority still false)'
       - uses: actions/upload-artifact@v4
