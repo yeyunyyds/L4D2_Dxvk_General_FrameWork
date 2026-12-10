@@ -7,7 +7,10 @@ from analyze_ldgf_async_color import verify
 
 
 def complete_log(dropped_at=4):
-    lines = []
+    lines = [
+        "LDGF_ASYNC_COLOR_CONFIG compiled=1 enabled=1 slots=3 "
+        "max_observations=24 sync_depth=0 sdk_dispatch=0"
+    ]
     copied = skipped = 0
     for frame in range(1, 25):
         state = 2 if frame == dropped_at else 1
@@ -43,6 +46,11 @@ class AsyncColorAcceptance(unittest.TestCase):
 
     def test_complete_without_drop(self):
         self.assertEqual(verify(complete_log(dropped_at=-1))["result"], "PASS")
+
+    def test_missing_or_disabled_config(self):
+        raw = complete_log()
+        self.assertEqual(verify("\n".join(raw.splitlines()[1:]))["result"], "FAIL")
+        self.assertEqual(verify(raw.replace("enabled=1", "enabled=0"))["result"], "FAIL")
 
     def test_missing_summary(self):
         self.assertEqual(verify("\n".join(complete_log().splitlines()[:-1]))["result"], "FAIL")
