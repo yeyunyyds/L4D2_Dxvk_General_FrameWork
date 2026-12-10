@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // DXVK 2.6.1 experimental D3D9 -> same graphics-queue Vulkan source
 // borrow/restore test. Standalone Windows x64; NEVER runs inside L4D2.
-// The DXVK pre-copy resource wait remains deliberately synchronous.
+// Default retains the DXVK pre-copy wait; opt-in queue-order experiment omits it.
 // AFTER the native copy is submitted, its GPU fence and the DXVK
 // resource-return receipt are polled separately, without a fence wait.
 #define NOMINMAX
@@ -129,7 +129,8 @@ struct Session {
  ID3D9VkInteropDevice* interop=nullptr;
  bool hasInFlight=false;
  uint32_t captures=0,retired=0,notReady=0;
- explicit Session(ID3D9VkInteropDevice* x):interop(x) {
+ bool precopyWait=true;
+ explicit Session(ID3D9VkInteropDevice* x,bool wait):interop(x),precopyWait(wait) {
   x->GetVulkanHandles(&instance,&physical,&device);
   x->GetSubmissionQueue(&queue,nullptr,&family);
   if(!device||!queue||!physical)throw std::runtime_error("DXVK queue missing");
@@ -238,12 +239,12 @@ struct Session {
    throw std::runtime_error("unsupported source image identity");
   record(s,img);
   VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-  // Still synchronize before external submit. The async experiment
-  // is ONLY the submit->restore->consumer lifetime, not DXVK writer sync.
+  // Control retains writer synchronization. The isolated opt-in mode
+  // tests same-queue ordering after flushing the DXVK command stream.
   interop->TransitionTextureLayout(s.texture.get(),&range,img.layout,
                                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   interop->FlushRenderingCommands();
-  if(!interop->WaitForResource(s.source.get(),0))
+  if(precopyWait && !interop->WaitForResource(s.source.get(),0))
    throw std::runtime_error("DXVK writer fence unavailable");
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount=1;si.pCommandBuffers=&s.command;
@@ -332,7 +333,7 @@ struct Session {
   cleanup();
  }
 };
-void run(const std::wstring& path) {
+void run(const std::wstring& path,bool precopyWait) {
  HMODULE dll=LoadLibraryW(path.c_str());
  if(!dll)throw std::runtime_error("selected D3D9 DLL unavailable");
  const auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(
@@ -358,7 +359,7 @@ void run(const std::wstring& path) {
  Com<ID3D9VkInteropDevice> interop;
  hr(device->QueryInterface(__uuidof(ID3D9VkInteropDevice),
     reinterpret_cast<void**>(interop.put())),"dxvk interop");
- Session session(interop.get());
+ Session session(interop.get(),precopyWait);
  // Catch BEFORE unwinding Session and its source COM references. Otherwise
  // a failed GPU submission could outlive the RAII Slot::Com objects.
  try {
@@ -379,7 +380,8 @@ void run(const std::wstring& path) {
  std::cout<<"{\"event\":\"async_dxvk_completed\",\"copies\":"
           <<session.retired<<",\"not_ready_polls\":"
           <<session.notReady<<",\"private_images\":3,"
-          <<"\"native_dxvk_source\":true,\"precopy_wait\":true,"
+          <<"\"native_dxvk_source\":true,\"precopy_wait\":"
+          <<(precopyWait?"true":"false")<<","
           <<"\"postcopy_fence_wait\":false,"
           <<"\"dxvk_restore_confirmed\":true,"
           <<"\"fsr3_dispatch\":false}\n";
@@ -393,9 +395,10 @@ void run(const std::wstring& path) {
 } // namespace
 int wmain(int argc,wchar_t** argv) {
  try {
-  if(argc!=3||std::wstring(argv[1])!=L"--dxvk")
-   throw std::runtime_error("usage: --dxvk <absolute x64 d3d9.dll>");
-  run(argv[2]);return 0;
+  if((argc!=3&&argc!=4)||std::wstring(argv[1])!=L"--dxvk"||
+     (argc==4&&std::wstring(argv[3])!=L"--no-precopy-wait"))
+   throw std::runtime_error("usage: --dxvk <absolute x64 d3d9.dll> [--no-precopy-wait]");
+  run(argv[2],argc==3);return 0;
  }catch(const std::exception& e) {
   std::cerr<<"DXVK source async pilot refused: "<<e.what()<<'\n';
   // On a failure, do not destroy potentially live Vulkan resource owners.
