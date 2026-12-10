@@ -8,6 +8,7 @@
 #include "fsr_async_fences.h"
 #include "fsr_source_pin.h"
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
@@ -46,7 +47,15 @@ class Capture {
  uint32_t attempts_=0,captured_=0,dropped_=0,retired_=0;
  uint32_t copyNotReady_=0,returnNotReady_=0,dxvkStillBusy_=0;
  uint32_t markerRetireWhileBusy_=0;
+ uint64_t sourceFlushNs_=0,copyLockNs_=0,copySubmitNs_=0;
+ uint64_t returnFlushNs_=0,markerLockNs_=0,markerSubmitNs_=0;
  bool markerRetire_=false;
+ using Clock=std::chrono::steady_clock;
+ static uint64_t elapsedNs(Clock::time_point earlier) noexcept {
+  return static_cast<uint64_t>(
+    std::chrono::duration_cast<std::chrono::nanoseconds>(
+      Clock::now()-earlier).count());
+ }
  bool failed_=false,ambiguous_=false;
  bool awaitingPresent_=false;
  uint32_t awaitingUid_=0;
@@ -353,28 +362,40 @@ public:
    // A later failure must quarantine this slot, even if vkQueueSubmit
    // never reports success.
    transitionRequested=true;
+   auto stage=Clock::now();
    dxvk_->TransitionTextureLayout(texture.p,&range,layout,
                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
    dxvk_->FlushRenderingCommands(); // CS thread drain, not a GPU wait
+   sourceFlushNs_+=elapsedNs(stage);
    VkSubmitInfo copy{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    copy.commandBufferCount=1;copy.pCommandBuffers=&s.command;
+   stage=Clock::now();
    dxvk_->LockSubmissionQueue();
+   copyLockNs_+=elapsedNs(stage);
+   stage=Clock::now();
    s.submitted=true; // even a failed submission must be quarantined
    const VkResult submitted=vkQueueSubmit(queue_,1,&copy,s.copyFence);
    dxvk_->ReleaseSubmissionQueue();
+   copySubmitNs_+=elapsedNs(stage);
    // Even on a failed native submit, request the original DXVK layout
    // back before checking status. The whole slot remains quarantined if
    // submission status or the return marker is uncertain.
+   stage=Clock::now();
    dxvk_->TransitionTextureLayout(texture.p,&range,
       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,layout);
    dxvk_->FlushRenderingCommands();
+   returnFlushNs_+=elapsedNs(stage);
    ldgf_depth::check(submitted,"async native source submit");
    ldgf_depth::require(ring_.submitted(ticket,true),
                        "async source ring submit refused");
    VkSubmitInfo marker{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   stage=Clock::now();
    dxvk_->LockSubmissionQueue();
+   markerLockNs_+=elapsedNs(stage);
+   stage=Clock::now();
    const VkResult marked=vkQueueSubmit(queue_,1,&marker,s.returnFence);
    dxvk_->ReleaseSubmissionQueue();
+   markerSubmitNs_+=elapsedNs(stage);
    ldgf_depth::check(marked,"async DXVK return marker");
    s.returnQueued=true;
    ++attempts_;++captured_;
@@ -461,5 +482,13 @@ public:
  uint32_t markerRetiresWhileBusy()const noexcept {
   return markerRetireWhileBusy_;
  }
+ // CPU wall-clock only (not GPU execution time). Report each stage
+ // separately; a queue-lock operation can internally synchronize DXVK.
+ uint64_t sourceFlushUs()const noexcept{return sourceFlushNs_/1000u;}
+ uint64_t copyLockUs()const noexcept{return copyLockNs_/1000u;}
+ uint64_t copySubmitUs()const noexcept{return copySubmitNs_/1000u;}
+ uint64_t returnFlushUs()const noexcept{return returnFlushNs_/1000u;}
+ uint64_t markerLockUs()const noexcept{return markerLockNs_/1000u;}
+ uint64_t markerSubmitUs()const noexcept{return markerSubmitNs_/1000u;}
 };
 } // namespace ldgf_fsr_async_present
