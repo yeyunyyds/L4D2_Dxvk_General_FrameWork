@@ -119,7 +119,7 @@ class BridgeClientTrace(unittest.TestCase):
     def test_legacy_schema_is_explicitly_unknown_not_zero_completed_scenes(self):
         raw = sample().replace("schema=2", "schema=1")
         import re
-        raw = re.sub(r" scenes=\\d+ last_scene_draws=\\d+ max_scene_draws=\\d+ last_scene_end=\\d+", "", raw)
+        raw = re.sub(r" scenes=\d+ last_scene_draws=\d+ max_scene_draws=\d+ last_scene_end=\d+", "", raw)
         result = audit(raw)
         self.assertEqual(result["result"], "PASS", result["errors"])
         self.assertEqual(result["wire_schema"], 1)
