@@ -716,6 +716,16 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/host-extension-gpu-pilot -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON
           cmake --build build/host-extension-gpu-pilot --config Release --target LDBHostExtension --parallel
+      - name: Compile separate Host async Present experiment (runtime opt-in OFF)
+        run: |
+          cmake -S tools/host_extension -B build/host-extension-async-present -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON
+          cmake --build build/host-extension-async-present --config Release --target LDBHostExtension host_extension_test --parallel
+      - name: Validate async Host variant loading and default-disabled lifecycle
+        shell: pwsh
+        run: |
+          $env:LDGF_HOST_FSR_ASYNC_PRESENT='0'
+          & build/host-extension-async-present/Release/host_extension_test.exe (Resolve-Path build/host-extension-async-present/Release/LDBHostExtension.dll).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Host async Present default-disabled lifecycle failed' }
       - name: Execute isolated Host FSR3 partial-resource lease tests
         run: |
           cmake --build build/host-extension-gpu-pilot --config Release --target fsr_trial_stage_test --parallel
