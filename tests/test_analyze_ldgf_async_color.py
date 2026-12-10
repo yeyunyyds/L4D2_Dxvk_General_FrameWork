@@ -16,7 +16,8 @@ def complete_log(dropped_at=4):
         else:
             copied += 1
         # Mock some overlapping GPU work while maintaining <=3 owners.
-        retired = max(0, copied - 2)
+        retired = (0 if dropped_at == 4 and frame <= 4
+                   else max(0, copied - 2))
         outstanding = copied - retired
         lines.append(
             "LDGF_ASYNC_COLOR device=1 generation=2 frame={0} "
@@ -52,6 +53,11 @@ class AsyncColorAcceptance(unittest.TestCase):
 
     def test_frame_gap(self):
         self.assertEqual(verify(complete_log().replace("frame=10 ", "frame=12 "))["result"], "FAIL")
+
+    def test_invalid_drop_without_capacity(self):
+        raw = complete_log().replace("state=2 copied=3 retired=0 dropped=1 outstanding=3",
+                                     "state=2 copied=3 retired=1 dropped=1 outstanding=2")
+        self.assertEqual(verify(raw)["result"], "FAIL")
 
     def test_quarantine(self):
         raw = complete_log() + "\nLDGF_ASYNC_COLOR_STOP quarantine=1"
