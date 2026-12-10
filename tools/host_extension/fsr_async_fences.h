@@ -90,6 +90,16 @@ public:
   latest_=key;
   return true;
  }
+ // A reserved slot may be released ONLY if no native source transition,
+ // GPU submission or other external owner operation was attempted.
+ // An ordinary preflight failure must not quarantine unsubmitted images.
+ // Keep latest_ advanced: a skipped/failed Present is still not a
+ // reusable temporal frame identity.
+ bool cancelUnsubmitted(Ticket t)noexcept {
+  auto* item=lookup(t);
+  if(poisoned_||!item||item->phase!=Phase::Reserved)return false;
+  *item={};return true;
+ }
  bool submitted(Ticket t,bool recordedAndQueued)noexcept{
   auto* item=lookup(t);
   if(poisoned_||!item||item->phase!=Phase::Reserved){
