@@ -100,6 +100,14 @@ public:
   previous_=e;have_=true;++observed_;
   return result;
  }
+ // Present still advances on a dropped/backpressured capture. Never turn
+ // that real frame into an eligible FSR history sample. Advancing with
+ // every proof bit cleared also disqualifies the next adjacent SDK pair.
+ StreamReceipt observeDropped(const Evidence& identity) noexcept {
+  Evidence unavailable=identity;
+  unavailable.passed=0u;
+  return observe(unavailable);
+ }
  bool poisoned()const noexcept{return poisoned_;}
  uint32_t observedFrames()const noexcept{return observed_;}
  // Must be called from explicit device reset/session teardown only.
