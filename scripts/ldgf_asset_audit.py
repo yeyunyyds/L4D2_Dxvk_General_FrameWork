@@ -60,11 +60,34 @@ def audit(game, host_log, observer_log, cache_dir=None):
     host_summary = summarize(host_log)
     model_counts = collections.Counter(x["status"] for x in probe["models"])
     v53_walks = collections.Counter()
+    v53_failure_reasons = collections.Counter()
+    v53_model_diagnostics = []
     for item in probe["models"]:
         for attempt in item.get("attempts", []):
             evidence53=attempt.get("v53_legacy_layout_probe")
-            if evidence53:
-                v53_walks[evidence53.get("legacy_layout_walk","unknown")]+=1
+            if not evidence53:
+                continue
+            state=evidence53.get("legacy_layout_walk","unknown")
+            reason=evidence53.get("reason","not recorded")
+            v53_walks[state]+=1
+            if state!="passed":
+                v53_failure_reasons[reason]+=1
+            hdr=attempt.get("header_probe",{})
+            v53_model_diagnostics.append({
+                "model":item["name"],
+                "asset_name":attempt.get("asset_name"),
+                "source":attempt.get("source"),
+                "mdl_version":hdr.get("mdl_version"),
+                "vvd_version":hdr.get("vvd_version_hint"),
+                "vtx_version":hdr.get("vtx_version_hint"),
+                "observed_bones":item.get("observed_bones"),
+                "header_bones_hint":hdr.get("mdl_bones_header_hint"),
+                "legacy_layout_walk":state,
+                "reason":reason,
+                "geometry_eligible":False,
+            })
+    v53_model_diagnostics.sort(key=lambda row: (
+        row["model"], row["source"] or "", row["asset_name"] or ""))
     unsupported_versions = collections.Counter()
     for item in probe["models"]:
         for attempt in item.get("attempts", []):
@@ -83,6 +106,8 @@ def audit(game, host_log, observer_log, cache_dir=None):
         "file_model_status": dict(sorted(model_counts.items())),
         "unsupported_mdl_version_attempts": dict(sorted(unsupported_versions.items())),
         "v53_legacy_layout_diagnostic_walks": dict(sorted(v53_walks.items())),
+        "v53_rejected_reasons": dict(sorted(v53_failure_reasons.items())),
+        "v53_model_diagnostics": v53_model_diagnostics,
         "v53_geometry_admitted": False,
         "source_scan_errors": len(probe.get("scan_errors", [])),
         "studio_draw_pose_matched": joined["counters"].get("matched_draw_pose", 0),
