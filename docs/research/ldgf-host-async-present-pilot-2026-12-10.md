@@ -486,3 +486,43 @@ elapsed time, that is **not** authority to add invisible Presents to
 the real game's rendering loop: initialization, swapchain, DWM
 and game state must be assessed separately. No production code
 or FSR3 SDK dispatch has been changed.
+
+## Three-way startup control: normal D3D9 warmup beats elapsed-time-only
+
+[CI 48525681042](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48525681042)
+completed **12/12 independent source-lifetime validation runs** with
+all 24 native captures retired per run, full DXVK return markers and
+no Vulkan Validation errors. The three ABBA groups used:
+cold startup, six D3D9 Present warmup operations before the Host DLL
+was loaded, and six 8 ms sleep intervals before Host load with no
+extra GPU work. The actual fixture receipts and Host resource logs
+were checked independently for every run.
+
+| Copy queue-lock on Host frame 2 (two-run median) | Cold | Idle-only ~48 ms | D3D9 Present prewarm |
+| --- | ---: | ---: | ---: |
+| Fast marker | 8,489.05 us | 6,972.90 us | **55.35 us** |
+| Marker | 152,625.40 us | 82.00 us | **75.10 us** |
+
+In Fast Marker mode, **time alone did not reproduce** the observed
+effect: the idle-only experiment still had ~5.9/8.1 ms frame-2
+waits, versus just ~42/69 us after real D3D9 Presents. Ordinary
+marker exhibited much more run-to-run variance; its idle-only
+results were also low. Thus it would be wrong to claim that every
+stall can only be fixed by submitting D3D9 work, or to read a
+reliable real-game speedup from this software renderer.
+
+The evidence now favors **actual D3D9/DXVK initial rendering or
+submission state** as one contributor to the early copy queue-lock
+tail, rather than full 3-slot owner backpressure or only elapsed
+process time. The next safe candidate is an independent research
+Host admission delay that allows **six genuine application Presents**
+to occur before beginning GPU borrowing. It must never synthesize,
+insert, intercept or replay a Present; it must reject failed/unpaired
+callbacks, preserve identity continuity of the first borrowed
+source, and still enforce 24 complete copy/return leases. Real
+L4D2 hardware, source render phase and Color/Depth/Motion semantics
+remain unknown.
+
+**Neither Fast Marker nor any warmup experiment authorizes removing
+DXVK submission locks.** FSR3 Dispatch stays disabled, and all
+default release paths remain unchanged.
