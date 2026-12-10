@@ -101,6 +101,8 @@ on:
       - 'tests/test_audit_ldgf_bridge_command_trace.py'
       - 'scripts/audit_ldgf_wire_pair.py'
       - 'tests/test_audit_ldgf_wire_pair.py'
+      - 'scripts/verify_ldgf_host_wire.py'
+      - 'tests/test_verify_ldgf_host_wire.py'
       - 'tests/semantic_fsr_source_pin_cases.cpp'
       - 'tests/semantic_fsr_source_return_cases.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
@@ -184,6 +186,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_audit_ldgf_bridge_command_trace.py -v
       - name: Refuse fake Client/Host Present UID joins and GPU/renderer authority
         run: python -m unittest discover -s tests -p test_audit_ldgf_wire_pair.py -v
+      - name: Verify bounded native Host UID receipts fail closed on missing Stop or false authority
+        run: python -m unittest discover -s tests -p test_verify_ldgf_host_wire.py -v
       - name: Verify fail-closed Host async color log accounting
         run: python -m unittest discover -s tests -p test_analyze_ldgf_async_color.py -v
       - name: Verify four-run DXVK Host ABBA source ownership and timing summary
@@ -1132,6 +1136,7 @@ jobs:
           python scripts/verify_host_async_dxvk.py "$dir" "$log" --fast-marker --observed-warmup
           python scripts/verify_ldgf_world_phase.py "$log" "$dir/stdout.jsonl" | tee "$dir/phase-summary.json"
           python scripts/verify_ldgf_phase_surfaces.py "$log" "$dir/stdout.jsonl" | tee "$dir/native-surface-summary.json"
+          python scripts/verify_ldgf_host_wire.py "$log" | tee "$dir/host-wire-summary.json"
           # Reuse the field-facing audit on actual Host/DXVK evidence;
           # its conclusion remains explicit: image binding != game world.
           python scripts/audit_ldgf_live_producer.py "$log" --origin synthetic | tee "$dir/field-evidence.json"
