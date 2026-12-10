@@ -4,7 +4,7 @@ import unittest
 import tempfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name, new_mesh, encode_cache, replay_poses, model_candidates, cache_weights_eligible, read_log
+from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name, new_mesh, encode_cache, replay_poses, model_candidates, cache_weights_eligible, read_log, mdl_revision_probe
 
 def put(data, offset, fmt, *values):
     struct.pack_into("<"+fmt,data,offset,*values)
@@ -54,6 +54,29 @@ class GeometryTests(unittest.TestCase):
         self.assertFalse(singular(bind[0]))
         put(vtx,125,"H",9)
         with self.assertRaises(ValueError): geometry(mdl,vvd,vtx,123)
+    def test_unsupported_mdl_version_reports_header_without_accepting_geometry(self):
+        mdl=bytearray(800)
+        mdl[:4]=b"IDST"
+        put(mdl,4,"2I",48,123)
+        put(mdl,76,"I",800)
+        put(mdl,156,"I",88)
+        vvd=bytearray(16);vvd[:4]=b"IDSV"
+        put(vvd,4,"2I",4,123)
+        vtx=bytearray(24);put(vtx,0,"I",7);put(vtx,16,"I",123)
+        probe=mdl_revision_probe(mdl,vvd,vtx,123)
+        self.assertEqual(probe["mdl_version"],48)
+        self.assertEqual(probe["mdl_checksum"],123)
+        self.assertEqual(probe["vvd_checksum_hint"],123)
+        self.assertEqual(probe["vtx_checksum_hint"],123)
+        self.assertFalse(probe["v49_geometry_compatible"])
+        self.assertFalse(probe["live_asset_revision_verified"])
+        with self.assertRaisesRegex(ValueError,"unsupported MDL version"):
+            geometry(mdl,vvd,vtx,123)
+        put(mdl,4,"I",49)
+        with self.assertRaises(ValueError) as ctx:
+            geometry(mdl,vvd,vtx,999)
+        self.assertIn("MDL identity",str(ctx.exception))
+
     def test_roundoff_policy(self):
         stats={"strict_rejected":1,"min_weight":0.05,"max_weight":1.0000001192092896,
                "max_sum_error":1.6e-7,"max_adjustment":1.5e-7}
