@@ -728,6 +728,17 @@ jobs:
           $env:LDGF_HOST_FSR_ASYNC_PRESENT='0'
           & build/host-extension-async-present/Release/host_extension_test.exe (Resolve-Path build/host-extension-async-present/Release/LDBHostExtension.dll).Path
           if ($LASTEXITCODE -ne 0) { throw 'Host async Present default-disabled lifecycle failed' }
+          $log = 'build/host-extension-async-present/Release/LDGFHost.log'
+          if (-not (Select-String -Path $log -Pattern 'LDGF_ASYNC_COLOR_CONFIG compiled=1 enabled=0 ' -Quiet)) {
+            throw 'Host async Present disabled gate receipt missing'
+          }
+          $env:LDGF_HOST_FSR_ASYNC_PRESENT='1'
+          & build/host-extension-async-present/Release/host_extension_test.exe (Resolve-Path build/host-extension-async-present/Release/LDBHostExtension.dll).Path
+          if ($LASTEXITCODE -ne 0) { throw 'Host async Present opt-in ABI lifecycle failed' }
+          if (-not (Select-String -Path $log -Pattern 'LDGF_ASYNC_COLOR_CONFIG compiled=1 enabled=1 ' -Quiet)) {
+            throw 'Host async Present enabled gate receipt missing'
+          }
+          $env:LDGF_HOST_FSR_ASYNC_PRESENT='0'
       - name: Stage isolated async Present Host for manual research only
         shell: pwsh
         run: |
