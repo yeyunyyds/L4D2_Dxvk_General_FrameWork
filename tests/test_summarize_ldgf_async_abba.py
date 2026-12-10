@@ -23,6 +23,11 @@ class AbbaSummary(unittest.TestCase):
         self.assertEqual(report["median_of_two"]["fast"]["dxvk_busy_query_us"], 0)
         self.assertEqual(report["captured_each"], 24)
         self.assertFalse(report["fsr3_dispatch"])
+        for name in ORDER:
+            self.assertEqual(report["traces"][name]["worst_lock_present"]["latency_us"], 7)
+            self.assertEqual(report["traces"][name]["worst_lock_present"]["frame"], 24)
+            self.assertFalse(report["traces"][name]["worst_lock_present"]["is_first_capture"])
+            self.assertEqual(report["traces"][name]["slow_locks"], [])
 
     def test_absent_run_is_refused(self):
         data = fixtures()
