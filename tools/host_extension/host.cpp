@@ -12,6 +12,9 @@
 #include "fsr_surface_identity.h"
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
 #include "fsr_world_phase_audit.h"
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+#include "fsr_phase_surface_probe.h"
+#endif
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
 #include "fsr_async_present.h"
@@ -73,6 +76,11 @@ struct State {
  ldgf_fsr_surface::Tracker trialSurfaces;
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
  ldgf_world_phase_audit::Gate phaseAudit;
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+ ldgf_phase_surface::Gate phaseSurface;
+ IDirect3DDevice9* phaseDevice=nullptr; // borrowed identity, never AddRef
+ uint32_t phaseSurfaceCalls=0;
+#endif
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
  ldgf_fsr_async_present::Capture* asyncPresent=nullptr;
@@ -109,6 +117,15 @@ bool requestedWorldPhaseAudit() noexcept {
  wchar_t v[3]{};
  const DWORD n=GetEnvironmentVariableW(
      L"LDGF_HOST_FSR_WORLD_PHASE_AUDIT",v,3);
+ return n==1u&&v[0]==L'1'&&v[1]==L'\0';
+}
+#endif
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+bool phaseSurfacePilot=false;
+bool requestedPhaseSurfacePilot() noexcept {
+ wchar_t v[3]{};
+ const DWORD n=GetEnvironmentVariableW(
+     L"LDGF_HOST_FSR_PHASE_SURFACE",v,3);
  return n==1u&&v[0]==L'1'&&v[1]==L'\0';
 }
 #endif
@@ -471,6 +488,60 @@ bool trialImage(IDirect3DSurface9* surface, uint32_t width, uint32_t height,
                   info.format==VK_FORMAT_D32_SFLOAT)
                : info.format!=VK_FORMAT_UNDEFINED);
 }
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+// Only D3D9 RT/DS getters and DXVK interop metadata are queried. Neither
+// image is transferred, transitioned, leased, locked or submitted to GPU.
+// Any image handles are opaque ephemeral IDs: no log contains raw handles.
+ldgf_phase_surface::Pair readBoundPhasePair(IDirect3DDevice9* device) {
+ ldgf_phase_surface::Pair result{};
+ if(!device)return result;
+ D3DVIEWPORT9 vp{};
+ if(FAILED(device->GetViewport(&vp))||vp.X||vp.Y||
+    vp.Width<64||vp.Height<64||vp.Width>4096||vp.Height>4096||
+    vp.MinZ!=0.f||vp.MaxZ!=1.f)return result;
+ ldgf_depth::Ref<IDirect3DSurface9> color,depth;
+ if(FAILED(device->GetRenderTarget(0,color.put()))||!color.p)
+  return result;
+ if(FAILED(device->GetDepthStencilSurface(depth.put()))||!depth.p)
+  return result;
+ VkImage colorHandle{},depthHandle{};
+ VkImageLayout colorLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+ VkImageLayout depthLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+ VkImageCreateInfo colorInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+ VkImageCreateInfo depthInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+ const bool colorOk=trialImage(color.p,vp.Width,vp.Height,false,
+                               colorHandle,colorLayout,colorInfo);
+ const bool depthOk=trialImage(depth.p,vp.Width,vp.Height,true,
+                               depthHandle,depthLayout,depthInfo);
+ auto encode=[](VkImage handle)->uint64_t {
+  uint64_t opaque=0;
+  static_assert(sizeof(handle)<=sizeof(opaque),"VkImage identity size");
+  std::memcpy(&opaque,&handle,sizeof(handle));
+  return opaque;
+ };
+ result.color={colorOk?encode(colorHandle):0,
+    unsigned(colorInfo.format),unsigned(colorLayout),
+    colorInfo.extent.width,colorInfo.extent.height,colorOk};
+ result.depth={depthOk?encode(depthHandle):0,
+    unsigned(depthInfo.format),unsigned(depthLayout),
+    depthInfo.extent.width,depthInfo.extent.height,depthOk};
+ return result;
+}
+void phaseSurfaceLog(State& s,const char* stage,uint32_t uid,
+                     const ldgf_phase_surface::Pair& pair,
+                     const ldgf_phase_surface::Comparison& comparison,
+                     uint32_t view,uint64_t frame) {
+ std::fprintf(logFile,
+  "LDGF_WORLD_SURFACE device=%u host_generation=%u stage=%s uid=%u view=%u producer_frame=%llu color=%u depth=%u complete=%u sampled=%u ordered=%u same_color=%u same_depth=%u same_extent=%u same_formats=%u same_layouts=%u world_render_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\\n",
+  s.id,s.generation,stage,uid,view,
+  static_cast<unsigned long long>(frame),
+  unsigned(pair.color.available),unsigned(pair.depth.available),
+  unsigned(pair.full()),unsigned(comparison.sampled),
+  unsigned(comparison.ordered),unsigned(comparison.sameColor),
+  unsigned(comparison.sameDepth),unsigned(comparison.sameExtent),
+  unsigned(comparison.sameFormats),unsigned(comparison.sameLayouts));
+}
+#endif
 void trialGpuReadOnly(State& s, IDirect3DDevice9* device, uint32_t uid,
                       bool cameraPhase, uint32_t view) {
  if(s.trialGpuChecks>=24 || !device || !logFile){
