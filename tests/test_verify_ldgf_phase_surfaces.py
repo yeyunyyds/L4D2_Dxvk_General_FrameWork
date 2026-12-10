@@ -48,6 +48,8 @@ class NativePhaseProbe(unittest.TestCase):
         result = verify(transcript(), RECEIPT)
         self.assertEqual(result["result"], "PASS", result["errors"])
         self.assertEqual(result["native_depth_hud_pairs_complete"], 3)
+        self.assertEqual(result["native_stable_pairs_observed"], 2)
+        self.assertTrue(result["native_depth_swap_detected"])
         self.assertFalse(result["world_render_verified"])
         self.assertFalse(result["fsr3_dispatch"])
 
