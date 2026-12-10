@@ -25,6 +25,23 @@ def events(path):
         records.append(record)
     return records
 
+def verify_validation_layer(capture_text, stderr_text):
+    # Wine/DXVK may route Vulkan loader layer diagnostics to either
+    # stream, and modern loaders often report library unload rather than
+    # the older "Insert instance layer" wording. Require positive
+    # evidence that the actual Khronos validation library was loaded.
+    combined = capture_text + "\n" + stderr_text
+    assert "VUID-" not in combined and "Validation Error" not in combined, (
+        "Vulkan validation error"
+    )
+    old = 'Insert instance layer "VK_LAYER_KHRONOS_validation"'
+    native_layer = (
+        "LAYER:" in combined
+        and "libVkLayer_khronos_validation.so" in combined
+    )
+    assert old in combined or native_layer, "validation activation not observed"
+
+
 def verify(root, direct):
     out=events(root/"capture.jsonl")
     assert out and out[-1]["event"]=="completed", "fixture did not complete"
@@ -56,8 +73,8 @@ def verify(root, direct):
     else:
         assert not gates, "unexpected opt-in gate"
     stderr=(root/"stderr.log").read_text(encoding="utf-8",errors="replace")
-    assert "VUID-" not in stderr and "Validation Error" not in stderr, "Vulkan validation error"
-    assert 'Insert instance layer "VK_LAYER_KHRONOS_validation"' in stderr, "validation activation not observed"
+    stdout=(root/"capture.jsonl").read_text(encoding="utf-8",errors="replace")
+    verify_validation_layer(stdout,stderr)
     print(json.dumps({"mode":"direct" if direct else "control","frames":8,
         "generated":6,"original":8,"direct_enabled_frames":[i for i,e in gates.items() if e["direct_enabled"]],
         "pixel_oracle":"passed","reset":"passed","generated_gpu_submissions":sorted(set(e["gpu_submissions"] for e in generated)),"game_capture":"unrun"},sort_keys=True))
