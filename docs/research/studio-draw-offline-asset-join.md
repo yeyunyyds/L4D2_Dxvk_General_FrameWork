@@ -55,3 +55,19 @@ Next step after candidate reports: native draw-time resource-handle
 attestation and model cache revision from the actual loaded renderer
 rather than a file lookup. Only then correlate with the main-world
 render frame and explicit GPU lifetime/depth leases.
+
+## Reproducible experimental package (confirmed CI success)
+
+The isolated research artifact was built successfully in GitHub Actions run
+`48452051311`, as
+`ldgf-studio-asset-fingerprint-offline-experiment`.
+It contains the pinned compatible v1.3.6-derived experimental Bridge pair,
+the previously tested Type6 x86 Studio Observer, and the new Host with
+`model_hex` evidence plus newline repair. Matching client/host ABI did not
+change. The extracted artifact also contains the three offline Python tools
+under `scripts/`; they only analyze files locally.
+
+This package remains an incomplete research Bridge distribution (it omits
+the normal DXVK backend and the complete Bridge configuration). It is not
+the official LDB v1.3.7 release and must not be mixed with that release's
+Client/Host. No changes to graphics behavior are expected.
