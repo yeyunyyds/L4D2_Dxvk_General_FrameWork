@@ -68,3 +68,42 @@ In addition, main-world/GUI/depth source semantics and previous
 frame geometry motion remain unresolved. There is no FSR3 dispatch.
 
 No official LDB or release branch is changed.
+
+## Source-owner pinning and dual-retirement proof in the actual opt-in Host
+
+The existing **synchronous** `Snapshot::once()` now retains strong
+`AddRef` ownership of **both** the borrowed `IDirect3DSurface9`
+and `ID3D9VkInteropTexture` for each native source. This ensures a
+D3D9 caller's short-lived backbuffer/depth surface reference cannot
+disappear while the copied raw `VkImage` is still involved in GPU
+work. The owner is released only when it is genuinely safe. No
+new asynchronous DXVK submission is enabled here.
+
+Two **independent** proofs are required to destroy the owner:
+
+1. The private Vulkan copy submission fence is retired, and
+2. DXVK has confirmed that the original source image layout is
+   restored (both color and depth `WaitForResource` checks passed,
+   or just color for a color-only copy).
+
+A copy fence alone is insufficient. The `fsr_source_return_gate.h`
+contract tracks whether borrowing started before the first DXVK
+transition and blocks reclamation until **both** return waits were
+successful. An interrupted, ambiguous, or rejected return leaves
+the whole object graph and native COM pins quarantined. Opportunistic
+later `vkGetFenceStatus` can prove the private copy retired but cannot
+manufacture the missing DXVK source-return acknowledgement.
+
+`fsr_source_pin.h` deliberately has no destructor-driven
+`Release`; the Snapshot object's safe retirement path explicitly
+releases these refs. If the experimental Vulkan queue or DXVK return
+is permanently unknown, retaining COM refs until device/process
+retirement is preferable to a use-after-free or driver hang. Synthetic
+C++17 tests exercise reference counts, ambiguous timeout retention,
+both-return proofs, and GPU fence independence; Windows Host opt-in
+variants are compiled in CI.
+
+This protects the current pilot; it is **not a measured reduction in
+the synchronous 250 ms wait ceiling**. DXVK native queue ordering,
+actual main-world/UI source phases, a live rolling image owner and
+FSR3 dispatch remain unverified.
