@@ -557,6 +557,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
   report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+  if(worldPhaseAuditPilot)std::fprintf(logFile,
+   "LDGF_WORLD_PHASE_STOP device=%u host_generation=%u cameras=%u packets=%u transport_pairs=%u rejected=%u producer_authenticated=0 world_render_verified=0 native_color=0 native_depth=0 sdk_dispatch=0\n",
+   s->id,s->generation,s->phaseAudit.cameras(),
+   s->phaseAudit.packets(),s->phaseAudit.completed(),
+   s->phaseAudit.rejected());
+#endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   retireTrialSnapshot(*s);
 #endif
@@ -566,6 +573,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
   std::fprintf(logFile,"LDGF_GPU_SUMMARY device=%u bursts=%u attempted=%u completed=%u accepted=%u skipped=%u disabled=%u\n",s->id,s->gpuBursts,s->gpuAttempts,s->gpuCompleted,s->gpuAccepted,s->gpuSkipped,unsigned(s->gpuDisabled));
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
+#if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+  if(worldPhaseAuditPilot)std::fprintf(logFile,
+   "LDGF_WORLD_PHASE_STOP device=%u host_generation=%u cameras=%u packets=%u transport_pairs=%u rejected=%u producer_authenticated=0 world_render_verified=0 native_color=0 native_depth=0 sdk_dispatch=0\n",
+   s->id,s->generation,s->phaseAudit.cameras(),
+   s->phaseAudit.packets(),s->phaseAudit.completed(),
+   s->phaseAudit.rejected());
+#endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
   s->asyncDisabled=true; // no new capture generation after a Reset
   s->asyncWarmup.abandon();
