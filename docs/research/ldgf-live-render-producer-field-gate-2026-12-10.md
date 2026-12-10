@@ -59,13 +59,13 @@ All reports explicitly retain
 For a diagnostic file already acquired:
 
 ```powershell
-python scripts/audit_ldgf_live_producer.py "D:\\LDGF-Research\\LDGFHost.log" --origin game-reported > field-audit.json
+python scripts/audit_ldgf_live_producer.py "D:\LDGF-Research\LDGFHost.log" --origin game-reported > field-audit.json
 ```
 
 Or inspect a previously saved diagnostic ZIP:
 
 ```powershell
-python scripts/audit_ldgf_live_producer.py "D:\\LDGF-Research\\logs.zip" > field-audit.json
+python scripts/audit_ldgf_live_producer.py "D:\LDGF-Research\logs.zip" > field-audit.json
 ```
 
 Run this command from the LDGF research repository root.
