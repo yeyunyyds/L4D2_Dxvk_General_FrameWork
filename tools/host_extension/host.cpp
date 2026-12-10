@@ -258,6 +258,19 @@ void captureTrialSnapshot(State& s,const ldgf_bridge::Camera& c,
 }
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
+void reportAsyncCpuTiming(State& s,const ldgf_fsr_async_present::Capture& owner) noexcept {
+ // Sums in microseconds across successful/attempted bounded source stages.
+ // These are CPU-side API/queue costs, not GPU frame times or FSR3 output.
+ std::fprintf(logFile,
+  "LDGF_ASYNC_COLOR_CPU device=%u generation=%u captures=%u source_flush_us=%llu copy_lock_us=%llu copy_submit_us=%llu return_flush_us=%llu marker_lock_us=%llu marker_submit_us=%llu gpu_duration_measured=0 sdk_dispatch=0\n",
+  s.id,s.generation,owner.captures(),
+  static_cast<unsigned long long>(owner.sourceFlushUs()),
+  static_cast<unsigned long long>(owner.copyLockUs()),
+  static_cast<unsigned long long>(owner.copySubmitUs()),
+  static_cast<unsigned long long>(owner.returnFlushUs()),
+  static_cast<unsigned long long>(owner.markerLockUs()),
+  static_cast<unsigned long long>(owner.markerSubmitUs()));
+}
 void dropAsyncPresent(State& s,bool liveDevice,
                       IDirect3DDevice9* current=nullptr) noexcept {
  if(!s.asyncPresent)return;
@@ -274,6 +287,7 @@ void dropAsyncPresent(State& s,bool liveDevice,
   owner->copyNotReadyPolls(),owner->returnNotReadyPolls(),
   owner->dxvkBusyPolls(),unsigned(owner->markerRetirement()),
   owner->markerRetiresWhileBusy());
+ reportAsyncCpuTiming(s,*owner);
  if(safe)delete owner;
  // Otherwise intentionally detach and quarantine the entire owner,
  // including COM refs and Vulkan memory; never destroy uncertain work.
@@ -328,6 +342,7 @@ void pollAsyncPresent(State& s) noexcept {
    s.asyncPresent->drops(),s.asyncPresent->retired(),
    unsigned(s.asyncPresent->markerRetirement()),
    s.asyncPresent->markerRetiresWhileBusy());
+  reportAsyncCpuTiming(s,*s.asyncPresent);
   // This callback still owns a live VkDevice. All native copies and
   // returns have retired: promptly destroy private GPU allocations
   // instead of leaking them at a later DeviceDestroy callback.
