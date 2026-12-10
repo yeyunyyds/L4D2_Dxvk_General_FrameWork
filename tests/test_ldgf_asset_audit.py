@@ -110,8 +110,45 @@ class AuditTests(unittest.TestCase):
                  mock.patch("ldgf_asset_audit.run_assets",return_value=broken):
                 report=audit(root,host(),root/"observer.zip")
             self.assertEqual(report["summary"]["v53_legacy_layout_diagnostic_walks"],{"passed":1})
+            self.assertEqual(len(report["summary"]["v53_model_diagnostics"]),1)
+            self.assertEqual(report["summary"]["v53_model_diagnostics"][0]["model"], NAME)
+            self.assertEqual(report["summary"]["v53_model_diagnostics"][0]["legacy_layout_walk"],"passed")
+            self.assertFalse(report["summary"]["v53_model_diagnostics"][0]["geometry_eligible"])
+            self.assertEqual(report["summary"]["v53_rejected_reasons"],{})
             self.assertFalse(report["summary"]["v53_geometry_admitted"])
             self.assertEqual(report["summary"]["unique_candidate_models"],0)
+    def test_two_v53_failure_reasons_are_attributed_per_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            observed={(NAME,int(CHECKSUM,16)):127}
+            broken=fake_report(observed)
+            item=broken["models"][0]
+            item["status"]="unresolved"
+            item["matches"]=[]
+            item["attempts"]=[
+                {"source":"modB.vpk","asset_name":NAME,
+                 "error":"unsupported MDL version",
+                 "header_probe":{"mdl_version":53,"mdl_bones_header_hint":127,
+                                 "vvd_version_hint":4,"vtx_version_hint":7},
+                 "v53_legacy_layout_probe":{
+                     "legacy_layout_walk":"rejected","reason":"array range"}},
+                {"source":"modA.vpk","asset_name":NAME,
+                 "error":"unsupported MDL version",
+                 "header_probe":{"mdl_version":53,"mdl_bones_header_hint":1},
+                 "v53_legacy_layout_probe":{
+                     "legacy_layout_walk":"rejected","reason":"v53 bone field mismatch"}}
+            ]
+            with mock.patch("ldgf_asset_audit.read_log",return_value=(observed,{})), \
+                 mock.patch("ldgf_asset_audit.run_assets",return_value=broken):
+                report=audit(root,host(),root/"observer.zip")
+            summary=report["summary"]
+            self.assertEqual(summary["v53_legacy_layout_diagnostic_walks"],{"rejected":2})
+            self.assertEqual(summary["v53_rejected_reasons"],
+                             {"array range":1,"v53 bone field mismatch":1})
+            self.assertEqual([x["source"] for x in summary["v53_model_diagnostics"]],
+                             ["modA.vpk","modB.vpk"])
+            self.assertFalse(summary["v53_geometry_admitted"])
+            self.assertEqual(summary["unique_candidate_models"],0)
     def test_unterminated_hint_is_invalid(self):
         bad=("a"*64).encode("ascii").hex()
         data=f"LDGF_STUDIO_DRAW model_hex={bad} checksum=12ab34cd\n"
