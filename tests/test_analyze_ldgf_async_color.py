@@ -9,7 +9,7 @@ from analyze_ldgf_async_color import verify
 def complete_log(dropped_at=4):
     lines = [
         "LDGF_ASYNC_COLOR_CONFIG compiled=1 enabled=1 slots=3 "
-        "max_observations=24 sync_depth=0 sdk_dispatch=0"
+        "max_observations=24 sync_depth=0 marker_retire=0 sdk_dispatch=0"
     ]
     copied = skipped = 0
     for frame in range(1, 25):
@@ -32,6 +32,7 @@ def complete_log(dropped_at=4):
     lines.append(
         "LDGF_ASYNC_COLOR_SUMMARY device=1 generation=2 "
         "captured={0} dropped={1} retired={0} outstanding=0 "
+        "marker_retire=0 retired_while_dxvk_busy=0 "
         "source_qualified=0 sdk_dispatch=0".format(copied, skipped)
     )
     return "\n".join(lines)
@@ -51,6 +52,11 @@ class AsyncColorAcceptance(unittest.TestCase):
         raw = complete_log()
         self.assertEqual(verify("\n".join(raw.splitlines()[1:]))["result"], "FAIL")
         self.assertEqual(verify(raw.replace("enabled=1", "enabled=0"))["result"], "FAIL")
+
+    def test_invalid_marker_retire_receipt(self):
+        raw = complete_log()
+        self.assertEqual(verify(raw.replace("marker_retire=0", "marker_retire=1", 1))["result"], "FAIL")
+        self.assertEqual(verify(raw.replace("retired_while_dxvk_busy=0", "retired_while_dxvk_busy=30"))["result"], "FAIL")
 
     def test_missing_summary(self):
         self.assertEqual(verify("\n".join(complete_log().splitlines()[:-1]))["result"], "FAIL")
