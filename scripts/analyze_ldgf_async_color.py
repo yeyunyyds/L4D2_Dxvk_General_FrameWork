@@ -136,6 +136,33 @@ def verify(raw: str):
                 cpu[0].get("captures") != count_capture or
                 cpu[0].get("sdk_dispatch") != 0):
         errors.append("CPU timing receipt device/capture identity invalid")
+    if cpu:
+        sample = cpu[0]
+        count = sample.get("copy_lock_samples")
+        fields = ("copy_lock_first_us", "copy_lock_rest_us",
+                  "copy_lock_p50_us", "copy_lock_p95_us", "copy_lock_max_us")
+        valid = (
+            isinstance(count, int) and not isinstance(count, bool)
+            and count == count_capture
+            and all(isinstance(sample.get(k), int) and sample[k] >= 0
+                    for k in fields)
+            and isinstance(sample.get("copy_lock_slow1ms"), int)
+            and 0 <= sample["copy_lock_slow1ms"] <= count_capture
+        )
+        if valid:
+            total = sample["copy_lock_us"]
+            first = sample["copy_lock_first_us"]
+            rest = sample["copy_lock_rest_us"]
+            valid = (
+                first <= sample["copy_lock_max_us"] <= total
+                and sample["copy_lock_p50_us"] <= sample["copy_lock_p95_us"]
+                <= sample["copy_lock_max_us"]
+                and abs(first + rest - total) <= 1
+                and ((sample["copy_lock_max_us"] >= 1000)
+                     == (sample["copy_lock_slow1ms"] > 0))
+            )
+        if not valid:
+            errors.append("copy-lock sample distribution or first-frame receipt invalid")
     if cpu and configs:
         busy_calls = cpu[0].get("dxvk_busy_query_calls")
         fast = configs[0].get("fast_marker") == 1
