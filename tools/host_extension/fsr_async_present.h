@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Explicitly opt-in Host experiment: borrowed DXVK D3D9 Present color only.
+// Bounded to 24 observations. No world/UI attestation, depth, FSR3 or Present
+// override. Never free source COM or GPU owners before BOTH copy and DXVK
+// return fences are proven complete. A Reset with in-flight work quarantines.
+#include "depth_gpu.h"
+#include "fsr_async_fences.h"
+#include "fsr_source_pin.h"
+#include <array>
+#include <cstdint>
+#include <stdexcept>
+
+namespace ldgf_fsr_async_present {
+enum class Outcome : uint8_t { Disabled, Captured, Dropped, Refused };
+constexpr uint32_t MaxObservations=24u;
+
+class Capture {
+ using Surface=ldgf_depth::Ref<IDirect3DSurface9>;
+ using Texture=ldgf_depth::Ref<ID3D9VkInteropTexture>;
+ using Device=ldgf_depth::Ref<ID3D9VkInteropDevice>;
+ struct Slot {
+  VkImage privateImage{};
+  VkDeviceMemory privateMemory{};
+  VkCommandBuffer command{};
+  VkFence copyFence{},returnFence{};
+  ldgf_fsr_source_pin::Pin<IDirect3DSurface9,ID3D9VkInteropTexture> pin;
+  IDirect3DSurface9* borrowed=nullptr;
+  ldgf_fsr_async::Ticket ticket{};
+  bool submitted=false,returnQueued=false,copyReady=false,used=false;
+ };
+ Device dxvk_;
+ VkInstance instance_{};
+ VkPhysicalDevice physical_{};
+ VkDevice device_{};
+ VkQueue queue_{};
+ uint32_t family_=0,width_=0,height_=0;
+ VkFormat format_=VK_FORMAT_UNDEFINED;
+ VkCommandPool pool_{};
+ VkPhysicalDeviceMemoryProperties memory_{};
+ ldgf_fsr_async::Ring ring_{};
+ std::array<Slot,ldgf_fsr_async::slots> slots_{};
+ uint32_t attempts_=0,captured_=0,dropped_=0,retired_=0;
+ bool failed_=false,ambiguous_=false;
+#define PROC(x) PFN_##x x=nullptr
+ PROC(vkCreateCommandPool);PROC(vkDestroyCommandPool);
+ PROC(vkAllocateCommandBuffers);PROC(vkResetCommandBuffer);
+ PROC(vkBeginCommandBuffer);PROC(vkEndCommandBuffer);
+ PROC(vkCreateImage);PROC(vkDestroyImage);
+ PROC(vkGetImageMemoryRequirements);PROC(vkAllocateMemory);
+ PROC(vkFreeMemory);PROC(vkBindImageMemory);
+ PROC(vkCreateFence);PROC(vkDestroyFence);PROC(vkResetFences);
+ PROC(vkQueueSubmit);PROC(vkGetFenceStatus);
+ PROC(vkCmdPipelineBarrier);PROC(vkCmdCopyImage);
+#undef PROC
+ void init(IDirect3DDevice9* d) {
+  ldgf_depth::require(SUCCEEDED(d->QueryInterface(
+      __uuidof(ID3D9VkInteropDevice),
+      reinterpret_cast<void**>(dxvk_.put())))&&dxvk_.p,
+      "async Present requires DXVK interop");
+  dxvk_->GetVulkanHandles(&instance_,&physical_,&device_);
+  dxvk_->GetSubmissionQueue(&queue_,nullptr,&family_);
+  ldgf_depth::require(instance_&&physical_&&device_&&queue_,
+                      "async Present native queue unavailable");
+  // Wine/DXVK need not have loaded a vulkan-1.dll module yet.
+  HMODULE loader=LoadLibraryW(L"vulkan-1.dll");
+  ldgf_depth::require(loader!=nullptr,"async Vulkan loader unavailable");
+  const auto gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+      GetProcAddress(loader,"vkGetInstanceProcAddr"));
+  ldgf_depth::require(gipa!=nullptr,"async Vulkan instance proc absent");
+  const auto gdpa=reinterpret_cast<PFN_vkGetDeviceProcAddr>(
+      gipa(instance_,"vkGetDeviceProcAddr"));
+  ldgf_depth::require(gdpa!=nullptr,"async Vulkan device proc absent");
+#define LOAD(x) x=reinterpret_cast<PFN_##x>(gdpa(device_,#x));ldgf_depth::require(x!=nullptr,#x)
+  LOAD(vkCreateCommandPool);LOAD(vkDestroyCommandPool);
+  LOAD(vkAllocateCommandBuffers);LOAD(vkResetCommandBuffer);
+  LOAD(vkBeginCommandBuffer);LOAD(vkEndCommandBuffer);
+  LOAD(vkCreateImage);LOAD(vkDestroyImage);
+  LOAD(vkGetImageMemoryRequirements);LOAD(vkAllocateMemory);
+  LOAD(vkFreeMemory);LOAD(vkBindImageMemory);
+  LOAD(vkCreateFence);LOAD(vkDestroyFence);LOAD(vkResetFences);
+  LOAD(vkQueueSubmit);LOAD(vkGetFenceStatus);
+  LOAD(vkCmdPipelineBarrier);LOAD(vkCmdCopyImage);
+#undef LOAD
+  const auto props=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+      gipa(instance_,"vkGetPhysicalDeviceMemoryProperties"));
+  ldgf_depth::require(props!=nullptr,"async physical memory proc absent");
+  props(physical_,&memory_);
+  VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  poolInfo.queueFamilyIndex=family_;
+  poolInfo.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+  ldgf_depth::check(vkCreateCommandPool(device_,&poolInfo,nullptr,&pool_),
+                    "async command pool");
+  VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  ai.commandPool=pool_;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  ai.commandBufferCount=ldgf_fsr_async::slots;
+  std::array<VkCommandBuffer,ldgf_fsr_async::slots> commands{};
+  ldgf_depth::check(vkAllocateCommandBuffers(device_,&ai,commands.data()),
+                    "async command buffers");
+  for(size_t i=0;i<slots_.size();++i)slots_[i].command=commands[i];
+ }
+ uint32_t memoryType(uint32_t mask) const {
+  for(uint32_t i=0;i<memory_.memoryTypeCount;++i)
+   if((mask&(1u<<i))&&
+      (memory_.memoryTypes[i].propertyFlags&
+       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)==VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+    return i;
+  throw std::runtime_error("async private image device memory unavailable");
+ }
+ void allocate(VkFormat format,uint32_t width,uint32_t height) {
+  ldgf_depth::require(width>=64u&&height>=64u&&width<=2560u&&height<=1440u,
+                      "async source dimensions refused");
+  ldgf_depth::require(format==VK_FORMAT_B8G8R8A8_UNORM||
+                      format==VK_FORMAT_R8G8B8A8_UNORM,
+                      "async source format refused");
+  width_=width;height_=height;format_=format;
+  for(auto& slot:slots_) {
+   VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+   ci.imageType=VK_IMAGE_TYPE_2D;ci.format=format;
+   ci.extent={width,height,1};ci.mipLevels=1;ci.arrayLayers=1;
+   ci.samples=VK_SAMPLE_COUNT_1_BIT;ci.tiling=VK_IMAGE_TILING_OPTIMAL;
+   ci.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|
+            VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+   ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+   ldgf_depth::check(vkCreateImage(device_,&ci,nullptr,&slot.privateImage),
+                     "async private image");
+   VkMemoryRequirements req{};
+   vkGetImageMemoryRequirements(device_,slot.privateImage,&req);
+   VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+   a.allocationSize=req.size;a.memoryTypeIndex=memoryType(req.memoryTypeBits);
+   ldgf_depth::check(vkAllocateMemory(device_,&a,nullptr,&slot.privateMemory),
+                     "async private image memory");
+   ldgf_depth::check(vkBindImageMemory(device_,slot.privateImage,
+                                      slot.privateMemory,0),"async image bind");
+   VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+   ldgf_depth::check(vkCreateFence(device_,&fi,nullptr,&slot.copyFence),
+                     "async copy fence");
+   ldgf_depth::check(vkCreateFence(device_,&fi,nullptr,&slot.returnFence),
+                     "async DXVK return fence");
+  }
+ }
+ void barrier(VkCommandBuffer cmd,VkImage image,VkImageLayout old,
+              VkImageLayout next,VkAccessFlags from,VkAccessFlags to,
+              VkPipelineStageFlags src,VkPipelineStageFlags dst) {
+  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  b.oldLayout=old;b.newLayout=next;b.srcAccessMask=from;b.dstAccessMask=to;
+  b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+  b.image=image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+  vkCmdPipelineBarrier(cmd,src,dst,0,0,nullptr,0,nullptr,1,&b);
+ }
+ void record(Slot& s,VkImage source) {
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  ldgf_depth::check(vkBeginCommandBuffer(s.command,&bi),
+                    "async present begin");
+  barrier(s.command,s.privateImage,VK_IMAGE_LAYOUT_UNDEFINED,
+          VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,0,VK_ACCESS_TRANSFER_WRITE_BIT,
+          VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
+  VkImageCopy c{};
+  c.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+  c.dstSubresource=c.srcSubresource;c.extent={width_,height_,1};
+  vkCmdCopyImage(s.command,source,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                 s.privateImage,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&c);
+  barrier(s.command,s.privateImage,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+          VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,
+          VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  ldgf_depth::check(vkEndCommandBuffer(s.command),"async present end");
+ }
+ bool pollSlot(Slot& s) {
+  if(!s.submitted)return true;
+  const VkResult copy=vkGetFenceStatus(device_,s.copyFence);
+  if(copy==VK_NOT_READY)return false;
+  ldgf_depth::check(copy,"async copy completion");
+  if(!s.copyReady){
+   ldgf_depth::require(ring_.copyFence(s.ticket,ldgf_fsr_async::Fence::Signaled),
+                       "async copy ticket mismatch");
+   s.copyReady=true;
+  }
+  if(!s.returnQueued)return false;
+  const VkResult returned=vkGetFenceStatus(device_,s.returnFence);
+  if(returned==VK_NOT_READY)return false;
+  ldgf_depth::check(returned,"async DXVK return marker");
+  if(!dxvk_->WaitForResource(s.borrowed,D3DLOCK_DONOTWAIT))return false;
+  ldgf_depth::require(ring_.discardCompleted(s.ticket),
+                      "async source owner retirement refused");
+  s.pin.release();
+  s.borrowed=nullptr;
+  s.submitted=s.returnQueued=s.copyReady=false;
+  ++retired_;
+  return true;
+ }
+ void destroy() noexcept {
+  if(!device_)return;
+  for(auto& s:slots_){
+   if(s.copyFence&&vkDestroyFence)vkDestroyFence(device_,s.copyFence,nullptr);
+   if(s.returnFence&&vkDestroyFence)vkDestroyFence(device_,s.returnFence,nullptr);
+   if(s.privateImage&&vkDestroyImage)vkDestroyImage(device_,s.privateImage,nullptr);
+   if(s.privateMemory&&vkFreeMemory)vkFreeMemory(device_,s.privateMemory,nullptr);
+   s.pin.release();
+  }
+  if(pool_&&vkDestroyCommandPool)vkDestroyCommandPool(device_,pool_,nullptr);
+ }
+public:
+ Capture()=default;
+ Capture(const Capture&)=delete;
+ Capture& operator=(const Capture&)=delete;
+ ~Capture(){
+  // The Host must detach/leak this whole object if the VkDevice is no
+  // longer known live or any native submission/return is ambiguous.
+  if(!ambiguous_&&!ring_.occupied())destroy();
+ }
+ bool poll() noexcept {
+  if(!device_||ambiguous_)return !ambiguous_&&ring_.occupied()==0;
+  try{
+   for(auto& slot:slots_)pollSlot(slot);
+   return ring_.occupied()==0;
+  }catch(...){failed_=ambiguous_=true;return false;}
+ }
+ Outcome beforePresent(IDirect3DDevice9* d,uint32_t generation,
+                       uint32_t ordinal,uint32_t uid) noexcept {
+  if(failed_||attempts_>=MaxObservations)return Outcome::Disabled;
+  try{
+   ldgf_depth::require(d&&generation&&ordinal&&uid,
+                       "async Present invalid observation");
+   if(!device_)init(d);
+   poll();
+   ldgf_depth::require(!failed_,"async source polling failed");
+   const ldgf_fsr_async::Identity key{
+     generation,ordinal,uid,
+     static_cast<uint64_t>(reinterpret_cast<uintptr_t>(device_)),
+     static_cast<uint64_t>(reinterpret_cast<uintptr_t>(queue_))};
+   const auto ticket=ring_.reserve(key);
+   if(!ticket){
+    if(ring_.occupied()==ldgf_fsr_async::slots&&ring_.skipAtCapacity(key)){
+     ++attempts_;++dropped_;return Outcome::Dropped;
+    }
+    throw std::runtime_error("async source lease refused");
+   }
+   auto& s=slots_[ticket.slot];
+   ldgf_depth::require(!s.submitted,"async source slot reused too early");
+   if(s.used){
+    ldgf_depth::check(vkResetFences(device_,1,&s.copyFence),
+                      "async copy fence rearm");
+    ldgf_depth::check(vkResetFences(device_,1,&s.returnFence),
+                      "async return fence rearm");
+    ldgf_depth::check(vkResetCommandBuffer(s.command,0),
+                      "async command rearm");
+   }
+   Surface surface;
+   ldgf_depth::require(SUCCEEDED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,
+                                                surface.put()))&&surface.p,
+                       "async primary backbuffer absent");
+   Texture texture;
+   ldgf_depth::require(SUCCEEDED(surface.p->QueryInterface(
+      __uuidof(ID3D9VkInteropTexture),
+      reinterpret_cast<void**>(texture.put())))&&texture.p,
+      "async native backbuffer absent");
+   VkImage native{};
+   VkImageLayout layout=VK_IMAGE_LAYOUT_UNDEFINED;
+   VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+   ldgf_depth::require(SUCCEEDED(texture->GetVulkanImageInfo(
+      &native,&layout,&info))&&native,
+      "async source image identity absent");
+   ldgf_depth::require(info.imageType==VK_IMAGE_TYPE_2D&&
+      info.extent.depth==1&&info.samples==VK_SAMPLE_COUNT_1_BIT&&
+      info.mipLevels==1&&info.arrayLayers==1&&
+      (info.usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0&&
+      layout!=VK_IMAGE_LAYOUT_UNDEFINED,
+      "async incompatible source properties");
+   if(!width_)allocate(info.format,info.extent.width,info.extent.height);
+   ldgf_depth::require(width_==info.extent.width&&
+      height_==info.extent.height&&format_==info.format,
+      "async source changed size/format during lease");
+   ldgf_depth::require(s.pin.hold(surface.p,texture.p),
+                       "async source COM pin refused");
+   s.borrowed=surface.p;s.ticket=ticket;s.used=true;
+   record(s,native);
+   const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+   dxvk_->TransitionTextureLayout(texture.p,&range,layout,
+                                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+   dxvk_->FlushRenderingCommands(); // CS thread drain, not a GPU wait
+   VkSubmitInfo copy{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   copy.commandBufferCount=1;copy.pCommandBuffers=&s.command;
+   dxvk_->LockSubmissionQueue();
+   s.submitted=true; // even a failed submission must be quarantined
+   const VkResult submitted=vkQueueSubmit(queue_,1,&copy,s.copyFence);
+   dxvk_->ReleaseSubmissionQueue();
+   ldgf_depth::check(submitted,"async native source submit");
+   ldgf_depth::require(ring_.submitted(ticket,true),
+                       "async source ring submit refused");
+   dxvk_->TransitionTextureLayout(texture.p,&range,
+      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,layout);
+   dxvk_->FlushRenderingCommands();
+   VkSubmitInfo marker{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   dxvk_->LockSubmissionQueue();
+   const VkResult marked=vkQueueSubmit(queue_,1,&marker,s.returnFence);
+   dxvk_->ReleaseSubmissionQueue();
+   ldgf_depth::check(marked,"async DXVK return marker");
+   s.returnQueued=true;
+   ++attempts_;++captured_;
+   return Outcome::Captured;
+  }catch(...){
+   failed_=true;
+   // The command may already be queued or the DXVK restore may be
+   // uncertain. Do not touch the device/resource owner at Reset.
+   ambiguous_=ring_.occupied()!=0;
+   return Outcome::Refused;
+  }
+ }
+ bool drained() const noexcept{return !ambiguous_&&ring_.occupied()==0;}
+ bool exhausted()const noexcept{return attempts_>=MaxObservations;}
+ bool failed()const noexcept{return failed_;}
+ uint32_t captures()const noexcept{return captured_;}
+ uint32_t drops()const noexcept{return dropped_;}
+ uint32_t retired()const noexcept{return retired_;}
+ uint32_t outstanding()const noexcept{return ring_.occupied();}
+};
+} // namespace ldgf_fsr_async_present
