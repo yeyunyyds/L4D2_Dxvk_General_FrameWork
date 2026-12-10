@@ -297,6 +297,12 @@ void pollAsyncPresent(State& s) noexcept {
    "LDGF_ASYNC_COLOR_SUMMARY device=%u generation=%u captured=%u dropped=%u retired=%u outstanding=0 source_qualified=0 sdk_dispatch=0\n",
    s.id,s.generation,s.asyncPresent->captures(),
    s.asyncPresent->drops(),s.asyncPresent->retired());
+  // This callback still owns a live VkDevice. All native copies and
+  // returns have retired: promptly destroy private GPU allocations
+  // instead of leaking them at a later DeviceDestroy callback.
+  delete s.asyncPresent;
+  s.asyncPresent=nullptr;
+  s.asyncDisabled=true;
  }
 }
 #endif
