@@ -4,7 +4,7 @@ import unittest
 import tempfile
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name, new_mesh, encode_cache, replay_poses, model_candidates, cache_weights_eligible, read_log, mdl_revision_probe
+from semantic_geometry_probe import geometry, vvd_vertices, singular, safe_name, new_mesh, encode_cache, replay_poses, model_candidates, cache_weights_eligible, read_log, mdl_revision_probe, probe_v53_legacy_layout
 
 def put(data, offset, fmt, *values):
     struct.pack_into("<"+fmt,data,offset,*values)
@@ -29,6 +29,19 @@ class GeometryTests(unittest.TestCase):
             put(vtx,98+i*9+4,"H",i)
         put(vtx,125,"3H",0,1,2);put(vtx,131,"4IHB2I",3,0,3,0,1,1,0,0)
         mesh=new_mesh()
+        # Deliberately version-bump a synthetic v49-compatible fixture.
+        # Passing this probe is NOT an admission of arbitrary real v53 assets.
+        v53=bytearray(mdl)
+        put(v53,4,"I",53)
+        hypothesis=probe_v53_legacy_layout(v53,vvd,vtx,123,1)
+        self.assertEqual(hypothesis["legacy_layout_walk"],"passed")
+        self.assertFalse(hypothesis["geometry_eligible"])
+        self.assertFalse(hypothesis["live_resource_verified"])
+        with self.assertRaisesRegex(ValueError,"unsupported MDL version"):
+            geometry(v53,vvd,vtx,123)
+        hypothesis_bad=probe_v53_legacy_layout(v53,vvd,vtx,123,2)
+        self.assertEqual(hypothesis_bad["legacy_layout_walk"],"rejected")
+        self.assertFalse(hypothesis_bad["geometry_eligible"])
         geo,bind=geometry(mdl,vvd,vtx,123,mesh)
         blob=encode_cache(123,["12"*32,"34"*32,"56"*32],mesh,bind)
         self.assertEqual(len(blob),124+48+3*44+28+3*4)
