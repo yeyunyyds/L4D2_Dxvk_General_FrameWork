@@ -627,3 +627,42 @@ same-frame world depth, native motion vectors, official FSR3 Dispatch,
 or GPU performance under L4D2/DWM/driver and anti-cheat conditions.
 Those require a separate game-side validation gate. Production
 Host/LDB and the main branch remain unchanged.
+
+## Four-way original-Present admission comparison PASS
+
+[CI 48529647207](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48529647207)
+passed Windows Host compilation, six-paired-Present gate regressions,
+all 16 independent DXVK/Wine/llvmpipe runtime sessions, resource
+retirement, Vulkan Validation and strict four-way Host receipt
+comparison. The Host observed-Present variant does **not** inject
+or repeat any game Present, and the first native lease corresponds
+to physical application Present **7**, with 24/24 resources retired.
+
+| Copy-lock frame 2, median of 2 runs | Fast marker | Marker |
+| --- | ---: | ---: |
+| Cold start | 4,636.3 us | 53,963.75 us |
+| Idle only (six 8 ms intervals) | 5,200.95 us | 49.8 us |
+| Pre-Host six D3D9 Presents | 29.85 us | 52.7 us |
+| **Six verified original Host Presents** | **37.4 us** | **49.65 us** |
+
+For Fast Marker, elapsed-time-only waiting did not remove the
+recurring frame-2 multi-millisecond queue-lock outlier, while
+both actual D3D9 Present strategies did in this test. Marker
+results were more variable, and the small two-run samples plus
+software Vulkan environment prohibit causal conclusions about
+hardware performance. CPU timings reflect queue-lock wall-clock
+durations, not graphics FPS.
+
+**Research decision:** retain the observed-six-original-Presents
+gate as a separately compiled, runtime-default-off candidate.
+The conservative and Fast Marker owner-return modes, both native
+fences, device/queue identity, and Reset quarantine stay intact.
+Do not add extra Presents or remove `LockSubmissionQueue`.
+Do not merge this into production LDB or treat the acquired
+backbuffer as a certified pre-HUD main-world source.
+
+The next independent gating requirement is a genuine game-render
+source boundary that can tie an authoritative world Color and
+Depth pair to the same camera/Present UID, and then qualify motion
+inputs. No official FSR3 Context Dispatch is possible solely on
+the back of these synthetic, after-HUD Present color tests.
