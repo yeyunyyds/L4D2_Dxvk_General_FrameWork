@@ -554,34 +554,48 @@ def mdl_revision_probe(m, v, x, expected_checksum):
     }
 
 def probe_v53_legacy_layout(mdl, vvd, vtx, ck, observed_bones):
-    """Diagnostic only: can legacy offsets explain the actual v53 bytes?
+    """Read-only v53-v49 layout hypothesis; never an asset admission.
 
-    Rewrites the version in an ephemeral copy to exercise the v49 parser.
-    Never returns a mesh/cache, never changes the model on disk, and never
-    changes validated_lod0 / SHA256 admission.
+    Distinguishes actual legacy-field traversal from Observer bone-count
+    agreement. The version is patched only in a temporary in-memory copy.
     """
     report={"actual_mdl_version":53,"hypothesis":"v49 offset/layout equivalence",
             "legacy_layout_probe_only":True,"geometry_eligible":False,
-            "live_resource_verified":False}
+            "live_resource_verified":False,"observed_bones":observed_bones,
+            "legacy_layout_walk":"rejected",
+            "legacy_layout_without_bone_agreement":"not_attempted"}
     try:
         require(mdl[:4]==b"IDST" and uint(mdl,4)==53 and uint(mdl,8)==ck,
                 "v53 header identity")
-        require(uint(mdl,156)==observed_bones, "v53 bone field mismatch")
+        legacy_bones=uint(mdl,156)
+        report["legacy_header_bones_hint"]=legacy_bones
+        report["legacy_header_bones_match_observer"]=(legacy_bones==observed_bones)
+        # These are candidate offset matches, not a validated v53 schema.
+        report["nearby_observed_bones_offset_hints"]=[
+            p for p in range(144,min(len(mdl)-3,196),4)
+            if uint(mdl,p)==observed_bones]
         require(vvd[:4]==b"IDSV" and uint(vvd,8)==ck,"v53 VVD identity")
         require(uint(vtx,16)==ck,"v53 VTX identity")
         probe=bytearray(mdl)
         struct.pack_into("<I",probe,4,49)
-        # No mesh export: even a successful walk does not prove v53 fields
-        # retain the same semantics as v49.
-        geometry_info, bind = geometry(probe,vvd,vtx,ck)
-        require(geometry_info["bones"]==observed_bones, "v53 bone count")
+        # Evaluate the binary layout even if the legacy bone field
+        # disagrees. A failed geometry walk is independent evidence of
+        # structural incompatibility; a pass is still not validation.
+        try:
+            geo, _ = geometry(probe,vvd,vtx,ck)
+            report.update({"legacy_layout_without_bone_agreement":"passed",
+                "referenced_vertices_hint":geo["referenced_vertices"],
+                "lods_hint":geo["lods"],
+                "variant_count_hint":len(geo["variants"])})
+        except (ValueError,KeyError,IndexError,struct.error) as exc:
+            report.update({"legacy_layout_without_bone_agreement":"rejected",
+                "layout_rejection_reason":str(exc)})
+        require(legacy_bones==observed_bones,"v53 bone field mismatch")
+        require(report["legacy_layout_without_bone_agreement"]=="passed",
+                report.get("layout_rejection_reason","v53 layout rejected"))
         report.update({"legacy_layout_walk":"passed",
-            "observed_bones":observed_bones,
-            "referenced_vertices_hint":geometry_info["referenced_vertices"],
-            "lods_hint":geometry_info["lods"],
-            "variant_count_hint":len(geometry_info["variants"]),
             "reason":"compatibility hypothesis only; independent v53 field proofs missing"})
-    except (ValueError, KeyError, IndexError, struct.error) as exc:
+    except (ValueError,KeyError,IndexError,struct.error) as exc:
         report.update({"legacy_layout_walk":"rejected","reason":str(exc)})
     return report
 
