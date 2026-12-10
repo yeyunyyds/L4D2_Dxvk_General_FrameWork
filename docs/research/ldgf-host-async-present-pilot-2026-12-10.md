@@ -270,3 +270,43 @@ There is intentionally no benchmark PASS threshold based on
 elapsed time because Wine/llvmpipe scheduler variance is large.
 No result should be interpreted as a measured L4D2 FPS uplift
 without genuine in-game instrumentation and A/B runs.
+
+## Measured DXVK busy-query CPU cost: validated two-mode run
+
+[CI 48519487679](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48519487679)
+fully passed both real-Host synthetic D3D9/DXVK variants on
+Wine/Mesa llvmpipe, including 24/24 source owners retired and Vulkan
+validation. The CPU-stage receipt measured:
+
+| 24 captured frames, synthetic llvmpipe | Marker | Fast marker |
+| --- | ---: | ---: |
+| `dxvk_busy_query_calls` | 24 | 0 |
+| `dxvk_busy_query_us` | 7,444 | 0 |
+| `poll_cpu_us` | 7,998 | 553 |
+| `copy_lock_us` | 103,960 | 5,514 |
+| `copy_submit_us` | 414 | 438 |
+| `source_flush_us` | 3,032 | 2,859 |
+| `return_flush_us` | 1,085 | 1,354 |
+| `marker_lock_us` | 326 | 339 |
+| `marker_submit_us` | 156 | 163 |
+
+The query removal is directly proven by **24 vs 0 calls**, not inferred
+from queue-lock timing. Under these synthetic conditions, the
+`WaitForResource(D3DLOCK_DONOTWAIT)` calls consumed 7.444 ms total,
+approximately **0.310 ms per captured frame**, and total CPU polling
+fell from 7.998 ms to 0.553 ms. No explicit GPU wait was added, and
+the source owners retired in each mode.
+
+However, `copy_lock_us` varied by an order of magnitude across
+different processes even in earlier CI A/B runs. This cannot be
+attributed to fast marker without accounting for DXVK/Wine cache,
+startup state, llvmpipe scheduler and source availability. We are
+therefore extending CI to an **ABBA crossover** (marker, fast, fast,
+marker), each with a fresh Wine prefix and same 36 Present workload.
+It retains the four audited Host trace files for limited-time
+research comparison. No percentage FPS uplift or production perf
+claim is justified from this synthetic experiment.
+
+The independent next blocker remains genuine in-game same-frame
+Color+Depth semantics and native Motion Vector quality, **not**
+another form of Vulkan Fence waiting.
