@@ -46,10 +46,10 @@ class Capture {
  std::array<Slot,ldgf_fsr_async::slots> slots_{};
  uint32_t attempts_=0,captured_=0,dropped_=0,retired_=0;
  uint32_t copyNotReady_=0,returnNotReady_=0,dxvkStillBusy_=0;
- uint32_t markerRetireWhileBusy_=0;
+ uint32_t markerRetireWhileBusy_=0,skippedDXVKBusyProbe_=0;
  uint64_t sourceFlushNs_=0,copyLockNs_=0,copySubmitNs_=0;
  uint64_t returnFlushNs_=0,markerLockNs_=0,markerSubmitNs_=0;
- bool markerRetire_=false;
+ bool markerRetire_=false,fastMarkerRetire_=false;
  using Clock=std::chrono::steady_clock;
  static uint64_t elapsedNs(Clock::time_point earlier) noexcept {
   return static_cast<uint64_t>(
@@ -241,13 +241,23 @@ class Capture {
   // lockSubmission() synchronizes the internal submission queue before
   // acquiring the graphics queue lock, so a marker after return Flush
   // cannot overtake that restore's Vulkan submission on this queue.
-  const bool idle=dxvk_->WaitForResource(s.borrowed,D3DLOCK_DONOTWAIT);
-  if(!idle){
-   ++dxvkStillBusy_;
-   if(!markerRetire_){
-    s.waiting=Waiting::DXVKResource;return false;
+  // Fast-marker experiment omits this *additional* D3D9 resource-busy
+  // query. DXVK WaitForResource(DONOTWAIT) is not free: it can synchronize
+  // the D3D9 command stream or hint a flush despite being nonblocking.
+  // Both native queue fences and DXVK restore completion are already
+  // required above; this mode never infers whether later DXVK work
+  // currently uses the backbuffer.
+  if(fastMarkerRetire_){
+   ++skippedDXVKBusyProbe_;
+  }else{
+   const bool idle=dxvk_->WaitForResource(s.borrowed,D3DLOCK_DONOTWAIT);
+   if(!idle){
+    ++dxvkStillBusy_;
+    if(!markerRetire_){
+     s.waiting=Waiting::DXVKResource;return false;
+    }
+    ++markerRetireWhileBusy_;
    }
-   ++markerRetireWhileBusy_;
   }
   ldgf_depth::require(ring_.discardCompleted(s.ticket),
                       "async source owner retirement refused");
@@ -270,7 +280,8 @@ class Capture {
   if(pool_&&vkDestroyCommandPool)vkDestroyCommandPool(device_,pool_,nullptr);
  }
 public:
- explicit Capture(bool markerRetire=false):markerRetire_(markerRetire){}
+ explicit Capture(bool markerRetire=false,bool fastMarkerRetire=false):
+   markerRetire_(markerRetire),fastMarkerRetire_(markerRetire&&fastMarkerRetire){}
  Capture(const Capture&)=delete;
  Capture& operator=(const Capture&)=delete;
  ~Capture(){
@@ -481,6 +492,10 @@ public:
  bool markerRetirement()const noexcept{return markerRetire_;}
  uint32_t markerRetiresWhileBusy()const noexcept {
   return markerRetireWhileBusy_;
+ }
+ bool fastMarkerRetirement()const noexcept{return fastMarkerRetire_;}
+ uint32_t skippedDXVKBusyProbes()const noexcept{
+  return skippedDXVKBusyProbe_;
  }
  // CPU wall-clock only (not GPU execution time). Report each stage
  // separately; a queue-lock operation can internally synchronize DXVK.
