@@ -9,6 +9,7 @@
 #include "fsr_source_pin.h"
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <stdexcept>
 
 namespace ldgf_fsr_async_present {
@@ -44,6 +45,7 @@ class Capture {
  bool failed_=false,ambiguous_=false;
  bool awaitingPresent_=false;
  uint32_t awaitingUid_=0;
+ char refusal_[128]{"none"};
 #define PROC(x) PFN_##x x=nullptr
  PROC(vkCreateCommandPool);PROC(vkDestroyCommandPool);
  PROC(vkAllocateCommandBuffers);PROC(vkResetCommandBuffer);
@@ -250,6 +252,25 @@ public:
    acquired=ticket;
    auto& s=slots_[ticket.slot];
    ldgf_depth::require(!s.submitted,"async source slot reused too early");
+   // Do not trust an unchanged Host deviceId or a borrowed source image
+   // handle to identify the same native VkDevice after a wrapper swap.
+   // Validate the live interop device/queue before every source borrow.
+   Device live;
+   ldgf_depth::require(SUCCEEDED(d->QueryInterface(
+       __uuidof(ID3D9VkInteropDevice),
+       reinterpret_cast<void**>(live.put())))&&live.p,
+       "async current DXVK interop unavailable");
+   VkInstance actualInstance{};
+   VkPhysicalDevice actualPhysical{};
+   VkDevice actualDevice{};
+   VkQueue actualQueue{};
+   uint32_t actualFamily=0;
+   live->GetVulkanHandles(&actualInstance,&actualPhysical,&actualDevice);
+   live->GetSubmissionQueue(&actualQueue,nullptr,&actualFamily);
+   ldgf_depth::require(actualInstance==instance_&&
+       actualPhysical==physical_&&actualDevice==device_&&
+       actualQueue==queue_&&actualFamily==family_,
+       "async native device or submission queue changed");
    if(s.used){
     ldgf_depth::check(vkResetFences(device_,1,&s.copyFence),
                       "async copy fence rearm");
