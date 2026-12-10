@@ -4,6 +4,7 @@
 // The output remains private GPU memory and is NOT an FSR3 input lease.
 #include "depth_gpu.h"
 #include "fsr_source_pin.h"
+#include "fsr_source_return_gate.h"
 #include "host_fsr_inputs_spirv.h"
 // Input-stage SPIR-V is embedded in the isolated pilot binary. The private
 // snapshot alone does not execute this shader or establish FSR3 input leases.
@@ -29,6 +30,7 @@ class Snapshot {
  // Keep both owners alive until the copy fence has retired. No automatic
  // Pin destructor Release on an ambiguous GPU submission.
  ldgf_fsr_source_pin::Pin<IDirect3DSurface9,ID3D9VkInteropTexture> colorPin,depthPin;
+ ldgf_fsr_return::Gate sourceReturn;
  VkInstance instance{};
  VkPhysicalDevice physical{};
  VkDevice device{};
@@ -234,22 +236,25 @@ public:
  // Never poll an expired VkDevice and never infer success from VK_NOT_READY.
  // This only makes an already-submitted private copy safe to destroy.
  bool pollRetiredFence() noexcept {
-  if(!pending)return true;
+  if(!pending)return sourceReturn.canRetire(false);
   if(!device||!fence||!vkGetFenceStatus)return false;
   if(vkGetFenceStatus(device,fence)!=VK_SUCCESS)return false;
-  pending=false;return true;
+  pending=false;return sourceReturn.canRetire(false);
  }
- bool gpuPending() const noexcept {return pending;}
+ bool gpuPending() const noexcept {return !sourceReturn.canRetire(pending);}
  Snapshot()=default;
  Snapshot(const Snapshot&)=delete;
  Snapshot& operator=(const Snapshot&)=delete;
  ~Snapshot(){
+  // A private-copy fence alone cannot certify a DXVK layout restoration.
+  // Keep every source COM reference and all private Vulkan allocations
+  // quarantined if the DXVK return/wait was interrupted or refused.
+  if(!sourceReturn.canRetire(pending))return;
   if(!device){depthPin.release();colorPin.release();return;}
   // On fence timeout or ambiguous submit, never free images that may
   // still be referenced by the GPU. This single-shot pilot intentionally
   // quarantines the native allocations until VkDevice retirement instead
   // of blocking the D3D9/Present thread on vkQueueWaitIdle.
-  if(pending)return;
   free(privateDepth);free(privateColor);
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
   if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
@@ -292,6 +297,7 @@ public:
   ldgf_depth::check(vkEndCommandBuffer(cmd),"snapshot end");
   auto started=std::chrono::steady_clock::now();
   try {
+   sourceReturn.beginBorrow(); // BEFORE first possibly queued transition
    // Wait until DXVK transitions and previous writes are visible. The
    // private copies are submitted only after both sources are ready.
    dxvk->TransitionTextureLayout(a.interop.p,&a.range,a.layout,
@@ -326,6 +332,7 @@ public:
    if(!colorOnly)
     ldgf_depth::require(dxvk->WaitForResource(b.surface,0),
                         "snapshot restored depth wait");
+   sourceReturn.confirmedReturn(true,true); // Both DXVK return waits passed
   }catch(...){
    // The source restore transitions are serialized onto DXVK's
    // original queue after this attempted copy; never wait unbounded.
