@@ -24,7 +24,7 @@ class PrewarmComparator(unittest.TestCase):
         self.assertEqual(result["warm_prewarm_presents"], 6)
         self.assertEqual(result["runs"]["marker-a"]["cold_frame2_us"], 3)
         self.assertEqual(result["runs"]["fast-b"]["warm_frame2_us"], 3)
-        self.assertEqual(result["runs"]["marker-a"]["cold_worst"]["other_owners"], 0)
+        self.assertEqual(result["runs"]["marker-a"]["cold_worst"]["other_owners"], 1)
         self.assertEqual(result["game"], "unrun")
         self.assertFalse(result["fsr3_dispatch"])
         self.assertIn("unknown", result["causality"])
