@@ -90,6 +90,8 @@ on:
       - 'tests/semantic_fsr_async_fence_cases.cpp'
       - 'tests/semantic_fsr_observed_warmup_cases.cpp'
       - 'tests/semantic_fsr_world_phase_audit_cases.cpp'
+      - 'scripts/verify_ldgf_world_phase.py'
+      - 'tests/test_verify_ldgf_world_phase.py'
       - 'tests/semantic_fsr_source_pin_cases.cpp'
       - 'tests/semantic_fsr_source_return_cases.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
@@ -159,6 +161,8 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -pedantic -Werror tests/semantic_fsr_world_phase_audit_cases.cpp -o /tmp/ldgf-world-phase-audit
           /tmp/ldgf-world-phase-audit
+      - name: Refuse false native world/depth phase authority in synthetic transcript
+        run: python -m unittest discover -s tests -p test_verify_ldgf_world_phase.py -v
       - name: Verify fail-closed Host async color log accounting
         run: python -m unittest discover -s tests -p test_analyze_ldgf_async_color.py -v
       - name: Verify four-run DXVK Host ABBA source ownership and timing summary
@@ -755,6 +759,24 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/host-extension-async-observed -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON -DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON -DLDGF_HOST_FSR_ASYNC_FAST_MARKER=ON -DLDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP=ON
           cmake --build build/host-extension-async-observed --config Release --target LDBHostExtension host_extension_test --parallel
+      - name: Compile independent observational world-phase Host audit
+        run: |
+          cmake -S tools/host_extension -B build/host-extension-world-phase -A x64 -DVULKAN_HEADERS="${{ github.workspace }}/vulkan-headers" -DHOST_GENERATED="${{ github.workspace }}/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_ASYNC_PRESENT=ON -DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON -DLDGF_HOST_FSR_ASYNC_FAST_MARKER=ON -DLDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON
+          cmake --build build/host-extension-world-phase --config Release --target LDBHostExtension host_extension_test --parallel
+      - name: Verify world-phase audit defaults off and requires runtime opt-in
+        shell: pwsh
+        run: |
+          $dll=(Resolve-Path build/host-extension-world-phase/Release/LDBHostExtension.dll).Path
+          $log='build/host-extension-world-phase/Release/LDGFHost.log'
+          $env:LDGF_HOST_FSR_WORLD_PHASE_AUDIT='0'
+          & build/host-extension-world-phase/Release/host_extension_test.exe $dll
+          if ($LASTEXITCODE -ne 0) { throw 'Disabled phase audit changed Host ABI' }
+          if (-not (Select-String -Path $log -Pattern 'LDGF_WORLD_PHASE_CONFIG compiled=1 enabled=0 ' -Quiet)) { throw 'Audit accidentally enabled by default' }
+          $env:LDGF_HOST_FSR_WORLD_PHASE_AUDIT='1'
+          & build/host-extension-world-phase/Release/host_extension_test.exe $dll
+          if ($LASTEXITCODE -ne 0) { throw 'Enabled phase audit changed Host ABI' }
+          if (-not (Select-String -Path $log -Pattern 'LDGF_WORLD_PHASE_CONFIG compiled=1 enabled=1 ' -Quiet)) { throw 'Explicit audit opt-in missing' }
+          $env:LDGF_HOST_FSR_WORLD_PHASE_AUDIT='0'
       - name: Verify observed warmup needs independent runtime opt-in
         shell: pwsh
         run: |
@@ -829,10 +851,12 @@ jobs:
           New-Item -ItemType Directory -Force async-host-research/HostPluginsMarker | Out-Null
           New-Item -ItemType Directory -Force async-host-research/HostPluginsFastMarker | Out-Null
           New-Item -ItemType Directory -Force async-host-research/HostPluginsObserved | Out-Null
+          New-Item -ItemType Directory -Force async-host-research/HostPluginsWorldPhase | Out-Null
           Copy-Item build/host-extension-async-present/Release/LDBHostExtension.dll async-host-research/HostPlugins/
           Copy-Item build/host-extension-async-marker/Release/LDBHostExtension.dll async-host-research/HostPluginsMarker/
           Copy-Item build/host-extension-async-fast/Release/LDBHostExtension.dll async-host-research/HostPluginsFastMarker/
           Copy-Item build/host-extension-async-observed/Release/LDBHostExtension.dll async-host-research/HostPluginsObserved/
+          Copy-Item build/host-extension-world-phase/Release/LDBHostExtension.dll async-host-research/HostPluginsWorldPhase/
           Copy-Item docs/research/ldgf-host-async-present-pilot-2026-12-10.md async-host-research/EXPERIMENT.md
           Copy-Item scripts/analyze_ldgf_async_color.py async-host-research/
       - uses: actions/upload-artifact@v4
