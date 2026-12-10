@@ -28,7 +28,7 @@ void require(bool value,const char* why) {
  if(!value)throw std::runtime_error(why);
 }
 void hr(HRESULT code,const char* why){require(SUCCEEDED(code),why);}
-void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool prewarm) {
+void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool prewarm,bool idleDelay) {
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_PRESENT",L"1")!=FALSE,
          "experimental Host flag");
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_MARKER_RETIRE",L"1")!=FALSE,
@@ -65,6 +65,12 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
  // Host callback or borrowing native Vulkan resources. This separates
  // DXVK's ordinary D3D9 startup from first external submission.
  // The six warmup Presents are never counted as captured Host frames.
+ if(idleDelay){
+  // Time-matched negative control: allow the same six 8ms pacing
+  // intervals, but do NOT render, Present or touch native Vulkan.
+  for(unsigned i=0;i<PrewarmPresents;++i)
+   std::this_thread::sleep_for(std::chrono::milliseconds(8));
+ }
  if(prewarm){
   for(unsigned i=0;i<PrewarmPresents;++i){
    hr(device.get()->Clear(0,nullptr,D3DCLEAR_TARGET,
@@ -113,6 +119,7 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
  std::cout<<"{\"event\":\"host_async_dxvk_fixture_completed\","
           <<"\"presents\":"<<(Observations+ExtraPresents)
           <<",\"prewarm_presents\":"<<(prewarm?PrewarmPresents:0u)
+          <<",\"idle_delay_steps\":"<<(idleDelay?PrewarmPresents:0u)
           <<",\"total_presents\":"<<(Observations+ExtraPresents+
                                        (prewarm?PrewarmPresents:0u))
           <<",\"sdk_dispatch\":false,\"game\":\"unrun\"}\n";
@@ -125,14 +132,16 @@ int wmain(int argc,wchar_t** argv) {
   if(argc<5||argc>7||std::wstring(argv[1])!=L"--dxvk"||
      std::wstring(argv[3])!=L"--host")
    throw std::runtime_error(
-     "usage: --dxvk <x64 d3d9.dll> --host <Host DLL> [--fast-marker] [--prewarm]");
-  bool fast=false,prewarm=false;
+     "usage: --dxvk <x64 d3d9.dll> --host <Host DLL>"
+     " [--fast-marker] [--prewarm|--idle-delay]");
+  bool fast=false,prewarm=false,idleDelay=false;
   for(int i=5;i<argc;++i){
    if(std::wstring(argv[i])==L"--fast-marker"&&!fast)fast=true;
-   else if(std::wstring(argv[i])==L"--prewarm"&&!prewarm)prewarm=true;
-   else throw std::runtime_error("duplicate or unsupported test flag");
+   else if(std::wstring(argv[i])==L"--prewarm"&&!prewarm&&!idleDelay)prewarm=true;
+   else if(std::wstring(argv[i])==L"--idle-delay"&&!idleDelay&&!prewarm)idleDelay=true;
+   else throw std::runtime_error("duplicate or incompatible test flag");
   }
-  run(argv[2],argv[4],fast,prewarm);return 0;
+  run(argv[2],argv[4],fast,prewarm,idleDelay);return 0;
  }catch(const std::exception& e) {
   std::cerr<<"Host DXVK async CI refused: "<<e.what()<<'\n';
   // Preserve any potentially live native owner on a test failure.
