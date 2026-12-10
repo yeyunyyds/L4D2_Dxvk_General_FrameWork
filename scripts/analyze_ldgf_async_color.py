@@ -17,6 +17,7 @@ def read_events(raw: str):
         "LDGF_ASYNC_COLOR": "frame",
         "LDGF_ASYNC_COLOR_CONFIG": "config",
         "LDGF_ASYNC_COLOR_CPU": "cpu",
+        "LDGF_ASYNC_COLOR_LOCK": "lock",
         "LDGF_ASYNC_COLOR_ABORT": "abort",
         "LDGF_ASYNC_COLOR_PRESENT_REFUSED": "present_refused",
         "LDGF_ASYNC_COLOR_SUMMARY": "summary",
@@ -46,6 +47,7 @@ def verify(raw: str):
     frames = [a for k, a in events if k == "frame"]
     configs = [a for k, a in events if k == "config"]
     cpu = [a for k, a in events if k == "cpu"]
+    locks = [a for k, a in events if k == "lock"]
     summaries = [a for k, a in events if k == "summary"]
     stopped = [a for k, a in events if k == "stop"]
     refused = [a for k, a in events if k == "refused"]
@@ -163,6 +165,48 @@ def verify(raw: str):
             )
         if not valid:
             errors.append("copy-lock sample distribution or first-frame receipt invalid")
+    # The lock histogram is not a generic average; each sampled lock
+    # belongs to one specific captured Present, COM source identity and
+    # GPU-owner backlog. Match every observation to the captured frame.
+    captures = [(x["frame"], x["present_uid"])
+                for x in frames
+                if x.get("state") == 1 and
+                isinstance(x.get("frame"), int) and
+                isinstance(x.get("present_uid"), int)]
+    if len(locks) != count_capture:
+        errors.append("missing or duplicate frame-specific queue-lock observations")
+    elif cpu:
+        total_ns = 0
+        durations = []
+        for index, (lock, expected) in enumerate(zip(locks, captures), start=1):
+            ns = lock.get("elapsed_ns")
+            if (lock.get("capture_index") != index or
+                    (lock.get("frame"), lock.get("present_uid")) != expected or
+                    lock.get("device") != device or
+                    lock.get("generation") != generation or
+                    not isinstance(ns, int) or ns < 0 or
+                    lock.get("gpu_duration_measured") != 0 or
+                    lock.get("sdk_dispatch") != 0 or
+                    not isinstance(lock.get("slot"), int) or
+                    not 0 <= lock["slot"] < SLOTS or
+                    not isinstance(lock.get("other_owners"), int) or
+                    not 0 <= lock["other_owners"] < SLOTS):
+                errors.append("copy-lock observation identity, provenance or owner backlog invalid")
+            else:
+                total_ns += ns
+                durations.append(ns)
+        if len(durations) == count_capture and durations:
+            ordered = sorted(durations)
+            def pct(p):
+                return ordered[(len(ordered) * p + 99) // 100 - 1] // 1000
+            ref = cpu[0]
+            if (abs(total_ns // 1000 - ref["copy_lock_us"]) > 1 or
+                    abs(durations[0] // 1000 - ref["copy_lock_first_us"]) > 1 or
+                    ref["copy_lock_max_us"] != max(durations) // 1000 or
+                    ref["copy_lock_p50_us"] != pct(50) or
+                    ref["copy_lock_p95_us"] != pct(95) or
+                    ref["copy_lock_slow1ms"] != sum(ns >= 1000000 for ns in durations)):
+                errors.append("individual lock costs inconsistent with aggregate CPU histogram")
     if cpu and configs:
         busy_calls = cpu[0].get("dxvk_busy_query_calls")
         fast = configs[0].get("fast_marker") == 1
