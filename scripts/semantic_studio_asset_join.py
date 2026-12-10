@@ -23,7 +23,7 @@ def model_name(hex_name):
     try:
         raw=bytes.fromhex(hex_name)
         prefix=raw.split(b"\0",1)[0]
-        if not prefix or any(x for x in raw[len(prefix)+1:] if x):
+        if not prefix or len(prefix)==len(raw) or any(x for x in raw[len(prefix)+1:] if x):
             return None
         return safe_name(prefix.decode("ascii"))
     except (ValueError,UnicodeError):
@@ -40,7 +40,6 @@ def analyze(log_text, geometry_report):
     summary=collections.Counter()
     matches=collections.defaultdict(lambda:collections.Counter())
     pending={}
-    witness_names={}
     for line in log_text.splitlines():
         if "LDGF_HOST event=" in line and any("event="+x in line for x in
             ("present","before_reset","after_reset","destroyed")):
@@ -83,6 +82,10 @@ def analyze(log_text, geometry_report):
             summary["no_unique_model_log_entry"]+=1
             continue
         item=rows[0]
+        # A partial VPK/loose-file scan must not be described as unique.
+        if geometry_report.get("scan_errors"):
+            summary["source_scan_incomplete"]+=1
+            continue
         valid=item.get("status")=="validated_lod0" and len(item.get("matches",[]))==1
         if not valid:
             summary["ambiguous_or_unresolved_asset"]+=1
@@ -111,10 +114,11 @@ def analyze(log_text, geometry_report):
         for (name,ck,hashes),counts in sorted(matches.items())
     ]
     return {
-        "schema":"ldgf-studio-offline-asset-join-v1",
+        "schema":"ldgf-studio-offline-asset-join-v2",
         "scope":"offline local file candidates only; actual game mount, exact loaded bytes and GPU ownership unverified",
         "host_log_sha256":hashlib.sha256(log_text.encode("utf-8")).hexdigest(),
         "geometry_report_log_sha256":geometry_report.get("log_evidence",{}).get("sha256"),
+        "source_scan_errors":len(geometry_report.get("scan_errors",[])),
         "counters":dict(sorted(summary.items())),
         "candidate_models":details,
         "native_live_revision_verified":False,
