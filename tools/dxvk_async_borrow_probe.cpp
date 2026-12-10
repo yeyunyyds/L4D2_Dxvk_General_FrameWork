@@ -103,10 +103,10 @@ struct Slot {
  VkDeviceMemory imageMemory{};
  VkBuffer buffer{};
  VkDeviceMemory bufferMemory{};
- VkFence fence{};
+ VkFence fence{},returnFence{};
  VkCommandBuffer command{};
  void* mapped=nullptr;
- bool initialized=false,pending=false,returnQueued=false;
+ bool initialized=false,pending=false,returnQueued=false,copyReady=false;
  uint32_t frame=0;
  Ticket ticket{};
  Com<IDirect3DSurface9> source; // pinned until BOTH native/copy proof
@@ -179,6 +179,7 @@ struct Session {
   vkcheck(vk.map(device,s.bufferMemory,0,Bytes,0,&s.mapped),"readback map");
   VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   vkcheck(vk.createFence(device,&fence,nullptr,&s.fence),"private copy fence");
+  vkcheck(vk.createFence(device,&fence,nullptr,&s.returnFence),"DXVK return marker fence");
  }
  void barrier(VkCommandBuffer cmd,VkImage image,VkImageLayout from,VkImageLayout to,
               VkAccessFlags src,VkAccessFlags dst,
@@ -254,6 +255,12 @@ struct Session {
   interop->TransitionTextureLayout(s.texture.get(),&range,
      VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,img.layout);
   interop->FlushRenderingCommands();
+  // Separate GPU marker after the DXVK return's command-stream flush.
+  VkSubmitInfo marker{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  interop->LockSubmissionQueue();
+  const VkResult marked=vk.submit(queue,1,&marker,s.returnFence);
+  interop->ReleaseSubmissionQueue();
+  vkcheck(marked,"DXVK return queue marker");
   s.returnQueued=true;
   hasInFlight=true;
  }
@@ -262,12 +269,20 @@ struct Session {
   const auto fence=vk.fenceStatus(device,s.fence);
   if(fence==VK_NOT_READY){++notReady;return false;}
   if(fence!=VK_SUCCESS)throw std::runtime_error("native copy fence failure");
-  if(!ring.copyFence(s.ticket,Fence::Signaled))
-   throw std::runtime_error("invalid producer fence state");
+  if(!s.copyReady){
+   if(!ring.copyFence(s.ticket,Fence::Signaled))
+    throw std::runtime_error("invalid producer fence state");
+   s.copyReady=true;
+  }
   // Required separate DXVK return proof; never equate raw VkFence with
   // DXVK's internal layout return. This may flush but must NOT wait.
-  if(!s.returnQueued||!interop->WaitForResource(s.source.get(),D3DLOCK_DONOTWAIT))
-   return false;
+  if(!s.returnQueued)return false;
+  const auto result=vk.fenceStatus(device,s.returnFence);
+  if(result==VK_NOT_READY){++notReady;return false;}
+  if(result!=VK_SUCCESS)throw std::runtime_error("DXVK return queue marker failed");
+  if(!interop->WaitForResource(s.source.get(),D3DLOCK_DONOTWAIT)){
+   ++notReady;return false;
+  }
   const auto* pixels=static_cast<const uint8_t*>(s.mapped);
   const auto expect=uint8_t((s.frame*13u)&255u);
   const size_t off=(size_t(H/2u)*W+W/2u)*4u;
@@ -276,7 +291,7 @@ struct Session {
    throw std::runtime_error("async private image has incorrect DXVK source pixels");
   if(!ring.discardCompleted(s.ticket))throw std::runtime_error("early retirement");
   s.texture.reset();s.source.reset();
-  s.pending=s.returnQueued=false;
+  s.pending=s.returnQueued=s.copyReady=false;
   ++retired;
   return true;
  }
@@ -289,13 +304,17 @@ struct Session {
    if(ring.occupied())std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   vkcheck(vk.resetPool(device,pool,0),"retired async command pool reset");
-  for(auto& s:items)vkcheck(vk.resetFences(device,1,&s.fence),"retired fence reset");
+  for(auto& s:items){
+   vkcheck(vk.resetFences(device,1,&s.fence),"retired fence reset");
+   vkcheck(vk.resetFences(device,1,&s.returnFence),"return marker reset");
+  }
  }
  void cleanup() {
   if(ring.occupied())throw std::runtime_error("unsafe in-flight cleanup");
   for(auto& s:items){
    if(s.mapped)vk.unmap(device,s.bufferMemory);
    if(s.fence)vk.destroyFence(device,s.fence,nullptr);
+   if(s.returnFence)vk.destroyFence(device,s.returnFence,nullptr);
    if(s.buffer)vk.destroyBuffer(device,s.buffer,nullptr);
    if(s.bufferMemory)vk.freeMemory(device,s.bufferMemory,nullptr);
    if(s.image)vk.destroyImage(device,s.image,nullptr);
