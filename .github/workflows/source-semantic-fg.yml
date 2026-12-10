@@ -1123,6 +1123,9 @@ jobs:
           python scripts/verify_host_async_dxvk.py "$dir" "$log" --fast-marker --observed-warmup
           python scripts/verify_ldgf_world_phase.py "$log" "$dir/stdout.jsonl" | tee "$dir/phase-summary.json"
           python scripts/verify_ldgf_phase_surfaces.py "$log" "$dir/stdout.jsonl" | tee "$dir/native-surface-summary.json"
+          # Reuse the field-facing audit on actual Host/DXVK evidence;
+          # its conclusion remains explicit: image binding != game world.
+          python scripts/audit_ldgf_live_producer.py "$log" | tee "$dir/field-evidence.json"
           cp "$log" "$dir/host.log"
           echo 'real DXVK native Color/Depth phase identity observation PASS (world authority still false)'
       - uses: actions/upload-artifact@v4
@@ -1156,6 +1159,7 @@ jobs:
             host-async-run/phase-surfaces/host.log
             host-async-run/phase-surfaces/phase-summary.json
             host-async-run/phase-surfaces/native-surface-summary.json
+            host-async-run/phase-surfaces/field-evidence.json
             async-host-research/HostPluginsMarker/LDGFHost.log
             async-host-research/HostPluginsFastMarker/LDGFHost.log
           if-no-files-found: ignore
