@@ -98,6 +98,6 @@ the already validated asynchronous GPU lease machinery be adapted
 to a real world Color+Depth pair, followed by motion qualification
 and FSR3 SDK dispatch testing.
 
-No game binaries or leaked engine source are required or included
-in this repository for the transport-only gate. Production/main,
+No game binaries or engine implementations are imported
+for the transport-only gate. Production/main,
 LDB, and default Host behavior are unchanged.
