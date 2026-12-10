@@ -79,8 +79,8 @@ class WorldPhaseAudit(unittest.TestCase):
 
     def test_refuses_missing_depth_and_present(self):
         raw = log().replace(
-            "producer_frame=10 producer_sequence=31 kind=1",
-            "producer_frame=10 producer_sequence=31 kind=2"
+            "producer_frame=10 producer_sequence=30 kind=1",
+            "producer_frame=10 producer_sequence=30 kind=2"
         )
         self.assertEqual(verify(raw, FIXTURE)["result"], "FAIL")
         self.assertEqual(verify("\n".join(
