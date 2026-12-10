@@ -78,6 +78,8 @@ on:
       - 'tools/fsr_empty_queue_vulkan_smoke.cpp'
       - 'tools/fsr_async_ring_vulkan_smoke.cpp'
       - 'tools/fsr_source_borrow_vulkan_smoke.cpp'
+      - 'tools/dxvk_async_borrow_probe.cpp'
+      - 'scripts/verify_dxvk_async_borrow.py'
       - 'tests/semantic_fsr_async_fence_cases.cpp'
       - 'tests/semantic_fsr_source_pin_cases.cpp'
       - 'tests/semantic_fsr_source_return_cases.cpp'
@@ -463,6 +465,11 @@ jobs:
           for feature in "" "-DLDGF_RESIDENT_SOURCE_SHADER=1"; do
             x86_64-w64-mingw32-g++-posix -std=c++17 -DNOMINMAX -Wall -Wextra -Werror -Wno-cast-function-type -fsyntax-only $feature -Itools -Iintegration/ldb -Iintegration/fg -Igenerated-resident -Ivulkan-headers/include tests/semantic_resident_compile.cpp
           done
+      - name: Compile standalone actual DXVK asynchronous source borrow pilot
+        run: |
+          x86_64-w64-mingw32-g++-posix -std=c++17 -O2 -DNOMINMAX -Wall -Wextra -Wno-missing-field-initializers -static -static-libgcc -static-libstdc++ -municode \
+            -Itools -Igenerated-resident -Ivulkan-headers/include \
+            tools/dxvk_async_borrow_probe.cpp -luser32 -luuid -o generated-resident/dxvk_async_borrow_probe.exe
       - name: Build old and source FG backbuffer fixtures
         env:
           LDGF_FIXTURE_COMPILER: /usr/bin/x86_64-w64-mingw32-g++-posix
@@ -524,6 +531,15 @@ jobs:
             fi
           done
           test "$failures" -eq 0
+          probeExe="$(realpath generated-resident/dxvk_async_borrow_probe.exe)"
+          probeDir="$(realpath -m resident-runtime/native-async)"
+          mkdir -p "$probeDir"
+          export WINEPREFIX="$probeDir/wine"
+          (
+            cd "$probeDir"
+            timeout 180 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probeExe" --dxvk "$dll" >capture.jsonl 2>stderr.log
+          )
+          python scripts/verify_dxvk_async_borrow.py "$probeDir"
   motion-replay-windows:
     needs: [changes, shaders]
     if: needs.changes.outputs.replay == 'true' || needs.changes.outputs.benchmark == 'true'
