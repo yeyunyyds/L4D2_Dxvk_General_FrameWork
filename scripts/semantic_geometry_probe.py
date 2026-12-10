@@ -237,7 +237,10 @@ def vvd_vertices(vvd, ck):
     return order, start
 
 def geometry(mdl, vvd, vtx, ck, mesh=None):
-    require(mdl[:4] == b"IDST" and uint(mdl, 4) == 49 and uint(mdl, 8) == ck, "MDL identity")
+    require(mdl[:4] == b"IDST" and uint(mdl, 8) == ck, "MDL identity")
+    # Layout offsets below are only validated for MDL v49.
+    # Diagnose other versions without reinterpreting bytes as v49.
+    require(uint(mdl, 4) == 49, "unsupported MDL version")
     length, bones, boneoff = uint(mdl, 76), uint(mdl, 156), uint(mdl, 160)
     require(240 <= length <= len(mdl) and 1 <= bones <= 256, "MDL header")
     mdl = mdl[:length]
@@ -508,6 +511,26 @@ def run(game, log, cache_dir=None):
     require(assets, "no RESOURCE rows in log")
     return run_assets(game, assets, samples, evidence, cache_dir)
 
+def mdl_revision_probe(m, v, x, expected_checksum):
+    """Bounded header-only diagnosis, not proof of compatible Studio layout."""
+    def field(blob, offset):
+        return uint(blob, offset) if len(blob) >= offset + 4 else None
+    return {
+        "mdl_magic": m[:4].hex(),
+        "mdl_version": field(m, 4),
+        "mdl_checksum": field(m, 8),
+        "expected_checksum": expected_checksum,
+        "mdl_actual_bytes": len(m),
+        "mdl_declared_bytes_hint": field(m, 76),
+        "mdl_bones_header_hint": field(m, 156),
+        "vvd_version_hint": field(v, 4),
+        "vvd_checksum_hint": field(v, 8),
+        "vtx_version_hint": field(x, 0),
+        "vtx_checksum_hint": field(x, 16),
+        "v49_geometry_compatible": field(m, 4) == 49,
+        "live_asset_revision_verified": False,
+    }
+
 def run_assets(game, assets, samples, evidence, cache_dir=None):
     if cache_dir is not None:
         cache_dir.mkdir(parents=True,exist_ok=True)
@@ -529,6 +552,7 @@ def run_assets(game, assets, samples, evidence, cache_dir=None):
                 if not all(p in s.entries for p in files):
                     continue
                 try:
+                    m = v = x = None
                     m,v,x = (s.read(p) for p in files)
                     if m[:4] != b"IDST" or uint(m,8) != ck:
                         continue
@@ -541,7 +565,11 @@ def run_assets(game, assets, samples, evidence, cache_dir=None):
                     seen[hashes] = {"source":s.path.name,"asset_name":candidate,"sha256":list(hashes),"geometry":geo,
                                     "pose_checks":pose_checks(samples[(name,ck)],geo,bind)}
                 except (OSError, ValueError, KeyError, struct.error) as e:
-                    item["attempts"].append({"source":s.path.name,"asset_name":candidate,"error":str(e)})
+                    detail={"source":s.path.name,"asset_name":candidate,"error":str(e)}
+                    if isinstance(m, bytes) and isinstance(v, bytes) and isinstance(x, bytes):
+                        if str(e) in ("unsupported MDL version","MDL identity"):
+                            detail["header_probe"]=mdl_revision_probe(m,v,x,ck)
+                    item["attempts"].append(detail)
         item["matches"] = list(seen.values())
         item["status"] = "validated_lod0" if len(seen)==1 else "ambiguous" if seen else "unresolved"
         if cache_dir is not None and len(seen)==1:
