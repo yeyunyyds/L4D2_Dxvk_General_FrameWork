@@ -13,10 +13,11 @@ from analyze_ldgf_async_color import read_events
 from summarize_ldgf_async_abba import ORDER, summarize
 
 
-def compare(cold, warmed, idled=None):
+def compare(cold, warmed, idled=None, observed=None):
     c = summarize(cold)
     w = summarize(warmed)
     delay = summarize(idled) if idled is not None else None
+    natural = summarize(observed) if observed is not None else None
     rows = {}
     for name in ORDER:
         coldrow, warmrow = c["traces"][name], w["traces"][name]
@@ -39,9 +40,19 @@ def compare(cold, warmed, idled=None):
                 "idle_p95_us": delayed["copy_lock_p95_us"],
                 "idle_owners_retired": delayed["fully_retired"],
             })
+        if natural is not None:
+            observed_row = natural["traces"][name]
+            rows[name].update({
+                "observed_worst": observed_row["worst_lock_present"],
+                "observed_frame2_us": _at_frame(observed[name], 2),
+                "observed_p95_us": observed_row["copy_lock_p95_us"],
+                "observed_owners_retired": observed_row["fully_retired"],
+            })
     stages = ("cold_frame2_us", "warm_frame2_us")
     if delay is not None:
         stages += ("idle_frame2_us",)
+    if natural is not None:
+        stages += ("observed_frame2_us",)
     medians = {
         label: {
             stage: statistics.median(rows[name][stage] for name in ORDER
@@ -55,6 +66,8 @@ def compare(cold, warmed, idled=None):
         "cold_prewarm_presents": 0,
         "warm_prewarm_presents": 6,
         "idle_delay_steps": 6 if delay is not None else 0,
+        "observed_host_presents": 42 if natural is not None else None,
+        "observed_unborrowed_presents": 6 if natural is not None else None,
         "host_observations_per_run": 24,
         "runs": rows,
         "frame2_medians": medians,
@@ -82,17 +95,20 @@ def load(root):
 
 
 def main(root):
-    cold, warm, idle = load(root), load(root / "warm"), load(root / "idle")
-    for label, mode, expected_present, expected_idle in (
-            ("cold", cold, 0, 0), ("warm", warm, 6, 0),
-            ("idle", idle, 0, 6)):
+    cold, warm, idle, natural = (
+        load(root), load(root / "warm"), load(root / "idle"),
+        load(root / "observed")
+    )
+    for label, mode, expected_present, expected_idle, expected_observed in (
+            ("cold", cold, 0, 0, 0), ("warm", warm, 6, 0, 0),
+            ("idle", idle, 0, 6, 0), ("observed", natural, 0, 0, 6)):
         if len(mode) != 4:
             raise ValueError(f"{label}: missing ABBA Host trace")
         for name in ORDER:
             configs = [v for k, v in read_events(mode[name]) if k == "config"]
             if len(configs) != 1 or configs[0].get("enabled") != 1:
                 raise ValueError(f"{label}:{name} invalid Host config")
-            folder = "warm" if label == "warm" else "idle" if label == "idle" else ""
+            folder = label if label != "cold" else ""
             stdout = (root / folder / name / "stdout.jsonl")
             completed = []
             for line in stdout.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -105,10 +121,12 @@ def main(root):
             if (len(completed) != 1 or
                     completed[0].get("prewarm_presents") != expected_present or
                     completed[0].get("idle_delay_steps") != expected_idle or
-                    completed[0].get("presents") != 36 or
-                    completed[0].get("total_presents") != 36 + expected_present):
+                    completed[0].get("observed_warmup_presents") != expected_observed or
+                    completed[0].get("presents") != 36 + expected_observed or
+                    completed[0].get("total_presents") != 36 +
+                    expected_present + expected_observed):
                 raise ValueError(f"{label}:{name}: actual startup control identity mismatch")
-    print(json.dumps(compare(cold, warm, idle), sort_keys=True, indent=2))
+    print(json.dumps(compare(cold, warm, idle, natural), sort_keys=True, indent=2))
 
 
 if __name__ == "__main__":
