@@ -1,0 +1,72 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from analyze_ldgf_async_color import verify
+
+
+def complete_log(dropped_at=4):
+    lines = []
+    copied = skipped = 0
+    for frame in range(1, 25):
+        state = 2 if frame == dropped_at else 1
+        if state == 2:
+            skipped += 1
+        else:
+            copied += 1
+        # Mock some overlapping GPU work while maintaining <=3 owners.
+        retired = max(0, copied - 2)
+        outstanding = copied - retired
+        lines.append(
+            "LDGF_ASYNC_COLOR device=1 generation=2 frame={0} "
+            "present_uid={1} state={2} copied={3} retired={4} dropped={5} "
+            "outstanding={6} source_preui_verified=0 depth_verified=0 sdk_dispatch=0".format(
+                frame, 100 + frame, state, copied, retired, skipped, outstanding
+            )
+        )
+    lines.append(
+        "LDGF_ASYNC_COLOR_SUMMARY device=1 generation=2 "
+        "captured={0} dropped={1} retired={0} outstanding=0 "
+        "source_qualified=0 sdk_dispatch=0".format(copied, skipped)
+    )
+    return "\n".join(lines)
+
+
+class AsyncColorAcceptance(unittest.TestCase):
+    def test_complete_with_drop(self):
+        result = verify(complete_log())
+        self.assertEqual(result["result"], "PASS", result["errors"])
+        self.assertEqual((result["captured"], result["dropped"]), (23, 1))
+        self.assertFalse(result["native_source_provenance_verified"])
+
+    def test_complete_without_drop(self):
+        self.assertEqual(verify(complete_log(dropped_at=-1))["result"], "PASS")
+
+    def test_missing_summary(self):
+        self.assertEqual(verify("\n".join(complete_log().splitlines()[:-1]))["result"], "FAIL")
+
+    def test_duplicate_uid(self):
+        raw = complete_log().replace("present_uid=102", "present_uid=101")
+        self.assertEqual(verify(raw)["result"], "FAIL")
+
+    def test_frame_gap(self):
+        self.assertEqual(verify(complete_log().replace("frame=10 ", "frame=12 "))["result"], "FAIL")
+
+    def test_quarantine(self):
+        raw = complete_log() + "\nLDGF_ASYNC_COLOR_STOP quarantine=1"
+        self.assertEqual(verify(raw)["result"], "FAIL")
+
+    def test_false_sdk_proof(self):
+        self.assertEqual(verify(complete_log().replace("sdk_dispatch=0", "sdk_dispatch=1", 1))["result"], "FAIL")
+        self.assertEqual(verify(complete_log().replace("source_qualified=0", "source_qualified=1"))["result"], "FAIL")
+
+    def test_false_source_provenance(self):
+        self.assertEqual(verify(complete_log().replace("depth_verified=0", "depth_verified=1", 1))["result"], "FAIL")
+
+    def test_retirement_inconsistent(self):
+        self.assertEqual(verify(complete_log().replace("outstanding=2", "outstanding=9", 1))["result"], "FAIL")
+
+
+if __name__ == "__main__":
+    unittest.main()
