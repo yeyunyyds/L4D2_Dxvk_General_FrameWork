@@ -91,7 +91,27 @@ class AuditTests(unittest.TestCase):
                  mock.patch("ldgf_asset_audit.run_assets",return_value=broken):
                 r=audit(root,host(),root/"observer.zip")
             self.assertEqual(r["summary"]["unsupported_mdl_version_attempts"],{"48":1})
+            self.assertEqual(r["summary"]["v53_legacy_layout_diagnostic_walks"],{})
+            self.assertFalse(r["summary"]["v53_geometry_admitted"])
             self.assertEqual(r["summary"]["unique_candidate_models"],0)
+    def test_v53_diagnostic_walk_never_admits_geometry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            observed={(NAME,int(CHECKSUM,16)):127}
+            broken=fake_report(observed)
+            item=broken["models"][0]
+            item["status"]="unresolved"
+            item["matches"]=[]
+            item["attempts"]=[{"error":"unsupported MDL version",
+                "header_probe":{"mdl_version":53},
+                "v53_legacy_layout_probe":{
+                    "legacy_layout_walk":"passed","geometry_eligible":False}}]
+            with mock.patch("ldgf_asset_audit.read_log",return_value=(observed,{})), \
+                 mock.patch("ldgf_asset_audit.run_assets",return_value=broken):
+                report=audit(root,host(),root/"observer.zip")
+            self.assertEqual(report["summary"]["v53_legacy_layout_diagnostic_walks"],{"passed":1})
+            self.assertFalse(report["summary"]["v53_geometry_admitted"])
+            self.assertEqual(report["summary"]["unique_candidate_models"],0)
     def test_unterminated_hint_is_invalid(self):
         bad=("a"*64).encode("ascii").hex()
         data=f"LDGF_STUDIO_DRAW model_hex={bad} checksum=12ab34cd\n"
