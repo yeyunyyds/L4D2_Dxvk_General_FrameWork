@@ -97,6 +97,8 @@ on:
       - 'tests/test_verify_ldgf_phase_surfaces.py'
       - 'scripts/audit_ldgf_live_producer.py'
       - 'tests/test_audit_ldgf_live_producer.py'
+      - 'scripts/audit_ldgf_bridge_command_trace.py'
+      - 'tests/test_audit_ldgf_bridge_command_trace.py'
       - 'tests/semantic_fsr_source_pin_cases.cpp'
       - 'tests/semantic_fsr_source_return_cases.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
@@ -176,6 +178,8 @@ jobs:
         run: python -m unittest discover -s tests -p test_verify_ldgf_phase_surfaces.py -v
       - name: Distinguish real field phase producer gaps from unqualified native D3D9 depth observations
         run: python -m unittest discover -s tests -p test_audit_ldgf_live_producer.py -v
+      - name: Verify x86 Bridge Client D3D9 command attempts cannot be promoted to source/render/GPU proof
+        run: python -m unittest discover -s tests -p test_audit_ldgf_bridge_command_trace.py -v
       - name: Verify fail-closed Host async color log accounting
         run: python -m unittest discover -s tests -p test_analyze_ldgf_async_color.py -v
       - name: Verify four-run DXVK Host ABBA source ownership and timing summary
