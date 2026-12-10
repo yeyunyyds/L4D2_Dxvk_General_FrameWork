@@ -3,6 +3,7 @@
 // Explicitly opt-in, single-shot same-device GPU color+depth snapshot.
 // The output remains private GPU memory and is NOT an FSR3 input lease.
 #include "depth_gpu.h"
+#include "fsr_source_pin.h"
 #include "host_fsr_inputs_spirv.h"
 // Input-stage SPIR-V is embedded in the isolated pilot binary. The private
 // snapshot alone does not execute this shader or establish FSR3 input leases.
@@ -24,6 +25,10 @@ class Snapshot {
   bool transitioned=false;
  };
  RefDevice dxvk;
+ // A raw DXVK VkImage is borrowed from a D3D9/Interop COM owner.
+ // Keep both owners alive until the copy fence has retired. No automatic
+ // Pin destructor Release on an ambiguous GPU submission.
+ ldgf_fsr_source_pin::Pin<IDirect3DSurface9,ID3D9VkInteropTexture> colorPin,depthPin;
  VkInstance instance{};
  VkPhysicalDevice physical{};
  VkDevice device{};
@@ -239,7 +244,7 @@ public:
  Snapshot(const Snapshot&)=delete;
  Snapshot& operator=(const Snapshot&)=delete;
  ~Snapshot(){
-  if(!device)return;
+  if(!device){depthPin.release();colorPin.release();return;}
   // On fence timeout or ambiguous submit, never free images that may
   // still be referenced by the GPU. This single-shot pilot intentionally
   // quarantines the native allocations until VkDevice retirement instead
@@ -248,6 +253,7 @@ public:
   free(privateDepth);free(privateColor);
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
   if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
+  depthPin.release();colorPin.release();
  }
  struct Result {
   uint32_t width=0,height=0,colorFormat=0,depthFormat=0;
@@ -266,6 +272,14 @@ public:
    get(b,depth,true,width,height);
    ldgf_depth::require(a.image!=b.image,"snapshot aliased sources");
   }
+  // Pin the D3D9 Surface + DXVK Interop interfaces independently of
+  // caller/local QI lifetimes. In a timed-out submission they remain pinned
+  // until a later successful fence check, or intentionally quarantined.
+  ldgf_depth::require(colorPin.hold(a.surface,a.interop.p),
+                     "snapshot color owner pin");
+  if(!captureColorOnly)
+   ldgf_depth::require(depthPin.hold(b.surface,b.interop.p),
+                      "snapshot depth owner pin");
   colorOnly=captureColorOnly;
   load(d);
   make(privateColor,a);
