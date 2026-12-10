@@ -230,3 +230,43 @@ from actual image transfer work **without** weakening the ordering
 protocol. No performance conclusion is claimed before the updated
 CI log is observed; the controlled software GPU numbers are not
 L4D2 frame-time measurements.
+
+## Further optional comparison: bypass DXVK busy query
+
+A fourth **research-only** DLL variant is compiled with
+`LDGF_HOST_FSR_ASYNC_FAST_MARKER=ON`, which additionally requires
+`LDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON`. At runtime it needs **all three**
+environment variables set exactly to `1`:
+
+```text
+LDGF_HOST_FSR_ASYNC_PRESENT=1
+LDGF_HOST_FSR_ASYNC_MARKER_RETIRE=1
+LDGF_HOST_FSR_ASYNC_FAST_MARKER=1
+```
+
+Once *both* native GPU fences signal, this variant does **not** invoke
+`WaitForResource(D3DLOCK_DONOTWAIT)`. The original marker experiment
+still invokes that query for comparison; conservative mode still
+refuses source release while DXVK marks the backbuffer busy. This
+is an explicit trade-off informed by the pinned DXVK 2.6.1 queue
+ordering, not authorization to reuse a GPU image before its fences
+retire or to assume arbitrary DXVK forks behave identically.
+
+The `HostPluginsFastMarker` DLL is a separately labeled, short-lived
+CI artifact. The synthetic Host/DXVK CI runs both marker modes with
+the same 36 Presents and independent Wine prefixes, demanding 24
+source observations with all owners retired, no Vulkan validation
+errors, and matching policy identity. The fast mode must report
+`busy_probe_skipped == captured` and `dxvk_busy_query_calls == 0`;
+the standard marker mode must have a nonzero busy-query record for
+each fully retired capture. It is a protocol A/B test, **not**
+reproducible hardware performance benchmarking.
+
+For fair profiling, the `LDGF_ASYNC_COLOR_CPU` receipt now also
+reports cumulative `dxvk_busy_query_us`, `dxvk_busy_query_calls`
+and `poll_cpu_us`. Per-frame averages are printed by
+`scripts/verify_host_async_dxvk.py`; timestamps are CPU-side only.
+There is intentionally no benchmark PASS threshold based on
+elapsed time because Wine/llvmpipe scheduler variance is large.
+No result should be interpreted as a measured L4D2 FPS uplift
+without genuine in-game instrumentation and A/B runs.
