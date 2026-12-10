@@ -30,6 +30,8 @@ def main(root: Path, host_log: Path):
     events = read_events(actual_log)
     configs = [data for kind, data in events if kind == "config"]
     summaries = [data for kind, data in events if kind == "summary"]
+    cpu_receipts = [data for kind, data in events if kind == "cpu"]
+    assert len(cpu_receipts) == 1, "missing bounded Host CPU-stage receipt"
     assert len(configs) == 1 and configs[0].get("marker_retire") == 1, (
         "marker-only Host experiment was not independently enabled"
     )
@@ -47,6 +49,18 @@ def main(root: Path, host_log: Path):
         "presents": completed[0]["presents"],
         "retired_while_dxvk_busy": summaries[0].get("retired_while_dxvk_busy"),
         "marker_retire": True,
+        "cpu_stage_us": {stage: cpu_receipts[0][stage] for stage in (
+            "source_flush_us", "copy_lock_us", "copy_submit_us",
+            "return_flush_us", "marker_lock_us", "marker_submit_us"
+        )},
+        "cpu_stage_us_per_captured_frame": {
+            stage: round(cpu_receipts[0][stage] / report["captured"], 2)
+            for stage in (
+                "source_flush_us", "copy_lock_us", "copy_submit_us",
+                "return_flush_us", "marker_lock_us", "marker_submit_us"
+            )
+        },
+        "cpu_only": True,
         "game": "unrun",
         "authoritative_world_source": False,
         "fsr3_dispatch": False,
