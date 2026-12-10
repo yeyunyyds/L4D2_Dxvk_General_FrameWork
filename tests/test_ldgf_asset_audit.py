@@ -1,0 +1,92 @@
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+from ldgf_asset_audit import audit, host_model_hints
+
+NAME = "models/infected/hunter.mdl"
+CHECKSUM = "12ab34cd"
+def host(name=NAME, checksum=CHECKSUM, paired=True):
+    encoded = name.encode("ascii").ljust(64, b"\0").hex()
+    return (
+        f"LDGF_STUDIO_DRAW device=2 generation=2 uid=90 view=8 kind=0 "
+        f"raw=00011003 checksum={checksum} bones=127 model_hex={encoded}\n"
+        f"LDGF_POSE_EHANDLE device=2 generation=2 uid=91 view=8 kind=0 "
+        f"raw=00011003 checksum={checksum} bones=127 stored=1 "
+        f"studio_draw_associated={int(paired)} camera_envelope_associated=1\n"
+    )
+def fake_report(assets, *, errors=None):
+    return {
+        "schema":1, "scan_errors":errors or [],
+        "log_evidence":{"sha256":"f"*64},
+        "summary":{"validated_lod0":len(assets)},
+        "models":[{
+            "name":key[0],"checksum":f"{key[1]:08x}", "observed_bones":bones,
+            "status":"validated_lod0",
+            "matches":[{
+                "sha256":["a"*64,"b"*64,"c"*64],
+                "geometry":{"bones":bones}
+            }]
+        } for key,bones in assets.items()]
+    }
+
+class AuditTests(unittest.TestCase):
+    def test_only_witnessed_models_are_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            observed={(NAME,int(CHECKSUM,16)):127,
+                      ("models/unrelated.mdl",0x456):44}
+            captured=[]
+            def run(game,assets,samples,evidence,cache_dir):
+                captured.append(assets)
+                return fake_report(assets)
+            with mock.patch("ldgf_asset_audit.read_log",
+                            return_value=(observed,{})), \
+                 mock.patch("ldgf_asset_audit.run_assets", side_effect=run):
+                r=audit(root,host(),root/"observer.zip")
+            self.assertEqual(captured,[{(NAME,int(CHECKSUM,16)):127}])
+            self.assertEqual(r["summary"]["host_draw_model_hints"],1)
+            self.assertEqual(r["summary"]["models_attempted"],1)
+            self.assertEqual(r["summary"]["observer_keys_unseen_in_host"],1)
+            self.assertEqual(r["summary"]["unique_candidate_models"],1)
+            self.assertFalse(r["summary"]["loaded_game_asset_revision_verified"])
+    def test_source_scan_error_does_not_certify_offline_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            observed={(NAME,int(CHECKSUM,16)):127}
+            with mock.patch("ldgf_asset_audit.read_log",
+                            return_value=(observed,{})), \
+                 mock.patch("ldgf_asset_audit.run_assets",
+                            return_value=fake_report(observed,errors=[{"file":"bad.vpk"}])):
+                r=audit(root,host(),root/"observer.zip")
+            self.assertEqual(r["summary"]["source_scan_errors"],1)
+            self.assertEqual(r["summary"]["unique_candidate_models"],0)
+            self.assertEqual(r["join"]["counters"]["source_scan_incomplete"],1)
+    def test_missing_witness_never_scans_unrelated_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            observed={(NAME,int(CHECKSUM,16)):127}
+            with mock.patch("ldgf_asset_audit.read_log",
+                            return_value=(observed,{})), \
+                 mock.patch("ldgf_asset_audit.run_assets") as run:
+                r=audit(root,host(name="models/unknown.mdl"),root/"observer.zip")
+            run.assert_not_called()
+            self.assertEqual(r["summary"]["models_attempted"],0)
+            self.assertEqual(r["summary"]["host_keys_missing_observer_resources"],1)
+            self.assertEqual(r["summary"]["unique_candidate_models"],0)
+    def test_unterminated_hint_is_invalid(self):
+        bad=("a"*64).encode("ascii").hex()
+        data=f"LDGF_STUDIO_DRAW model_hex={bad} checksum=12ab34cd\n"
+        hints,invalid=host_model_hints(data)
+        self.assertEqual(hints,set())
+        self.assertEqual(invalid,1)
+    def test_missing_game_directory_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError,"Missing local game"):
+                audit(pathlib.Path(tmp)/"not_installed",host(),pathlib.Path(tmp)/"a.zip")
+
+if __name__=="__main__":
+    unittest.main()
