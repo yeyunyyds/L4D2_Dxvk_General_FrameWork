@@ -1,0 +1,138 @@
+# LDGF live render-producer evidence gate (research, 2026-12-10)
+
+## Research result and remaining blocker
+
+The native DXVK 2.6.1 synthetic phase-surface test passed:
+[CI #48538368884](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48538368884)
+reported nine Color/Depth-bound observations, two unchanged native
+image-pair controls and one detected depth-attachment switch.
+The test still set `world_render_verified=false`,
+`pre_hud_verified=false`, `depth_pixels_verified=false`, and
+`fsr3_dispatch=false`. It does not establish actual game evidence.
+
+The *real* LDB Client has existing Direct3D9 command entry points,
+including draw calls, `SetRenderTarget`, `SetDepthStencilSurface`,
+and `EndScene`. However neither standard LDB nor the pinned LDGF
+custom Host adapter produces authoritative `FrameWorldDepth` or
+`FrameBeforeHud` messages. The custom adapter **transports** extension
+messages; it does not create renderer-stage claims. The Host itself
+cannot infer a pre-HUD world boundary merely from `Present`,
+an `EndScene` call or RT/DS identity equivalence.
+
+The next critical research task is an independently verified
+producer on the actual game render command path, with trustworthy
+ordering and provenance. That work must NOT be replaced with more
+synthetic `FrameEnvelope` messages or GPU image identity comparisons.
+
+## New offline Host evidence audit
+
+`scripts/audit_ldgf_live_producer.py` reads an existing
+`LDGFHost.log`, directory of `.log` files, or ZIP archive without
+extracting it. It collects:
+
+- native Host session creation, camera observations and teardown;
+- claimed phase packet and successfully paired Present counts;
+- final device-generation phase-transport and surface ledgers;
+- available Color/Depth interop **at Present** (which can be
+  post-HUD or stale), and native images at claimed phase boundaries;
+- missing producer, missing Depth/Present association, malformed
+  counters or unjustified renderer/GPU authority claims.
+
+It classifies
+`phase_audit_not_enabled`,
+`no_camera_or_phase_messages`,
+`camera_present_no_phase_producer`,
+`phase_messages_without_native_present_pair`,
+`phase_claims_paired_no_native_depth_proof`, or
+`bound_native_color_depth_seen_no_scene_authority`.
+Malformed/incomplete evidence is rejected instead of assigned
+a GPU-ready classification.
+
+All reports explicitly retain
+`producer_authenticated=false`,
+`world_render_verified=false`,
+`pre_hud_verified=false`,
+`depth_pixels_verified=false` and
+`fsr3_dispatch_eligible=false`. The optional input origin label
+`game-reported` is a human report, **not** code authentication.
+
+For a diagnostic file already acquired:
+
+```powershell
+python scripts/audit_ldgf_live_producer.py "D:\\LDGF-Research\\LDGFHost.log" --origin game-reported > field-audit.json
+```
+
+Or inspect a previously saved diagnostic ZIP:
+
+```powershell
+python scripts/audit_ldgf_live_producer.py "D:\\LDGF-Research\\logs.zip" > field-audit.json
+```
+
+Run this command from the LDGF research repository root.
+For a complete device-generation summary, end the game session
+normally before collecting `LDGFHost.log`; otherwise the
+`*_STOP` ledgers may be absent, correctly producing FAIL.
+
+## Compatibility and manual field gate
+
+**Do not combine official LDB binaries with the custom adapter
+Client/Host pair.** The public production LDB `main` branch does
+not implement the optional LDGF Host extension ABI. The standalone
+Host/DXVK CI loads the DLL directly and does **not** imply that
+the official game installation can load it.
+
+The independently pinned research adapter is described by
+`integration/ldb/host-extension-adapter.lock.json`:
+LDB branch `research/v136-host-extension`, commit
+`84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee`.
+Use `python scripts/verify_ldgf_host_adapter.py` to verify the
+local shared-ABI contract. The custom adapter and Host must be
+built together, and the adapter's Host plugin loader is enabled
+only with `server.plugins=True`. It searches for
+`HostPlugins\\LDBHostExtension.dll` beside the custom Host executable,
+not a system-wide DLL or a generic L4N plugin directory.
+
+Use a separate nonproduction game installation/backup and test
+with non-secure gameplay (for example `-insecure`). Do not make
+a VAC safety assurance for these experimental binaries. Do not
+replace any released LDB or LDGF build in place.
+
+First field experiment is observational ONLY. Use the separate
+`HostPluginsPhaseSurface/LDBHostExtension.dll` CI test artifact
+paired with the matching research adapter, and set the Host
+process environment variables:
+
+```text
+LDGF_HOST_FSR_WORLD_PHASE_AUDIT=1
+LDGF_HOST_FSR_PHASE_SURFACE=1
+LDGF_HOST_FSR_ASYNC_PRESENT=0
+LDGF_HOST_FSR_ASYNC_MARKER_RETIRE=0
+LDGF_HOST_FSR_ASYNC_FAST_MARKER=0
+LDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP=0
+```
+
+The artifact is a **research DLL**, not a standalone replacement
+for the custom Bridge adapter and not a release package.
+Its `LDGFHost.log` is located alongside that research DLL.
+A stable baseline (ordinary game without the research plugin)
+should be tested separately before attributing a crash or stall.
+The first user-facing questions are whether genuine game camera
+and stage messages exist and whether Present-bound depth interop
+is available; this does not attempt motion or FSR3 dispatch.
+
+## Evidence needed to progress toward FSR3
+
+1. Genuine renderer-producer provenance, not only a message channel:
+   prove the main world draw ended and HUD has not started, on the
+   actual D3D9 command producer.
+2. Exact camera, frame, device/generation, target extent, and a
+   stable source identity observed at that boundary, plus depth
+   association and a suitable depth-pixel convention.
+3. Safe private Color and Depth GPU copies with independent
+   full lifecycle/queue ownership and native return barriers; do
+   not reuse a borrowed image after Reset or a failed fence.
+4. Valid motion vectors and authoritative timing/cadence before
+   any FidelityFX SDK Dispatch.
+
+Until all gates pass, FSR3 remains disabled. No changes to LDB
+production/main were made.
