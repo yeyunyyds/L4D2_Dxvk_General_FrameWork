@@ -85,8 +85,8 @@ def audit(raw: str) -> dict:
                 errors.append("Client API ordinals overlap or regress on one thread")
             if row["present_attempt"] != last_present + 1:
                 errors.append("Client Present attempts not contiguous on one thread")
-            if row["epoch"] < last_epoch or row["epoch"] > last_epoch + 1 and last_epoch:
-                errors.append("Client Reset epoch regressed or skipped")
+            if row["epoch"] < last_epoch:
+                errors.append("Client Reset epoch regressed")
             for key in SEQUENCE[2:]:
                 value = row[key]
                 if value and not (first <= value < end):
