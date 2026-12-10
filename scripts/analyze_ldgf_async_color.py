@@ -16,6 +16,7 @@ def read_events(raw: str):
     kinds = {
         "LDGF_ASYNC_COLOR": "frame",
         "LDGF_ASYNC_COLOR_CONFIG": "config",
+        "LDGF_ASYNC_COLOR_CPU": "cpu",
         "LDGF_ASYNC_COLOR_ABORT": "abort",
         "LDGF_ASYNC_COLOR_PRESENT_REFUSED": "present_refused",
         "LDGF_ASYNC_COLOR_SUMMARY": "summary",
@@ -44,6 +45,7 @@ def verify(raw: str):
     errors = []
     frames = [a for k, a in events if k == "frame"]
     configs = [a for k, a in events if k == "config"]
+    cpu = [a for k, a in events if k == "cpu"]
     summaries = [a for k, a in events if k == "summary"]
     stopped = [a for k, a in events if k == "stop"]
     refused = [a for k, a in events if k == "refused"]
@@ -69,6 +71,15 @@ def verify(raw: str):
         errors.append(f"expected {TOTAL} observed Present frames, got {len(frames)}")
     if len(summaries) != 1:
         errors.append("expected one complete retirement summary")
+    fields = (
+        "source_flush_us", "copy_lock_us", "copy_submit_us",
+        "return_flush_us", "marker_lock_us", "marker_submit_us"
+    )
+    if len(cpu) != 1 or cpu[0].get("gpu_duration_measured") != 0:
+        errors.append("missing or invalid bounded CPU stage timing receipt")
+    elif (cpu[0].get("captures") is None or
+          not all(isinstance(cpu[0].get(k), int) and cpu[0][k] >= 0 for k in fields)):
+        errors.append("invalid DXVK CPU stage timing fields")
     if stopped and any(a.get("quarantine") != 0 for a in stopped):
         errors.append("unretired resources quarantined at Reset/Destroy")
     device = generation = previous_uid = previous_frame = None
@@ -116,6 +127,11 @@ def verify(raw: str):
             errors.append("unverified world/depth authority was claimed")
         if a.get("sdk_dispatch") != 0:
             errors.append("FSR3 dispatch must remain disabled")
+    if cpu and (cpu[0].get("device") != device or
+                cpu[0].get("generation") != generation or
+                cpu[0].get("captures") != count_capture or
+                cpu[0].get("sdk_dispatch") != 0):
+        errors.append("CPU timing receipt device/capture identity invalid")
     if summaries:
         s = summaries[0]
         if s.get("device") != device or s.get("generation") != generation:
