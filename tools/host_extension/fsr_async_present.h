@@ -17,7 +17,12 @@
 namespace ldgf_fsr_async_present {
 enum class Outcome : uint8_t { Disabled, Captured, Dropped, Refused };
 constexpr uint32_t MaxObservations=24u;
-
+// Captured only after the DXVK queue lock returns. The owner reports all
+// entries once, after draining; no per-Present file I/O is introduced.
+struct LockObservation {
+ uint32_t view=0,slot=0,otherOwners=0;
+ uint64_t uid=0,durationNs=0;
+};
 class Capture {
  enum class Waiting:uint8_t {None, CopyFence, ReturnFence, DXVKResource};
  using Surface=ldgf_depth::Ref<IDirect3DSurface9>;
@@ -53,7 +58,7 @@ class Capture {
  uint64_t busyQueryNs_=0,pollCpuNs_=0;
  // Bounded one-sample-per-capture latency histogram. It is immutable
  // until the owner retires and never stores native GPU handles.
- std::array<uint64_t,MaxObservations> copyLockSamplesNs_{};
+ std::array<LockObservation,MaxObservations> copyLockSamples_{};
  uint32_t copyLockSampleCount_=0;
  bool markerRetire_=false,fastMarkerRetire_=false;
  using Clock=std::chrono::steady_clock;
@@ -401,8 +406,12 @@ public:
    dxvk_->LockSubmissionQueue();
    const uint64_t lockCostNs=elapsedNs(stage);
    copyLockNs_+=lockCostNs;
-   if(copyLockSampleCount_<copyLockSamplesNs_.size())
-    copyLockSamplesNs_[copyLockSampleCount_++]=lockCostNs;
+   if(copyLockSampleCount_<copyLockSamples_.size()){
+    const uint32_t other=ring_.occupied()-1u; // reserved ticket included
+    copyLockSamples_[copyLockSampleCount_++]={
+      ordinal,ticket.slot,other,uid,lockCostNs
+    };
+   }
    stage=Clock::now();
    s.submitted=true; // even a failed submission must be quarantined
    const VkResult submitted=vkQueueSubmit(queue_,1,&copy,s.copyFence);
@@ -522,8 +531,11 @@ public:
  uint64_t sourceFlushUs()const noexcept{return sourceFlushNs_/1000u;}
  uint64_t copyLockUs()const noexcept{return copyLockNs_/1000u;}
  uint32_t copyLockSamples()const noexcept{return copyLockSampleCount_;}
+ LockObservation copyLockObservation(uint32_t index)const noexcept{
+  return index<copyLockSampleCount_?copyLockSamples_[index]:LockObservation{};
+ }
  uint64_t copyLockFirstUs()const noexcept{
-  return copyLockSampleCount_?copyLockSamplesNs_[0]/1000u:0;
+  return copyLockSampleCount_?copyLockSamples_[0].durationNs/1000u:0;
  }
  uint64_t copyLockRestUs()const noexcept{
   return copyLockSampleCount_>1?
@@ -532,7 +544,7 @@ public:
  uint64_t copyLockMaxUs()const noexcept{
   uint64_t maximum=0;
   for(uint32_t i=0;i<copyLockSampleCount_;++i)
-   maximum=std::max(maximum,copyLockSamplesNs_[i]);
+   maximum=std::max(maximum,copyLockSamples_[i].durationNs);
   return maximum/1000u;
  }
  uint32_t copyLockSlow1ms()const noexcept{
@@ -543,7 +555,9 @@ public:
  }
  uint64_t copyLockPercentileUs(uint32_t percentile)const noexcept{
   if(!copyLockSampleCount_||percentile<1||percentile>100)return 0;
-  auto sorted=copyLockSamplesNs_;
+  std::array<uint64_t,MaxObservations> sorted{};
+  for(uint32_t i=0;i<copyLockSampleCount_;++i)
+   sorted[i]=copyLockSamples_[i].durationNs;
   std::sort(sorted.begin(),sorted.begin()+copyLockSampleCount_);
   const uint32_t rank=
     (copyLockSampleCount_*percentile+99u)/100u-1u;
