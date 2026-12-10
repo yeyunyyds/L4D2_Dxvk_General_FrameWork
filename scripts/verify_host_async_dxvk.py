@@ -9,7 +9,7 @@ from analyze_ldgf_async_color import verify, read_events
 from verify_resident_runtime_fixture import verify_validation_layer
 
 
-def main(root: Path, host_log: Path):
+def main(root: Path, host_log: Path, fast_marker: bool = False):
     stdout = (root / "stdout.jsonl").read_text(encoding="utf-8", errors="replace")
     stderr = (root / "stderr.log").read_text(encoding="utf-8", errors="replace")
     verify_validation_layer(stdout, stderr)
@@ -32,11 +32,16 @@ def main(root: Path, host_log: Path):
     summaries = [data for kind, data in events if kind == "summary"]
     cpu_receipts = [data for kind, data in events if kind == "cpu"]
     assert len(cpu_receipts) == 1, "missing bounded Host CPU-stage receipt"
-    assert len(configs) == 1 and configs[0].get("marker_retire") == 1, (
-        "marker-only Host experiment was not independently enabled"
+    expected_fast = int(fast_marker)
+    assert (len(configs) == 1
+            and configs[0].get("marker_retire") == 1
+            and configs[0].get("fast_marker") == expected_fast), (
+        "actual Host DLL or separately gated fast-marker mode did not match"
     )
-    assert len(summaries) == 1 and summaries[0].get("marker_retire") == 1, (
-        "marker-only retirement summary is missing"
+    assert (len(summaries) == 1
+            and summaries[0].get("marker_retire") == 1
+            and summaries[0].get("fast_marker") == expected_fast), (
+        "return-marker retirement summary mode mismatch"
     )
     report = verify(actual_log)
     assert report["result"] == "PASS", report["errors"]
@@ -49,6 +54,8 @@ def main(root: Path, host_log: Path):
         "presents": completed[0]["presents"],
         "retired_while_dxvk_busy": summaries[0].get("retired_while_dxvk_busy"),
         "marker_retire": True,
+        "fast_marker": fast_marker,
+        "busy_probe_skipped": summaries[0].get("busy_probe_skipped"),
         "cpu_stage_us": {stage: cpu_receipts[0][stage] for stage in (
             "source_flush_us", "copy_lock_us", "copy_submit_us",
             "return_flush_us", "marker_lock_us", "marker_submit_us"
@@ -68,6 +75,9 @@ def main(root: Path, host_log: Path):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: verify_host_async_dxvk.py <fixture-dir> <actual-Host-log>")
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    if (len(sys.argv) not in (3, 4) or
+            (len(sys.argv) == 4 and sys.argv[3] != "--fast-marker")):
+        raise SystemExit(
+            "usage: verify_host_async_dxvk.py <fixture-dir> <actual-Host-log> [--fast-marker]"
+        )
+    main(Path(sys.argv[1]), Path(sys.argv[2]), fast_marker=len(sys.argv) == 4)
