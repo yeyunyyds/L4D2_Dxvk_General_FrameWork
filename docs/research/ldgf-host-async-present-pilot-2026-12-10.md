@@ -526,3 +526,62 @@ remain unknown.
 **Neither Fast Marker nor any warmup experiment authorizes removing
 DXVK submission locks.** FSR3 Dispatch stays disabled, and all
 default release paths remain unchanged.
+
+## Native Host admission after six **real** application Presents
+
+This experiment differs from the earlier standalone fixture that
+performed six D3D9 Presents **before** loading Host. The Host now has a
+separately compiled source gate:
+
+```text
+-DLDGF_HOST_FSR_SOURCE_RECEIPT=ON
+-DLDGF_HOST_FSR_ASYNC_PRESENT=ON
+-DLDGF_HOST_FSR_ASYNC_MARKER_RETIRE=ON
+-DLDGF_HOST_FSR_ASYNC_FAST_MARKER=ON
+-DLDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP=ON
+```
+
+All these are **research-only build switches**. The new gate remains
+inert until the exact process environment variable
+`LDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP=1` is set; the async and marker
+flags remain independently required.
+
+On every genuine primary-swapchain `BeforePresent`/`AfterPresent`
+pair the gate requires the same UID and a successful actual D3D9
+Present. Only the first **six** verified pairs count as warmup:
+the Host records each `LDGF_ASYNC_COLOR_WARMUP` receipt with
+`gpu_borrowed=0`, and does **not** create an async capture owner,
+query or transition a native source image, insert extra Presents
+or submit any Vulkan work.
+
+On the **seventh** original application Present, the Host begins
+one native source borrow with **capture frame 1**, retaining the
+distinct `physical_present=7` ordinal and original Present UID.
+The next 23 captured Presents retain the usual three-slot owner cap
+and both copy/return marker fences. After 24 observed captures,
+12 further original Presents provide resource-retirement polls.
+Missing, failed or misordered warmup callbacks poison this pilot.
+BeforeReset also prevents warmup/capture restart in the new device
+generation. This diagnostic still **does not** certify the source
+is pre-HUD main-world color.
+
+The fail-closed log analyzer enforces:
+- exactly six ordered successful native Present receipts before the
+  first capture, matched to the same device/generation;
+- capture ordinal 1–24 and physical Present ordinal 7–30,
+  without overlapping warmup/capture UIDs;
+- no borrowed GPU resource during warmup;
+- 24 full native source lease admissions and retired resources,
+  with no false game/SDK/world/depth authority.
+
+An independently compiled Windows `HostPluginsObserved` experimental
+DLL is tested under DXVK 2.6.1/Wine/llvmpipe with 42 *application*
+D3D9 Presents, all native queue fences and Vulkan Validation. A
+separate four-run ABBA control compares normal Marker/Fast with the
+previous cold, pre-Host Present-warmed and elapsed-time-only cases.
+
+**Do not add synthetic or hidden Presents in the actual game.**
+Even when software-DXVK regression passes, the effect on real GPUs
+and any compatibility impact on the producer, game and platform
+Present hooks must still be measured before a production decision.
+No FSR3 Dispatch was enabled.
