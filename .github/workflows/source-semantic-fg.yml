@@ -503,6 +503,26 @@ jobs:
           export LDB_FG_FIXTURE_CASE=motion LDB_FG_FIXTURE_NEAR_CASE=normal LDB_FG_CAPTURE_FRAMES=0
           export LDB_FG_FAST_INPUTS=0 LDB_FG_AUTO_CAPTURE=0 LDB_FG_HUD_BYPASS=0
           export LDGF_FIXTURE_GENERIC_BOUNDARY=1
+          probeExe="$(realpath generated-resident/dxvk_async_borrow_probe.exe)"
+          probeDir="$(realpath -m resident-runtime/native-async)"
+          mkdir -p "$probeDir"
+          export WINEPREFIX="$probeDir/wine"
+          if (
+            cd "$probeDir"
+            timeout 180 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probeExe" --dxvk "$dll" >capture.jsonl 2>stderr.log
+          ); then
+            python scripts/verify_dxvk_async_borrow.py "$probeDir" || {
+              echo "DXVK async source verification FAILED"
+              tail -n 70 "$probeDir/stderr.log"
+              tail -n 30 "$probeDir/capture.jsonl"
+              exit 1
+            }
+          else
+            echo "DXVK native async source executable FAILED"
+            tail -n 70 "$probeDir/stderr.log"
+            tail -n 30 "$probeDir/capture.jsonl"
+            exit 1
+          fi
           failures=0
           for mode in legacy control direct; do
             dir="$(realpath -m resident-runtime/$mode)"
@@ -531,26 +551,6 @@ jobs:
             fi
           done
           test "$failures" -eq 0
-          probeExe="$(realpath generated-resident/dxvk_async_borrow_probe.exe)"
-          probeDir="$(realpath -m resident-runtime/native-async)"
-          mkdir -p "$probeDir"
-          export WINEPREFIX="$probeDir/wine"
-          if (
-            cd "$probeDir"
-            timeout 180 xvfb-run -a -s '-screen 0 1280x720x24' "$wine" "$probeExe" --dxvk "$dll" >capture.jsonl 2>stderr.log
-          ); then
-            python scripts/verify_dxvk_async_borrow.py "$probeDir" || {
-              echo "DXVK async source verification FAILED"
-              tail -n 70 "$probeDir/stderr.log"
-              tail -n 30 "$probeDir/capture.jsonl"
-              exit 1
-            }
-          else
-            echo "DXVK native async source executable FAILED"
-            tail -n 70 "$probeDir/stderr.log"
-            tail -n 30 "$probeDir/capture.jsonl"
-            exit 1
-          fi
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
