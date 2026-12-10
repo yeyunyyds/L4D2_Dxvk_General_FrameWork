@@ -29,6 +29,22 @@ class PrewarmComparator(unittest.TestCase):
         self.assertFalse(result["fsr3_dispatch"])
         self.assertIn("unknown", result["causality"])
 
+    def test_idle_only_control_comparison(self):
+        cold, warm, idle = fixtures(), fixtures(), fixtures()
+        result = compare(cold, warm, idle)
+        self.assertEqual(result["result"], "PASS")
+        self.assertEqual(result["idle_delay_steps"], 6)
+        self.assertEqual(result["runs"]["marker-a"]["idle_frame2_us"], 3)
+        self.assertTrue(result["runs"]["marker-a"]["idle_owners_retired"])
+        self.assertEqual(result["frame2_medians"]["fast"]["idle_frame2_us"], 3)
+        self.assertFalse(result["fsr3_dispatch"])
+
+    def test_idle_only_mismatch_refused(self):
+        cold, warm, idle = fixtures(), fixtures(), fixtures()
+        idle["fast-b"] = complete_log(dropped_at=-1, fast_marker=False)
+        with self.assertRaises(ValueError):
+            compare(cold, warm, idle)
+
     def test_mismatched_mode_refused(self):
         cold, warm = fixtures(), fixtures()
         warm["fast-a"] = complete_log(dropped_at=-1, fast_marker=False)
