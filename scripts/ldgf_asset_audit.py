@@ -78,6 +78,17 @@ def audit(game, host_log, observer_log, cache_dir=None):
             hdr=attempt.get("header_probe",{})
             runtime=runtime_resource_by_key.get((item["name"],item["checksum"]), {})
             runtime_versions=runtime.get("mdl_versions",[])
+            versionless_hash=hdr.get("mdl_versionless_first240_sha256")
+            version_bonesless_hash=hdr.get("mdl_version_and_bonesless_first240_sha256")
+            runtime_versionless_hashes=runtime.get("versionless_header_sha256",[])
+            runtime_bonesless_hashes=runtime.get(
+                "version_and_bone_countless_header_sha256",[])
+            # None means no comparable bounded prefix was available.
+            same_except_version = (versionless_hash in runtime_versionless_hashes
+                if versionless_hash and runtime_versionless_hashes else None)
+            same_except_version_and_bones = (
+                version_bonesless_hash in runtime_bonesless_hashes
+                if version_bonesless_hash and runtime_bonesless_hashes else None)
             v53_model_diagnostics.append({
                 "model":item["name"],
                 "asset_name":attempt.get("asset_name"),
@@ -92,6 +103,9 @@ def audit(game, host_log, observer_log, cache_dir=None):
                 "runtime_resource_rows":runtime.get("resource_rows",0),
                 "disk_runtime_version_disagreement":bool(
                     runtime_versions and hdr.get("mdl_version") not in runtime_versions),
+                "first240_equal_except_version":same_except_version,
+                "first240_equal_except_version_and_bones":same_except_version_and_bones,
+                "first240_comparison_entire_asset_verified":False,
                 "legacy_layout_without_bone_agreement":evidence53.get(
                     "legacy_layout_without_bone_agreement","not_recorded"),
                 "legacy_header_bones_hint":evidence53.get("legacy_header_bones_hint"),
@@ -126,6 +140,11 @@ def audit(game, host_log, observer_log, cache_dir=None):
         "v53_model_diagnostics": v53_model_diagnostics,
         "v53_disk_runtime_version_disagreements": sum(
             bool(row["disk_runtime_version_disagreement"]) for row in v53_model_diagnostics),
+        "v53_first240_only_version_diff_count":sum(
+            row["first240_equal_except_version"] is True for row in v53_model_diagnostics),
+        "v53_first240_only_version_and_bones_diff_count":sum(
+            row["first240_equal_except_version_and_bones"] is True
+            for row in v53_model_diagnostics),
         "observer_resource_header_models":len(runtime_resource_by_key),
         "v53_geometry_admitted": False,
         "source_scan_errors": len(probe.get("scan_errors", [])),
