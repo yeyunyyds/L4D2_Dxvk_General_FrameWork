@@ -391,8 +391,11 @@ public:
   const bool valid=sameDevice&&orderedAndSucceeded&&uid==awaitingUid_;
   awaitingPresent_=false;awaitingUid_=0;
   if(!valid){
-   failed_=true;
-   std::snprintf(refusal_,sizeof(refusal_),"Present_failed_or_unpaired");
+   // D3D9 Present failure may mean device loss. Neither the native queue
+   // nor its VkFence objects can be assumed live after this callback.
+   failed_=ambiguous_=true;
+   if(sameDevice)
+    std::snprintf(refusal_,sizeof(refusal_),"Present_failed_or_unpaired");
   }
   return valid;
  }
