@@ -118,7 +118,8 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
   std::this_thread::sleep_for(std::chrono::milliseconds(8));
  }
  event.kind=ldb_host::DeviceDestroy;
- event.uid=100+Observations+ExtraPresents+1;
+ event.uid=100+Observations+ExtraPresents+
+   (observedWarmup?PrewarmPresents:0u)+1;
  event.result=S_OK;
  api.onEvent(&event);
  std::cout<<"{\"event\":\"host_async_dxvk_fixture_completed\","
