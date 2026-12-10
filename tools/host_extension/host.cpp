@@ -546,7 +546,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
      evidence.temporalPair=true;
      const auto missing=ldgf::motion_admission::missing(evidence);
      std::fprintf(logFile,
-       "LDGF_MOTION_ADMISSION view=%u frame=%u pairs=%u missing=0x%03x gpu_raster=0 fsr_dispatch=0\\n",
+       "LDGF_MOTION_ADMISSION view=%u frame=%u pairs=%u missing=0x%03x gpu_raster=0 fsr_dispatch=0\n",
        s->view,s->frames,pairs.pairs,missing);
     }
     s->currentPose.frame=s->frames;s->previousPose=s->currentPose;s->currentPose.clear();
