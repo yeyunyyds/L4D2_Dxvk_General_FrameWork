@@ -550,9 +550,12 @@ On every genuine primary-swapchain `BeforePresent`/`AfterPresent`
 pair the gate requires the same UID and a successful actual D3D9
 Present. Only the first **six** verified pairs count as warmup:
 the Host records each `LDGF_ASYNC_COLOR_WARMUP` receipt with
-`gpu_borrowed=0`, and does **not** create an async capture owner,
-query or transition a native source image, insert extra Presents
-or submit any Vulkan work.
+`gpu_borrowed=0`. The **async capture path** does not create an
+owner, transition a native source image, insert extra Presents or submit
+Vulkan copy work during warmup. Existing Host read-only source descriptor
+and interop probes still execute independently, as they do in the
+immediately capturing control; this is not an entirely probe-free
+game rendering experiment.
 
 On the **seventh** original application Present, the Host begins
 one native source borrow with **capture frame 1**, retaining the
