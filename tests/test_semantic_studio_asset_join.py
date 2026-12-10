@@ -57,6 +57,15 @@ class AssetJoin(unittest.TestCase):
         data=log().splitlines()
         interrupted=data[0]+"\nLDGF_HOST event=present device=2 generation=2 uid=10\n"+data[1]+"\n"
         self.assertEqual(analyze(interrupted,evidence())["counters"]["not_bound_to_draw"],1)
+    def test_scan_errors_never_count_unique_asset(self):
+        e=evidence()
+        e["scan_errors"]=[{"file":"broken_dir.vpk","error":"truncated"}]
+        result=analyze(log(),e)
+        self.assertEqual(result["counters"]["source_scan_incomplete"],1)
+        self.assertEqual(result["source_scan_errors"],1)
+        self.assertEqual(result["candidate_models"],[])
+    def test_unterminated_sixtyfour_byte_name_is_rejected(self):
+        self.assertIsNone(model_name(("a"*64).encode("ascii").hex()))
     def test_kind2_count(self):
         result=analyze(log(kind=2),evidence())
         self.assertEqual(result["candidate_models"][0]["direct_array2_candidates"],1)
