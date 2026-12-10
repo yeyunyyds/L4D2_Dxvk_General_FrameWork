@@ -56,15 +56,18 @@ def main(root: Path, host_log: Path, fast_marker: bool = False):
         "marker_retire": True,
         "fast_marker": fast_marker,
         "busy_probe_skipped": summaries[0].get("busy_probe_skipped"),
+        "dxvk_busy_query_calls": cpu_receipts[0].get("dxvk_busy_query_calls"),
         "cpu_stage_us": {stage: cpu_receipts[0][stage] for stage in (
             "source_flush_us", "copy_lock_us", "copy_submit_us",
-            "return_flush_us", "marker_lock_us", "marker_submit_us"
+            "return_flush_us", "marker_lock_us", "marker_submit_us",
+            "dxvk_busy_query_us", "poll_cpu_us"
         )},
         "cpu_stage_us_per_captured_frame": {
             stage: round(cpu_receipts[0][stage] / report["captured"], 2)
             for stage in (
                 "source_flush_us", "copy_lock_us", "copy_submit_us",
-                "return_flush_us", "marker_lock_us", "marker_submit_us"
+                "return_flush_us", "marker_lock_us", "marker_submit_us",
+                "dxvk_busy_query_us", "poll_cpu_us"
             )
         },
         "cpu_only": True,
