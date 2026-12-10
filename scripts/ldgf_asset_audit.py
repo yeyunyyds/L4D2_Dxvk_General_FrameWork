@@ -59,6 +59,13 @@ def audit(game, host_log, observer_log, cache_dir=None):
     joined = analyze(host_log, probe)
     host_summary = summarize(host_log)
     model_counts = collections.Counter(x["status"] for x in probe["models"])
+    unsupported_versions = collections.Counter()
+    for item in probe["models"]:
+        for attempt in item.get("attempts", []):
+            hdr = attempt.get("header_probe", {})
+            version = hdr.get("mdl_version")
+            if attempt.get("error") == "unsupported MDL version" and version is not None:
+                unsupported_versions[str(version)] += 1
     summary = {
         "schema": "ldgf-offline-full-asset-audit-v1",
         "host_draw_model_hints": len(host_hints),
@@ -68,6 +75,7 @@ def audit(game, host_log, observer_log, cache_dir=None):
         "observer_keys_unseen_in_host": len(set(assets) - host_hints),
         "models_attempted": len(wanted),
         "file_model_status": dict(sorted(model_counts.items())),
+        "unsupported_mdl_version_attempts": dict(sorted(unsupported_versions.items())),
         "source_scan_errors": len(probe.get("scan_errors", [])),
         "studio_draw_pose_matched": joined["counters"].get("matched_draw_pose", 0),
         "unique_candidate_draw_observations": joined["counters"].get("unique_offline_asset_candidate", 0),
