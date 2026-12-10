@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
-from verify_resident_runtime_fixture import events, verify
+from verify_resident_runtime_fixture import events, verify, verify_validation_layer
 
 
 class ResidentRuntimeLogTests(unittest.TestCase):
@@ -37,6 +37,31 @@ class ResidentRuntimeLogTests(unittest.TestCase):
             p.write_text('{"foo":"bar"}\n', encoding="utf-8")
             with self.assertRaisesRegex(AssertionError, "missing fixture event"):
                 events(p)
+
+    def test_khronos_layer_loader_observation_in_mixed_stdout(self):
+        verify_validation_layer(
+            "DEBUG | LAYER: Unloading layer library libVkLayer_khronos_validation.so",
+            "DXVK info",
+        )
+        verify_validation_layer(
+            "", 'Insert instance layer "VK_LAYER_KHRONOS_validation"'
+        )
+
+    def test_missing_layer_observation_fails_closed(self):
+        with self.assertRaisesRegex(AssertionError, "validation activation not observed"):
+            verify_validation_layer("info: DXVK", "info: Vulkan initialized")
+
+    def test_vulkan_validation_errors_fail_in_either_stream(self):
+        with self.assertRaisesRegex(AssertionError, "Vulkan validation error"):
+            verify_validation_layer(
+                "DEBUG | LAYER: Unloading layer library libVkLayer_khronos_validation.so"
+                "\\nValidation Error: invalid image layout", ""
+            )
+        with self.assertRaisesRegex(AssertionError, "Vulkan validation error"):
+            verify_validation_layer(
+                "", 'Insert instance layer "VK_LAYER_KHRONOS_validation"'
+                "\\nVUID-VkImageLayout-00001"
+            )
 
     def test_missing_completion_not_accepted(self):
         with tempfile.TemporaryDirectory() as temp:
