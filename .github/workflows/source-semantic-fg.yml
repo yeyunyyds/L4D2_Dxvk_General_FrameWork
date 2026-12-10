@@ -76,6 +76,7 @@ on:
       - 'tests/semantic_fsr_sdk_input_lease_cases.cpp'
       - 'tools/fsr_empty_queue_vulkan_smoke.cpp'
       - 'tools/fsr_async_ring_vulkan_smoke.cpp'
+      - 'tools/fsr_source_borrow_vulkan_smoke.cpp'
       - 'tests/semantic_fsr_async_fence_cases.cpp'
       - 'tests/semantic_fsr_submit_lifecycle_cases.cpp'
       - 'tools/host_extension/fsr_sdk_context_probe_test.cpp'
@@ -328,6 +329,11 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_async_ring_vulkan_smoke.cpp -lvulkan -o /tmp/fsr-async-ring-vulkan-smoke
           /tmp/fsr-async-ring-vulkan-smoke
+      - name: Validate source image transfer and restore across twelve frames without GPU resource aliasing
+        if: needs.changes.outputs.core == 'true'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tools/fsr_source_borrow_vulkan_smoke.cpp -lvulkan -o /tmp/fsr-source-borrow-vulkan-smoke
+          /tmp/fsr-source-borrow-vulkan-smoke
       - name: Reject any early retirement of the captured FSR3 GPU resource graph
         if: needs.changes.outputs.core == 'true'
         run: |
