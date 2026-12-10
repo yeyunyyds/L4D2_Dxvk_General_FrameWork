@@ -58,6 +58,9 @@ def verify(raw: str):
                      or configs[0].get("max_observations") != TOTAL
                      or configs[0].get("sync_depth") != 0
                      or configs[0].get("marker_retire") not in (0, 1)
+                     or configs[0].get("fast_marker") not in (0, 1)
+                     or (configs[0].get("fast_marker") == 1
+                         and configs[0].get("marker_retire") != 1)
                      or configs[0].get("sdk_dispatch") != 0)
     ):
         errors.append("missing/inactive/mismatched experimental Host runtime opt-in")
@@ -142,9 +145,16 @@ def verify(raw: str):
                 or s.get("source_qualified") != 0):
             errors.append("final resource retirement/semantic proof invalid")
         if (not configs or s.get("marker_retire") != configs[0].get("marker_retire")
+                or s.get("fast_marker") != configs[0].get("fast_marker")
                 or not isinstance(s.get("retired_while_dxvk_busy"), int)
                 or not 0 <= s.get("retired_while_dxvk_busy") <= count_capture):
             errors.append("return-marker retirement mode or busy counter invalid")
+        if (not configs or not isinstance(s.get("busy_probe_skipped"), int)
+                or s.get("busy_probe_skipped") != (
+                    count_capture if configs[0].get("fast_marker") == 1 else 0)
+                or (configs[0].get("fast_marker") == 1
+                    and s.get("retired_while_dxvk_busy") != 0)):
+            errors.append("DXVK busy-query skip proof invalid")
     if count_capture + count_drop != TOTAL:
         errors.append("not all Presents were accounted for")
     if count_capture < 6:
