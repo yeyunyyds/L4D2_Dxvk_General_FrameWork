@@ -4,6 +4,8 @@ on:
     branches: [research/source-semantic-fg]
     paths:
       - '.github/workflows/ldgf-offline-bundle.yml'
+      - 'docs/research/studio-model-asset-audit.md'
+      - 'scripts/ldgf_asset_audit.py'
   workflow_dispatch:
 permissions:
   contents: read
