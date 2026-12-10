@@ -42,11 +42,11 @@ jobs:
       - name: Include offline analysis scripts (not game components)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force output/LDGF-Offline-Experiment/OfflineTools | Out-Null
-          Copy-Item scripts/semantic_geometry_probe.py output/LDGF-Offline-Experiment/OfflineTools/
-          Copy-Item scripts/semantic_studio_asset_join.py output/LDGF-Offline-Experiment/OfflineTools/
-          Copy-Item scripts/analyze_ldgf_handoff.py output/LDGF-Offline-Experiment/OfflineTools/
-          Copy-Item docs/research/studio-draw-offline-asset-join.md output/LDGF-Offline-Experiment/OfflineTools/README.md
+          New-Item -ItemType Directory -Force output/LDGF-Offline-Experiment/scripts | Out-Null
+          Copy-Item scripts/semantic_geometry_probe.py output/LDGF-Offline-Experiment/scripts/
+          Copy-Item scripts/semantic_studio_asset_join.py output/LDGF-Offline-Experiment/scripts/
+          Copy-Item scripts/analyze_ldgf_handoff.py output/LDGF-Offline-Experiment/scripts/
+          Copy-Item docs/research/studio-draw-offline-asset-join.md output/LDGF-Offline-Experiment/OFFLINE-ASSET-JOIN.md
       - name: Record immutable source CI run receipts
         shell: pwsh
         run: |
