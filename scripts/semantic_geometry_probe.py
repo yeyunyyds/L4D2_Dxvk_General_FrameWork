@@ -94,10 +94,10 @@ def read_log(path, evidence=None):
                     record["bone_counts"].add(uint(h,156))
                     record["header_sha256"].add(hashlib.sha256(h).hexdigest())
                     versionless=bytearray(h)
-                    versionless[4:8]=b"\\0"*4
+                    versionless[4:8]=b"\0"*4
                     record.setdefault("versionless_header_sha256",set()).add(
                         hashlib.sha256(versionless).hexdigest())
-                    versionless[156:160]=b"\\0"*4
+                    versionless[156:160]=b"\0"*4
                     record.setdefault("version_and_bone_countless_header_sha256",set()).add(
                         hashlib.sha256(versionless).hexdigest())
                     record["resource_rows"]+=1
@@ -551,9 +551,9 @@ def mdl_revision_probe(m, v, x, expected_checksum):
     version_and_bone_countless_sha = None
     if len(m)>=240:
         header=bytearray(m[:240])
-        header[4:8]=b"\\0"*4
+        header[4:8]=b"\0"*4
         versionless_sha=hashlib.sha256(header).hexdigest()
-        header[156:160]=b"\\0"*4
+        header[156:160]=b"\0"*4
         version_and_bone_countless_sha=hashlib.sha256(header).hexdigest()
     return {
         "mdl_magic": m[:4].hex(),
