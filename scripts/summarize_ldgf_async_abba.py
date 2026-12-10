@@ -41,6 +41,26 @@ def summarize(traces):
         row = {key: cpu[0][key] for key in PERF}
         row["dxvk_busy_query_calls"] = cpu[0]["dxvk_busy_query_calls"]
         row["copy_lock_samples"] = cpu[0]["copy_lock_samples"]
+        locks = [data for kind, data in items if kind == "lock"]
+        assert len(locks) == 24, f"{name}: missing frame-tagged queue-lock samples"
+        heaviest = max(locks, key=lambda x: x["elapsed_ns"])
+        row["worst_lock_present"] = {
+            "frame": heaviest["frame"],
+            "uid": heaviest["present_uid"],
+            "slot": heaviest["slot"],
+            "other_owners": heaviest["other_owners"],
+            "latency_us": round(heaviest["elapsed_ns"] / 1000, 3),
+            "is_first_capture": heaviest["capture_index"] == 1,
+        }
+        row["slow_locks"] = [
+            {
+                "frame": lock["frame"],
+                "slot": lock["slot"],
+                "other_owners": lock["other_owners"],
+                "latency_us": round(lock["elapsed_ns"] / 1000, 3),
+            }
+            for lock in locks if lock["elapsed_ns"] >= 1_000_000
+        ]
         row["captured"] = receipt["captured"]
         row["fully_retired"] = receipt["fully_retired"]
         rows[name] = row
