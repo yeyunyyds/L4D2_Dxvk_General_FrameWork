@@ -6,6 +6,13 @@ class Router(unittest.TestCase):
         self.assertEqual(select(["shaders/semantic_camera_core.comp",".github/workflows/source-semantic-fg.yml"]),{"core","host"})
     def test_host(self):
         self.assertEqual(select(["tools/host_extension/host.cpp"]),{"host"})
+    def test_actual_host_dxvk_verification_routes_to_host(self):
+        for filename in (
+            "scripts/analyze_ldgf_async_color.py",
+            "scripts/verify_host_async_dxvk.py",
+            "tests/test_analyze_ldgf_async_color.py",
+        ):
+            self.assertEqual(select([filename]), {"host"}, filename)
     def test_wire(self):
         self.assertEqual(select(["integration/host_extension/diagnostic_wire.h"]),{"host","observer","native"})
         self.assertEqual(select(["integration/host_extension/view_correlator.h"]),{"host","observer","native"})
