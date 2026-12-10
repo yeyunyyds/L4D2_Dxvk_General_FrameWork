@@ -539,7 +539,7 @@ public:
  }
  uint64_t copyLockRestUs()const noexcept{
   return copyLockSampleCount_>1?
-    (copyLockNs_-copyLockSamplesNs_[0])/1000u:0;
+    (copyLockNs_-copyLockSamples_[0].durationNs)/1000u:0;
  }
  uint64_t copyLockMaxUs()const noexcept{
   uint64_t maximum=0;
@@ -550,7 +550,7 @@ public:
  uint32_t copyLockSlow1ms()const noexcept{
   uint32_t n=0;
   for(uint32_t i=0;i<copyLockSampleCount_;++i)
-   if(copyLockSamplesNs_[i]>=1000000u)++n;
+   if(copyLockSamples_[i].durationNs>=1000000u)++n;
   return n;
  }
  uint64_t copyLockPercentileUs(uint32_t percentile)const noexcept{
