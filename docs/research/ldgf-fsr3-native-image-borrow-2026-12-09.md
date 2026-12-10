@@ -107,3 +107,37 @@ This protects the current pilot; it is **not a measured reduction in
 the synchronous 250 ms wait ceiling**. DXVK native queue ordering,
 actual main-world/UI source phases, a live rolling image owner and
 FSR3 dispatch remain unverified.
+
+## Checked CI evidence
+
+- **Source image reuse and restore:** workflow
+  [48497438303](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48497438303)
+  passed its actual Vulkan shader/lifetime job. The test log states:
+  `12 source-image borrows/restores; 3 private slots reused; 12 producer
+  and 12 consumer fences retired; byte-equal readback; zero Vulkan
+  validation errors`. The overall workflow was initially red for
+  an unrelated resident Wine log-parser expectation.
+- **Host binary with strict borrowed source-return gate:**
+  [48498284404](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48498284404)
+  successfully compiled default, receipt-only and opt-in GPU-pilot
+  Host x64 configurations, with the Vulkan regression stages passing.
+- **Strict updated source/fence safety policy:**
+  [48498616971](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48498616971)
+  passed; it requires both a pending-GPU check and an independently
+  confirmed native source-layout return, not a weaker pending-only
+  check.
+- **Resident Wine/DXVK fixture parser:** the original error was
+  non-JSON Vulkan informational messages mixed into stdout, followed
+  by a brittle expectation for an old validation-loader string.
+  The verifier now ignores *only* non-JSON informational lines,
+  rejects malformed JSON event lines and VUIDs in either stream,
+  and accepts actual Khronos validation shared-library loader
+  evidence in stdout or stderr. Resident-control, legacy and direct
+  fixtures passed in workflow
+  [48498524381](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48498524381).
+  This CI maintenance is not proof of native game FSR3 integration.
+
+These scoped passes should not be conflated with **in-game native DXVK
+async capture**, true world/UI source certification, actual game depth,
+mesh GPU motion, or official FSR3 Dispatch. All remain unproven and
+disabled by the experimental gates.
