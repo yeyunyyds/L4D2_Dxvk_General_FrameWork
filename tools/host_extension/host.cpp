@@ -290,6 +290,15 @@ void reportAsyncCpuTiming(State& s,const ldgf_fsr_async_present::Capture& owner)
   static_cast<unsigned long long>(owner.copyLockP95Us()),
   static_cast<unsigned long long>(owner.copyLockMaxUs()),
   owner.copyLockSlow1ms());
+ for(uint32_t i=0;i<owner.copyLockSamples();++i){
+  const auto observation=owner.copyLockObservation(i);
+  std::fprintf(logFile,
+    "LDGF_ASYNC_COLOR_LOCK device=%u generation=%u capture_index=%u frame=%u present_uid=%llu slot=%u other_owners=%u elapsed_ns=%llu gpu_duration_measured=0 sdk_dispatch=0\n",
+    s.id,s.generation,i+1u,observation.view,
+    static_cast<unsigned long long>(observation.uid),
+    observation.slot,observation.otherOwners,
+    static_cast<unsigned long long>(observation.durationNs));
+ }
 }
 void dropAsyncPresent(State& s,bool liveDevice,
                       IDirect3DDevice9* current=nullptr) noexcept {
