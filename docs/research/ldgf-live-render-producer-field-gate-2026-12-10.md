@@ -136,3 +136,39 @@ is available; this does not attempt motion or FSR3 dispatch.
 
 Until all gates pass, FSR3 remains disabled. No changes to LDB
 production/main were made.
+
+## First complete Host/DXVK diagnostic audit PASS
+
+[CI #48541245315](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48541245315)
+completed all relevant jobs. The field-facing analyzer successfully
+processed an **actual Windows-built Host's log** from the pinned
+DXVK/Wine/llvmpipe test environment, producing:
+
+```text
+devices_created=1
+devices_destroyed=1
+camera_events=6
+phase_packets=17
+phase_paired_presents=3
+native_complete_rt_ds_observations=9
+unqualified_present_rt_ds_observations=24
+producer_state=bound_native_color_depth_seen_no_scene_authority
+producer_authenticated=false
+world_render_verified=false
+pre_hud_verified=false
+depth_pixels_verified=false
+fsr3_dispatch_eligible=false
+errors=[]
+result=PASS
+```
+
+In this test the phase messages were deliberately synthetic even
+though the Host and underlying DXVK image identities were real.
+`PASS` means **the evidence report is internally consistent**,
+not that the graphics inputs qualify for FSR3. The auditor's
+`origin` option is a reporter-supplied label and does not turn
+a synthetic test into a game renderer attestation.
+
+The final outstanding task remains genuine L4D2 command producer
+instrumentation; do not promote this diagnostic to a production
+FSR3 path.
