@@ -12,12 +12,14 @@ def complete_log(dropped_at=4, fast_marker=False):
         "max_observations=24 sync_depth=0 marker_retire={0} fast_marker={0} sdk_dispatch=0".format(int(fast_marker))
     ]
     copied = skipped = 0
+    captured_frames = []
     for frame in range(1, 25):
         state = 2 if frame == dropped_at else 1
         if state == 2:
             skipped += 1
         else:
             copied += 1
+            captured_frames.append((frame, 100 + frame))
         # Mock some overlapping GPU work while maintaining <=3 owners.
         retired = (0 if dropped_at == 4 and frame <= 4
                    else max(0, copied - 2))
@@ -29,18 +31,37 @@ def complete_log(dropped_at=4, fast_marker=False):
                 frame, 100 + frame, state, copied, retired, skipped, outstanding
             )
         )
+    # Exact bounded 23- or 24-copy fixture. P50=3us, P95=6us,
+    # max=7us; the first lock costs 5us. One full extra frame adds 3us.
+    lock_us = [5] + [3] * 12 + [4] * 4 + [5] * 4 + [6, 7]
+    if copied == 24:
+        lock_us.insert(2, 3)
+    assert len(lock_us) == copied
+    total = sum(lock_us)
     lines.append(
         "LDGF_ASYNC_COLOR_CPU device=1 generation=2 captures={0} "
-        "source_flush_us=130 copy_lock_us=90 copy_submit_us=80 "
+        "source_flush_us=130 copy_lock_us={3} copy_submit_us=80 "
         "return_flush_us=135 marker_lock_us=86 marker_submit_us=75 "
         "dxvk_busy_query_us={1} dxvk_busy_query_calls={2} "
         "poll_cpu_us=500 copy_lock_samples={0} copy_lock_first_us=5 "
-        "copy_lock_rest_us=85 copy_lock_p50_us=3 copy_lock_p95_us=6 "
+        "copy_lock_rest_us={4} copy_lock_p50_us=3 copy_lock_p95_us=6 "
         "copy_lock_max_us=7 copy_lock_slow1ms=0 "
         "gpu_duration_measured=0 sdk_dispatch=0".format(
-            copied, 0 if fast_marker else 190, 0 if fast_marker else copied
+            copied, 0 if fast_marker else 190, 0 if fast_marker else copied,
+            total, total - 5
         )
     )
+    for index, ((frame, uid), duration) in enumerate(
+            zip(captured_frames, lock_us), start=1):
+        lines.append(
+            "LDGF_ASYNC_COLOR_LOCK device=1 generation=2 "
+            "capture_index={0} frame={1} present_uid={2} slot={3} "
+            "other_owners={4} elapsed_ns={5} "
+            "gpu_duration_measured=0 sdk_dispatch=0".format(
+                index, frame, uid, (index - 1) % 3,
+                min(index - 1, 2), duration * 1000
+            )
+        )
     lines.append(
         "LDGF_ASYNC_COLOR_SUMMARY device=1 generation=2 "
         "captured={0} dropped={1} retired={0} outstanding=0 "
