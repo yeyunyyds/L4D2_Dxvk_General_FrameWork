@@ -149,6 +149,51 @@ class AuditTests(unittest.TestCase):
                              ["modA.vpk","modB.vpk"])
             self.assertFalse(summary["v53_geometry_admitted"])
             self.assertEqual(summary["unique_candidate_models"],0)
+    def test_runtime_v49_header_crosschecks_offline_v53_without_promoting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            observed={(NAME,int(CHECKSUM,16)):127}
+            broken=fake_report(observed)
+            item=broken["models"][0]
+            item["status"]="unresolved"
+            item["matches"]=[]
+            item["attempts"]=[{
+                "source":"custom.vpk",
+                "asset_name":NAME,
+                "error":"unsupported MDL version",
+                "header_probe":{"mdl_version":53,"mdl_bones_header_hint":55},
+                "v53_legacy_layout_probe":{
+                    "legacy_layout_walk":"rejected",
+                    "reason":"v53 bone field mismatch",
+                    "legacy_header_bones_hint":55,
+                    "legacy_layout_without_bone_agreement":"rejected",
+                    "layout_rejection_reason":"MDL header",
+                    "nearby_observed_bones_offset_hints":[160],
+                    "geometry_eligible":False}
+            }]
+            def read(path, evidence):
+                evidence["runtime_resource_headers"]=[{
+                    "name":NAME,"checksum":CHECKSUM,"mdl_versions":[49],
+                    "bone_counts":[127],"resource_rows":3,
+                    "whole_file_identity_verified":False}]
+                return observed,{}
+            with mock.patch("ldgf_asset_audit.read_log",side_effect=read), \
+                 mock.patch("ldgf_asset_audit.run_assets",return_value=broken):
+                result=audit(root,host(),root/"observer.zip")
+            summary=result["summary"]
+            self.assertEqual(summary["v53_disk_runtime_version_disagreements"],1)
+            self.assertEqual(summary["observer_resource_header_models"],1)
+            diag=summary["v53_model_diagnostics"][0]
+            self.assertEqual(diag["runtime_header_versions"],[49])
+            self.assertEqual(diag["runtime_header_bones"],[127])
+            self.assertEqual(diag["header_bones_hint"],55)
+            self.assertEqual(diag["legacy_layout_without_bone_agreement"],"rejected")
+            self.assertEqual(diag["layout_rejection_reason"],"MDL header")
+            self.assertEqual(diag["nearby_observed_bones_offset_hints"],[160])
+            self.assertFalse(diag["geometry_eligible"])
+            self.assertFalse(summary["v53_geometry_admitted"])
+            self.assertEqual(summary["unique_candidate_models"],0)
+
     def test_unterminated_hint_is_invalid(self):
         bad=("a"*64).encode("ascii").hex()
         data=f"LDGF_STUDIO_DRAW model_hex={bad} checksum=12ab34cd\n"
