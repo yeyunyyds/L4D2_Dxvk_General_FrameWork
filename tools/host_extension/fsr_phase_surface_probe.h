@@ -55,6 +55,9 @@ public:
   hostGen_=view_=depthUid_=hudUid_=0;frame_=0;
   depth_={};hud_={};armed_=hudSeen_=hudComplete_=false;
  }
+ void reset()noexcept{
+  clear();samples_=complete_=invalid_=0;
+ }
  bool depth(uint32_t hostGen,uint32_t view,uint64_t frame,
             uint32_t msgUid,const Pair& snapshot)noexcept{
   clear();++samples_;
