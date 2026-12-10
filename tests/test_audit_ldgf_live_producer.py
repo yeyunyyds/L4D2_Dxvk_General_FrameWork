@@ -104,6 +104,20 @@ class LiveProducerAudit(unittest.TestCase):
         self.assertEqual(audit(raw)["producer_state"], "phase_audit_not_enabled")
         self.assertFalse(audit(raw)["world_render_verified"])
 
+    def test_present_depth_without_any_camera_or_stage_producer(self):
+        raw = base(camera=False, stages=False, paired=False).replace(
+            "color=1 depth=1 source_qualified=0",
+            "color=1 depth=1 image_pair=1 source_qualified=0"
+        )
+        report = audit(raw, declared_origin="synthetic")
+        self.assertEqual(report["result"], "PASS", report["errors"])
+        self.assertEqual(report["producer_state"], "no_camera_or_phase_messages")
+        self.assertEqual(report["present_depth_visible"], 1)
+        self.assertEqual(report["present_native_pairs_visible"], 1)
+        self.assertEqual(report["phase_paired_presents"], 0)
+        self.assertFalse(report["pre_hud_verified"])
+        self.assertFalse(report["fsr3_dispatch_eligible"])
+
     def test_unpaired_packets_do_not_authorize_scene(self):
         report = audit(base(paired=False))
         self.assertEqual(report["result"], "PASS", report["errors"])
