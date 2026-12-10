@@ -74,6 +74,22 @@ public:
   // frame. The caller must drop/stop producing or retry the same identity.
   return {};
  }
+ // A real Present may still advance while all private images remain GPU-owned.
+ // Record exactly one deliberately uncaptured frame without fabricating a
+ // source lease or relaxing the next frame's strict sequence check.
+ // Only legal at actual capacity; no slot or ticket is changed.
+ bool skipAtCapacity(const Identity& key)noexcept {
+  if(poisoned_)return false;
+  if(occupied()!=slots||!have_||!key.valid()||
+     latest_.generation!=key.generation||latest_.view==UINT32_MAX||
+     key.view!=latest_.view+1u||
+     key.presentUid<=latest_.presentUid||
+     key.device!=latest_.device||key.queue!=latest_.queue){
+   poisonAll();return false;
+  }
+  latest_=key;
+  return true;
+ }
  bool submitted(Ticket t,bool recordedAndQueued)noexcept{
   auto* item=lookup(t);
   if(poisoned_||!item||item->phase!=Phase::Reserved){
