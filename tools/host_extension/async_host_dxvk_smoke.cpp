@@ -4,6 +4,8 @@
 // Wine + pinned DXVK in CI, with a live GPU-owned Host extension lifecycle.
 #define NOMINMAX
 #include "../../integration/host_extension/host_extension_api.h"
+#include "../../integration/host_extension/diagnostic_wire.h"
+#include "../../integration/host_extension/frame_envelope.h"
 #include <windows.h>
 #include <d3d9.h>
 #include <chrono>
@@ -29,7 +31,7 @@ void require(bool value,const char* why) {
 }
 void hr(HRESULT code,const char* why){require(SUCCEEDED(code),why);}
 void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool prewarm,
-         bool idleDelay,bool observedWarmup) {
+         bool idleDelay,bool observedWarmup,bool phaseClaims) {
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_PRESENT",L"1")!=FALSE,
          "experimental Host flag");
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_MARKER_RETIRE",L"1")!=FALSE,
@@ -40,6 +42,9 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
  require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP",
          observedWarmup?L"1":L"0")!=FALSE,
          "six real application Presents admission opt-in");
+ require(SetEnvironmentVariableW(L"LDGF_HOST_FSR_WORLD_PHASE_AUDIT",
+         phaseClaims?L"1":L"0")!=FALSE,
+         "transport-only producer phase audit opt-in");
  HMODULE dll=LoadLibraryW(dxvkPath);
  require(dll!=nullptr,"selected native DXVK missing");
  const auto create=reinterpret_cast<IDirect3D9*(WINAPI*)(UINT)>(
@@ -93,6 +98,9 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
  ldb_host::Api api{};
  require(query(ldb_host::Version,&api)!=FALSE&&api.onEvent,
          "Host extension V1 API unavailable");
+ const auto onMessage=reinterpret_cast<ldb_host::OnMessage>(
+     GetProcAddress(host,"LDBHostExtensionOnMessageV1"));
+ if(phaseClaims)require(onMessage!=nullptr,"optional Host phase message ABI unavailable");
  ldb_host::Event event{};
  event.device=device.get();event.deviceId=1;
  event.kind=ldb_host::DeviceCreated;event.uid=1;
@@ -108,6 +116,37 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
   hr(device.get()->Clear(0,nullptr,D3DCLEAR_TARGET,
         D3DCOLOR_XRGB((frame*13u)&255u,0x33u,0x44u),1.0f,0),
         "DXVK clear source");
+  // Synthetic TRANSPORT messages, not engine source authority. Exercise
+  // Host correlation without claiming a real world/HUD renderer boundary.
+  if(phaseClaims&&frame>=7u&&frame<=12u){
+   ldgf_bridge::Camera camera{};
+   camera.view=frame;camera.kind=0;camera.width=Width;
+   camera.height=Height;camera.call=1;
+   for(unsigned i=0;i<16u;++i)
+    camera.clip[i]=camera.worldView[i]=((i%5u)==0u?1.0f:0.0f);
+   ldb_host::Message msg{};
+   msg.channel=ldgf_bridge::Channel;msg.deviceId=1;
+   msg.device=device.get();msg.type=ldgf_bridge::CameraType;
+   msg.uid=frame*10u+1u;msg.bytes=sizeof(camera);msg.data=&camera;
+   onMessage(&msg);
+   ldgf_bridge::FrameEnvelope packet{};
+   packet.generation=4;packet.frame=frame;packet.view=frame;
+   packet.producer=9;packet.width=Width;packet.height=Height;
+   msg.type=ldgf_bridge::FrameEnvelopeType;
+   msg.bytes=sizeof(packet);msg.data=&packet;
+   const unsigned kinds[3]={
+      ldgf_bridge::FrameMain,ldgf_bridge::FrameWorldDepth,
+      ldgf_bridge::FrameBeforeHud};
+   for(unsigned i=0;i<3u;++i){
+    if(frame==8u&&i==1u)continue; // missing claimed world depth
+    packet.kind=kinds[i];
+    packet.sequence=frame*3u+i;
+    packet.width=(frame==9u&&i==1u)?Width-1u:Width;
+    if(frame==12u)packet.sequence=17u+i; // replay old sequence
+    msg.uid=frame*10u+2u+i;
+    onMessage(&msg);
+   }
+  }
   event.uid=100+frame;event.result=S_OK;
   event.kind=ldb_host::BeforePresent;
   api.onEvent(&event);
@@ -126,6 +165,7 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
           <<"\"presents\":"<<(Observations+ExtraPresents+
                                   (observedWarmup?PrewarmPresents:0u))
           <<",\"observed_warmup_presents\":"<<(observedWarmup?PrewarmPresents:0u)
+          <<",\"phase_claims\":"<<(phaseClaims?"true":"false")
           <<",\"prewarm_presents\":"<<(prewarm?PrewarmPresents:0u)
           <<",\"idle_delay_steps\":"<<(idleDelay?PrewarmPresents:0u)
           <<",\"total_presents\":"<<(Observations+ExtraPresents+
@@ -138,21 +178,26 @@ void run(const wchar_t* dxvkPath,const wchar_t* hostPath,bool fastMarker,bool pr
 }
 int wmain(int argc,wchar_t** argv) {
  try {
-  if(argc<5||argc>7||std::wstring(argv[1])!=L"--dxvk"||
+  if(argc<5||argc>8||std::wstring(argv[1])!=L"--dxvk"||
      std::wstring(argv[3])!=L"--host")
    throw std::runtime_error(
      "usage: --dxvk <x64 d3d9.dll> --host <Host DLL>"
-     " [--fast-marker] [--prewarm|--idle-delay|--observed-warmup]");
-  bool fast=false,prewarm=false,idleDelay=false,observedWarmup=false;
+     " [--fast-marker] [--prewarm|--idle-delay|--observed-warmup]"
+     " [--phase-claims]");
+  bool fast=false,prewarm=false,idleDelay=false,observedWarmup=false,phaseClaims=false;
   for(int i=5;i<argc;++i){
    if(std::wstring(argv[i])==L"--fast-marker"&&!fast)fast=true;
    else if(std::wstring(argv[i])==L"--prewarm"&&!prewarm&&!idleDelay&&!observedWarmup)prewarm=true;
    else if(std::wstring(argv[i])==L"--idle-delay"&&!idleDelay&&!prewarm&&!observedWarmup)idleDelay=true;
    else if(std::wstring(argv[i])==L"--observed-warmup"&&!observedWarmup&&!prewarm&&!idleDelay)
     observedWarmup=true;
+   else if(std::wstring(argv[i])==L"--phase-claims"&&!phaseClaims)
+    phaseClaims=true;
    else throw std::runtime_error("duplicate or incompatible test flag");
   }
-  run(argv[2],argv[4],fast,prewarm,idleDelay,observedWarmup);return 0;
+  if(phaseClaims&&!observedWarmup)
+   throw std::runtime_error("synthetic phase-claim audit requires six genuine observed Presents");
+  run(argv[2],argv[4],fast,prewarm,idleDelay,observedWarmup,phaseClaims);return 0;
  }catch(const std::exception& e) {
   std::cerr<<"Host DXVK async CI refused: "<<e.what()<<'\n';
   // Preserve any potentially live native owner on a test failure.
