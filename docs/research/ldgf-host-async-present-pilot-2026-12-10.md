@@ -390,3 +390,45 @@ whether a queue scheduling change is worth testing. The
 `LockSubmissionQueue` and `FlushRenderingCommands` ordering
 must remain intact until an independently validated replacement
 guarantees producer completion and borrowed-source return.
+
+## Exact lock-stall attribution and no-Host D3D9 prewarm experiment
+
+The per-Present source-lock identity trace passed the full
+Windows Host/DXVK synthetic ABBA CI in
+[run 48523138414](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48523138414)
+and [run 48523409220](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48523409220).
+
+Of eight synthetic sessions, six had their maximum copy-queue lock
+at **Host source frame 2**, with `slot=0` and
+`other_owners=0`, ranging from ~4.2 ms to 86 ms. In other words,
+these severe lock tails appeared despite no other captured GPU owner
+occupying the ring at the instant of queue locking. A full 3-slot
+ring or ongoing GPU-owner backpressure is **not** the direct cause
+of those six events. Both non-outlier sessions had maxima below
+0.1 ms. This is *not* yet evidence of how physical GPUs behave.
+
+The next controlled test runs two separate ABBA sequences:
+
+- **Cold:** Host is loaded immediately after D3D9 device creation,
+  with no prior D3D9 Presents.
+- **Prewarmed:** exactly six ordinary D3D9 Clear + Present operations
+  occur *before* the Host DLL is loaded or any native DXVK source
+  borrowed. These are excluded from Host's 36-Present workload,
+  which still admits 24 native captures and drains the remaining
+  12 Presents.
+
+Every session uses its own Wine prefix; both variants use the exact
+same pinned DXVK 2.6.1 DLL and same experimental Host source path.
+The fixture and runtime verifier report and validate 0 vs 6
+`prewarm_presents`, as well as 36 vs 42 total Presents. Both full
+ABBA source logs must independently satisfy native-return fences,
+color owner identities, all 24 retirements, and Vulkan Validation.
+An additional JSON comparison identifies the exact worst lock frame
+and frame-2 cost in every session. CI checks **no performance
+threshold** because these times depend strongly on software Vulkan
+scheduling. Even an observed difference would be a hypothesis
+about D3D9 initialization, not proof for real L4D2 hardware.
+
+The active production branch, main/release builds, FSR3 Dispatch,
+true pre-HUD world source semantics and matched depth remain
+unchanged.
