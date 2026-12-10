@@ -696,7 +696,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   s->phaseAudit.reset();
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
-  s->phaseSurface.clear();
+  s->phaseSurface.reset();
   s->phaseSurfaceCalls=s->phaseLastView=0;s->phaseLastFrame=0;
   s->phaseDevice=e->device;
 #endif
