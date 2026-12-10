@@ -310,3 +310,44 @@ claim is justified from this synthetic experiment.
 The independent next blocker remains genuine in-game same-frame
 Color+Depth semantics and native Motion Vector quality, **not**
 another form of Vulkan Fence waiting.
+
+## First ABBA crossover outcome — confirmed CPU query cost, ambiguous queue lock
+
+[CI 48520132992](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48520132992)
+completed successfully (all workflow jobs). The synthetic actual-Host/DXVK
+runs were **marker-a → fast-a → fast-b → marker-b**, each with its own
+Wine prefix and 36 Presents, 24/24 source owners captured and retired,
+no Vulkan validation errors. Results, cumulative CPU microseconds:
+
+| Stage (us across 24 captures) | Marker A | Fast A | Fast B | Marker B |
+| --- | ---: | ---: | ---: | ---: |
+| DXVK busy-query count | 24 | **0** | **0** | 24 |
+| DXVK busy query CPU | 8,189 | **0** | **0** | 8,367 |
+| All retirement polling CPU | 8,579 | 637 | 376 | 8,788 |
+| Native copy queue lock CPU | 95,075 | 5,536 | 5,722 | 971 |
+| Original source layout/CS flush CPU | 3,093 | 3,415 | 2,496 | 3,489 |
+| Restore layout/CS flush CPU | 1,290 | 1,229 | 1,097 | 1,165 |
+
+The direct benefit is reproducible **within this software GPU
+environment**: removing `WaitForResource(DONOTWAIT)` eliminated all
+24 redundant DXVK queries, each consuming roughly **341–349 us** in
+the marker runs. It also reduced bounded polling CPU time by ~8 ms
+across 24 frames, without sacrificing owner retirement.
+
+**No copy-lock optimization has been established.** The ordinary marker
+run had copy-lock totals of 95,075 us and 971 us, a 98x difference
+despite identical capture policy and test. The 5,536/5,722 us fast
+totals lie between these extremes. Queue-lock costs are therefore
+sensitive to workload/scheduling or cold-start effects and **cannot**
+be causally attributed to fast marker from this ABBA run.
+
+To resolve that, the newer Host adds a bounded copy-lock sample per
+capture, reporting `copy_lock_first_us`, `copy_lock_rest_us`,
+`copy_lock_p50_us`, `copy_lock_p95_us`, `copy_lock_max_us`
+and `copy_lock_slow1ms`. The CI verifier requires exactly 24
+samples and rejects impossible distributions. A follow-up ABBA
+summary utility verifies each whole source-owner lifetime and emits
+the same distribution, without pretending that Wine/llvmpipe is
+a real game frame-time benchmark.
+
+This still does not establish FSR3-qualified world/depth/motion inputs.
