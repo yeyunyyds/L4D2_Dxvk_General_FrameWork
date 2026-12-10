@@ -36,7 +36,7 @@ int main(){
  h=t.hud(2,10,74,102,pair());
  assert(h.ordered&&!h.complete&&!h.gpuLease);
  p=t.present(2,10,110,pair());
- assert(p.ordered&&p.complete); // HUD->Present only: NOT depth proof.
+ assert(p.ordered&&!p.complete); // Missing prior depth blocks completion.
  // A generation/UID mismatch refuses comparisons and clears state.
  assert(t.depth(3,11,75,111,pair()));
  h=t.hud(4,11,75,112,pair());
