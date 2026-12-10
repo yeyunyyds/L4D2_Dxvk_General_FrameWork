@@ -999,7 +999,6 @@ jobs:
             fi
           done
           python scripts/summarize_ldgf_async_abba.py host-async-run/idle | tee host-async-run/idle/abba-summary.json
-          python scripts/compare_ldgf_async_prewarm.py host-async-run | tee host-async-run/prewarm-comparison.json
           # Critical fourth control: all Presents remain ordinary
           # application Presents, but Host observes the first six
           # successful paired callbacks and borrows no native resources.
@@ -1029,6 +1028,7 @@ jobs:
             fi
           done
           python scripts/summarize_ldgf_async_abba.py host-async-run/observed | tee host-async-run/observed/abba-summary.json
+          python scripts/compare_ldgf_async_prewarm.py host-async-run | tee host-async-run/prewarm-comparison.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
