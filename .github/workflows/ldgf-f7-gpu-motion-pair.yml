@@ -1,0 +1,90 @@
+name: LDGF F7 two-scene GPU depth and motion compute, bounded
+on:
+  push:
+    branches: [research/ldgf-f7-gpu-motion-pair]
+    paths:
+      - 'tools/host_extension/host.cpp'
+      - 'tools/host_extension/fsr_f7_depth_pixels.h'
+      - 'tools/host_extension/fsr_f7_camera_audit.h'
+      - 'tools/host_extension/fsr_f7_adjacent_capture.h'
+      - 'tools/host_extension/fsr_gpu_convert.h'
+      - 'tools/host_extension/fsr_f7_sparse_reproject.h'
+      - 'tests/semantic_fsr_f7_adjacent_capture_cases.cpp'
+      - 'tests/semantic_fsr_f7_sparse_reproject_cases.cpp'
+      - 'integration/host_extension/f7_camera_witness.h'
+      - 'tools/f7_stage/**'
+      - 'tests/semantic_fsr_f7_camera_witness_cases.cpp'
+      - 'tests/semantic_fsr_f7_camera_audit_cases.cpp'
+      - 'tools/host_extension/CMakeLists.txt'
+      - 'tests/semantic_fsr_f7_depth_pixels_cases.cpp'
+      - 'tools/host_extension/fsr_gpu_snapshot.h'
+      - 'tools/host_extension/hostplugin.ini'
+      - 'scripts/f7-gpu-motion-pair/**'
+      - '.github/workflows/ldgf-f7-gpu-motion-pair.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  f7-host-once:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+      - name: Reuse pinned SPIR-V; no shader build
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse exact verified x86 adjacent F7 producer, no x86 rebuild
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48755220499
+          name: LDGF-F7-Adjacent-Motion-ONE-ZIP
+          github-token: ${{ github.token }}
+          path: build/producer
+      - name: Prepare pinned Host headers
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - name: Build only x64 F7 full-resolution scene-only Host GPU motion and existing tests
+        shell: pwsh
+        run: |
+          cmake -S tools/host_extension -B build/f7-gpu -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON
+          if($LASTEXITCODE -ne 0){throw 'Host GPU configure failed'}
+          cmake --build build/f7-gpu --config Release --target LDBHostExtension host_extension_test f7_sparse_reproject_test f7_adjacent_capture_test --parallel
+          if($LASTEXITCODE -ne 0){throw 'Host GPU compile failed'}
+          & build/f7-gpu/Release/f7_sparse_reproject_test.exe
+          if($LASTEXITCODE -ne 0){throw 'F7 sparse reprojection test failed'}
+          & build/f7-gpu/Release/f7_adjacent_capture_test.exe
+          if($LASTEXITCODE -ne 0){throw 'F7 adjacent Present gate test failed'}
+          Copy-Item tools/host_extension/hostplugin.ini build/f7-gpu/Release/hostplugin.ini
+          & build/f7-gpu/Release/host_extension_test.exe (Resolve-Path build/f7-gpu/Release/LDBHostExtension.dll).Path
+          if($LASTEXITCODE -ne 0){throw 'Host callback ABI fixture failed'}
+          $log='build/f7-gpu/Release/LDGFHost.log'
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_GPU_CONFIG schema=2 compiled=1 enabled=1 maximum=3 temporal_depth=1' -Quiet)){throw 'F7 temporal INI not enabled'}
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_CAMERA_CONFIG schema=1 compiled=1 enabled=1' -Quiet)){throw 'F7 camera INI not enabled'}
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_ADJACENT_CONFIG schema=1 enabled=1' -Quiet)){throw 'F7 adjacent motion INI not enabled'}
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_GPU_MOTION_CONFIG schema=1 enabled=1' -Quiet)){throw 'F7 GPU full-motion INI not enabled'}
+      - name: Assemble directly extractable single-HOST full-resolution GPU motion ZIP
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath build/producer/LDGF-F7-Adjacent-Motion-ONE-ZIP.zip -DestinationPath build/prior -Force
+          python scripts/f7-gpu-motion-pair/package.py --plugin build/prior/bin/neko/plugins/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/prior/Licenses/MinHook-LICENSE --out build/LDGF-F7-GPU-Motion-Pair-ONE-ZIP.zip
+          if($LASTEXITCODE -ne 0){throw 'F7 GPU archive validation failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-F7-GPU-Motion-Pair-ONE-ZIP
+          path: build/LDGF-F7-GPU-Motion-Pair-ONE-ZIP.zip
+          if-no-files-found: error
