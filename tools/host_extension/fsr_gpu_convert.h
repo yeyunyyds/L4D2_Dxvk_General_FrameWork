@@ -14,6 +14,11 @@ class Converter {
  uint32_t family=0,width=0,height=0;
  VkCommandPool pool{};VkCommandBuffer cmd{};VkFence fence{};
  VkSampler sampler{};VkShaderModule module{};
+ VkBuffer sampleBuffer{};VkDeviceMemory sampleMemory{};
+ struct SampleStats{
+  uint32_t count=0,midDepth=0,agree=0,disagree=0,nonzero=0,invalid=0;
+  float motionMax=0;bool readback=false;
+ } sample{};
  VkDescriptorSetLayout setLayout{};VkPipelineLayout layout{};
  VkPipeline pipeline{};VkDescriptorPool descriptorPool{};VkDescriptorSet descriptor{};
  struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};VkFormat format=VK_FORMAT_UNDEFINED;};
@@ -34,6 +39,9 @@ class Converter {
  CVT_FN(vkCreateImage);CVT_FN(vkDestroyImage);
  CVT_FN(vkGetImageMemoryRequirements);CVT_FN(vkAllocateMemory);
  CVT_FN(vkFreeMemory);CVT_FN(vkBindImageMemory);
+ CVT_FN(vkCreateBuffer);CVT_FN(vkDestroyBuffer);
+ CVT_FN(vkGetBufferMemoryRequirements);CVT_FN(vkBindBufferMemory);
+ CVT_FN(vkMapMemory);CVT_FN(vkUnmapMemory);CVT_FN(vkCmdCopyImageToBuffer);
  CVT_FN(vkCreateImageView);CVT_FN(vkDestroyImageView);
  CVT_FN(vkCreateSampler);CVT_FN(vkDestroySampler);
  CVT_FN(vkCreateShaderModule);CVT_FN(vkDestroyShaderModule);
@@ -132,6 +140,9 @@ class Converter {
   CVT_LOAD(vkCreateImage);CVT_LOAD(vkDestroyImage);
   CVT_LOAD(vkGetImageMemoryRequirements);CVT_LOAD(vkAllocateMemory);
   CVT_LOAD(vkFreeMemory);CVT_LOAD(vkBindImageMemory);
+  CVT_LOAD(vkCreateBuffer);CVT_LOAD(vkDestroyBuffer);
+  CVT_LOAD(vkGetBufferMemoryRequirements);CVT_LOAD(vkBindBufferMemory);
+  CVT_LOAD(vkMapMemory);CVT_LOAD(vkUnmapMemory);CVT_LOAD(vkCmdCopyImageToBuffer);
   CVT_LOAD(vkCreateImageView);CVT_LOAD(vkDestroyImageView);
   CVT_LOAD(vkCreateSampler);CVT_LOAD(vkDestroySampler);
   CVT_LOAD(vkCreateShaderModule);CVT_LOAD(vkDestroyShaderModule);
@@ -449,6 +460,8 @@ public:
   // One-shot diagnostic only: quarantine allocations until device teardown
   // rather than hang the main thread in unbounded vkQueueWaitIdle.
   if(pending)return;
+  if(sampleBuffer&&vkDestroyBuffer)vkDestroyBuffer(device,sampleBuffer,nullptr);
+  if(sampleMemory&&vkFreeMemory)vkFreeMemory(device,sampleMemory,nullptr);
   if(descriptorPool&&vkDestroyDescriptorPool)vkDestroyDescriptorPool(device,descriptorPool,nullptr);
   if(pipeline&&vkDestroyPipeline)vkDestroyPipeline(device,pipeline,nullptr);
   if(layout&&vkDestroyPipelineLayout)vkDestroyPipelineLayout(device,layout,nullptr);
@@ -471,6 +484,9 @@ public:
  struct Result {
   uint32_t width=0,height=0;bool shaderCompleted=false,historyUsed=false;
   VkFormat depthFormat=VK_FORMAT_UNDEFINED,motionFormat=VK_FORMAT_UNDEFINED;
+  uint32_t sampleCount=0,depthMid=0,depthAgree=0,depthDisagree=0;
+  uint32_t motionNonzero=0,motionInvalid=0;float maxMotionPx=0;
+  bool sampleReadback=false;
  };
  struct PrivateOutputs {
   VkDevice device{};
@@ -521,7 +537,7 @@ public:
  // Both depth images must be fully fenced and restored by their owners.
  Result runSceneOnly(IDirect3DDevice9* d,const Resources& previous,
                      const Resources& current,const float* previousClip,
-                     const float* currentClip) {
+                     const float* currentClip,const uint32_t* expectedD24) {
   ldgf_depth::require(!device,"F7 scene converter is single-use");
   ldgf_depth::require(previousClip&&currentClip,
                       "F7 scene conversion needs two exact-stage cameras");
@@ -533,9 +549,12 @@ public:
   ldgf_depth::Push first{};
   record(true,sourcePrevious,depthPrevious,depthCurrent,first);
   record(false,sourceCurrent,depthCurrent,depthPrevious,next);
+  sampleSceneOutputs(expectedD24);
   completed=true;usedHistory=true;
   return {width,height,true,true,
-          VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT};
+          VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,
+          sample.count,sample.midDepth,sample.agree,sample.disagree,
+          sample.nonzero,sample.invalid,sample.motionMax,sample.readback};
  }
 };
 } // namespace ldgf_fsr_convert
