@@ -93,3 +93,10 @@ if(LDGF_HOST_FSR_GPU_SNAPSHOT)
   target_compile_definitions(fsr_trial_stage_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
   set_property(TARGET fsr_trial_stage_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
+
+# Narrow, portable, GPU-free F7 descriptor predicate test.
+add_executable(f7_metadata_gate_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_f7_metadata_cases.cpp")
+target_compile_features(f7_metadata_gate_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_metadata_gate_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_metadata_gate_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
