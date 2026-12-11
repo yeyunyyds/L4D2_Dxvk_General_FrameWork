@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""One field log, several independent F7 GPU research acceptance gates.
+
+No SDK, generated frames, dynamic motion or world/HUD proof is implied.
+"""
+from __future__ import annotations
+import argparse
+import json
+import re
+from pathlib import Path
+
+
+def _events(raw: str) -> dict[str, list[dict]]:
+    events: dict[str, list[dict]] = {}
+    for line in raw.splitlines():
+        match = re.search(r"\b(LDGF_F7_[A-Z_]+)\b", line)
+        if not match:
+            continue
+        label = match.group(1)
+        fields = dict(re.findall(r"([a-z_]+)=([^\s]+)", line[match.end():]))
+        events.setdefault(label, []).append(fields)
+    return events
+
+
+def _int(row: dict, key: str, default=-1) -> int:
+    try:
+        return int(row[key])
+    except (KeyError, ValueError, TypeError):
+        return default
+
+
+def assess(raw: str) -> dict:
+    ev = _events(raw)
+    nodes = {}
+    def result(name: str, ok: bool, details: str):
+        nodes[name] = {"status": "pass" if ok else "incomplete", "detail": details}
+
+    config = ev.get("LDGF_F7_SCENE_GPU_CONFIG", [])
+    result("opt_in", any(_int(x, "enabled") == 1 for x in config),
+           "Independent scene-only GPU branch must be explicitly enabled")
+
+    cameras = ev.get("LDGF_F7_ENGINE_CAMERA_SAMPLE", [])
+    camera_seq = { _int(x, "seq") for x in cameras
+                   if _int(x,"candidate_ready")==1 and
+                      _int(x,"finite")==1 and _int(x,"nonidentity")==1 }
+    result("exact_stage_camera", {1,2,3}.issubset(camera_seq),
+           f"Exact-stage finite nonidentity camera receipts: {sorted(camera_seq)}")
+
+    pair = ev.get("LDGF_F7_STAGE_PAIR", [])
+    valid_pair = [x for x in pair if _int(x,"ordered")==1 and
+       _int(x,"backend_ok")==1 and _int(x,"stage_complete")==1 and
+       _int(x,"present_complete")==1 and _int(x,"same_depth")==1 and
+       _int(x,"same_extent")==1]
+    serials = [_int(x,"source_serial") for x in valid_pair]
+    serial_ok = len(serials) >= 24 and serials[:24] == list(range(1,25))
+    result("source_to_present", serial_ok,
+           f"Valid stage-to-Present receipts: {len(valid_pair)}; first24={serials[:24]}")
+
+    adjacent = ev.get("LDGF_F7_ADJACENT_PRESENT", [])
+    paired = {_int(x,"capture_count") for x in adjacent if _int(x,"paired")==1}
+    result("adjacent_present", {1,2,3}.issubset(paired),
+           f"Fenced capture followed by successful primary Present: {sorted(paired)}")
+
+    copies = ev.get("LDGF_F7_GPU_COPY", [])
+    copied = {_int(x,"seq") for x in copies if
+      _int(x,"private_gpu_fenced")==1 and _int(x,"source_returned")==1}
+    result("native_gpu_copies", {1,2,3}.issubset(copied),
+           f"Full private GPU color/depth copies, fenced and restored: {sorted(copied)}")
+
+    depth = ev.get("LDGF_F7_DEPTH_PIXELS", [])
+    real_depth = {_int(x,"seq") for x in depth if
+      _int(x,"count")==1600 and _int(x,"nontrivial")==1}
+    result("native_depth_tiles", {1,2,3}.issubset(real_depth),
+           f"Nontrivial sampled native D24 by frame: {sorted(real_depth)}")
+
+    motion = ev.get("LDGF_F7_SPARSE_MOTION", [])
+    rigid = [x for x in motion if _int(x,"rigid_candidate")==1 and
+             _int(x,"depth_agree_pixels")>=16]
+    result("sparse_camera_reprojection", bool(rigid),
+           f"Research camera-only depth-matched positive frames: {len(rigid)}")
+
+    converted = ev.get("LDGF_F7_SCENE_GPU_CONVERT", [])
+    output = ev.get("LDGF_F7_SCENE_OUTPUT_SAMPLE", [])
+    converted_by_seq = { _int(x,"seq"): x for x in converted
+      if _int(x,"gpu_fenced")==1 and _int(x,"scene_only")==1 and
+         _int(x,"sdk_dispatch")==0 }
+    paired_uids = { _int(x,"present_uid") for x in adjacent if _int(x,"paired")==1 }
+    converted_seqs = {seq for seq,x in converted_by_seq.items()
+      if _int(x,"present_uid") in paired_uids}
+    result("scene_gpu_depth_motion", {2,3}.issubset(converted_seqs),
+           f"Two GPU computations after their matching primary Present: {sorted(converted_seqs)}")
+
+    verified = {}
+    for x in output:
+        seq = _int(x,"seq")
+        if (seq in (2,3) and _int(x,"count")==1600 and _int(x,"bytes")==19200 and
+            _int(x,"readback")==1 and _int(x,"depth_agree")>0 and
+            _int(x,"depth_disagree")==0 and _int(x,"motion_invalid")==0 and
+            _int(x,"present_uid")==_int(converted_by_seq.get(seq, {}),"present_uid")):
+            verified[seq] = x
+    result("gpu_output_tiles", set(verified)=={2,3},
+           f"R32F/D24 sample and RG32F finite checks: {sorted(verified)}")
+    nonzero = [(seq,_int(x,"motion_nonzero")) for seq,x in verified.items()]
+    result("nonzero_gpu_camera_motion", any(n>0 for _,n in nonzero),
+           f"Valid nonzero camera-motion tiles (may legitimately be zero in static scene): {nonzero}")
+
+    complete = ev.get("LDGF_F7_SCENE_COMPLETE", [])
+    result("final_gpu_retirement", any(
+        _int(x,"paired")==3 and _int(x,"conversions")==2 and
+        _int(x,"private_owners")==0 and _int(x,"gpu_fences_ok")==1 for x in complete),
+        "Third Present retires all private owners and both GPU conversions")
+    faults = {k:len(v) for k,v in ev.items() if
+        k in ("LDGF_F7_SCENE_REFUSED","LDGF_F7_SCENE_QUARANTINE",
+              "LDGF_F7_GPU_COPY_REFUSED","LDGF_F7_GPU_QUARANTINE",
+              "LDGF_F7_ADJACENT_REFUSED") and v}
+    if faults:
+        nodes["no_fatal_faults"]={"status":"fail","detail":str(faults)}
+    else:
+        nodes["no_fatal_faults"]={"status":"pass","detail":"No explicit GPU/Present fault found"}
+    # Stop a truncated or incomplete run being misread as success.
+    essential = ("opt_in","exact_stage_camera","source_to_present",
+      "adjacent_present","native_gpu_copies","native_depth_tiles",
+      "scene_gpu_depth_motion","gpu_output_tiles","final_gpu_retirement",
+      "no_fatal_faults")
+    passed = all(nodes[x]["status"]=="pass" for x in essential)
+    return {"single_run_accepted":passed,"nodes":nodes,
+            "warning":"Offline research only: no FSR3 SDK dispatch, HUD separation, dynamic motion, or generated Present."}
+
+
+def self_test():
+    prefix = "LDGF_F7_SCENE_GPU_CONFIG enabled=1\n"
+    for seq in (1,2,3):
+        prefix += f"LDGF_F7_ENGINE_CAMERA_SAMPLE seq={seq} candidate_ready=1 finite=1 nonidentity=1\n"
+        prefix += f"LDGF_F7_GPU_COPY seq={seq} private_gpu_fenced=1 source_returned=1\n"
+        prefix += f"LDGF_F7_DEPTH_PIXELS seq={seq} count=1600 nontrivial=1\n"
+        prefix += f"LDGF_F7_ADJACENT_PRESENT paired=1 capture_count={seq} present_uid={100+seq}\n"
+        if seq>1:
+            prefix += f"LDGF_F7_SCENE_GPU_CONVERT seq={seq} present_uid={100+seq} gpu_fenced=1 scene_only=1 sdk_dispatch=0\n"
+            prefix += f"LDGF_F7_SCENE_OUTPUT_SAMPLE seq={seq} present_uid={100+seq} count=1600 bytes=19200 readback=1 depth_agree=920 depth_disagree=0 motion_invalid=0 motion_nonzero=17\n"
+    for seq in range(1,25):
+        prefix += f"LDGF_F7_STAGE_PAIR source_serial={seq} ordered=1 backend_ok=1 stage_complete=1 present_complete=1 same_depth=1 same_extent=1\n"
+    prefix += "LDGF_F7_SPARSE_MOTION rigid_candidate=1 depth_agree_pixels=17\n"
+    prefix += "LDGF_F7_SCENE_COMPLETE paired=3 conversions=2 private_owners=0 gpu_fences_ok=1\n"
+    assert assess(prefix)["single_run_accepted"]
+    assert not assess(prefix.replace("motion_invalid=0","motion_invalid=3",1))["single_run_accepted"]
+    assert not assess(prefix.replace("LDGF_F7_SCENE_COMPLETE","LDGF_F7_SCENE_REFUSED"))["single_run_accepted"]
+    assert not assess(prefix.replace("source_serial=12","source_serial=99"))["single_run_accepted"]
+    print("F7_ONE_RUN_REPORT_TEST_PASS")
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("log",type=Path,nargs="?")
+    parser.add_argument("--out",type=Path)
+    parser.add_argument("--self-test",action="store_true")
+    args=parser.parse_args()
+    if args.self_test:
+        self_test()
+        return
+    if not args.log:
+        parser.error("Expected LDGFHost.log or --self-test")
+    data=assess(args.log.read_text(encoding="utf-8",errors="replace"))
+    content=json.dumps(data,indent=2,ensure_ascii=False)
+    if args.out:
+        args.out.write_text(content+"\n",encoding="utf-8")
+    print(content)
+
+
+if __name__=="__main__":
+    main()
