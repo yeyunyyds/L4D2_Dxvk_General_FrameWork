@@ -98,6 +98,9 @@ struct State {
  ldgf_fsr_snapshot::Snapshot* f7PrivateSnapshot=nullptr;
  ldgf_fsr_snapshot::Snapshot* f7PreviousGpuSnapshot=nullptr;
  ldgf_fsr_convert::Converter* f7SceneConverter=nullptr;
+ // Two independent GPU output owners; no consumer lease granted.
+ ldgf_fsr_convert::Converter* f7PinnedOutput[2]{};
+ uint32_t f7PinnedOutputCount=0,f7OutputTailRemaining=0;
  ldgf_f7_camera::Matrix f7PreviousGpuClip{},f7PendingGpuClip{};
  uint64_t f7PreviousGpuSerial=0,f7PendingGpuSerial=0;
  uint32_t f7SceneConversions=0;
@@ -340,10 +343,13 @@ void retireF7SceneResources(State& s,bool liveDevice,
  if(!f7SceneGpuConvertPilot)return;
  if(liveDevice){
   if(s.f7SceneConverter)s.f7SceneConverter->pollRetiredFence();
+  for(auto* output:s.f7PinnedOutput)if(output)output->pollRetiredFence();
   if(s.f7PrivateSnapshot)s.f7PrivateSnapshot->pollRetiredFence();
   if(s.f7PreviousGpuSnapshot)s.f7PreviousGpuSnapshot->pollRetiredFence();
  }
  const bool pending=(s.f7SceneConverter&&s.f7SceneConverter->gpuPending())||
+   (s.f7PinnedOutput[0]&&s.f7PinnedOutput[0]->gpuPending())||
+   (s.f7PinnedOutput[1]&&s.f7PinnedOutput[1]->gpuPending())||
    (s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending())||
    (s.f7PreviousGpuSnapshot&&s.f7PreviousGpuSnapshot->gpuPending());
  if(pending){
@@ -354,10 +360,14 @@ void retireF7SceneResources(State& s,bool liveDevice,
   if(detachOnPending||!liveDevice){
    s.f7SceneConverter=nullptr;s.f7PrivateSnapshot=nullptr;
    s.f7PreviousGpuSnapshot=nullptr;
+   s.f7PinnedOutput[0]=s.f7PinnedOutput[1]=nullptr;
+   s.f7PinnedOutputCount=s.f7OutputTailRemaining=0;
   }
   return;
  }
  delete s.f7SceneConverter;s.f7SceneConverter=nullptr;
+ for(auto*& output:s.f7PinnedOutput){delete output;output=nullptr;}
+ s.f7PinnedOutputCount=s.f7OutputTailRemaining=0;
  delete s.f7PreviousGpuSnapshot;s.f7PreviousGpuSnapshot=nullptr;
  delete s.f7PrivateSnapshot;s.f7PrivateSnapshot=nullptr;
 }
@@ -808,6 +818,19 @@ void finishF7SceneAfterPresent(State& s,IDirect3DDevice9* d,
    ldgf_depth::require(converted.shaderCompleted&&converted.historyUsed&&
                        !s.f7SceneConverter->gpuPending(),
                        "F7 scene converter fence incomplete");
+   ldgf_depth::require(converted.sampleReadback&&converted.sampleCount==1600&&
+    converted.depthAgree==converted.depthMid&&converted.depthDisagree==0&&
+    converted.motionInvalid==0,"F7 output pixel sample not validated");
+   ldgf_depth::require(s.f7SceneConverter->detachCompletedSceneSources(),
+    "F7 GPU output still owns source image views");
+   const auto retained=s.f7SceneConverter->outputs();
+   ldgf_depth::require(s.f7PinnedOutputCount<2u&&retained.fenceComplete&&
+    retained.historyUsed&&retained.previousDepth&&retained.currentDepth&&
+    retained.motion&&retained.width==converted.width&&
+    retained.height==converted.height&&
+    retained.convertedDepthLayout==VK_IMAGE_LAYOUT_GENERAL&&
+    retained.motionLayout==VK_IMAGE_LAYOUT_GENERAL,
+    "F7 output pin ownership/format invalid");
    ++s.f7SceneConversions;
    std::fprintf(logFile,
     "LDGF_F7_SCENE_OUTPUT_SAMPLE schema=1 device=%u generation=%u present_uid=%u seq=%u count=%u mid_depth=%u depth_agree=%u depth_disagree=%u motion_nonzero=%u motion_invalid=%u motion_max_px=%.5g bytes=19200 readback=%u source_d24_patches=25 dynamic_motion_verified=0 world_verified=0 sdk_dispatch=0\n",
@@ -821,7 +844,12 @@ void finishF7SceneAfterPresent(State& s,IDirect3DDevice9* d,
     static_cast<unsigned long long>(s.f7PreviousGpuSerial),
     static_cast<unsigned long long>(s.f7PendingGpuSerial),
     converted.width,converted.height);
-   delete s.f7SceneConverter;s.f7SceneConverter=nullptr;
+   const auto outputSlot=s.f7PinnedOutputCount++;
+   s.f7PinnedOutput[outputSlot]=s.f7SceneConverter;
+   s.f7SceneConverter=nullptr;
+   std::fprintf(logFile,
+    "LDGF_F7_OUTPUT_PIN schema=1 device=%u generation=%u present_uid=%u seq=%u slot=%u owners=%u source_views_detached=1 depth_r32f=1 motion_rg32f=1 gpu_fence=1 consumer_attached=0 sdk_lease=0 sdk_dispatch=0\n",
+    s.id,s.generation,presentUid,seq,outputSlot,s.f7PinnedOutputCount);
    delete s.f7PreviousGpuSnapshot;s.f7PreviousGpuSnapshot=nullptr;
   }
   s.f7PreviousGpuSnapshot=s.f7PrivateSnapshot;
@@ -830,15 +858,22 @@ void finishF7SceneAfterPresent(State& s,IDirect3DDevice9* d,
   s.f7PreviousGpuSerial=s.f7PendingGpuSerial;
   s.f7PendingGpuSerial=0;
   if(seq==3u){
-   const bool complete=s.f7SceneConversions==2u;
-   retireF7SceneResources(s,true);
-   s.f7CopyDisabled=true;
+   const bool complete=s.f7SceneConversions==2u&&
+    s.f7PinnedOutputCount==2u&&s.f7PinnedOutput[0]&&
+    s.f7PinnedOutput[1]&&
+    s.f7PinnedOutput[0]->sceneSourcesDetached()&&
+    s.f7PinnedOutput[1]->sceneSourcesDetached()&&
+    !s.f7CopyQuarantined;
+   ldgf_depth::require(complete,"F7 GPU output slots not owned");
+   // The completed converter outputs no longer hold any source views.
+   delete s.f7PreviousGpuSnapshot;s.f7PreviousGpuSnapshot=nullptr;
+   s.f7OutputTailRemaining=2u;s.f7CopyDisabled=true;
    std::fprintf(logFile,
-    "LDGF_F7_SCENE_COMPLETE schema=2 device=%u generation=%u primary_present_uid=%u paired=3 conversions=%u private_owners=%u gpu_fences_ok=%u gpu_pixels_sampled=1 sdk_dispatch=0\n",
-    s.id,s.generation,presentUid,s.f7SceneConversions,
-    unsigned(s.f7PrivateSnapshot!=nullptr)+
-      unsigned(s.f7PreviousGpuSnapshot!=nullptr),
-    unsigned(complete&&!s.f7CopyQuarantined));
+    "LDGF_F7_SCENE_COMPLETE schema=2 device=%u generation=%u primary_present_uid=%u paired=3 conversions=%u private_owners=0 gpu_fences_ok=1 gpu_pixels_sampled=1 sdk_dispatch=0\n",
+    s.id,s.generation,presentUid,s.f7SceneConversions);
+   std::fprintf(logFile,
+    "LDGF_F7_OUTPUT_WINDOW_READY schema=1 device=%u generation=%u seq=3 pinned_outputs=%u future_primary_presents=%u sources_retired=1 consumers=0 sdk_lease=0 sdk_dispatch=0\n",
+    s.id,s.generation,s.f7PinnedOutputCount,s.f7OutputTailRemaining);
   }
  }catch(const std::exception& err){
   s.f7CopyDisabled=true;s.f7Adjacent.stop();
