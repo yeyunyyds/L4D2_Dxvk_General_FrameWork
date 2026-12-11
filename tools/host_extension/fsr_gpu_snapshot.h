@@ -5,12 +5,15 @@
 #include "depth_gpu.h"
 #include "fsr_source_pin.h"
 #include "fsr_source_return_gate.h"
+#include "fsr_f7_depth_pixels.h"
 #include "host_fsr_inputs_spirv.h"
 // Input-stage SPIR-V is embedded in the isolated pilot binary. The private
 // snapshot alone does not execute this shader or establish FSR3 input leases.
 static_assert(sizeof(hostFsrInputsSpirv)>=20u,
               "FSR3 camera input SPIR-V must be embedded");
 #include <chrono>
+#include <array>
+#include <cstring>
 namespace ldgf_fsr_snapshot {
 class Snapshot {
  using RefSurface=ldgf_depth::Ref<IDirect3DSurface9>;
@@ -45,6 +48,9 @@ class Snapshot {
   VkFormat format=VK_FORMAT_UNDEFINED;
   VkImageAspectFlags aspects=0;
  } privateColor,privateDepth;
+ VkBuffer tinyDepthBuffer{};
+ VkDeviceMemory tinyDepthMemory{};
+ bool tinyDepthRequested=false,tinyDepthQueued=false;
  bool pending=false, completed=false, colorOnly=false;
  uint32_t snapshotWidth=0,snapshotHeight=0;
 #define SNAP_FN(n) PFN_##n n=nullptr
@@ -56,6 +62,10 @@ class Snapshot {
  SNAP_FN(vkGetImageMemoryRequirements);SNAP_FN(vkAllocateMemory);
  SNAP_FN(vkFreeMemory);SNAP_FN(vkBindImageMemory);
  SNAP_FN(vkCmdPipelineBarrier);SNAP_FN(vkCmdCopyImage);
+ SNAP_FN(vkCreateBuffer);SNAP_FN(vkDestroyBuffer);
+ SNAP_FN(vkGetBufferMemoryRequirements);SNAP_FN(vkBindBufferMemory);
+ SNAP_FN(vkMapMemory);SNAP_FN(vkUnmapMemory);
+ SNAP_FN(vkCmdCopyImageToBuffer);
 #undef SNAP_FN
  static bool isColor(VkFormat f) noexcept {
   return f==VK_FORMAT_B8G8R8A8_UNORM||f==VK_FORMAT_R8G8B8A8_UNORM||
@@ -119,6 +129,10 @@ class Snapshot {
   SNAP_LOAD(vkGetImageMemoryRequirements);SNAP_LOAD(vkAllocateMemory);
   SNAP_LOAD(vkFreeMemory);SNAP_LOAD(vkBindImageMemory);
   SNAP_LOAD(vkCmdPipelineBarrier);SNAP_LOAD(vkCmdCopyImage);
+  SNAP_LOAD(vkCreateBuffer);SNAP_LOAD(vkDestroyBuffer);
+  SNAP_LOAD(vkGetBufferMemoryRequirements);SNAP_LOAD(vkBindBufferMemory);
+  SNAP_LOAD(vkMapMemory);SNAP_LOAD(vkUnmapMemory);
+  SNAP_LOAD(vkCmdCopyImageToBuffer);
 #undef SNAP_LOAD
   VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   pi.queueFamilyIndex=family;
@@ -172,6 +186,43 @@ class Snapshot {
       GetProcAddress(loader,"vkGetInstanceProcAddr")):nullptr;
   return gipa?gipa(instance,"vkGetPhysicalDeviceMemoryProperties"):nullptr;
  }
+ // 25 small disjoint D24 depth tiles: only 6400 bytes of CPU-visible data.
+ // Allocate BEFORE borrowing the game's source image; fail closed if the
+ // Vulkan device has no HOST_VISIBLE | HOST_COHERENT staging memory.
+ void allocateTinyDepthBuffer() {
+  VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bi.size=ldgf_f7_pixels::Bytes;
+  bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  bi.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  ldgf_depth::check(vkCreateBuffer(device,&bi,nullptr,&tinyDepthBuffer),
+                    "F7 depth-samples staging buffer");
+  VkMemoryRequirements req{};
+  vkGetBufferMemoryRequirements(device,tinyDepthBuffer,&req);
+  auto propsFn=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+      vkGetInstanceProcAddrFromInstance());
+  ldgf_depth::require(propsFn!=nullptr,"F7 staging memory properties");
+  VkPhysicalDeviceMemoryProperties props{};
+  propsFn(physical,&props);
+  uint32_t choice=props.memoryTypeCount;
+  for(uint32_t i=0;i<props.memoryTypeCount;++i){
+   const auto flags=props.memoryTypes[i].propertyFlags;
+   if((req.memoryTypeBits&(1u<<i)) &&
+      (flags&(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|
+              VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))==
+         (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|
+          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)){
+    choice=i;break;
+   }
+  }
+  ldgf_depth::require(choice<props.memoryTypeCount,
+                      "F7 requires coherent host-visible staging");
+  VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ma.allocationSize=req.size;ma.memoryTypeIndex=choice;
+  ldgf_depth::check(vkAllocateMemory(device,&ma,nullptr,&tinyDepthMemory),
+                    "F7 staging allocate");
+  ldgf_depth::check(vkBindBufferMemory(device,tinyDepthBuffer,tinyDepthMemory,0),
+                    "F7 staging bind");
+ }
  void barrier(VkImage i,VkImageAspectFlags aspect) {
   VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
   b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;
@@ -182,27 +233,75 @@ class Snapshot {
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                        VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
  }
- void copy(const Source& src,const Private& dst) {
+ void copy(const Source& src,const Private& dst,bool depthTiles=false) {
   barrier(dst.image,dst.aspects);
-  VkImageCopy copy{};
+  VkImageCopy imageCopy{};
   const VkImageAspectFlags copiedAspect=
-     (dst.aspects&VK_IMAGE_ASPECT_DEPTH_BIT)!=0
-       ?VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT)
-       :VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT);
-  copy.srcSubresource={copiedAspect,0,0,1};
-  copy.dstSubresource=copy.srcSubresource;
-  copy.extent=src.info.extent;
+      (dst.aspects&VK_IMAGE_ASPECT_DEPTH_BIT)?
+      VkImageAspectFlags(VK_IMAGE_ASPECT_DEPTH_BIT):
+      VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT);
+  imageCopy.srcSubresource={copiedAspect,0,0,1};
+  imageCopy.dstSubresource=imageCopy.srcSubresource;
+  imageCopy.extent=src.info.extent;
   vkCmdCopyImage(cmd,src.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                 dst.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&copy);
-  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-  b.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-  b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-  b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-  b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
-  b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-  b.image=dst.image;b.subresourceRange={dst.aspects,0,1,0,1};
+                 dst.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&imageCopy);
+  // Transfer write is visible to the SAME command buffer's depth-tile read.
+  VkImageMemoryBarrier mid{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  mid.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  mid.newLayout=depthTiles?VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+                           VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  mid.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+  mid.dstAccessMask=depthTiles?VK_ACCESS_TRANSFER_READ_BIT:
+                                 VK_ACCESS_SHADER_READ_BIT;
+  mid.srcQueueFamilyIndex=mid.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+  mid.image=dst.image;mid.subresourceRange={dst.aspects,0,1,0,1};
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
-                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
+                       depthTiles?VK_PIPELINE_STAGE_TRANSFER_BIT:
+                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       0,0,nullptr,0,nullptr,1,&mid);
+  if(!depthTiles)return;
+  ldgf_depth::require(tinyDepthBuffer!=VK_NULL_HANDLE&&
+                     dst.format==VK_FORMAT_D24_UNORM_S8_UINT,
+                     "F7 tile staging must be D24 depth");
+  std::array<VkBufferImageCopy,ldgf_f7_pixels::Tiles> regions{};
+  for(uint32_t y=0;y<ldgf_f7_pixels::Grid;++y)
+   for(uint32_t x=0;x<ldgf_f7_pixels::Grid;++x){
+    const uint32_t tile=y*ldgf_f7_pixels::Grid+x;
+    auto& region=regions[tile];
+    region.bufferOffset=VkDeviceSize(tile)*
+                       ldgf_f7_pixels::PixelsPerTile*4u;
+    region.imageSubresource={VK_IMAGE_ASPECT_DEPTH_BIT,0,0,1};
+    region.imageOffset={int32_t(ldgf_f7_pixels::offset(src.info.extent.width,x)),
+                        int32_t(ldgf_f7_pixels::offset(src.info.extent.height,y)),0};
+    region.imageExtent={ldgf_f7_pixels::Tile,ldgf_f7_pixels::Tile,1};
+   }
+  vkCmdCopyImageToBuffer(cmd,dst.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         tinyDepthBuffer,uint32_t(regions.size()),regions.data());
+  tinyDepthQueued=true;
+  // Make buffer contents visible to Host after the same submission's fence.
+  VkBufferMemoryBarrier bufferBar{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+  bufferBar.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+  bufferBar.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+  bufferBar.srcQueueFamilyIndex=bufferBar.dstQueueFamilyIndex=
+      VK_QUEUE_FAMILY_IGNORED;
+  bufferBar.buffer=tinyDepthBuffer;
+  bufferBar.offset=0;bufferBar.size=ldgf_f7_pixels::Bytes;
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&bufferBar,0,nullptr);
+  // Return PRIVATE depth image to the original sample-ready state. The
+  // game's borrowed depth image stays on the preexisting DXVK return path.
+  VkImageMemoryBarrier restorePrivate{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  restorePrivate.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  restorePrivate.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  restorePrivate.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+  restorePrivate.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+  restorePrivate.srcQueueFamilyIndex=restorePrivate.dstQueueFamilyIndex=
+      VK_QUEUE_FAMILY_IGNORED;
+  restorePrivate.image=dst.image;
+  restorePrivate.subresourceRange={dst.aspects,0,1,0,1};
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       0,0,nullptr,0,nullptr,1,&restorePrivate);
  }
  void restore(Source& s) noexcept {
   if(!s.transitioned||!dxvk.p)return;
@@ -243,6 +342,23 @@ public:
   pending=false;return sourceReturn.canRetire(false);
  }
  bool gpuPending() const noexcept {return !sourceReturn.canRetire(pending);}
+ // Only legal after once() has returned fenced AND DXVK sources restored.
+ // No separate native GPU submission is needed: tiles copied in that fence.
+ ldgf_f7_pixels::Summary readTinyDepthPixels() {
+  ldgf_depth::require(tinyDepthRequested&&tinyDepthQueued&&
+                      completed&&!gpuPending()&&tinyDepthMemory,
+                      "F7 depth tiles unavailable or GPU still pending");
+  void* mapped=nullptr;
+  ldgf_depth::check(vkMapMemory(device,tinyDepthMemory,0,
+                               ldgf_f7_pixels::Bytes,0,&mapped),
+                    "F7 depth tile map");
+  if(!mapped){vkUnmapMemory(device,tinyDepthMemory);
+              throw std::runtime_error("F7 mapped pixels absent");}
+  std::array<uint32_t,ldgf_f7_pixels::Samples> samples{};
+  std::memcpy(samples.data(),mapped,ldgf_f7_pixels::Bytes);
+  vkUnmapMemory(device,tinyDepthMemory);
+  return ldgf_f7_pixels::analyze(samples.data(),samples.size());
+ }
  Snapshot()=default;
  Snapshot(const Snapshot&)=delete;
  Snapshot& operator=(const Snapshot&)=delete;
@@ -256,6 +372,10 @@ public:
   // still be referenced by the GPU. This single-shot pilot intentionally
   // quarantines the native allocations until VkDevice retirement instead
   // of blocking the D3D9/Present thread on vkQueueWaitIdle.
+  if(tinyDepthBuffer&&vkDestroyBuffer)
+   vkDestroyBuffer(device,tinyDepthBuffer,nullptr);
+  if(tinyDepthMemory&&vkFreeMemory)
+   vkFreeMemory(device,tinyDepthMemory,nullptr);
   free(privateDepth);free(privateColor);
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
   if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
@@ -268,10 +388,12 @@ public:
  };
  Result once(IDirect3DDevice9* d,IDirect3DSurface9* color,
              IDirect3DSurface9* depth,uint32_t width,uint32_t height,
-             bool captureColorOnly=false) {
+             bool captureColorOnly=false,bool depthPixelSample=false) {
   ldgf_depth::require(!device,"snapshot is one-shot per device generation");
   ldgf_depth::require(width>=64&&height>=64&&width<=2560&&height<=1440,
                       "snapshot bounded dimensions");
+  ldgf_depth::require(!depthPixelSample||!captureColorOnly,
+                      "F7 depth sample requires a depth source");
   Source a{},b{};
   get(a,color,false,width,height);
   if(!captureColorOnly){
@@ -290,11 +412,17 @@ public:
   load(d);
   make(privateColor,a);
   if(!colorOnly)make(privateDepth,b);
+  if(depthPixelSample){
+   ldgf_depth::require(b.info.format==VK_FORMAT_D24_UNORM_S8_UINT,
+                       "F7 pixel observer supports D24 depth only");
+   allocateTinyDepthBuffer();
+   tinyDepthRequested=true;
+  }
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   ldgf_depth::check(vkBeginCommandBuffer(cmd,&bi),"snapshot begin");
   copy(a,privateColor);
-  if(!colorOnly)copy(b,privateDepth);
+  if(!colorOnly)copy(b,privateDepth,depthPixelSample);
   ldgf_depth::check(vkEndCommandBuffer(cmd),"snapshot end");
   auto started=std::chrono::steady_clock::now();
   try {
