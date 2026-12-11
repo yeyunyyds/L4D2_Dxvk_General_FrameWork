@@ -1,4 +1,4 @@
-LDGF F7 SCENE-ONLY GPU DEPTH + CAMERA MOTION, OFFLINE RESEARCH
+LDGF F7 PRIVATE GPU OUTPUT OWNERSHIP WINDOW, OFFLINE RESEARCH
 =================================================================
 
 This is an EXPERIMENTAL independent LDGF F7 x86 + x64 Host package.
@@ -18,8 +18,11 @@ returned PRIVATE snapshots, then runs the existing Vulkan compute
 shader to create PRIVATE R32F depth and RG32F camera-motion images.
 The shader is scene-only: NO BGRA8 Present resource is claimed to
 be HDR16F, and NO overlay/HUD/near-protection work is performed.
-Once the GPU fence completes, it releases the old snapshot; it retains
-the newest snapshot until the next pair or final primary Present.
+After the GPU fence AND readback, the converter destroys both borrowed
+SOURCE-image views, leaving R32F and RG32F output allocations alive.
+Two independent GPU output owners remain pinned across the NEXT TWO
+valid primary Presents (source serials 4 and 5), then retire safely.
+This is bounded private ownership only; NOT an SDK consumer lease.
 Reset, lost continuity, or fence timeout fails closed and quarantines
 any potentially in-flight resources. No SDK dispatch or Present injection.
 
@@ -28,8 +31,12 @@ Expected LDGFHost.log evidence:
  LDGF_F7_GPU_COPY ... seq=1,2,3
  LDGF_F7_ADJACENT_PRESENT ... paired=1
  LDGF_F7_SCENE_HOLD ... seq=1,2,3
- LDGF_F7_SCENE_GPU_CONVERT ... seq=2,3 shader_fenced=1
- LDGF_F7_SCENE_COMPLETE ... captures=3 gpu_conversions=2
+ LDGF_F7_SCENE_GPU_CONVERT ... seq=2,3 gpu_fenced=1
+ LDGF_F7_OUTPUT_PIN ... seq=2,3 source_views_detached=1
+ LDGF_F7_SCENE_COMPLETE ... paired=3 conversions=2
+ LDGF_F7_OUTPUT_WINDOW_READY ... pinned_outputs=2
+ LDGF_F7_OUTPUT_WINDOW ... serial=4,5 remaining=1,0
+ LDGF_F7_OUTPUT_RETIRE ... owners_before=2 owners_after=0
 
 On failure:
  LDGF_F7_SCENE_REFUSED ... no_retry=1
@@ -37,15 +44,17 @@ On failure:
 Never assume a timeout or partial log means success.
 
 Important: three native GPU copies plus two compute conversions can
-stall frames and potentially destabilize driver/game. Only GPU command
-completion is measured; no readback of dense conversion output, dynamic
-geometry vectors, occlusion, HUD separation, world-phase authority,
-FSR3 API call or generated Present is certified.
+stall frames and potentially destabilize driver/game. GPU command completion AND a 19,200-byte bounded private output sample
+are measured. No full-image CPU export, dynamic geometry motion,
+occlusion truth, HUD separation, world-phase authority, FSR3 API call,
+consumer release signal or generated Present is certified.
 
 One session now checks stage/Present pairing, three native GPU copies,
 two scene-only compute conversions, two private 19,200-byte R32F/RG32F
 output readbacks, source D24 depth agreement, camera-only motion and
-GPU owner retirement. This replaces multiple separate game launches.
+GPU source-view detachment, two surviving GPU output allocations across
+two later ordered Presents, and their final retirement. One launch tests
+all nodes rather than repeating separate isolated experiments.
 
 After the experiment, from the extracted research ZIP directory run:
  python Analyze-F7-One-Run.py "path/to/LDGFHost.log" --out F7-One-Run-Report.json
