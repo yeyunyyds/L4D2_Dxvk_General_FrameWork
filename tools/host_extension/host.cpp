@@ -775,6 +775,14 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
    native.height==witness.height;
  const bool nativeReady=wireMatch&&
    native.status==ldgf_bridge::F7EngineCameraReady;
+ if(f7AdjacentMotionPilot&&!nativeReady){
+  // This trial cannot certify a motion pair without two same-stage cameras.
+  s.f7CopyDisabled=true;s.f7Adjacent.stop();
+  std::fprintf(logFile,
+   "LDGF_F7_ADJACENT_REFUSED schema=1 device=%u generation=%u uid=%u reason=missing_exact_stage_camera no_gpu_copy=1 sdk_dispatch=0\n",
+   s.id,s.generation,uid);
+  return;
+ }
  ldgf_f7_camera::Observation nativeObs{};
  if(nativeReady){
   nativeObs.viewRead=nativeObs.projectionRead=true;
