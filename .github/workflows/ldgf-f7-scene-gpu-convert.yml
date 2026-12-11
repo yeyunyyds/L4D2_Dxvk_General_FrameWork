@@ -1,7 +1,7 @@
-name: LDGF F7 scene-only GPU depth and motion converter
+name: LDGF F7 pinned GPU output lifecycle pilot
 on:
   push:
-    branches: [research/ldgf-f7-scene-gpu-convert]
+    branches: [research/ldgf-f7-output-lease]
     paths:
       - 'tools/host_extension/host.cpp'
       - 'tools/host_extension/fsr_gpu_convert.h'
@@ -22,6 +22,7 @@ on:
       - 'scripts/f7-scene-gpu-convert/**'
       - 'docs/research/ldgf-f7-scene-gpu-convert-2026-12-11.md'
       - '.github/workflows/ldgf-f7-scene-gpu-convert.yml'
+      - 'docs/research/ldgf-f7-output-lease-2026-12-11.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -82,10 +83,10 @@ jobs:
       - name: Assemble independent LDGF scene-only GPU research ZIP
         shell: pwsh
         run: |
-          python scripts/f7-scene-gpu-convert/package.py --plugin build/f7-x86/Release/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/f7-x86/_deps/minhook-src/LICENSE.txt --out build/LDGF-F7-Scene-GPU-Convert-ONE-ZIP.zip
+          python scripts/f7-scene-gpu-convert/package.py --plugin build/f7-x86/Release/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/f7-x86/_deps/minhook-src/LICENSE.txt --out build/LDGF-F7-Output-Lease-ONE-ZIP.zip
           if($LASTEXITCODE -ne 0){throw 'F7 GPU archive validation failed'}
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-F7-Scene-GPU-Convert-ONE-ZIP
-          path: build/LDGF-F7-Scene-GPU-Convert-ONE-ZIP.zip
+          name: LDGF-F7-Output-Lease-ONE-ZIP
+          path: build/LDGF-F7-Output-Lease-ONE-ZIP.zip
           if-no-files-found: error
