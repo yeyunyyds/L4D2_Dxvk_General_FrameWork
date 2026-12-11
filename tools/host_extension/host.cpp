@@ -16,6 +16,7 @@
 #include "fsr_phase_surface_probe.h"
 #include "fsr_live_binding_probe.h"
 #include "fsr_f7_stage_probe.h"
+#include "fsr_f7_metadata_gate.h"
 #endif
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
@@ -551,7 +552,10 @@ struct BoundReadDiagnostic {
  ldgf_live_binding::ReadReason reason=ldgf_live_binding::ReadReason::NullDevice;
  HRESULT viewportHr=D3DERR_INVALIDCALL,rtHr=D3DERR_INVALIDCALL;
  HRESULT depthHr=D3DERR_INVALIDCALL;
+ HRESULT colorDescHr=D3DERR_INVALIDCALL,depthDescHr=D3DERR_INVALIDCALL;
  D3DVIEWPORT9 vp{};
+ D3DSURFACE_DESC colorDesc{},depthDesc{};
+ ldgf_f7_meta::ImageDescription colorMeta{},depthMeta{};
 };
 ldgf_phase_surface::Pair readBoundPhasePair(
     IDirect3DDevice9* device,BoundReadDiagnostic* debug=nullptr) {
@@ -580,6 +584,9 @@ ldgf_phase_surface::Pair readBoundPhasePair(
  if(FAILED(d.depthHr)||!depth.p){
   d.reason=ldgf_live_binding::ReadReason::DepthStencilApi;return result;
  }
+ // D3D9 descriptions are read independently of Vulkan qualification.
+ d.colorDescHr=color.p->GetDesc(&d.colorDesc);
+ d.depthDescHr=depth.p->GetDesc(&d.depthDesc);
  VkImage colorHandle{},depthHandle{};
  VkImageLayout colorLayout=VK_IMAGE_LAYOUT_UNDEFINED;
  VkImageLayout depthLayout=VK_IMAGE_LAYOUT_UNDEFINED;
@@ -589,6 +596,24 @@ ldgf_phase_surface::Pair readBoundPhasePair(
                                colorHandle,colorLayout,colorInfo);
  const bool depthOk=trialImage(depth.p,vp.Width,vp.Height,true,
                                depthHandle,depthLayout,depthInfo);
+ auto describe=[](ldgf_f7_meta::ImageDescription& dst,
+                  const VkImageCreateInfo& ci,VkImageLayout layout,
+                  bool qualified,HRESULT descHr,const D3DSURFACE_DESC& dd){
+   dst.nativeQualified=qualified;dst.surfaceDescOk=SUCCEEDED(descHr);
+   dst.vkFormat=uint32_t(ci.format);dst.vkLayout=uint32_t(layout);
+   dst.vkUsage=uint32_t(ci.usage);dst.vkSamples=uint32_t(ci.samples);
+   dst.vkFlags=uint32_t(ci.flags);dst.vkTiling=uint32_t(ci.tiling);
+   dst.vkWidth=ci.extent.width;dst.vkHeight=ci.extent.height;
+   dst.vkDepth=ci.extent.depth;dst.vkMipLevels=ci.mipLevels;
+   dst.vkLayers=ci.arrayLayers;
+   if(dst.surfaceDescOk){
+    dst.d3dFormat=uint32_t(dd.Format);dst.d3dWidth=dd.Width;
+    dst.d3dHeight=dd.Height;dst.d3dMsaa=uint32_t(dd.MultiSampleType);
+    dst.d3dQuality=dd.MultiSampleQuality;
+   }
+ };
+ describe(d.colorMeta,colorInfo,colorLayout,colorOk,d.colorDescHr,d.colorDesc);
+ describe(d.depthMeta,depthInfo,depthLayout,depthOk,d.depthDescHr,d.depthDesc);
  d.reason=colorOk?(depthOk?ldgf_live_binding::ReadReason::Complete:
                       ldgf_live_binding::ReadReason::DepthInterop):
                  (depthOk?ldgf_live_binding::ReadReason::ColorInterop:
@@ -618,6 +643,28 @@ void liveBoundReadLog(const State& s,const char* stage,uint32_t view,
   double(d.vp.MinZ),double(d.vp.MaxZ));
 }
 
+// No GPU work and no raw native image/pointer identifiers leave this callback.
+void f7MetadataLog(const State& s,const char* stage,uint32_t uid,
+                   const BoundReadDiagnostic& d){
+ const auto emit=[&](const char* aspect,
+                     const ldgf_f7_meta::ImageDescription& m,
+                     HRESULT descHr){
+  std::fprintf(logFile,
+   "LDGF_F7_IMAGE_META schema=2 device=%u generation=%u stage=%s uid=%u aspect=%s reason=%u d3d_hr=%08x d3d_format=%u d3d_extent=%u,%u d3d_msaa=%u d3d_quality=%u vk_qualified=%u vk_format=%u vk_extent=%u,%u,%u vk_samples=%u vk_usage=%08x vk_flags=%08x vk_tiling=%u vk_layout=%u vk_mips=%u vk_layers=%u gpu_lease=0 sdk_dispatch=0\n",
+   s.id,s.generation,stage,uid,aspect,unsigned(d.reason),
+   static_cast<uint32_t>(descHr),
+   m.d3dFormat,m.d3dWidth,m.d3dHeight,m.d3dMsaa,m.d3dQuality,
+   unsigned(m.nativeQualified),m.vkFormat,m.vkWidth,m.vkHeight,m.vkDepth,
+   m.vkSamples,m.vkUsage,m.vkFlags,m.vkTiling,m.vkLayout,
+   m.vkMipLevels,m.vkLayers);
+ };
+ emit("color",d.colorMeta,d.colorDescHr);
+ emit("depth",d.depthMeta,d.depthDescHr);
+ const auto g=ldgf_f7_meta::inspect(d.colorMeta,d.depthMeta);
+ std::fprintf(logFile,
+  "LDGF_F7_COPY_PREFLIGHT schema=1 device=%u generation=%u stage=%s uid=%u metadata_candidate=%u refuse_mask=%08x stage_authenticated=0 world_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 gpu_copy_submitted=0 sdk_dispatch=0\n",
+  s.id,s.generation,stage,uid,unsigned(g.metadataCandidate),g.refusal);
+}
 void phaseSurfaceLog(State& s,const char* stage,uint32_t uid,
                      const ldgf_phase_surface::Pair& pair,
                      const ldgf_phase_surface::Comparison& comparison,
@@ -840,11 +887,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
    // Only read the real bound state for a pending post-scene message.
    if(s->f7Stage.hasPending()){
     const auto pair=readBoundPhasePair(e->device,&d);
-    if(s->f7Stage.before(s->generation,e->uid,pair))
+    if(s->f7Stage.before(s->generation,e->uid,pair)){
      std::fprintf(logFile,
       "LDGF_F7_PRESENT_READ schema=1 device=%u generation=%u present_uid=%u reason=%u color=%u depth=%u\n",
       s->id,s->generation,e->uid,unsigned(d.reason),
       unsigned(pair.color.available),unsigned(pair.depth.available));
+     f7MetadataLog(*s,"present",e->uid,d);
+    }
    }
   }
   if(liveBindingPilot&&s->phaseDevice==e->device&&
@@ -1460,6 +1509,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
     static_cast<unsigned long long>(f.serial),f.thread,f.width,f.height,
     unsigned(d.reason),unsigned(pair.color.available),
     unsigned(pair.depth.available));
+   f7MetadataLog(*s,"postscene",m->uid,d);
   }
   return;
  }
