@@ -29,7 +29,7 @@ class Converter {
  VkDescriptorPool overlayDescriptorPool{};
  VkDescriptorSet overlayDescriptor{};
  VkPipeline overlayPipeline{};
- bool pending=false,completed=false,usedHistory=false;
+ bool pending=false,completed=false,usedHistory=false,sceneOnly=false;
 #define CVT_FN(n) PFN_##n n=nullptr
  CVT_FN(vkCreateCommandPool);CVT_FN(vkDestroyCommandPool);
  CVT_FN(vkAllocateCommandBuffers);CVT_FN(vkResetCommandPool);
@@ -81,7 +81,7 @@ class Converter {
   ci.mipLevels=1;ci.arrayLayers=1;ci.samples=VK_SAMPLE_COUNT_1_BIT;
   ci.tiling=VK_IMAGE_TILING_OPTIMAL;
   ci.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
-           (readOnly?0u:VK_IMAGE_USAGE_STORAGE_BIT);
+           (readOnly?0u:(VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT));
   ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
   ldgf_depth::check(vkCreateImage(device,&ci,nullptr,&o.image),"FSR input image");
   VkMemoryRequirements req{};
@@ -124,6 +124,7 @@ class Converter {
   ldgf_depth::require(native==now.device&&p==now.physical&&
     q==now.queue&&fam==now.family,"FSR input wrong Vulkan device or queue");
   device=native;physical=p;queue=q;family=fam;width=now.width;height=now.height;
+  sceneOnly=present==nullptr;
   HMODULE dll=GetModuleHandleW(L"vulkan-1.dll");
   auto gipa=dll?reinterpret_cast<PFN_vkGetInstanceProcAddr>(
     GetProcAddress(dll,"vkGetInstanceProcAddr")):nullptr;
@@ -203,10 +204,12 @@ class Converter {
   make(depthPrevious,VK_FORMAT_R32_SFLOAT);
   make(depthCurrent,VK_FORMAT_R32_SFLOAT);
   make(motion,VK_FORMAT_R32G32_SFLOAT);
-  make(output,VK_FORMAT_R8G8B8A8_UNORM);
-  make(overlayMask,VK_FORMAT_R8G8B8A8_UNORM);
-  make(neutralNearBefore,VK_FORMAT_R16G16B16A16_SFLOAT,true);
-  make(neutralNearAfter,VK_FORMAT_R16G16B16A16_SFLOAT,true);
+  if(!sceneOnly){
+   make(output,VK_FORMAT_R8G8B8A8_UNORM);
+   make(overlayMask,VK_FORMAT_R8G8B8A8_UNORM);
+   make(neutralNearBefore,VK_FORMAT_R16G16B16A16_SFLOAT,true);
+   make(neutralNearAfter,VK_FORMAT_R16G16B16A16_SFLOAT,true);
+  }
   sourcePrevious=makeView(old.depth,old.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
   sourceCurrent=makeView(now.depth,now.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
   if(present){
@@ -399,6 +402,7 @@ class Converter {
   // Second pass keeps completed previous depth in GENERAL for imageLoad.
   Image* targets[]={&depthPrevious,&depthCurrent,&motion,&output};
   for(unsigned i=0;i<4;++i){
+   if(sceneOnly&&i==3)continue; // no Present-color output in F7 scene-only mode
    if(!first&&i==3)continue; // output target remains GENERAL
    if(!first&&i==0)continue; // previous depth is read-only on second pass
    Image* out=targets[i];
