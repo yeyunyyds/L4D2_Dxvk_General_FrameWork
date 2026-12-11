@@ -15,7 +15,7 @@ def main():
  prod=a.plugin.read_bytes();host=a.host.read_bytes();ini=a.ini.read_bytes()
  check(prod,0x14c,b'LDGF_F7_INTERNAL schema=1')
  check(host,0x8664,b'LDGF_F7_TEMPORAL_DELTA schema=1')
- if b'LDGF_F7_GPU_COPY schema=1' not in host or b'LDGF_F7_DEPTH_PIXELS schema=2' not in host:
+ if b'LDGF_F7_GPU_COPY schema=2' not in host or b'LDGF_F7_DEPTH_PIXELS schema=2' not in host:
   raise ValueError('Host does not include GPU fail-closed path')
  if b'F7GpuSnapshot=1' not in ini or b'F7StageProbe=1' not in ini or b'F7DepthTemporal=1' not in ini:
   raise ValueError('research snapshot disabled')
