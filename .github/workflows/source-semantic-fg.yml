@@ -181,6 +181,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -pedantic -Werror tests/semantic_fsr_phase_surface_cases.cpp -o /tmp/ldgf-phase-surfaces
           /tmp/ldgf-phase-surfaces
+      - name: Verify bounded F7 producer-to-Host stage identity never grants GPU ownership
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Werror tests/semantic_fsr_f7_stage_cases.cpp -o /tmp/ldgf-f7-stage-gate
+          /tmp/ldgf-f7-stage-gate
       - name: Refuse false world proof from genuine Camera-to-Present binding identity
         run: |
           g++ -std=c++17 -Wall -Wextra -pedantic -Werror tests/semantic_fsr_live_binding_cases.cpp -o /tmp/ldgf-live-binding
@@ -830,12 +834,14 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Host ABI fixture failed with INI enabled' }
             if (-not (Select-String -Path $log -SimpleMatch 'LDGF_HOST_WIRE_CONFIG schema=1 compiled=1 enabled=1 ' -Quiet)) { throw 'Host INI did not enable UID3 wire observation' }
             if (-not (Select-String -Path $log -SimpleMatch 'LDGF_LIVE_BINDING_CONFIG schema=1 compiled=1 enabled=1 ' -Quiet)) { throw 'Host INI did not enable bounded live Camera-to-Present bindings' }
-            Set-Content -Path $ini -Value @('[LDGF]','WirePresent=0','LiveBindingProbe=0') -Encoding ascii
+            if (-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_STAGE_CONFIG schema=1 compiled=1 enabled=1 ' -Quiet)) { throw 'Host INI did not enable bounded F7 stage witness' }
+            Set-Content -Path $ini -Value @('[LDGF]','WirePresent=0','LiveBindingProbe=0','F7StageProbe=0') -Encoding ascii
             $env:LDGF_HOST_WIRE_PRESENT='1'
             & "$dir/host_extension_test.exe" $dll
             if ($LASTEXITCODE -ne 0) { throw 'Host ABI fixture failed with INI disabled' }
             if (-not (Select-String -Path $log -SimpleMatch 'LDGF_HOST_WIRE_CONFIG schema=1 compiled=1 enabled=0 ' -Quiet)) { throw 'Host INI did not override legacy environment setting' }
             if (-not (Select-String -Path $log -SimpleMatch 'LDGF_LIVE_BINDING_CONFIG schema=1 compiled=1 enabled=0 ' -Quiet)) { throw 'Host live binding probe was not disabled by INI' }
+            if (-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_STAGE_CONFIG schema=1 compiled=1 enabled=0 ' -Quiet)) { throw 'Host F7 stage probe was not disabled by INI' }
             Remove-Item $ini -Force
             & "$dir/host_extension_test.exe" $dll
             if ($LASTEXITCODE -ne 0) { throw 'Host ABI fixture failed with environment fallback' }

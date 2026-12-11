@@ -15,6 +15,7 @@
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #include "fsr_phase_surface_probe.h"
 #include "fsr_live_binding_probe.h"
+#include "fsr_f7_stage_probe.h"
 #endif
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
@@ -86,6 +87,7 @@ struct State {
  uint32_t phaseSurfaceCalls=0,phaseLastView=0;
  uint64_t phaseLastFrame=0;
  ldgf_live_binding::Gate liveBinding;
+ ldgf_f7_stage::Gate f7Stage;
 
 #endif
 #endif
@@ -153,6 +155,16 @@ bool requestedWorldPhaseAudit() noexcept {
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 bool phaseSurfacePilot=false;
 bool liveBindingPilot=false;
+bool f7StagePilot=false;
+bool requestedF7StagePilot() noexcept {
+ wchar_t path[32768]{};
+ const DWORD n=GetModuleFileNameW(module,path,32768);
+ if(!n||n>=32768)return false;
+ wchar_t* slash=wcsrchr(path,L'\\');
+ if(!slash||wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
+                    L"hostplugin.ini")!=0)return false;
+ return GetPrivateProfileIntW(L"LDGF",L"F7StageProbe",0,path)==1;
+}
 bool requestedLiveBindingPilot() noexcept {
  // Explicit opt-in from the same adjacent research-only INI as UID receipts.
  // Strictly default OFF; never enable with a producer-provided phase claim.
@@ -720,6 +732,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(f7StagePilot)std::fprintf(logFile,
+   "LDGF_F7_STAGE_STOP schema=1 device=%u generation=%u offered=%u paired=%u complete=%u invalid=%u gpu_lease=0 sdk_dispatch=0\n",
+   s->id,s->generation,s->f7Stage.offered(),s->f7Stage.paired(),
+   s->f7Stage.complete(),s->f7Stage.invalid());
   if(liveBindingPilot)std::fprintf(logFile,
    "LDGF_LIVE_BINDING_STOP schema=1 device=%u generation=%u sampled=%u complete=%u changed_depth=%u world_verified=0 prehud_verified=0 gpu_lease=0 sdk_dispatch=0\n",
    s->id,s->generation,s->liveBinding.sampled(),
@@ -751,6 +767,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(f7StagePilot)std::fprintf(logFile,
+   "LDGF_F7_STAGE_STOP schema=1 device=%u generation=%u offered=%u paired=%u complete=%u invalid=%u gpu_lease=0 sdk_dispatch=0\n",
+   s->id,s->generation,s->f7Stage.offered(),s->f7Stage.paired(),
+   s->f7Stage.complete(),s->f7Stage.invalid());
   if(liveBindingPilot)std::fprintf(logFile,
    "LDGF_LIVE_BINDING_STOP schema=1 device=%u generation=%u sampled=%u complete=%u changed_depth=%u world_verified=0 prehud_verified=0 gpu_lease=0 sdk_dispatch=0\n",
    s->id,s->generation,s->liveBinding.sampled(),
@@ -799,6 +819,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->phaseAudit.reset();
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
   s->liveBinding.reset();
+  s->f7Stage.reset();
   s->phaseSurface.reset();
   s->phaseSurfaceCalls=s->phaseLastView=0;s->phaseLastFrame=0;
   s->phaseDevice=e->device;
@@ -814,6 +835,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(s->before){++s->orphan;clearHistory(*s);}
   s->before=true;s->lastBefore=e->uid;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(f7StagePilot&&s->phaseDevice==e->device){
+   BoundReadDiagnostic d{};
+   // Only read the real bound state for a pending post-scene message.
+   if(s->f7Stage.hasPending()){
+    const auto pair=readBoundPhasePair(e->device,&d);
+    if(s->f7Stage.before(s->generation,e->uid,pair))
+     std::fprintf(logFile,
+      "LDGF_F7_PRESENT_READ schema=1 device=%u generation=%u present_uid=%u reason=%u color=%u depth=%u\n",
+      s->id,s->generation,e->uid,unsigned(d.reason),
+      unsigned(pair.color.available),unsigned(pair.depth.available));
+   }
+  }
   if(liveBindingPilot&&s->phaseDevice==e->device&&
      s->liveBinding.wantsCamera(s->generation,s->view)==false){
    // Only take a Present snapshot if a preceding game Camera was sampled.
@@ -864,6 +897,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
   const bool ordered=s->before&&s->lastBefore==e->uid;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(f7StagePilot){
+   auto receipt=s->f7Stage.after(
+    s->generation,e->uid,e->result==S_OK&&ordered);
+   if(receipt.seen)std::fprintf(logFile,
+    "LDGF_F7_STAGE_PAIR schema=1 device=%u generation=%u stage_uid=%u present_uid=%u source_epoch=%u source_serial=%llu ordered=%u backend_ok=%u stage_complete=%u present_complete=%u same_color=%u same_depth=%u same_extent=%u same_formats=%u stage_authenticated=0 world_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+    s->id,receipt.hostGeneration,receipt.stageUid,receipt.presentUid,
+    receipt.producerEpoch,static_cast<unsigned long long>(receipt.producerSerial),
+    unsigned(receipt.ordered),unsigned(receipt.backendOk),
+    unsigned(receipt.stageComplete),unsigned(receipt.presentComplete),
+    unsigned(receipt.sameColor),unsigned(receipt.sameDepth),
+    unsigned(receipt.sameExtent),unsigned(receipt.sameFormats));
+  }
   if(liveBindingPilot){
    const auto receipt=s->liveBinding.after(
      s->generation,s->view,e->uid,e->result==S_OK&&ordered);
@@ -1287,6 +1332,10 @@ bool openLog(){
  phaseSurfacePilot=worldPhaseAuditPilot&&
     requestedPhaseSurfacePilot();
  liveBindingPilot=requestedLiveBindingPilot()&&!syncDepthPilot;
+ f7StagePilot=requestedF7StagePilot()&&!syncDepthPilot;
+ std::fprintf(logFile,
+  "LDGF_F7_STAGE_CONFIG schema=1 compiled=1 enabled=%u cap=24 postscene_claim_only=1 gpu_lease=0 sdk_dispatch=0\n",
+  unsigned(f7StagePilot));
  std::fprintf(logFile,
   "LDGF_LIVE_BINDING_CONFIG schema=1 compiled=1 enabled=%u max_pairs=24 camera_authenticated=0 world_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
   unsigned(liveBindingPilot));
@@ -1395,6 +1444,26 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   std::fprintf(logFile,"\n");
   return;
  }
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+ if(m->type==ldgf_bridge::F7StageType){
+  ldgf_bridge::F7StageWitness f{};
+  if(!ldgf_bridge::f7Stage(m->data,m->bytes,f)){
+   ++s->rejected;return;
+  }
+  if(!f7StagePilot||m->device!=s->phaseDevice||!s->f7Stage.wants())return;
+  BoundReadDiagnostic d{};
+  const auto pair=readBoundPhasePair(m->device,&d);
+  if(s->f7Stage.observe(s->generation,m->uid,f,pair)){
+   std::fprintf(logFile,
+    "LDGF_F7_STAGE_READ schema=1 device=%u generation=%u stage_uid=%u source_epoch=%u source_serial=%llu source_thread=%u size=%u,%u reason=%u color=%u depth=%u stage_authenticated=0 world_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+    s->id,s->generation,m->uid,f.epoch,
+    static_cast<unsigned long long>(f.serial),f.thread,f.width,f.height,
+    unsigned(d.reason),unsigned(pair.color.available),
+    unsigned(pair.depth.available));
+  }
+  return;
+ }
+#endif
  if(m->type==ldgf_bridge::CameraType){
   ldgf_bridge::Camera c{};
   if(!ldgf_bridge::camera(m->data,m->bytes,c)||c.view<s->view){++s->rejected;return;}
