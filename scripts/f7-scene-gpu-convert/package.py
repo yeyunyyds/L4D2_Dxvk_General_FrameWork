@@ -24,6 +24,7 @@ def main():
   'bin/.l4d2bridge/HostPlugins/LDBHostExtension.dll':host,
   'bin/.l4d2bridge/HostPlugins/hostplugin.ini':ini,
   'README-F7-SCENE-GPU-CONVERT.txt':(ROOT/'scripts/f7-scene-gpu-convert/README.txt').read_bytes(),
+  'Analyze-F7-One-Run.py':(ROOT/'scripts/f7-scene-gpu-convert/analyze_one_run.py').read_bytes(),
   'Licenses/LDGF-LICENSE':(ROOT/'LICENSE').read_bytes(),
   'Licenses/MinHook-LICENSE':a.minhook_license.read_bytes()
  }
