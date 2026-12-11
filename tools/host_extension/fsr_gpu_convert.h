@@ -89,7 +89,7 @@ class Converter {
   o={};
  }
  void init(IDirect3DDevice9* d,const Resources& old,const Resources& now,
-           const Resources& present){
+           const Resources& present,bool sceneOnly=false){
   ldgf_depth::require(old.complete&&now.complete&&old.device&&
    old.device==now.device&&old.physical==now.physical&&
    old.queue==now.queue&&old.family==now.family&&
@@ -98,11 +98,12 @@ class Converter {
    old.depth&&now.depth&&old.depth!=now.depth&&
    old.color&&now.color&&old.color!=now.color&&
    old.width>=64&&old.height>=64&&old.width<=2560&&old.height<=1440&&
-   present.complete&&present.device==now.device&&present.physical==now.physical&&
-   present.queue==now.queue&&present.family==now.family&&
-   present.width==now.width&&present.height==now.height&&
-   present.color&&present.color!=now.color&&
-   present.colorFormat==now.colorFormat,
+   (sceneOnly?(!present.complete&&!present.color&&!present.depth):
+    (present.complete&&present.device==now.device&&present.physical==now.physical&&
+     present.queue==now.queue&&present.family==now.family&&
+     present.width==now.width&&present.height==now.height&&
+     present.color&&present.color!=now.color&&
+     present.colorFormat==now.colorFormat)),
    "FSR input snapshot ownership/shape mismatch");
   ldgf_depth::require(SUCCEEDED(d->QueryInterface(
    __uuidof(ID3D9VkInteropDevice),reinterpret_cast<void**>(interop.put())))
@@ -190,14 +191,18 @@ class Converter {
   make(depthPrevious,VK_FORMAT_R32_SFLOAT);
   make(depthCurrent,VK_FORMAT_R32_SFLOAT);
   make(motion,VK_FORMAT_R32G32_SFLOAT);
-  make(output,VK_FORMAT_R8G8B8A8_UNORM);
-  make(overlayMask,VK_FORMAT_R8G8B8A8_UNORM);
-  make(neutralNearBefore,VK_FORMAT_R16G16B16A16_SFLOAT,true);
-  make(neutralNearAfter,VK_FORMAT_R16G16B16A16_SFLOAT,true);
+  make(output,VK_FORMAT_R8G8B8A8_UNORM); // existing first-pass placeholder
+  if(!sceneOnly){
+   make(overlayMask,VK_FORMAT_R8G8B8A8_UNORM);
+   make(neutralNearBefore,VK_FORMAT_R16G16B16A16_SFLOAT,true);
+   make(neutralNearAfter,VK_FORMAT_R16G16B16A16_SFLOAT,true);
+  }
   sourcePrevious=makeView(old.depth,old.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
   sourceCurrent=makeView(now.depth,now.depthFormat,VK_IMAGE_ASPECT_DEPTH_BIT);
-  sourceCameraColor=makeView(now.color,now.colorFormat,VK_IMAGE_ASPECT_COLOR_BIT);
-  sourcePresentColor=makeView(present.color,present.colorFormat,VK_IMAGE_ASPECT_COLOR_BIT);
+  if(!sceneOnly){
+   sourceCameraColor=makeView(now.color,now.colorFormat,VK_IMAGE_ASPECT_COLOR_BIT);
+   sourcePresentColor=makeView(present.color,present.colorFormat,VK_IMAGE_ASPECT_COLOR_BIT);
+  }
   VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
   si.magFilter=si.minFilter=VK_FILTER_NEAREST;
   si.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST;
@@ -235,7 +240,7 @@ class Converter {
   VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   ai.descriptorPool=descriptorPool;ai.descriptorSetCount=1;ai.pSetLayouts=&setLayout;
   ldgf_depth::check(vkAllocateDescriptorSets(device,&ai,&descriptor),"FSR input descriptor");
-  setupOverlay();
+  if(!sceneOnly)setupOverlay();
  }
  void setupOverlay(){
   VkDescriptorSetLayoutBinding bindings[]={
@@ -510,6 +515,27 @@ public:
   recordOverlay();
   completed=true;usedHistory=projection;
   return {width,height,completed,projection,
+          VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT};
+ }
+ // Exact-F7 private SCENE-only pair. There is no trustworthy Present HDR
+ // image here (the real backbuffer is BGRA8), so never fabricate one or
+ // execute HUD/overlay comparison. Two native compute dispatches produce
+ // private R32F depth and RG32F camera-motion candidates; no FSR3 SDK.
+ Result runF7SceneOnly(IDirect3DDevice9* d,
+                       const Resources& previous,const Resources& current,
+                       const float* previousClip,const float* currentClip) {
+  ldgf_depth::require(!device&&previousClip&&currentClip,
+                      "F7 scene-only requires unused converter and two cameras");
+  init(d,previous,current,Resources{},true);
+  ldgf_depth::Push first{};
+  record(true,sourcePrevious,depthPrevious,depthCurrent,first);
+  ldgf_depth::Push next{};
+  const bool projection=ldgf_depth::transform(currentClip,previousClip,next.rows);
+  ldgf_depth::require(projection,"F7 GPU motion camera transform singular");
+  next.flags[0]=1u;
+  record(false,sourceCurrent,depthCurrent,depthPrevious,next);
+  completed=true;usedHistory=true;
+  return {width,height,true,true,
           VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT};
  }
 };
