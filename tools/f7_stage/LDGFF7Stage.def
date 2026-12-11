@@ -1,0 +1,3 @@
+LIBRARY LDGFF7Stage
+EXPORTS
+ GetL4NPluginInstance
