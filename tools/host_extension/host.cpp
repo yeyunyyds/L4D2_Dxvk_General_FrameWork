@@ -117,7 +117,22 @@ std::array<State,8> states{};
 bool syncDepthPilot=false;
 #if defined(LDGF_HOST_WIRE_PRESENT)
 bool wirePresentPilot=false;
+// Host-only configuration lives alongside the DLL, not in the game process.
+// Explicit INI values override legacy environment variables; absent/malformed
+// values fail closed. Only the research wire receipt observes Present IDs.
 bool requestedWirePresentPilot() noexcept {
+ wchar_t dllPath[32768]{};
+ const DWORD n=GetModuleFileNameW(module,dllPath,32768);
+ if(n&&n<32768){
+  wchar_t* slash=wcsrchr(dllPath,L'\\');
+  if(slash&&wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-dllPath),
+                     L"hostplugin.ini")==0){
+   wchar_t value[8]{};
+   const DWORD len=GetPrivateProfileStringW(
+     L"LDGF",L"WirePresent",L"",value,8,dllPath);
+   if(len)return len==1&&value[0]==L'1';
+  }
+ }
  wchar_t value[3]{};
  const DWORD size=GetEnvironmentVariableW(L"LDGF_HOST_WIRE_PRESENT",value,3);
  return size==1&&value[0]==L'1'&&value[1]==L'\0';

@@ -808,6 +808,33 @@ jobs:
           if (-not (Select-String -Path $log -Pattern 'LDGF_WORLD_SURFACE_CONFIG compiled=1 enabled=1 ' -Quiet)) { throw 'Native phase observer opt-in missing' }
           $env:LDGF_HOST_FSR_PHASE_SURFACE='0'
           $env:LDGF_HOST_FSR_WORLD_PHASE_AUDIT='0'
+      - name: Verify hostplugin.ini independently enables bounded UID3 Host observation
+        shell: pwsh
+        run: |
+          $dir='build/host-extension-phase-surface/Release'
+          $dll=(Resolve-Path "$dir/LDBHostExtension.dll").Path
+          $log="$dir/LDGFHost.log"
+          $ini="$dir/hostplugin.ini"
+          $previous=$env:LDGF_HOST_WIRE_PRESENT
+          try {
+            $env:LDGF_HOST_WIRE_PRESENT='0'
+            Copy-Item tools/host_extension/hostplugin.ini $ini -Force
+            & "$dir/host_extension_test.exe" $dll
+            if ($LASTEXITCODE -ne 0) { throw 'Host ABI fixture failed with INI enabled' }
+            if (-not (Select-String -Path $log -SimpleMatch 'LDGF_HOST_WIRE_CONFIG schema=1 compiled=1 enabled=1 ' -Quiet)) { throw 'Host INI did not enable UID3 wire observation' }
+            Set-Content -Path $ini -Value @('[LDGF]','WirePresent=0') -Encoding ascii
+            $env:LDGF_HOST_WIRE_PRESENT='1'
+            & "$dir/host_extension_test.exe" $dll
+            if ($LASTEXITCODE -ne 0) { throw 'Host ABI fixture failed with INI disabled' }
+            if (-not (Select-String -Path $log -SimpleMatch 'LDGF_HOST_WIRE_CONFIG schema=1 compiled=1 enabled=0 ' -Quiet)) { throw 'Host INI did not override legacy environment setting' }
+            Remove-Item $ini -Force
+            & "$dir/host_extension_test.exe" $dll
+            if ($LASTEXITCODE -ne 0) { throw 'Host ABI fixture failed with environment fallback' }
+            if (-not (Select-String -Path $log -SimpleMatch 'LDGF_HOST_WIRE_CONFIG schema=1 compiled=1 enabled=1 ' -Quiet)) { throw 'Legacy env opt-in fallback missing' }
+          } finally {
+            Remove-Item $ini -Force -ErrorAction SilentlyContinue
+            $env:LDGF_HOST_WIRE_PRESENT=$previous
+          }
       - name: Verify world-phase audit defaults off and requires runtime opt-in
         shell: pwsh
         run: |
@@ -904,6 +931,7 @@ jobs:
           Copy-Item build/host-extension-async-observed/Release/LDBHostExtension.dll async-host-research/HostPluginsObserved/
           Copy-Item build/host-extension-world-phase/Release/LDBHostExtension.dll async-host-research/HostPluginsWorldPhase/
           Copy-Item build/host-extension-phase-surface/Release/LDBHostExtension.dll async-host-research/HostPluginsPhaseSurface/
+          Copy-Item tools/host_extension/hostplugin.ini async-host-research/HostPluginsPhaseSurface/
           Copy-Item docs/research/ldgf-host-async-present-pilot-2026-12-10.md async-host-research/EXPERIMENT.md
           Copy-Item scripts/analyze_ldgf_async_color.py async-host-research/
       - uses: actions/upload-artifact@v4

@@ -47,3 +47,9 @@ bounded 48-sample depth probe and timing logs are available; no
 rendered pixels are changed in either mode. Do not compare previous
 GPU-probe-on frame times with a new baseline as if both were the
 same workload. Restore the old Host DLL to roll back completely.
+
+LDGF research UID3: copy HostPluginsPhaseSurface/LDBHostExtension.dll and
+HostPluginsPhaseSurface/hostplugin.ini together into the HostPlugins folder.
+[LDGF] WirePresent=1 enables only bounded Present UID receipts.
+INI takes precedence over LDGF_HOST_WIRE_PRESENT; absence falls back to env.
+Configuration is read at DLL startup. No FSR3 dispatch is enabled.
