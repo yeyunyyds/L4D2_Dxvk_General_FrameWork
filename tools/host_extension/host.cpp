@@ -1481,6 +1481,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
     if(!accepted){
      s->f7CopyDisabled=true;
      if(f7SceneGpuConvertPilot)retireF7SceneResources(*s,true);
+    }else if(f7SceneGpuConvertPilot&&s->f7Adjacent.captures()>=3u){
+     // The third accepted primary Present closes the one-shot window.
+     retireF7SceneResources(*s,true);
+     std::fprintf(logFile,
+      "LDGF_F7_SCENE_COMPLETE schema=1 device=%u generation=%u captures=3 gpu_conversions=2 private_owners=0 sdk_dispatch=0\n",
+      s->id,s->generation);
     }
     std::fprintf(logFile,
      "LDGF_F7_ADJACENT_PRESENT schema=1 device=%u generation=%u present_uid=%u next_host_frame=%u paired=%u capture_count=%u sdk_dispatch=0\n",
