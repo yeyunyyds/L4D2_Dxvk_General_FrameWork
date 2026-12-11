@@ -23,6 +23,22 @@ int main(){
  assert(s.nonFlat&&s.nontrivial&&s.variedTiles==2);
  assert(s.zero==Samples-3&&s.full==1&&s.intermediate==2);
  assert(s.min==0&&s.max==Mask&&s.buckets>=3);
+ assert(s.tileMid[0]==2&&s.tileFull[1]==1);
+ assert(s.tileMean24[0]==(0x00ff0000u+0x00555555u)/PixelsPerTile);
+ assert(s.tileMean24[1]==Mask/PixelsPerTile);
+ auto prior=s;
+ auto unchanged=compare(prior,s);
+ assert(unchanged.comparable&&unchanged.changedMeanTiles==0&&
+        unchanged.changedCoverageTiles==0&&unchanged.maxMeanDelta24==0);
+ // One full tile changes to a different mid-depth region.
+ for(uint32_t p=0;p<PixelsPerTile;++p)
+   words[3*PixelsPerTile+p]=0x00700000u;
+ auto next=analyze(words.data(),words.size());
+ auto delta=compare(prior,next);
+ assert(delta.comparable&&delta.changedMeanTiles==1&&
+        delta.greaterMeanTiles==1&&delta.lesserMeanTiles==0&&
+        delta.changedCoverageTiles==1&&delta.maxMeanDelta24>=DepthDeltaThreshold);
+ assert(!compare(Summary{},next).comparable);
  assert(analyze(nullptr,Samples).count==0);
  assert(analyze(words.data(),Samples-1).count==0);
 }
