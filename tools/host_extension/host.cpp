@@ -111,6 +111,10 @@ struct State {
  ldgf_f7_sparse::Frame f7PreviousSparse{};
  ldgf_f7_sparse::Matrix f7PreviousWorldClip{};
  ldgf_f7_adjacent::Gate f7Adjacent{};
+ // Hold only two adjacent fenced private F7 scene images, no SDK lease.
+ ldgf_fsr_snapshot::Snapshot* f7GpuHistorySnapshot=nullptr;
+ ldgf_fsr_convert::Converter* f7GpuMotionConverter=nullptr;
+ ldgf_f7_sparse::Matrix f7GpuHistoryClip{};
 #endif
 
 #endif
@@ -184,6 +188,16 @@ bool f7StagePilot=false;
 bool f7GpuSnapshotPilot=false,f7DepthTemporalPilot=false;
 bool f7CameraAuditPilot=false;
 bool f7AdjacentMotionPilot=false;
+bool f7GpuFullMotionPilot=false;
+bool requestedF7GpuFullMotionPilot() noexcept {
+ wchar_t path[32768]{};
+ const DWORD n=GetModuleFileNameW(module,path,32768);
+ if(!n||n>=32768)return false;
+ wchar_t* slash=wcsrchr(path,L'\\');
+ if(!slash||wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
+                     L"hostplugin.ini")!=0)return false;
+ return GetPrivateProfileIntW(L"LDGF",L"F7GpuFullMotion",0,path)==1;
+}
 bool requestedF7AdjacentMotionPilot() noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -295,7 +309,42 @@ bool requestedGpuSnapshotPilot() noexcept {
  DWORD n=GetEnvironmentVariableW(L"LDGF_HOST_FSR_GPU_SNAPSHOT",v,3);
  return n==1u&&v[0]==L'1'&&v[1]==L'\0';
 }
-// Retire only if both Vulkan fence and DXVK source layout return completed.
+// A second-stage GPU converter may read BOTH private F7 images.
+// Never release them until its compute fence has finished.
+void retireF7GpuMotionOwners(State& s,bool liveDevice) noexcept {
+ auto* converter=s.f7GpuMotionConverter;
+ if(converter){
+  if(liveDevice)converter->pollRetiredFence();
+  if(!liveDevice||converter->gpuPending()){
+   s.f7CopyQuarantined=true;
+   std::fprintf(logFile,
+    "LDGF_F7_GPU_MOTION_QUARANTINE device=%u generation=%u converter_pending=%u detach=%u sdk_dispatch=0\n",
+    s.id,s.generation,unsigned(converter->gpuPending()),unsigned(!liveDevice));
+   if(!liveDevice){
+    s.f7GpuMotionConverter=nullptr;
+    s.f7GpuHistorySnapshot=nullptr;
+   }
+   return;
+  }
+  delete converter;s.f7GpuMotionConverter=nullptr;
+ }
+ auto* history=s.f7GpuHistorySnapshot;
+ if(!history)return;
+ if(liveDevice)history->pollRetiredFence();
+ if(!liveDevice||history->gpuPending()){
+  s.f7CopyQuarantined=true;
+  std::fprintf(logFile,
+   "LDGF_F7_GPU_HISTORY_QUARANTINE device=%u generation=%u pending=%u detach=%u sdk_dispatch=0\n",
+   s.id,s.generation,unsigned(history->gpuPending()),unsigned(!liveDevice));
+  if(!liveDevice)s.f7GpuHistorySnapshot=nullptr;
+  return;
+ }
+ delete history;s.f7GpuHistorySnapshot=nullptr;
+ std::fprintf(logFile,
+  "LDGF_F7_GPU_HISTORY_RETIRED device=%u generation=%u fenced=1 source_returned=1 sdk_dispatch=0\n",
+  s.id,s.generation);
+}
+// Retire only if both Vulkan fence and DXVK source layout returned.
 // Quarantined owners are deliberately detached at Reset/Destroy so they are
 // NEVER touched after VkDevice retirement (bounded to one attempted frame).
 void retireF7PrivateSnapshot(State& s,bool liveDevice) noexcept {
@@ -869,6 +918,14 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
    double(camDelta.viewMaxAbsolute),double(camDelta.projectionMaxAbsolute));
  }
  // No private image may be allocated while an earlier owner is pending.
+ if(f7GpuFullMotionPilot&&sequence>1&&
+    (!s.f7GpuHistorySnapshot||s.f7GpuMotionConverter)){
+  s.f7CopyDisabled=true;s.f7Adjacent.stop();
+  std::fprintf(logFile,
+   "LDGF_F7_GPU_MOTION_REFUSED schema=1 uid=%u seq=%u reason=missing_exclusive_fenced_history sdk_dispatch=0\n",
+   uid,sequence);
+  return;
+ }
  if(s.f7PrivateSnapshot){
   retireF7PrivateSnapshot(s,true);
   if(s.f7PrivateSnapshot){
@@ -1017,25 +1074,81 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
     "LDGF_F7_DEPTH_PIXELS_REFUSED schema=2 device=%u generation=%u uid=%u seq=%u reason=%s gpu_copy_submitted=1 no_retry=1 sdk_dispatch=0\n",
     s.id,s.generation,uid,sequence,err.what());
   }
-  // Last use of both private images and staging memory is this bounded
-  // CPU readback. Return immediately, no retained GPU owner across frames.
-  retireF7PrivateSnapshot(s,true);
+  if(f7GpuFullMotionPilot&&!s.f7CopyDisabled){
+   // Exact prior F7 capture has been paired to a successful Present.
+   if(sequence>1){
+    auto* previous=s.f7GpuHistorySnapshot;
+    ldgf_depth::require(previous&&!previous->gpuPending()&&
+                        !owner->gpuPending(),
+                        "F7 GPU motion prior/current input not fenced");
+    auto* converter=new ldgf_fsr_convert::Converter;
+    s.f7GpuMotionConverter=converter;
+    const auto gpu=converter->runF7SceneOnly(
+        device,previous->resources(),owner->resources(),
+        s.f7GpuHistoryClip.data(),nativeObs.projection.data());
+    const auto outputs=converter->outputs();
+    ldgf_depth::require(gpu.shaderCompleted&&gpu.historyUsed&&
+                        outputs.fenceComplete&&!converter->gpuPending()&&
+                        outputs.motion&&outputs.motionLayout==VK_IMAGE_LAYOUT_GENERAL&&
+                        gpu.motionFormat==VK_FORMAT_R32G32_SFLOAT,
+                        "F7 full-frame R32G32 motion compute not fenced");
+    std::fprintf(logFile,
+     "LDGF_F7_GPU_MOTION schema=1 device=%u generation=%u uid=%u seq=%u source_serial=%llu shader_dispatched=1 compute_fenced=1 full_extent=%u,%u motion_format=%u motion_layout=%u source_private_pair=1 scene_only=1 ui_disentangled=0 dynamic_geometry_verified=0 motion_pixels_verified=0 sdk_dispatch=0\n",
+     s.id,s.generation,uid,sequence,
+     static_cast<unsigned long long>(witness.serial),
+     outputs.width,outputs.height,unsigned(gpu.motionFormat),
+     unsigned(outputs.motionLayout));
+    retireF7GpuMotionOwners(s,true);
+    ldgf_depth::require(!s.f7GpuHistorySnapshot&&
+                        !s.f7GpuMotionConverter&&!s.f7CopyQuarantined,
+                        "F7 converter fence/previous history retirement failed");
+   }
+   if(sequence<maximum){
+    s.f7GpuHistorySnapshot=s.f7PrivateSnapshot;
+    s.f7PrivateSnapshot=nullptr;
+    s.f7GpuHistoryClip=nativeObs.projection;
+    std::fprintf(logFile,
+     "LDGF_F7_GPU_HISTORY_HELD schema=1 device=%u generation=%u uid=%u seq=%u fenced=1 private_gpu=1 source_returned=1 max_live_snapshots=2 sdk_dispatch=0\n",
+     s.id,s.generation,uid,sequence);
+   }else{
+    retireF7PrivateSnapshot(s,true);
+   }
+  }else{
+   retireF7PrivateSnapshot(s,true);
+   if(f7GpuFullMotionPilot)retireF7GpuMotionOwners(s,true);
+  }
   if(s.f7PrivateSnapshot||s.f7CopyQuarantined)s.f7CopyDisabled=true;
   if(f7AdjacentMotionPilot&&!s.f7CopyDisabled&&
      !s.f7PrivateSnapshot&&s.f7HasPreviousEngine)
    s.f7Adjacent.captured(s.generation,uid,witness.serial);
  }catch(const std::exception& e){
-  const bool unsafe=s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending();
+  const bool unsafe=(s.f7GpuMotionConverter&&
+                       s.f7GpuMotionConverter->gpuPending())||
+      (s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending())||
+      (s.f7GpuHistorySnapshot&&s.f7GpuHistorySnapshot->gpuPending());
   if(unsafe)s.f7CopyQuarantined=true;
-  else{delete s.f7PrivateSnapshot;s.f7PrivateSnapshot=nullptr;}
+  else{
+   delete s.f7GpuMotionConverter;s.f7GpuMotionConverter=nullptr;
+   delete s.f7PrivateSnapshot;s.f7PrivateSnapshot=nullptr;
+   retireF7GpuMotionOwners(s,true);
+  }
+  s.f7Adjacent.stop();
   s.f7CopyDisabled=true;
   std::fprintf(logFile,
    "LDGF_F7_GPU_COPY_REFUSED schema=2 device=%u generation=%u uid=%u seq=%u reason=%s quarantine=%u no_retry=1 sdk_dispatch=0\n",
    s.id,s.generation,uid,sequence,e.what(),unsigned(unsafe));
  }catch(...){
-  const bool unsafe=s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending();
+  const bool unsafe=(s.f7GpuMotionConverter&&
+                       s.f7GpuMotionConverter->gpuPending())||
+      (s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending())||
+      (s.f7GpuHistorySnapshot&&s.f7GpuHistorySnapshot->gpuPending());
   if(unsafe)s.f7CopyQuarantined=true;
-  else{delete s.f7PrivateSnapshot;s.f7PrivateSnapshot=nullptr;}
+  else{
+   delete s.f7GpuMotionConverter;s.f7GpuMotionConverter=nullptr;
+   delete s.f7PrivateSnapshot;s.f7PrivateSnapshot=nullptr;
+   retireF7GpuMotionOwners(s,true);
+  }
+  s.f7Adjacent.stop();
   s.f7CopyDisabled=true;
   std::fprintf(logFile,
    "LDGF_F7_GPU_COPY_REFUSED schema=2 device=%u generation=%u uid=%u seq=%u reason=unknown quarantine=%u no_retry=1 sdk_dispatch=0\n",
@@ -1203,6 +1316,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   retireF7PrivateSnapshot(*s,false);
+  retireF7GpuMotionOwners(*s,false);
   retireTrialSnapshot(*s);
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
@@ -1244,6 +1358,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   retireF7PrivateSnapshot(*s,true); // Active generation; previous copy already fenced.
+  retireF7GpuMotionOwners(*s,true);
+  if(s->f7GpuMotionConverter||s->f7GpuHistorySnapshot){
+   s->f7CopyQuarantined=true;
+   // A Reset invalidates the device generation, never release uncertain GPU work.
+   s->f7GpuMotionConverter=nullptr;
+   s->f7GpuHistorySnapshot=nullptr;
+  }
   s->f7HasPrevious=false; // Never compare depth summaries across Reset.
   s->f7HasPreviousCamera=false;
   s->f7HasPreviousEngine=false;
@@ -1829,6 +1950,10 @@ bool openLog(){
  f7DepthTemporalPilot=f7GpuSnapshotPilot&&requestedF7DepthTemporalPilot();
  f7CameraAuditPilot=f7DepthTemporalPilot&&requestedF7CameraAuditPilot();
  f7AdjacentMotionPilot=f7CameraAuditPilot&&requestedF7AdjacentMotionPilot();
+ f7GpuFullMotionPilot=f7AdjacentMotionPilot&&requestedF7GpuFullMotionPilot();
+ std::fprintf(logFile,
+  "LDGF_F7_GPU_MOTION_CONFIG schema=1 enabled=%u max_pairs=2 scene_only=1 real_present_overlay=0 full_resolution_rg32f_candidate=1 sdk_dispatch=0\n",
+  unsigned(f7GpuFullMotionPilot));
  std::fprintf(logFile,
   "LDGF_F7_ADJACENT_CONFIG schema=1 enabled=%u max_gpu_copies=3 source_serial_gap=1 present_pair_required=1 rigid_only=1 gpu_motion_vectors=0 fsr3_dispatch=0\n",
   unsigned(f7AdjacentMotionPilot));
