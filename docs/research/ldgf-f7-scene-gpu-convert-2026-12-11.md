@@ -32,3 +32,16 @@ This is not a verified FSR3 input contract: the shader output is private
 and is not yet read back, pixel-validated, or published as an SDK input
 lease. Dynamic-entity velocity, world/HUD separation, disocclusion and
 real presentation cadence remain open.
+
+## Multi-node one-session field coverage
+
+The scene converter now copies matching 25 x 8x8 tiles (19,200 bytes)
+from *private* converted R32F depth and RG32F motion in one extra
+fenced GPU submission per converted pair, so it can correlate the
+generated depth values with the same captured raw D24 pixels and
+check finite motion. This is a pixel-content test, NOT world scene,
+dynamic motion, HUD or SDK lease certification.
+
+Packaged `Analyze-F7-One-Run.py` combines 11 separate acceptance
+checks and fail-closed receipts into one structured JSON report.
+Test the parser in CI; actual GPU acceptance requires a real Host log.
