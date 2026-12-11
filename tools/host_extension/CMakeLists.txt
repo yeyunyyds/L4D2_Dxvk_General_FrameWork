@@ -114,3 +114,10 @@ add_executable(f7_camera_audit_test
 target_compile_features(f7_camera_audit_test PRIVATE cxx_std_17)
 target_compile_definitions(f7_camera_audit_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 set_property(TARGET f7_camera_audit_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# Portable, by-value F7 engine-camera wire contract regression.
+add_executable(f7_camera_witness_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_f7_camera_witness_cases.cpp")
+target_compile_features(f7_camera_witness_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_camera_witness_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_camera_witness_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
