@@ -41,3 +41,13 @@ stall frames and potentially destabilize driver/game. Only GPU command
 completion is measured; no readback of dense conversion output, dynamic
 geometry vectors, occlusion, HUD separation, world-phase authority,
 FSR3 API call or generated Present is certified.
+
+One session now checks stage/Present pairing, three native GPU copies,
+two scene-only compute conversions, two private 19,200-byte R32F/RG32F
+output readbacks, source D24 depth agreement, camera-only motion and
+GPU owner retirement. This replaces multiple separate game launches.
+
+After the experiment, from the extracted research ZIP directory run:
+ python Analyze-F7-One-Run.py "path/to/LDGFHost.log" --out F7-One-Run-Report.json
+Share both the JSON and original LDGFHost.log for interpretation.
+No nonzero motion on a stationary scene is not automatically a defect.
