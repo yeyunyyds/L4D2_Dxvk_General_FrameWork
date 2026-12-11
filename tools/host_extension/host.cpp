@@ -716,13 +716,28 @@ void tryF7SingleGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
   // transient pair of borrowed native resource identities logged above.
   auto* owner=new ldgf_fsr_snapshot::Snapshot;
   s.f7PrivateSnapshot=owner;
-  const auto copy=owner->once(device,color.p,depth.p,witness.width,witness.height);
+  // The depth sample is recorded into the SAME already-fenced native submit.
+  // It reads only 25 private 8x8 D24 tiles, never the original game Depth.
+  const auto copy=owner->once(device,color.p,depth.p,witness.width,witness.height,
+                              false,true);
   ldgf_depth::require(copy.privateGpuComplete&&!owner->gpuPending(),
                       "F7 copy or return fence incomplete");
   std::fprintf(logFile,
    "LDGF_F7_GPU_COPY schema=1 device=%u generation=%u uid=%u captured=1 private_gpu_fenced=1 source_returned=1 extent=%u,%u color_format=%u depth_format=%u elapsed_ms=%.3f world_pixels_verified=0 sdk_dispatch=0\n",
    s.id,s.generation,uid,copy.width,copy.height,
    copy.colorFormat,copy.depthFormat,copy.elapsedMs);
+  try {
+   const auto stats=owner->readTinyDepthPixels();
+   std::fprintf(logFile,
+    "LDGF_F7_DEPTH_PIXELS schema=1 device=%u generation=%u uid=%u count=%u tiles=25 tile_size=8 min24=%u max24=%u zero=%u full=%u mid=%u varied_tiles=%u quant_buckets=%u nonflat=%u nontrivial=%u readback_bytes=6400 gpu_fenced=1 source_returned=1 world_geometry_verified=0 temporal_verified=0 sdk_dispatch=0\\n",
+    s.id,s.generation,uid,stats.count,stats.min,stats.max,
+    stats.zero,stats.full,stats.intermediate,stats.variedTiles,
+    stats.buckets,unsigned(stats.nonFlat),unsigned(stats.nontrivial));
+  }catch(const std::exception& err){
+   std::fprintf(logFile,
+    "LDGF_F7_DEPTH_PIXELS_REFUSED schema=1 device=%u generation=%u uid=%u reason=%s gpu_copy_submitted=1 sdk_dispatch=0\\n",
+    s.id,s.generation,uid,err.what());
+  }
  }catch(const std::exception& e){
   const bool unsafe=s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending();
   if(unsafe)s.f7CopyQuarantined=true;

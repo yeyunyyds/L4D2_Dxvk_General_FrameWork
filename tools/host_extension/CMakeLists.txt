@@ -100,3 +100,10 @@ add_executable(f7_metadata_gate_test
 target_compile_features(f7_metadata_gate_test PRIVATE cxx_std_17)
 target_compile_definitions(f7_metadata_gate_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 set_property(TARGET f7_metadata_gate_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# Portable single-frame D24 aspect mask/statistics verifier (no Vulkan runtime).
+add_executable(f7_depth_pixels_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_f7_depth_pixels_cases.cpp")
+target_compile_features(f7_depth_pixels_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_depth_pixels_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_depth_pixels_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
