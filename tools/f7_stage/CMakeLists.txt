@@ -3,6 +3,8 @@ project(LDGFF7Stage LANGUAGES C CXX)
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
  message(FATAL_ERROR "LDGFF7Stage requires Windows PE32 x86")
 endif()
+# Use one CRT variant for the plugin AND its statically linked MinHook.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 include(FetchContent)
 FetchContent_Declare(minhook GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
   GIT_TAG c3fcafdc10146beb5919319d0683e44e3c30d537)

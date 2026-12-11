@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 // LDGF standalone x86 F7/post-scene witness. No DangoMusic dependency.
 // Research-only: one SHA-pinned, POST-call MinHook; zero GPU submissions.
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <bcrypt.h>
 #include <d3d9.h>
@@ -65,7 +63,7 @@ bool shaClient(HMODULE module) noexcept {
 }
 bool callsiteOk(HMODULE module) noexcept {
  const auto base=reinterpret_cast<uintptr_t>(module);
- if(base+PostCallRva+16>0xffffffffull)return false;
+ if(static_cast<uint64_t>(base)+PostCallRva+16u>0xffffffffull)return false;
  MEMORY_BASIC_INFORMATION info{};
  const auto addr=reinterpret_cast<const void*>(base+CallRva);
  if(!VirtualQuery(addr,&info,sizeof(info))||info.State!=MEM_COMMIT||
