@@ -113,15 +113,41 @@ def assess(raw: str) -> dict:
     result("nonzero_gpu_camera_motion", any(n>0 for _,n in nonzero),
            f"Valid nonzero camera-motion tiles (may legitimately be zero in static scene): {nonzero}")
 
+    pinned = ev.get("LDGF_F7_OUTPUT_PIN", [])
+    pinned_seqs = {_int(x, "seq") for x in pinned
+        if _int(x, "source_views_detached")==1 and _int(x, "gpu_fence")==1 and
+           _int(x, "consumer_attached")==0 and _int(x, "sdk_lease")==0}
+    pinned_slots = {_int(x, "slot") for x in pinned}
+    result("source_detached_gpu_output_owners",
+           pinned_seqs=={2,3} and pinned_slots=={0,1},
+           f"Source-detached output seq={sorted(pinned_seqs)}, owner slots={sorted(pinned_slots)}")
+    ready = ev.get("LDGF_F7_OUTPUT_WINDOW_READY", [])
+    result("pinned_window_ready",any(
+        _int(x,"seq")==3 and _int(x,"pinned_outputs")==2 and
+        _int(x,"future_primary_presents")==2 and _int(x,"sources_retired")==1
+        for x in ready), "Both converted GPU outputs survive original snapshot retirement")
+    window = ev.get("LDGF_F7_OUTPUT_WINDOW", [])
+    window_serials = [_int(x,"serial") for x in window if
+        _int(x,"pinned_outputs")==2 and _int(x,"gpu_fence")==1]
+    result("two_later_primary_presents",
+           window_serials==[4,5] and
+           [_int(x,"remaining") for x in window]==[1,0],
+           f"Output owners preserved through exact later primary Presents {window_serials}")
+    released = ev.get("LDGF_F7_OUTPUT_RETIRE", [])
+    result("pinned_outputs_retired",any(
+        _int(x,"owners_before")==2 and _int(x,"owners_after")==0 and
+        _int(x,"gpu_fence")==1 for x in released),
+        "Both GPU output owners safely retired after bounded observed window")
+
     complete = ev.get("LDGF_F7_SCENE_COMPLETE", [])
     result("final_gpu_retirement", any(
         _int(x,"paired")==3 and _int(x,"conversions")==2 and
         _int(x,"private_owners")==0 and _int(x,"gpu_fences_ok")==1 for x in complete),
-        "Third Present retires all private owners and both GPU conversions")
+        "Third Present retires both source snapshots after conversion and before output window")
     faults = {k:len(v) for k,v in ev.items() if
         k in ("LDGF_F7_SCENE_REFUSED","LDGF_F7_SCENE_QUARANTINE",
               "LDGF_F7_GPU_COPY_REFUSED","LDGF_F7_GPU_QUARANTINE",
-              "LDGF_F7_ADJACENT_REFUSED") and v}
+              "LDGF_F7_ADJACENT_REFUSED","LDGF_F7_OUTPUT_WINDOW_REFUSED") and v}
     if faults:
         nodes["no_fatal_faults"]={"status":"fail","detail":str(faults)}
     else:
@@ -130,6 +156,8 @@ def assess(raw: str) -> dict:
     essential = ("opt_in","exact_stage_camera","source_to_present",
       "retained_owner_present_armed","adjacent_present","native_gpu_copies","native_depth_tiles",
       "scene_gpu_depth_motion","gpu_output_tiles","final_gpu_retirement",
+      "source_detached_gpu_output_owners","pinned_window_ready",
+      "two_later_primary_presents","pinned_outputs_retired",
       "no_fatal_faults")
     passed = all(nodes[x]["status"]=="pass" for x in essential)
     return {"single_run_accepted":passed,"nodes":nodes,
@@ -148,11 +176,19 @@ def self_test():
         if seq>1:
             prefix += f"LDGF_F7_SCENE_GPU_CONVERT seq={seq} present_uid={100+seq} gpu_fenced=1 scene_only=1 sdk_dispatch=0\n"
             prefix += f"LDGF_F7_SCENE_OUTPUT_SAMPLE seq={seq} present_uid={100+seq} count=1600 bytes=19200 readback=1 depth_agree=920 depth_disagree=0 motion_invalid=0 motion_nonzero=17\n"
+            prefix += f"LDGF_F7_OUTPUT_PIN seq={seq} slot={seq-2} source_views_detached=1 gpu_fence=1 consumer_attached=0 sdk_lease=0\n"
     for seq in range(1,25):
         prefix += f"LDGF_F7_STAGE_PAIR source_serial={seq} ordered=1 backend_ok=1 stage_complete=1 present_complete=1 same_depth=1 same_extent=1\n"
     prefix += "LDGF_F7_SPARSE_MOTION rigid_candidate=1 depth_agree_pixels=17\n"
     prefix += "LDGF_F7_SCENE_COMPLETE paired=3 conversions=2 private_owners=0 gpu_fences_ok=1\n"
+    prefix += "LDGF_F7_OUTPUT_WINDOW_READY seq=3 pinned_outputs=2 future_primary_presents=2 sources_retired=1\n"
+    prefix += "LDGF_F7_OUTPUT_WINDOW serial=4 pinned_outputs=2 remaining=1 gpu_fence=1\n"
+    prefix += "LDGF_F7_OUTPUT_WINDOW serial=5 pinned_outputs=2 remaining=0 gpu_fence=1\n"
+    prefix += "LDGF_F7_OUTPUT_RETIRE owners_before=2 owners_after=0 gpu_fence=1\n"
     assert assess(prefix)["single_run_accepted"]
+    assert not assess(prefix.replace("source_views_detached=1", "source_views_detached=0", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("LDGF_F7_OUTPUT_WINDOW serial=5", "LDGF_F7_OUTPUT_WINDOW serial=7", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("LDGF_F7_OUTPUT_RETIRE", "LDGF_F7_OUTPUT_MISSING_RETIRE", 1))["single_run_accepted"]
     # Regression: first GPU hold without Present receipt registration is a stall.
     assert not assess(prefix.replace(
         "LDGF_F7_SCENE_AWAIT_PRESENT seq=1",
