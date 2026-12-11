@@ -17,6 +17,7 @@
 #include "fsr_live_binding_probe.h"
 #include "fsr_f7_stage_probe.h"
 #include "fsr_f7_metadata_gate.h"
+#include "fsr_f7_camera_audit.h"
 #endif
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
@@ -97,6 +98,8 @@ struct State {
  uint64_t f7LastSerial=0;
  bool f7CopyQuarantined=false,f7CopyDisabled=false,f7HasPrevious=false;
  ldgf_f7_pixels::Summary f7Previous{};
+ bool f7HasPreviousCamera=false;
+ ldgf_f7_camera::Observation f7PreviousCamera{};
 #endif
 
 #endif
@@ -168,6 +171,16 @@ bool liveBindingPilot=false;
 bool f7StagePilot=false;
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 bool f7GpuSnapshotPilot=false,f7DepthTemporalPilot=false;
+bool f7CameraAuditPilot=false;
+bool requestedF7CameraAuditPilot() noexcept {
+ wchar_t path[32768]{};
+ const DWORD n=GetModuleFileNameW(module,path,32768);
+ if(!n||n>=32768)return false;
+ wchar_t* slash=wcsrchr(path,L'\\');
+ if(!slash||wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
+                     L"hostplugin.ini")!=0)return false;
+ return GetPrivateProfileIntW(L"LDGF",L"F7CameraAudit",0,path)==1;
+}
 bool requestedF7DepthTemporalPilot() noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -720,6 +733,42 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
  s.f7LastEpoch=witness.epoch;
  s.f7LastSerial=witness.serial;
  const uint32_t sequence=s.f7CopyAttempts;
+ // D3D9 fixed-function state is merely a CANDIDATE for the shader camera.
+ // It is sampled on exactly the same Host command boundary as the F7 copy.
+ ldgf_f7_camera::Observation camera{};
+ ldgf_f7_camera::Quality camQuality{};
+ ldgf_f7_camera::Delta camDelta{};
+ if(f7CameraAuditPilot){
+  D3DMATRIX view{},projection{};
+  const HRESULT hv=device->GetTransform(D3DTS_VIEW,&view);
+  const HRESULT hp=device->GetTransform(D3DTS_PROJECTION,&projection);
+  camera.viewRead=SUCCEEDED(hv);
+  camera.projectionRead=SUCCEEDED(hp);
+  static_assert(sizeof(D3DMATRIX)==sizeof(ldgf_f7_camera::Matrix),
+                "D3D9 matrices must be exactly 16 floats");
+  if(camera.viewRead)std::memcpy(camera.view.data(),&view,sizeof(view));
+  if(camera.projectionRead)
+   std::memcpy(camera.projection.data(),&projection,sizeof(projection));
+  camQuality=ldgf_f7_camera::evaluate(camera);
+  if(s.f7HasPreviousCamera)
+   camDelta=ldgf_f7_camera::compare(s.f7PreviousCamera,camera);
+  std::fprintf(logFile,
+   "LDGF_F7_CAMERA_SAMPLE schema=1 device=%u generation=%u uid=%u seq=%u source_serial=%llu view_hr=%08x projection_hr=%08x view_finite=%u projection_finite=%u view_identity=%u projection_identity=%u view_affine_candidate=%u perspective_candidate=%u fixed_function_candidate=%u view_digest=%08x projection_digest=%08x shader_camera_verified=0 gpu_copy_submitted=0 sdk_dispatch=0\n",
+   s.id,s.generation,uid,sequence,
+   static_cast<unsigned long long>(witness.serial),
+   static_cast<uint32_t>(hv),static_cast<uint32_t>(hp),
+   unsigned(camQuality.viewFinite),unsigned(camQuality.projectionFinite),
+   unsigned(camQuality.viewIdentity),unsigned(camQuality.projectionIdentity),
+   unsigned(camQuality.viewAffineCandidate),
+   unsigned(camQuality.projectionPerspectiveCandidate),
+   unsigned(camQuality.fixedFunctionCandidate),
+   camQuality.viewDigest,camQuality.projectionDigest);
+  if(s.f7HasPreviousCamera)std::fprintf(logFile,
+   "LDGF_F7_CAMERA_DELTA schema=1 device=%u generation=%u uid=%u seq=%u comparable=%u view_changed=%u projection_changed=%u view_max_abs=%.7g projection_max_abs=%.7g fixed_function_only=1 shader_camera_verified=0 sdk_dispatch=0\n",
+   s.id,s.generation,uid,sequence,unsigned(camDelta.comparable),
+   unsigned(camDelta.viewChanged),unsigned(camDelta.projectionChanged),
+   double(camDelta.viewMaxAbsolute),double(camDelta.projectionMaxAbsolute));
+ }
  // No private image may be allocated while an earlier owner is pending.
  if(s.f7PrivateSnapshot){
   retireF7PrivateSnapshot(s,true);
@@ -795,8 +844,27 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
      delta.changedCoverageTiles,delta.greaterMeanTiles,
      delta.lesserMeanTiles,delta.maxMeanDelta24);
    }
+   if(f7CameraAuditPilot&&s.f7HasPrevious&&s.f7HasPreviousCamera){
+    const auto depthDelta=ldgf_f7_pixels::compare(s.f7Previous,stats);
+    std::fprintf(logFile,
+     "LDGF_F7_CAMERA_DEPTH_CORRELATION schema=1 device=%u generation=%u uid=%u seq=%u fixed_function_candidate=%u comparable_camera=%u view_changed=%u projection_changed=%u depth_mean_changed_tiles=%u depth_coverage_changed_tiles=%u stationary_depth=%u potential_stale_if_view_changed=%u world_geometry_verified=0 shader_camera_verified=0 motion_vectors=0 sdk_dispatch=0\n",
+     s.id,s.generation,uid,sequence,
+     unsigned(camQuality.fixedFunctionCandidate&&
+              ldgf_f7_camera::evaluate(s.f7PreviousCamera).fixedFunctionCandidate),
+     unsigned(camDelta.comparable),unsigned(camDelta.viewChanged),
+     unsigned(camDelta.projectionChanged),depthDelta.changedMeanTiles,
+     depthDelta.changedCoverageTiles,
+     unsigned(depthDelta.changedMeanTiles==0&&depthDelta.changedCoverageTiles==0),
+     unsigned(camDelta.comparable&&camDelta.viewChanged&&
+              depthDelta.changedMeanTiles==0&&
+              depthDelta.changedCoverageTiles==0));
+   }
    s.f7Previous=stats;
    s.f7HasPrevious=true;
+   if(f7CameraAuditPilot){
+    s.f7PreviousCamera=camera;
+    s.f7HasPreviousCamera=true;
+   }
   }catch(const std::exception& err){
    s.f7CopyDisabled=true;
    std::fprintf(logFile,
@@ -1028,6 +1096,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   retireF7PrivateSnapshot(*s,true); // Active generation; previous copy already fenced.
   s->f7HasPrevious=false; // Never compare depth summaries across Reset.
+  s->f7HasPreviousCamera=false;
   s->f7LastEpoch=0;s->f7LastSerial=0;
   // Quarantine any uncertain source owner instead of ever carrying it into Reset.
   if(s->f7PrivateSnapshot) {
@@ -1577,10 +1646,14 @@ bool openLog(){
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  f7GpuSnapshotPilot=f7StagePilot&&requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
  f7DepthTemporalPilot=f7GpuSnapshotPilot&&requestedF7DepthTemporalPilot();
+ f7CameraAuditPilot=f7DepthTemporalPilot&&requestedF7CameraAuditPilot();
  std::fprintf(logFile,
    "LDGF_F7_GPU_CONFIG schema=2 compiled=1 enabled=%u maximum=%u temporal_depth=%u verified_world_pixels=0 sdk_dispatch=0\n",
    unsigned(f7GpuSnapshotPilot),f7DepthTemporalPilot?3u:1u,
    unsigned(f7DepthTemporalPilot));
+ std::fprintf(logFile,
+   "LDGF_F7_CAMERA_CONFIG schema=1 compiled=1 enabled=%u max=3 camera_source=d3d9_fixed_function_candidate shader_camera_verified=0 sdk_dispatch=0\n",
+   unsigned(f7CameraAuditPilot));
 #endif
  std::fprintf(logFile,
   "LDGF_F7_STAGE_CONFIG schema=1 compiled=1 enabled=%u cap=24 postscene_claim_only=1 gpu_lease=0 sdk_dispatch=0\n",
