@@ -96,6 +96,9 @@ struct State {
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  // One standalone F7 depth+HDR-color owner, independent of prior Camera pilots.
  ldgf_fsr_snapshot::Snapshot* f7PrivateSnapshot=nullptr;
+ ldgf_fsr_snapshot::Snapshot* f7PreviousGpuSnapshot=nullptr;
+ ldgf_fsr_convert::Converter* f7SceneConverter=nullptr;
+ ldgf_f7_camera::Matrix f7PreviousGpuClip{};
  uint32_t f7CopyAttempts=0,f7CopySuccess=0;
  uint32_t f7LastEpoch=0;
  uint64_t f7LastSerial=0;
@@ -183,7 +186,16 @@ bool f7StagePilot=false;
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 bool f7GpuSnapshotPilot=false,f7DepthTemporalPilot=false;
 bool f7CameraAuditPilot=false;
-bool f7AdjacentMotionPilot=false;
+bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
+bool requestedF7SceneGpuConvertPilot() noexcept {
+ wchar_t path[32768]{};
+ const DWORD n=GetModuleFileNameW(module,path,32768);
+ if(!n||n>=32768)return false;
+ wchar_t* slash=wcsrchr(path,L'\\');
+ if(!slash||wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
+                     L"hostplugin.ini")!=0)return false;
+ return GetPrivateProfileIntW(L"LDGF",L"F7SceneGpuConvert",0,path)==1;
+}
 bool requestedF7AdjacentMotionPilot() noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -319,6 +331,33 @@ void retireF7PrivateSnapshot(State& s,bool liveDevice) noexcept {
 #else
  (void)s;(void)liveDevice;
 #endif
+}
+// A native converter may still read BOTH adjacent F7 depth owners.
+void retireF7SceneResources(State& s,bool liveDevice,
+                            bool detachOnPending=false) noexcept {
+ if(!f7SceneGpuConvertPilot)return;
+ if(liveDevice){
+  if(s.f7SceneConverter)s.f7SceneConverter->pollRetiredFence();
+  if(s.f7PrivateSnapshot)s.f7PrivateSnapshot->pollRetiredFence();
+  if(s.f7PreviousGpuSnapshot)s.f7PreviousGpuSnapshot->pollRetiredFence();
+ }
+ const bool pending=(s.f7SceneConverter&&s.f7SceneConverter->gpuPending())||
+   (s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending())||
+   (s.f7PreviousGpuSnapshot&&s.f7PreviousGpuSnapshot->gpuPending());
+ if(pending){
+  s.f7CopyQuarantined=true;
+  std::fprintf(logFile,
+   "LDGF_F7_SCENE_QUARANTINE device=%u generation=%u pending=1 detached=%u sdk_dispatch=0\n",
+   s.id,s.generation,unsigned(detachOnPending||!liveDevice));
+  if(detachOnPending||!liveDevice){
+   s.f7SceneConverter=nullptr;s.f7PrivateSnapshot=nullptr;
+   s.f7PreviousGpuSnapshot=nullptr;
+  }
+  return;
+ }
+ delete s.f7SceneConverter;s.f7SceneConverter=nullptr;
+ delete s.f7PreviousGpuSnapshot;s.f7PreviousGpuSnapshot=nullptr;
+ delete s.f7PrivateSnapshot;s.f7PrivateSnapshot=nullptr;
 }
 void retireTrialSnapshot(State& s,bool pollFences=false) noexcept {
  // A converter timeout may leave GPU commands reading all four owned
@@ -1829,6 +1868,10 @@ bool openLog(){
  f7DepthTemporalPilot=f7GpuSnapshotPilot&&requestedF7DepthTemporalPilot();
  f7CameraAuditPilot=f7DepthTemporalPilot&&requestedF7CameraAuditPilot();
  f7AdjacentMotionPilot=f7CameraAuditPilot&&requestedF7AdjacentMotionPilot();
+  f7SceneGpuConvertPilot=f7AdjacentMotionPilot&&requestedF7SceneGpuConvertPilot();
+  std::fprintf(logFile,
+   "LDGF_F7_SCENE_GPU_CONFIG schema=1 enabled=%u max_private_snapshots=2 present_as_scene_color=0 scene_only=1 hud_verified=0 sdk_dispatch=0\n",
+   unsigned(f7SceneGpuConvertPilot));
  std::fprintf(logFile,
   "LDGF_F7_ADJACENT_CONFIG schema=1 enabled=%u max_gpu_copies=3 source_serial_gap=1 present_pair_required=1 rigid_only=1 gpu_motion_vectors=0 fsr3_dispatch=0\n",
   unsigned(f7AdjacentMotionPilot));
