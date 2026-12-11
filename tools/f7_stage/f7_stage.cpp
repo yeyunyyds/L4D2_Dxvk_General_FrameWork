@@ -15,10 +15,12 @@
 #include "../../integration/host_extension/host_extension_client_api.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/f7_stage_witness.h"
+#include "../../integration/host_extension/f7_camera_witness.h"
 
 #pragma comment(lib,"bcrypt.lib")
 namespace {
 constexpr char ClientSha[]="4d01ed9fb856d57ce549b8587c386f361083ee581b001295fac0eff4c835d52d";
+constexpr char EngineSha[]="d451800729322f25bfc65d58a408edb4f4243a8ea8c26fabccbba4bc7ecc1db3";
 constexpr uintptr_t PostCallRva=0x1d73f2,CallRva=0x1d73e5;
 constexpr unsigned char CallBytes[]={
  0x8b,0x03,0x8b,0x90,0x88,0,0,0,0x57,0x8b,0xcb,0xff,0xd2
@@ -32,7 +34,7 @@ std::atomic<uint64_t> g_calls{0},g_valid{0},g_sent{0},g_failed{0};
 std::atomic<uint32_t> g_attempted{0};
 uint64_t g_lastSample=0; // Only accessed by render callback on one owner thread.
 int hex(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
-bool shaClient(HMODULE module) noexcept {
+bool shaModule(HMODULE module,const char* expectedHash) noexcept {
  wchar_t path[32768]{};
  const auto length=GetModuleFileNameW(module,path,32768);
  if(!length||length>=32768)return false;
@@ -56,10 +58,93 @@ bool shaClient(HMODULE module) noexcept {
  CloseHandle(file);
  if(!ok)return false;
  for(size_t n=0;n<digest.size();++n){
-  const int a=hex(ClientSha[n*2]),b=hex(ClientSha[n*2+1]);
+  const int a=hex(expectedHash[n*2]),b=hex(expectedHash[n*2+1]);
   if(a<0||b<0||digest[n]!=static_cast<unsigned char>(a*16+b))return false;
  }
  return true;
+}
+struct NativeEngineCamera {
+ void* object=nullptr;
+ uintptr_t clipGetter=0,viewGetter=0;
+ bool eligible=false;
+};
+NativeEngineCamera g_engineCamera{};
+bool executable(uintptr_t address) noexcept {
+ MEMORY_BASIC_INFORMATION mb{};
+ if(!address||!VirtualQuery(reinterpret_cast<void*>(address),&mb,sizeof(mb))||
+    mb.State!=MEM_COMMIT||(mb.Protect&(PAGE_GUARD|PAGE_NOACCESS)))
+  return false;
+ const auto prot=mb.Protect&0xff;
+ return prot==PAGE_EXECUTE||prot==PAGE_EXECUTE_READ||
+        prot==PAGE_EXECUTE_READWRITE||prot==PAGE_EXECUTE_WRITECOPY;
+}
+bool read32(uintptr_t address,void* dst,SIZE_T size)noexcept {
+ if(!address||!dst||!size)return false;
+ SIZE_T n=0;
+ return ReadProcessMemory(GetCurrentProcess(),
+                          reinterpret_cast<const void*>(address),
+                          dst,size,&n)&&n==size;
+}
+// Checks both a pinned module fingerprint and exact vtable entry identities;
+// any mismatch leaves ordinary F7 Stage producer intact but camera unavailable.
+bool initializeEngineCamera() noexcept {
+ HMODULE eng=GetModuleHandleW(L"engine.dll");
+ if(!eng||!shaModule(eng,EngineSha))return false;
+ HMODULE pinned=nullptr;
+ if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN,
+                          L"engine.dll",&pinned))return false;
+ using Factory=void*(__cdecl*)(const char*,int*);
+ auto create=reinterpret_cast<Factory>(GetProcAddress(pinned,"CreateInterface"));
+ if(!executable(reinterpret_cast<uintptr_t>(create)))return false;
+ void* iface=create("VEngineClient013",nullptr);
+ uintptr_t table=0;
+ if(!read32(reinterpret_cast<uintptr_t>(iface),&table,sizeof(table)))return false;
+ std::array<uintptr_t,39> slots{};
+ if(!read32(table,slots.data(),sizeof(slots)))return false;
+ constexpr unsigned ids[]={5,26,28,37,38};
+ constexpr uintptr_t rvas[]={0x60680,0x5f1a0,0x5d350,0x5d620,0x5d630};
+ auto base=reinterpret_cast<uintptr_t>(pinned);
+ for(unsigned i=0;i<5;++i)
+  if(slots[ids[i]]!=base+rvas[i]||!executable(slots[ids[i]]))
+   return false;
+ g_engineCamera.object=iface;
+ g_engineCamera.clipGetter=slots[37];
+ g_engineCamera.viewGetter=slots[38];
+ g_engineCamera.eligible=true;
+ return true;
+}
+ldgf_bridge::F7EngineCameraWitness cameraAtF7(uint32_t epoch,
+                                               uint64_t serial,
+                                               uint32_t width,
+                                               uint32_t height,
+                                               uint32_t thread)noexcept {
+ ldgf_bridge::F7EngineCameraWitness w{};
+ w.epoch=epoch;w.serial=serial;w.thread=thread;
+ w.width=width;w.height=height;
+ if(!g_engineCamera.eligible)return w;
+ using Getter=const float*(__thiscall*)(void*);
+ // Functions read the engine's current matrices, but their contents
+ // are merely candidates until matched against F7 geometry by Host.
+ auto screen=reinterpret_cast<Getter>(g_engineCamera.clipGetter)(
+     g_engineCamera.object);
+ auto view=reinterpret_cast<Getter>(g_engineCamera.viewGetter)(
+     g_engineCamera.object);
+ if(!read32(reinterpret_cast<uintptr_t>(screen),
+            w.worldToScreen,sizeof(w.worldToScreen))||
+    !read32(reinterpret_cast<uintptr_t>(view),
+            w.worldToView,sizeof(w.worldToView))){
+  w.worldToScreen[0]=0;w={};w.epoch=epoch;w.serial=serial;w.thread=thread;
+  w.width=width;w.height=height;
+  w.status=ldgf_bridge::F7EngineCameraBadMatrices;return w;
+ }
+ w.status=ldgf_bridge::F7EngineCameraReady;
+ ldgf_bridge::F7EngineCameraWitness check{};
+ if(!ldgf_bridge::f7Camera(&w,sizeof(w),check)){
+  w={};w.epoch=epoch;w.serial=serial;w.thread=thread;
+  w.width=width;w.height=height;
+  w.status=ldgf_bridge::F7EngineCameraBadMatrices;
+ }
+ return w;
 }
 bool callsiteOk(HMODULE module) noexcept {
  const auto base=reinterpret_cast<uintptr_t>(module);
@@ -160,6 +245,14 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
    g_failed.fetch_add(1,std::memory_order_relaxed);return;
   }
   const auto active=stream->Activate(ldb_extension::Version);
+  // Emit camera candidate before Type 8, on the exact same producer
+  // thread and serial, so the Host never correlates stale observer frames.
+  if(active==S_OK){
+   const auto cam=cameraAtF7(epoch,serial,width,height,now);
+   // Camera failure is not permitted to suppress the core Stage witness.
+   stream->Submit(ldgf_bridge::Channel,ldgf_bridge::F7EngineCameraType,
+                  &cam,static_cast<uint32_t>(sizeof(cam)));
+  }
   const auto result=active==S_OK?
       stream->Submit(ldgf_bridge::Channel,ldgf_bridge::F7StageType,
                      &msg,static_cast<uint32_t>(sizeof(msg))):E_FAIL;
@@ -191,10 +284,14 @@ DWORD WINAPI worker(void*) {
   client=GetModuleHandleW(L"client.dll");
   if(!client)Sleep(250);
  }
- if(!client||!shaClient(client)||!callsiteOk(client)) {
+ if(!client||!shaModule(client,ClientSha)||!callsiteOk(client)) {
   std::fprintf(g_log,"LDGF_F7_INTERNAL_REFUSED reason=client_fingerprint_or_callsite\n");
   std::fclose(g_log);g_log=nullptr;return 0;
  }
+ const bool engineCameraReady=initializeEngineCamera();
+ std::fprintf(g_log,
+  "LDGF_F7_ENGINE_CAMERA_BIND schema=1 engine_sha_and_vtable_ok=%u camera_claim_only=1\n",
+  unsigned(engineCameraReady));
  const auto base=reinterpret_cast<uintptr_t>(client);
  const auto target=reinterpret_cast<void*>(base+PostCallRva);
  // MinHook handles whole instruction relocation. If the precise mid-function
