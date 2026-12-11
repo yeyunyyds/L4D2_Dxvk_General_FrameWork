@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "../tools/host_extension/fsr_f7_sparse_reproject.h"
+// Keep the C++ assertions active in CI Release builds.
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 using namespace ldgf_f7_sparse;
 static Matrix identity(){
