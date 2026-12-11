@@ -232,7 +232,8 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   uint32_t width=0,height=0;
   if(!validSurfaces(d,width,height))return;
   const auto serial=g_valid.fetch_add(1,std::memory_order_relaxed)+1;
-  if(g_lastSample&&serial-g_lastSample<45)return;
+  // Adjacent-frame offline research: first 24 valid F7 callbacks, not
+  // every 45th. The Host still caps GPU work at three fenced snapshots.
   g_lastSample=serial;
   if(g_attempted.fetch_add(1,std::memory_order_relaxed)>=24)return;
   ldgf_bridge::F7StageWitness msg{};

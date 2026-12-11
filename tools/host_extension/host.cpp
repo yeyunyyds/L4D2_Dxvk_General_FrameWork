@@ -20,6 +20,7 @@
 #include "fsr_f7_metadata_gate.h"
 #include "fsr_f7_camera_audit.h"
 #include "fsr_f7_sparse_reproject.h"
+#include "fsr_f7_adjacent_capture.h"
 #endif
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
@@ -108,6 +109,7 @@ struct State {
  ldgf_f7_camera::Observation f7PreviousEngine{};
  ldgf_f7_sparse::Frame f7PreviousSparse{};
  ldgf_f7_sparse::Matrix f7PreviousWorldClip{};
+ ldgf_f7_adjacent::Gate f7Adjacent{};
 #endif
 
 #endif
@@ -180,6 +182,16 @@ bool f7StagePilot=false;
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 bool f7GpuSnapshotPilot=false,f7DepthTemporalPilot=false;
 bool f7CameraAuditPilot=false;
+bool f7AdjacentMotionPilot=false;
+bool requestedF7AdjacentMotionPilot() noexcept {
+ wchar_t path[32768]{};
+ const DWORD n=GetModuleFileNameW(module,path,32768);
+ if(!n||n>=32768)return false;
+ wchar_t* slash=wcsrchr(path,L'\\');
+ if(!slash||wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
+                     L"hostplugin.ini")!=0)return false;
+ return GetPrivateProfileIntW(L"LDGF",L"F7AdjacentMotion",0,path)==1;
+}
 bool requestedF7CameraAuditPilot() noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -733,7 +745,19 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
     s.f7CopyQuarantined||s.f7CopyDisabled)return;
  // Only compare ordered callbacks from the same producer epoch. The x86
  // producer already spaces observations by at least 45 valid main scenes.
- if(s.f7LastEpoch&&
+ if(f7AdjacentMotionPilot){
+  const auto decision=s.f7Adjacent.inspect(
+   s.generation,uid,witness.serial,s.frames);
+  if(decision!=ldgf_f7_adjacent::Reason::First&&
+     decision!=ldgf_f7_adjacent::Reason::Adjacent){
+   // Fail closed; a continuous input pair cannot use skipped Present IDs.
+   s.f7CopyDisabled=true;s.f7Adjacent.stop();
+   std::fprintf(logFile,
+    "LDGF_F7_ADJACENT_REFUSED schema=1 device=%u generation=%u uid=%u reason=%u attempted=%u sdk_dispatch=0\n",
+    s.id,s.generation,uid,unsigned(decision),s.f7CopyAttempts);
+   return;
+  }
+ }else if(s.f7LastEpoch&&
     (s.f7LastEpoch!=witness.epoch||
      witness.serial<=s.f7LastSerial||
      witness.serial-s.f7LastSerial<45u))return;
@@ -929,6 +953,15 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
       unsigned(geometry.coverageSufficient),
       geometry.meanAbsoluteDepthError,geometry.maxAbsoluteDepthError,
       unsigned(!geometry.coverageSufficient));
+     if(f7AdjacentMotionPilot){
+      std::fprintf(logFile,
+       "LDGF_F7_SPARSE_MOTION schema=1 device=%u generation=%u uid=%u seq=%u present_adjacent_candidate=1 depth_agree_pixels=%u overlap_pixels=%u covered_tiles=%u rigid_candidate=%u mean_dx_px=%.5g mean_dy_px=%.5g max_magnitude_px=%.5g dynamic_object_motion_verified=0 full_frame_motion=0 fsr3_dispatch=0\n",
+       s.id,s.generation,uid,sequence,geometry.motionMatches,
+       geometry.overlap,geometry.coveredTiles,
+       unsigned(geometry.rigidMotionCandidate),
+       geometry.meanMotionXPixels,geometry.meanMotionYPixels,
+       geometry.maxMotionPixels);
+     }
     }
     if(s.f7HasPreviousEngine){
      const auto dd=ldgf_f7_pixels::compare(s.f7Previous,stats);
@@ -965,6 +998,9 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
   // CPU readback. Return immediately, no retained GPU owner across frames.
   retireF7PrivateSnapshot(s,true);
   if(s.f7PrivateSnapshot||s.f7CopyQuarantined)s.f7CopyDisabled=true;
+  if(f7AdjacentMotionPilot&&!s.f7CopyDisabled&&
+     !s.f7PrivateSnapshot&&s.f7HasPreviousEngine)
+   s.f7Adjacent.captured(s.generation,uid,witness.serial);
  }catch(const std::exception& e){
   const bool unsafe=s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending();
   if(unsafe)s.f7CopyQuarantined=true;
@@ -1189,6 +1225,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->f7HasPreviousCamera=false;
   s->f7HasPreviousEngine=false;
   s->f7PreviousSparse.valid=false;
+  s->f7Adjacent.stop(); // Reset cannot reauthorize an old sample pair.
   s->f7PendingEngine=false;
   s->f7PendingEngineUid=0;
   s->f7LastEpoch=0;s->f7LastSerial=0;
@@ -1304,6 +1341,17 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(f7StagePilot){
    auto receipt=s->f7Stage.after(
     s->generation,e->uid,e->result==S_OK&&ordered);
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+   if(f7AdjacentMotionPilot&&s->f7Adjacent.awaitingPresent()){
+    const bool accepted=s->f7Adjacent.afterPresent(
+     receipt,s->frames,e->result==S_OK&&ordered);
+    if(!accepted)s->f7CopyDisabled=true;
+    std::fprintf(logFile,
+     "LDGF_F7_ADJACENT_PRESENT schema=1 device=%u generation=%u present_uid=%u next_host_frame=%u paired=%u capture_count=%u sdk_dispatch=0\n",
+     s->id,s->generation,e->uid,s->frames+1u,
+     unsigned(accepted),s->f7Adjacent.captures());
+   }
+#endif
    if(receipt.seen)std::fprintf(logFile,
     "LDGF_F7_STAGE_PAIR schema=1 device=%u generation=%u stage_uid=%u present_uid=%u source_epoch=%u source_serial=%llu ordered=%u backend_ok=%u stage_complete=%u present_complete=%u same_color=%u same_depth=%u same_extent=%u same_formats=%u stage_authenticated=0 world_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
     s->id,receipt.hostGeneration,receipt.stageUid,receipt.presentUid,
@@ -1741,6 +1789,10 @@ bool openLog(){
  f7GpuSnapshotPilot=f7StagePilot&&requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
  f7DepthTemporalPilot=f7GpuSnapshotPilot&&requestedF7DepthTemporalPilot();
  f7CameraAuditPilot=f7DepthTemporalPilot&&requestedF7CameraAuditPilot();
+ f7AdjacentMotionPilot=f7CameraAuditPilot&&requestedF7AdjacentMotionPilot();
+ std::fprintf(logFile,
+  "LDGF_F7_ADJACENT_CONFIG schema=1 enabled=%u max_gpu_copies=3 source_serial_gap=1 present_pair_required=1 rigid_only=1 gpu_motion_vectors=0 fsr3_dispatch=0\n",
+  unsigned(f7AdjacentMotionPilot));
  std::fprintf(logFile,
    "LDGF_F7_GPU_CONFIG schema=2 compiled=1 enabled=%u maximum=%u temporal_depth=%u verified_world_pixels=0 sdk_dispatch=0\n",
    unsigned(f7GpuSnapshotPilot),f7DepthTemporalPilot?3u:1u,
@@ -1882,6 +1934,11 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
    ++s->rejected;return;
   }
   if(!f7StagePilot||m->device!=s->phaseDevice||!s->f7Stage.wants())return;
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  // Multiple F7 callbacks in one Present must never invalidate the
+  // first captured stage or trigger a second GPU copy in that frame.
+  if(f7AdjacentMotionPilot&&s->f7Stage.hasPending())return;
+#endif
   BoundReadDiagnostic d{};
   const auto pair=readBoundPhasePair(m->device,&d);
   if(s->f7Stage.observe(s->generation,m->uid,f,pair)){

@@ -23,6 +23,12 @@ struct Metrics {
  uint32_t disagree=0,coveredTiles=0,invalidHomogeneous=0;
  bool invertible=false,comparable=false,coverageSufficient=false;
  double meanAbsoluteDepthError=0,maxAbsoluteDepthError=0;
+ // Rigid-camera-only pixel displacement (current pixel -> prior pixel).
+ // Only matched depth-agreeing sparse pixels contribute to these fields.
+ uint32_t motionMatches=0;
+ double meanMotionXPixels=0,meanMotionYPixels=0;
+ double maxMotionPixels=0;
+ bool rigidMotionCandidate=false;
 };
 constexpr double Tolerance=0.002; // Normalized D24 threshold, research only.
 inline bool inverse(const Matrix& m,std::array<double,16>& out)noexcept {
@@ -92,7 +98,7 @@ inline Metrics assess(const Frame& previous,const Matrix& previousClip,
  s.invertible=true;
  const auto w=double(current.width),h=double(current.height);
  uint32_t tileMask=0;
- double errors=0;
+ double errors=0,dxTotal=0,dyTotal=0;
  for(uint32_t tile=0;tile<ldgf_f7_pixels::Tiles;++tile){
   const uint32_t iy=tile/ldgf_f7_pixels::Grid;
   const uint32_t ix=tile%ldgf_f7_pixels::Grid;
@@ -136,8 +142,17 @@ inline Metrics assess(const Frame& previous,const Matrix& previousClip,
    const double error=std::abs(z-double(old)/double(ldgf_f7_pixels::Mask));
    errors+=error;
    if(error>s.maxAbsoluteDepthError)s.maxAbsoluteDepthError=error;
-   if(error<=Tolerance)++s.agree;
-   else ++s.disagree;
+   if(error<=Tolerance){
+    ++s.agree;
+    const double priorX=(a+1.0)*w*0.5;
+    const double priorY=(1.0-b)*h*0.5;
+    const double dx=priorX-x,dy=priorY-y;
+    if(std::isfinite(dx)&&std::isfinite(dy)){
+     ++s.motionMatches;dxTotal+=dx;dyTotal+=dy;
+     const double length=std::hypot(dx,dy);
+     if(length>s.maxMotionPixels)s.maxMotionPixels=length;
+    }
+   } else ++s.disagree;
   }
  }
  for(unsigned i=0;i<ldgf_f7_pixels::Tiles;++i)
@@ -145,6 +160,14 @@ inline Metrics assess(const Frame& previous,const Matrix& previousClip,
  s.meanAbsoluteDepthError=s.overlap?errors/double(s.overlap):0.0;
  s.comparable=s.invertible&&s.nonClearCurrent>0;
  s.coverageSufficient=s.overlap>=16&&s.coveredTiles>=2;
+ if(s.motionMatches){
+  s.meanMotionXPixels=dxTotal/double(s.motionMatches);
+  s.meanMotionYPixels=dyTotal/double(s.motionMatches);
+ }
+ // This is a sparse rigid-background candidate ONLY; it does not cover
+ // animated entities, alpha layers, HUD or occlusion/disocclusion.
+ s.rigidMotionCandidate=s.coverageSufficient&&s.agree>=16&&
+     (s.agree*5u>=s.overlap*4u);
  return s;
 }
 } // namespace ldgf_f7_sparse
