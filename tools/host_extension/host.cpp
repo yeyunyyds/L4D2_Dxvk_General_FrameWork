@@ -19,6 +19,7 @@
 #include "../../integration/host_extension/f7_camera_witness.h"
 #include "fsr_f7_metadata_gate.h"
 #include "fsr_f7_camera_audit.h"
+#include "fsr_f7_sparse_reproject.h"
 #endif
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
@@ -105,6 +106,8 @@ struct State {
  uint32_t f7PendingEngineUid=0;
  bool f7PendingEngine=false,f7HasPreviousEngine=false;
  ldgf_f7_camera::Observation f7PreviousEngine{};
+ ldgf_f7_sparse::Frame f7PreviousSparse{};
+ ldgf_f7_sparse::Matrix f7PreviousWorldClip{};
 #endif
 
 #endif
@@ -863,7 +866,8 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
    s.id,s.generation,uid,sequence,maximum,copy.width,copy.height,
    copy.colorFormat,copy.depthFormat,copy.elapsedMs);
   try {
-   const auto stats=owner->readTinyDepthPixels();
+   ldgf_f7_sparse::Words depthWords{};
+   const auto stats=owner->readTinyDepthPixels(&depthWords);
    std::fprintf(logFile,
     "LDGF_F7_DEPTH_PIXELS schema=2 device=%u generation=%u uid=%u seq=%u source_serial=%llu count=%u tiles=25 tile_size=8 min24=%u max24=%u zero=%u full=%u mid=%u varied_tiles=%u quant_buckets=%u nonflat=%u nontrivial=%u readback_bytes=6400 gpu_fenced=1 source_returned=1 world_geometry_verified=0 temporal_verified=0 sdk_dispatch=0\n",
     s.id,s.generation,uid,sequence,
@@ -909,6 +913,23 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
               depthDelta.changedCoverageTiles==0));
    }
    if(f7CameraAuditPilot&&nativeReady){
+    if(s.f7HasPreviousEngine&&s.f7PreviousSparse.valid){
+     ldgf_f7_sparse::Frame now{};
+     now.words=depthWords;now.width=witness.width;
+     now.height=witness.height;now.valid=true;
+     const auto geometry=ldgf_f7_sparse::assess(
+         s.f7PreviousSparse,s.f7PreviousWorldClip,now,
+         nativeObs.projection);
+     std::fprintf(logFile,
+      "LDGF_F7_SPARSE_REPROJECT schema=1 device=%u generation=%u uid=%u seq=%u model=row_major_d3d_0_1_y_down invertible=%u comparable=%u nonclear_current=%u projected_inside=%u overlap=%u agree=%u disagree=%u covered_tiles=%u coverage_sufficient=%u mae_depth=%.8g max_depth_error=%.8g overlap_insufficient=%u world_geometry_verified=0 view_projection_verified=0 motion_vectors=0 sdk_dispatch=0\n",
+      s.id,s.generation,uid,sequence,unsigned(geometry.invertible),
+      unsigned(geometry.comparable),geometry.nonClearCurrent,
+      geometry.projectedInside,geometry.overlap,geometry.agree,
+      geometry.disagree,geometry.coveredTiles,
+      unsigned(geometry.coverageSufficient),
+      geometry.meanAbsoluteDepthError,geometry.maxAbsoluteDepthError,
+      unsigned(!geometry.coverageSufficient));
+    }
     if(s.f7HasPreviousEngine){
      const auto dd=ldgf_f7_pixels::compare(s.f7Previous,stats);
      std::fprintf(logFile,
@@ -919,7 +940,15 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
       dd.changedMeanTiles,dd.changedCoverageTiles);
     }
     s.f7PreviousEngine=nativeObs;s.f7HasPreviousEngine=true;
-   }else s.f7HasPreviousEngine=false;
+    s.f7PreviousSparse.words=depthWords;
+    s.f7PreviousSparse.width=witness.width;
+    s.f7PreviousSparse.height=witness.height;
+    s.f7PreviousSparse.valid=true;
+    s.f7PreviousWorldClip=nativeObs.projection;
+   }else{
+    s.f7HasPreviousEngine=false;
+    s.f7PreviousSparse.valid=false;
+   }
    s.f7Previous=stats;
    s.f7HasPrevious=true;
    if(f7CameraAuditPilot){
@@ -1159,6 +1188,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->f7HasPrevious=false; // Never compare depth summaries across Reset.
   s->f7HasPreviousCamera=false;
   s->f7HasPreviousEngine=false;
+  s->f7PreviousSparse.valid=false;
   s->f7PendingEngine=false;
   s->f7PendingEngineUid=0;
   s->f7LastEpoch=0;s->f7LastSerial=0;

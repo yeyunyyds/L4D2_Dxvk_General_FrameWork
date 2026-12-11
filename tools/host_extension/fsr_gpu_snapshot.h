@@ -344,7 +344,8 @@ public:
  bool gpuPending() const noexcept {return !sourceReturn.canRetire(pending);}
  // Only legal after once() has returned fenced AND DXVK sources restored.
  // No separate native GPU submission is needed: tiles copied in that fence.
- ldgf_f7_pixels::Summary readTinyDepthPixels() {
+ ldgf_f7_pixels::Summary readTinyDepthPixels(
+      std::array<uint32_t,ldgf_f7_pixels::Samples>* outputWords=nullptr) {
   ldgf_depth::require(tinyDepthRequested&&tinyDepthQueued&&
                       completed&&!gpuPending()&&tinyDepthMemory,
                       "F7 depth tiles unavailable or GPU still pending");
@@ -357,6 +358,7 @@ public:
   std::array<uint32_t,ldgf_f7_pixels::Samples> samples{};
   std::memcpy(samples.data(),mapped,ldgf_f7_pixels::Bytes);
   vkUnmapMemory(device,tinyDepthMemory);
+  if(outputWords)*outputWords=samples; // Existing 6.4KB, no extra GPU work.
   return ldgf_f7_pixels::analyze(samples.data(),samples.size());
  }
  Snapshot()=default;
