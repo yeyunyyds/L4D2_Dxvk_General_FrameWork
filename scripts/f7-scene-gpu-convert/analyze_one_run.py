@@ -133,6 +133,21 @@ def assess(raw: str) -> dict:
            window_serials==[4,5] and
            [_int(x,"remaining") for x in window]==[1,0],
            f"Output owners preserved through exact later primary Presents {window_serials}")
+    consumer = ev.get("LDGF_F7_GPU_CONSUME", [])
+    consumer_by_serial = {_int(x,"serial"):x for x in consumer
+        if _int(x,"outputs")==2 and _int(x,"gpu_reads")==4 and
+           _int(x,"bytes")==38400 and _int(x,"motion_invalid")==0 and
+           _int(x,"fingerprints_matched")==2 and
+           _int(x,"gpu_submitted")==1 and _int(x,"gpu_fence")==1 and
+           _int(x,"sources_retired")==1 and _int(x,"sdk_dispatch")==0}
+    window_by_serial = {_int(x,"serial"):x for x in window}
+    valid_consumer_serials = [serial for serial in (4,5)
+        if serial in consumer_by_serial and serial in window_by_serial and
+           _int(consumer_by_serial[serial],"present_uid")==
+           _int(window_by_serial[serial],"present_uid")]
+    result("separate_gpu_consumer_reads", valid_consumer_serials==[4,5],
+           f"Independent GPU submissions sampled both pinned depth/motion outputs after native sources were freed: {valid_consumer_serials}")
+
     released = ev.get("LDGF_F7_OUTPUT_RETIRE", [])
     result("pinned_outputs_retired",any(
         _int(x,"owners_before")==2 and _int(x,"owners_after")==0 and
@@ -147,7 +162,8 @@ def assess(raw: str) -> dict:
     faults = {k:len(v) for k,v in ev.items() if
         k in ("LDGF_F7_SCENE_REFUSED","LDGF_F7_SCENE_QUARANTINE",
               "LDGF_F7_GPU_COPY_REFUSED","LDGF_F7_GPU_QUARANTINE",
-              "LDGF_F7_ADJACENT_REFUSED","LDGF_F7_OUTPUT_WINDOW_REFUSED") and v}
+              "LDGF_F7_ADJACENT_REFUSED","LDGF_F7_OUTPUT_WINDOW_REFUSED",
+              "LDGF_F7_GPU_CONSUMER_REFUSED") and v}
     if faults:
         nodes["no_fatal_faults"]={"status":"fail","detail":str(faults)}
     else:
@@ -157,7 +173,8 @@ def assess(raw: str) -> dict:
       "retained_owner_present_armed","adjacent_present","native_gpu_copies","native_depth_tiles",
       "scene_gpu_depth_motion","gpu_output_tiles","final_gpu_retirement",
       "source_detached_gpu_output_owners","pinned_window_ready",
-      "two_later_primary_presents","pinned_outputs_retired",
+      "two_later_primary_presents","separate_gpu_consumer_reads",
+      "pinned_outputs_retired",
       "no_fatal_faults")
     passed = all(nodes[x]["status"]=="pass" for x in essential)
     return {"single_run_accepted":passed,"nodes":nodes,
@@ -182,11 +199,14 @@ def self_test():
     prefix += "LDGF_F7_SPARSE_MOTION rigid_candidate=1 depth_agree_pixels=17\n"
     prefix += "LDGF_F7_SCENE_COMPLETE paired=3 conversions=2 private_owners=0 gpu_fences_ok=1\n"
     prefix += "LDGF_F7_OUTPUT_WINDOW_READY seq=3 pinned_outputs=2 future_primary_presents=2 sources_retired=1\n"
-    prefix += "LDGF_F7_OUTPUT_WINDOW serial=4 pinned_outputs=2 remaining=1 gpu_fence=1\n"
-    prefix += "LDGF_F7_OUTPUT_WINDOW serial=5 pinned_outputs=2 remaining=0 gpu_fence=1\n"
+    for serial,remaining in ((4,1),(5,0)):
+        prefix += f"LDGF_F7_GPU_CONSUME present_uid={100+serial} serial={serial} outputs=2 gpu_reads=4 bytes=38400 motion_invalid=0 fingerprints_matched=2 gpu_submitted=1 gpu_fence=1 sources_retired=1 sdk_dispatch=0\n"
+        prefix += f"LDGF_F7_OUTPUT_WINDOW present_uid={100+serial} serial={serial} pinned_outputs=2 remaining={remaining} gpu_fence=1\n"
     prefix += "LDGF_F7_OUTPUT_RETIRE owners_before=2 owners_after=0 gpu_fence=1\n"
     assert assess(prefix)["single_run_accepted"]
     assert not assess(prefix.replace("source_views_detached=1", "source_views_detached=0", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("fingerprints_matched=2", "fingerprints_matched=1", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("LDGF_F7_GPU_CONSUME present_uid=104", "LDGF_F7_GPU_CONSUMER_REFUSED present_uid=104", 1))["single_run_accepted"]
     assert not assess(prefix.replace("LDGF_F7_OUTPUT_WINDOW serial=5", "LDGF_F7_OUTPUT_WINDOW serial=7", 1))["single_run_accepted"]
     assert not assess(prefix.replace("LDGF_F7_OUTPUT_RETIRE", "LDGF_F7_OUTPUT_MISSING_RETIRE", 1))["single_run_accepted"]
     # Regression: first GPU hold without Present receipt registration is a stall.
