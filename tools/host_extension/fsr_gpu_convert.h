@@ -18,6 +18,7 @@ class Converter {
  struct SampleStats{
   uint32_t count=0,midDepth=0,agree=0,disagree=0,nonzero=0,invalid=0;
   float motionMax=0;bool readback=false;
+  uint64_t sampledFingerprint=0;
  } sample{};
  VkDescriptorSetLayout setLayout{};VkPipelineLayout layout{};
  VkPipeline pipeline{};VkDescriptorPool descriptorPool{};VkDescriptorSet descriptor{};
@@ -550,7 +551,15 @@ class Converter {
     if(length>result.motionMax)result.motionMax=length;
    }
   }
+  // Retain a bounded raw-float signature. The independent GPU consumer
+  // compares the same pixels after both source snapshots are retired.
+  uint64_t fingerprint=14695981039346656037ull;
+  const auto* raw=static_cast<const uint8_t*>(mapped);
+  for(VkDeviceSize n=0;n<Bytes;++n){
+   fingerprint^=raw[n];fingerprint*=1099511628211ull;
+  }
   vkUnmapMemory(device,sampleMemory);
+  result.sampledFingerprint=fingerprint;
   result.readback=true;sample=result;
   ldgf_depth::check(vkResetFences(device,1,&fence),"F7 output reset fence");
  }
@@ -615,6 +624,7 @@ public:
   uint32_t sampleCount=0,depthMid=0,depthAgree=0,depthDisagree=0;
   uint32_t motionNonzero=0,motionInvalid=0;float maxMotionPx=0;
   bool sampleReadback=false;
+  uint64_t sampledFingerprint=0;
  };
  struct PrivateOutputs {
   VkDevice device{};
@@ -630,6 +640,7 @@ public:
   VkImageLayout layout=VK_IMAGE_LAYOUT_GENERAL;
   uint32_t width=0,height=0;
   bool fenceComplete=false,historyUsed=false;
+  uint64_t sampledFingerprint=0;
  };
  PrivateOutputs outputs() const noexcept {
   return {device,queue,depthPrevious.image,depthCurrent.image,
@@ -641,7 +652,7 @@ public:
           completed?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
           completed?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
           completed?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
-          width,height,completed,usedHistory};
+          width,height,completed,usedHistory,sample.sampledFingerprint};
  }
  Result run(IDirect3DDevice9* d,const Resources& previous,
             const Resources& current,const Resources& present,
@@ -682,7 +693,8 @@ public:
   return {width,height,true,true,
           VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,
           sample.count,sample.midDepth,sample.agree,sample.disagree,
-          sample.nonzero,sample.invalid,sample.motionMax,sample.readback};
+          sample.nonzero,sample.invalid,sample.motionMax,sample.readback,
+          sample.sampledFingerprint};
  }
 };
 } // namespace ldgf_fsr_convert
