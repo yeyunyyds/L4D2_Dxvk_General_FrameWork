@@ -1,0 +1,43 @@
+name: LDGF independent F7 x86 producer and Host, narrow CI
+on:
+  push:
+    branches: [research/ldgf-f7-internal]
+    paths:
+      - 'tools/f7_stage/**'
+      - 'scripts/f7-internal/**'
+      - '.github/workflows/ldgf-f7-internal-minimal.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  only-f7-x86-and-package:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build only LDGF independent F7 x86 L4N plugin
+        shell: pwsh
+        run: |
+          cmake -S tools/f7_stage -B build/f7 -A Win32
+          if ($LASTEXITCODE -ne 0) { throw "x86 MinHook configure failed" }
+          cmake --build build/f7 --config Release --target LDGFF7Stage --parallel
+          if ($LASTEXITCODE -ne 0) { throw "LDGF F7 standalone x86 compile failed" }
+      - name: Reuse already tested x64 F7 Host, no Host rebuild
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48709358636
+          name: LDGF-F7-Depth-Metadata-DIRECT
+          github-token: ${{ github.token }}
+          path: build/host-source
+      - name: Verify previous Host and create Dango-free root ZIP
+        shell: pwsh
+        run: |
+          Expand-Archive -LiteralPath build/host-source/LDGF-F7-Depth-Metadata-DIRECT.zip -DestinationPath build/previous -Force
+          python scripts/f7-internal/package.py --plugin build/f7/Release/LDGFF7Stage.dll --host build/previous/bin/.l4d2bridge/HostPlugins/LDBHostExtension.dll --ini build/previous/bin/.l4d2bridge/HostPlugins/hostplugin.ini --minhook-license build/f7/_deps/minhook-src/LICENSE.txt --out build/LDGF-F7-Internal-ONE-ZIP.zip
+          if ($LASTEXITCODE -ne 0) { throw "F7 only package failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-F7-Internal-ONE-ZIP
+          path: build/LDGF-F7-Internal-ONE-ZIP.zip
+          if-no-files-found: error
