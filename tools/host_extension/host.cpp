@@ -1291,7 +1291,23 @@ void WINAPI onEvent(const ldb_host::Event* e){
   // Keep session-wide attempt and burst caps across Reset; a new generation
   // cannot reuse a previous view/phase/texture.
   s->gpuBase=s->gpuBurstAttempts=s->gpuLastAttemptView=s->gpuPhaseKind=s->gpuPhaseCall=s->gpuPhaseFlags=s->gpuChecks=s->gpuViewAttempts=0;break;
- case ldb_host::AfterReset:report("after_reset",*s,e->uid,e->result);break;
+ case ldb_host::AfterReset:
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  if(f7AdjacentMotionPilot){
+   // The ordinary startup Reset happens before the first F7 image: the
+   // old 'stop forever' policy made reason=7 on source_serial=1.
+   const bool rearmed=e->result==S_OK&&
+      s->f7Adjacent.rearmAfterSuccessfulReset(
+       s->f7CopyAttempts,s->f7CopyDisabled||s->f7CopyQuarantined||
+       s->f7PrivateSnapshot!=nullptr);
+   std::fprintf(logFile,
+    "LDGF_F7_ADJACENT_RESET schema=1 device=%u generation=%u uid=%u hr=%08x rearmed=%u attempted=%u disabled=%u quarantined=%u sdk_dispatch=0\n",
+    s->id,s->generation,e->uid,
+    static_cast<unsigned>(e->result),unsigned(rearmed),s->f7CopyAttempts,
+    unsigned(s->f7CopyDisabled),unsigned(s->f7CopyQuarantined));
+  }
+#endif
+  report("after_reset",*s,e->uid,e->result);break;
  case ldb_host::BeforePresent:
   if(!primary(*e))break;
   if(s->before){++s->orphan;clearHistory(*s);}

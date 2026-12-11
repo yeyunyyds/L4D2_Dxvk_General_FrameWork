@@ -39,6 +39,20 @@ int main(){
  Gate f{};
  f.captured(2,301,1);
  assert(!f.afterPresent(receipt(301,1),9,false)&&f.stopped());
+ // First startup Reset (menu -> scene) must NOT consume the experiment.
+ Gate startup{};
+ startup.stop();
+ assert(startup.inspect(2,8089027,1,28000)==Reason::Stopped);
+ assert(startup.rearmAfterSuccessfulReset(0,false));
+ assert(startup.inspect(2,8089027,1,28000)==Reason::First);
+ // Later Reset after native work cannot resurrect the 3-copy budget.
+ Gate attempted{};
+ attempted.captured(2,8000,1);
+ attempted.stop();
+ assert(!attempted.rearmAfterSuccessfulReset(1,false)&&attempted.stopped());
+ Gate poisoned{};
+ poisoned.stop();
+ assert(!poisoned.rearmAfterSuccessfulReset(0,true)&&poisoned.stopped());
  Gate x{};
  assert(x.inspect(2,0,1,10)==Reason::BadIdentity);
 }

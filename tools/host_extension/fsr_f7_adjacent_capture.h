@@ -45,6 +45,16 @@ public:
   else stopped_=true;
   return accepted;
  }
+ // A Reset before the first GPU attempt is normal (menu -> map). Permit
+ // a fresh Gate only when no private GPU work was attempted and no fault
+ // was observed. Never rearm an interrupted or partly captured history.
+ bool rearmAfterSuccessfulReset(uint32_t gpuAttempts,bool gpuFaulted)noexcept {
+  if(gpuAttempts||gpuFaulted||captures_||waiting_){
+   stop();return false;
+  }
+  *this=Gate{};
+  return true;
+ }
  void stop()noexcept {stopped_=true;armed_=false;}
  uint32_t captures()const noexcept{return captures_;}
  bool awaitingPresent()const noexcept{return waiting_;}

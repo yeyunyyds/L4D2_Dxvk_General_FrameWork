@@ -29,3 +29,28 @@ FSR3 still requires contiguous FULL image sources, temporal ownership,
 dynamic geometry motion, HUD/UI treatment, FSR3 integration, and a
 generated-Present schedule. This experiment cannot be certified by CI
 alone; inspect real logs for adjacency and sparse pixel overlap.
+
+## Field result (2026-12-11 09:31:33 LDGFHost log) and repair
+
+Full log shows **24/24 consecutive** postscene F7 -> primary Present
+pairs, `source_serial=1..24`, consistent source thread 18492, same
+1920x1200 extent, same native D24 depth identity and no metadata
+preflight refusal. At the *first* F7 UID 8089027:
+`LDGF_F7_ADJACENT_REFUSED reason=7 attempted=0`. There are **zero**
+`LDGF_F7_GPU_COPY` / `LDGF_F7_SPARSE_MOTION` receipts. The menu-to-game
+D3D9 Reset at UID 30324 (generation 1 -> 2) ran BeforeReset's
+`f7Adjacent.stop()` before any capture, while AfterReset previously
+only logged, leaving the Gate permanently stopped. This is a policy
+bug, **not** a GPU copy or camera/depth identity failure.
+
+Fix: after an explicit successful AfterReset only, restore a fresh
+Gate when there were zero attempted F7 GPU copies, no fault, no pending
+owner and no pending captured frame. A Reset after any actual attempt
+or quarantine remains terminal. An `LDGF_F7_ADJACENT_RESET` line logs
+this rearm decision, and unit tests cover the normal startup Reset
+and the prohibited post-capture Reset. Producer remains unchanged.
+
+The next field run must show `rearmed=1 attempted=0` in the early
+AfterReset, and first GPU Copy with source serial=1, followed by a
+qualified paired primary Present; only then attempt strict adjacent
+serial=2 and 3. It is NOT yet evidence of 3 consecutive GPU captures.
