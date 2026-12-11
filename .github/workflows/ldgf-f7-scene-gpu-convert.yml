@@ -77,6 +77,8 @@ jobs:
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_CAMERA_CONFIG schema=1 compiled=1 enabled=1' -Quiet)){throw 'F7 camera INI not enabled'}
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_ADJACENT_CONFIG schema=1 enabled=1' -Quiet)){throw 'F7 adjacent motion INI not enabled'}
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_SCENE_GPU_CONFIG schema=1 enabled=1' -Quiet)){throw 'F7 scene-only GPU convert INI not enabled'}
+      - name: Verify one-run multi-gate log report parser
+        run: python scripts/f7-scene-gpu-convert/analyze_one_run.py --self-test
       - name: Assemble independent LDGF scene-only GPU research ZIP
         shell: pwsh
         run: |
