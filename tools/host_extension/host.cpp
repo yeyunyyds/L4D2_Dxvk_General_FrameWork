@@ -729,13 +729,13 @@ void tryF7SingleGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
   try {
    const auto stats=owner->readTinyDepthPixels();
    std::fprintf(logFile,
-    "LDGF_F7_DEPTH_PIXELS schema=1 device=%u generation=%u uid=%u count=%u tiles=25 tile_size=8 min24=%u max24=%u zero=%u full=%u mid=%u varied_tiles=%u quant_buckets=%u nonflat=%u nontrivial=%u readback_bytes=6400 gpu_fenced=1 source_returned=1 world_geometry_verified=0 temporal_verified=0 sdk_dispatch=0\\n",
+    "LDGF_F7_DEPTH_PIXELS schema=1 device=%u generation=%u uid=%u count=%u tiles=25 tile_size=8 min24=%u max24=%u zero=%u full=%u mid=%u varied_tiles=%u quant_buckets=%u nonflat=%u nontrivial=%u readback_bytes=6400 gpu_fenced=1 source_returned=1 world_geometry_verified=0 temporal_verified=0 sdk_dispatch=0\n",
     s.id,s.generation,uid,stats.count,stats.min,stats.max,
     stats.zero,stats.full,stats.intermediate,stats.variedTiles,
     stats.buckets,unsigned(stats.nonFlat),unsigned(stats.nontrivial));
   }catch(const std::exception& err){
    std::fprintf(logFile,
-    "LDGF_F7_DEPTH_PIXELS_REFUSED schema=1 device=%u generation=%u uid=%u reason=%s gpu_copy_submitted=1 sdk_dispatch=0\\n",
+    "LDGF_F7_DEPTH_PIXELS_REFUSED schema=1 device=%u generation=%u uid=%u reason=%s gpu_copy_submitted=1 sdk_dispatch=0\n",
     s.id,s.generation,uid,err.what());
   }
  }catch(const std::exception& e){
