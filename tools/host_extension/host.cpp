@@ -31,6 +31,7 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
+#include "fsr_gpu_consumer.h"
 #include "fsr_trial_stage.h"
 #include "fsr_sdk_context_probe.h"
 #include "fsr_empty_queue_probe.h"
@@ -100,6 +101,7 @@ struct State {
  ldgf_fsr_convert::Converter* f7SceneConverter=nullptr;
  // Two independent GPU output owners; no consumer lease granted.
  ldgf_fsr_convert::Converter* f7PinnedOutput[2]{};
+ ldgf_f7_consumer::Consumer* f7OutputConsumer=nullptr;
  uint32_t f7PinnedOutputCount=0,f7OutputTailRemaining=0;
  ldgf_f7_camera::Matrix f7PreviousGpuClip{},f7PendingGpuClip{};
  uint64_t f7PreviousGpuSerial=0,f7PendingGpuSerial=0;
@@ -343,11 +345,13 @@ void retireF7SceneResources(State& s,bool liveDevice,
  if(!f7SceneGpuConvertPilot)return;
  if(liveDevice){
   if(s.f7SceneConverter)s.f7SceneConverter->pollRetiredFence();
+  if(s.f7OutputConsumer)s.f7OutputConsumer->pollRetiredFence();
   for(auto* output:s.f7PinnedOutput)if(output)output->pollRetiredFence();
   if(s.f7PrivateSnapshot)s.f7PrivateSnapshot->pollRetiredFence();
   if(s.f7PreviousGpuSnapshot)s.f7PreviousGpuSnapshot->pollRetiredFence();
  }
  const bool pending=(s.f7SceneConverter&&s.f7SceneConverter->gpuPending())||
+   (s.f7OutputConsumer&&s.f7OutputConsumer->gpuPending())||
    (s.f7PinnedOutput[0]&&s.f7PinnedOutput[0]->gpuPending())||
    (s.f7PinnedOutput[1]&&s.f7PinnedOutput[1]->gpuPending())||
    (s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending())||
@@ -361,11 +365,14 @@ void retireF7SceneResources(State& s,bool liveDevice,
    s.f7SceneConverter=nullptr;s.f7PrivateSnapshot=nullptr;
    s.f7PreviousGpuSnapshot=nullptr;
    s.f7PinnedOutput[0]=s.f7PinnedOutput[1]=nullptr;
+   s.f7OutputConsumer=nullptr;
    s.f7PinnedOutputCount=s.f7OutputTailRemaining=0;
   }
   return;
  }
  delete s.f7SceneConverter;s.f7SceneConverter=nullptr;
+ // Consumer resources must retire before either image it borrowed.
+ delete s.f7OutputConsumer;s.f7OutputConsumer=nullptr;
  for(auto*& output:s.f7PinnedOutput){delete output;output=nullptr;}
  s.f7PinnedOutputCount=s.f7OutputTailRemaining=0;
  delete s.f7PreviousGpuSnapshot;s.f7PreviousGpuSnapshot=nullptr;
@@ -1444,11 +1451,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->f7LastEpoch=0;s->f7LastSerial=0;
   // Quarantine any uncertain source owner instead of ever carrying it into Reset.
   if(s->f7PrivateSnapshot||s->f7PreviousGpuSnapshot||s->f7SceneConverter||
-     s->f7PinnedOutput[0]||s->f7PinnedOutput[1]) {
+     s->f7OutputConsumer||s->f7PinnedOutput[0]||s->f7PinnedOutput[1]) {
    s->f7CopyQuarantined=true;
    s->f7PrivateSnapshot=nullptr;s->f7PreviousGpuSnapshot=nullptr;
    s->f7SceneConverter=nullptr;
    s->f7PinnedOutput[0]=s->f7PinnedOutput[1]=nullptr;
+   s->f7OutputConsumer=nullptr;
    s->f7PinnedOutputCount=s->f7OutputTailRemaining=0;
    // Quarantine all uncertain ownership through old device lifetime.
   }
@@ -1496,7 +1504,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
        s->f7CopyAttempts,s->f7CopyDisabled||s->f7CopyQuarantined||
        s->f7PrivateSnapshot!=nullptr||
        s->f7PreviousGpuSnapshot!=nullptr||s->f7SceneConverter!=nullptr||
-      s->f7PinnedOutputCount!=0);
+      s->f7OutputConsumer!=nullptr||s->f7PinnedOutputCount!=0);
    std::fprintf(logFile,
     "LDGF_F7_ADJACENT_RESET schema=1 device=%u generation=%u uid=%u hr=%08x rearmed=%u attempted=%u disabled=%u quarantined=%u sdk_dispatch=0\n",
     s->id,s->generation,e->uid,
@@ -1620,18 +1628,51 @@ void WINAPI onEvent(const ldb_host::Event* e){
       static_cast<unsigned long long>(receipt.producerSerial));
      retireF7SceneResources(*s,true);
     }else{
-     --s->f7OutputTailRemaining;
-     std::fprintf(logFile,
-      "LDGF_F7_OUTPUT_WINDOW schema=1 device=%u generation=%u present_uid=%u serial=%llu pinned_outputs=%u remaining=%u gpu_fence=1 sdk_lease=0 sdk_dispatch=0\n",
-      s->id,s->generation,e->uid,
-      static_cast<unsigned long long>(receipt.producerSerial),
-      s->f7PinnedOutputCount,s->f7OutputTailRemaining);
-     if(!s->f7OutputTailRemaining){
-      const uint32_t ownersBefore=s->f7PinnedOutputCount;
-      retireF7SceneResources(*s,true);
+     // Actual second owner: record a fresh Vulkan transfer of BOTH pinned
+     // depth/motion pairs, submit on the verified native queue, fence, and
+     // compare the full 38.4 KiB readback against original GPU conversion.
+     // The game source snapshots were already freed at capture #3.
+     try{
+      if(!s->f7OutputConsumer)
+       s->f7OutputConsumer=new ldgf_f7_consumer::Consumer;
+      const auto sampled=s->f7OutputConsumer->sample(e->device,first,second);
+      ldgf_depth::require(sampled.recorded&&sampled.submitted&&
+       sampled.fenced&&sampled.bytes==38400u&&
+       sampled.matchedFingerprints==2u&&sampled.motionInvalid==0u,
+       "F7 downstream GPU consumer receipt incomplete");
       std::fprintf(logFile,
-       "LDGF_F7_OUTPUT_RETIRE schema=1 device=%u generation=%u present_uid=%u owners_before=%u owners_after=%u gpu_fence=1 sdk_lease=0 sdk_dispatch=0\n",
-       s->id,s->generation,e->uid,ownersBefore,s->f7PinnedOutputCount);
+       "LDGF_F7_GPU_CONSUME schema=1 device=%u generation=%u present_uid=%u serial=%llu outputs=2 gpu_reads=4 bytes=%u depth_mid=%u motion_nonzero=%u motion_invalid=%u fingerprints_matched=%u gpu_submitted=1 gpu_fence=1 sources_retired=1 sdk_lease=0 sdk_dispatch=0\n",
+       s->id,s->generation,e->uid,
+       static_cast<unsigned long long>(receipt.producerSerial),
+       sampled.bytes,sampled.depthMid,sampled.motionNonzero,
+       sampled.motionInvalid,sampled.matchedFingerprints);
+      --s->f7OutputTailRemaining;
+      std::fprintf(logFile,
+       "LDGF_F7_OUTPUT_WINDOW schema=1 device=%u generation=%u present_uid=%u serial=%llu pinned_outputs=%u remaining=%u gpu_fence=1 sdk_lease=0 sdk_dispatch=0\n",
+       s->id,s->generation,e->uid,
+       static_cast<unsigned long long>(receipt.producerSerial),
+       s->f7PinnedOutputCount,s->f7OutputTailRemaining);
+      if(!s->f7OutputTailRemaining){
+       const uint32_t ownersBefore=s->f7PinnedOutputCount;
+       retireF7SceneResources(*s,true);
+       std::fprintf(logFile,
+        "LDGF_F7_OUTPUT_RETIRE schema=1 device=%u generation=%u present_uid=%u owners_before=%u owners_after=%u gpu_fence=1 sdk_lease=0 sdk_dispatch=0\n",
+        s->id,s->generation,e->uid,ownersBefore,s->f7PinnedOutputCount);
+      }
+     }catch(const std::exception& err){
+      std::fprintf(logFile,
+       "LDGF_F7_GPU_CONSUMER_REFUSED schema=1 device=%u generation=%u present_uid=%u serial=%llu reason=%s sdk_dispatch=0\n",
+       s->id,s->generation,e->uid,
+       static_cast<unsigned long long>(receipt.producerSerial),err.what());
+      s->f7CopyDisabled=true;s->f7Adjacent.stop();
+      retireF7SceneResources(*s,true,true);
+     }catch(...){
+      std::fprintf(logFile,
+       "LDGF_F7_GPU_CONSUMER_REFUSED schema=1 device=%u generation=%u present_uid=%u serial=%llu reason=unknown sdk_dispatch=0\n",
+       s->id,s->generation,e->uid,
+       static_cast<unsigned long long>(receipt.producerSerial));
+      s->f7CopyDisabled=true;s->f7Adjacent.stop();
+      retireF7SceneResources(*s,true,true);
      }
     }
    }
