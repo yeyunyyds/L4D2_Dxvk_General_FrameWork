@@ -51,3 +51,10 @@ must certify frame content, occlusion, depth pixel history and GPU leases.
 There is still **no FSR3 Dispatch**.
 
 Do not install this research DLL on ordinary multiplayer/VAC sessions.
+
+
+## Read-only failure diagnosis after first real game run
+
+The actual game run collected 24 ordered successful Camera-to-Present pairs at views 1-8, 121-128, and 601-608. The Camera read reported zero qualifying Color and Depth metadata for all 24, whereas BeforePresent reported two qualifying images for all 24. This does not establish missing game depth: the strict Camera probe originally collapsed viewport, D3D9 API and interop failures into the same output. The legacy LDGF_DEPTH_MARKER zeros were not a native depth query, because syncDepthPilot was OFF.
+
+The next opt-in research DLL emits bounded LDGF_LIVE_BINDING_READ schema=2 at Camera and BeforePresent with viewport geometry, depth range, HRESULTs and reason: 0 both interop images, 1 null Host device, 2 viewport API failed, 3 viewport bounds, 4 viewport depth range, 5 RT0 getter, 6 Depth getter, 7 Color interop, 8 Depth interop, 9 both interop. The legacy Depth Marker now reports probed=0 explicitly when the synchronous GPU pilot is off. No GPU work or FSR3 is enabled; no rendering phase, scene pixels or world-depth certification is inferred.

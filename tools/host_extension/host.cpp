@@ -535,18 +535,39 @@ bool trialImage(IDirect3DSurface9* surface, uint32_t width, uint32_t height,
 // Only D3D9 RT/DS getters and DXVK interop metadata are queried. Neither
 // image is transferred, transitioned, leased, locked or submitted to GPU.
 // Any image handles are opaque ephemeral IDs: no log contains raw handles.
-ldgf_phase_surface::Pair readBoundPhasePair(IDirect3DDevice9* device) {
- ldgf_phase_surface::Pair result{};
- if(!device)return result;
+struct BoundReadDiagnostic {
+ ldgf_live_binding::ReadReason reason=ldgf_live_binding::ReadReason::NullDevice;
+ HRESULT viewportHr=D3DERR_INVALIDCALL,rtHr=D3DERR_INVALIDCALL;
+ HRESULT depthHr=D3DERR_INVALIDCALL;
  D3DVIEWPORT9 vp{};
- if(FAILED(device->GetViewport(&vp))||vp.X||vp.Y||
-    vp.Width<64||vp.Height<64||vp.Width>4096||vp.Height>4096||
-    vp.MinZ!=0.f||vp.MaxZ!=1.f)return result;
+};
+ldgf_phase_surface::Pair readBoundPhasePair(
+    IDirect3DDevice9* device,BoundReadDiagnostic* debug=nullptr) {
+ ldgf_phase_surface::Pair result{};
+ BoundReadDiagnostic local{};
+ auto& d=debug?*debug:local;
+ d=BoundReadDiagnostic{};
+ if(!device)return result;
+ d.viewportHr=device->GetViewport(&d.vp);
+ if(FAILED(d.viewportHr)){
+  d.reason=ldgf_live_binding::ReadReason::ViewportApi;return result;
+ }
+ const auto& vp=d.vp;
+ if(!ldgf_live_binding::viewportBounds(vp.X,vp.Y,vp.Width,vp.Height)){
+  d.reason=ldgf_live_binding::ReadReason::ViewportBounds;return result;
+ }
+ if(!ldgf_live_binding::depthRange(vp.MinZ,vp.MaxZ)){
+  d.reason=ldgf_live_binding::ReadReason::ViewportDepthRange;return result;
+ }
  ldgf_depth::Ref<IDirect3DSurface9> color,depth;
- if(FAILED(device->GetRenderTarget(0,color.put()))||!color.p)
-  return result;
- if(FAILED(device->GetDepthStencilSurface(depth.put()))||!depth.p)
-  return result;
+ d.rtHr=device->GetRenderTarget(0,color.put());
+ if(FAILED(d.rtHr)||!color.p){
+  d.reason=ldgf_live_binding::ReadReason::RenderTargetApi;return result;
+ }
+ d.depthHr=device->GetDepthStencilSurface(depth.put());
+ if(FAILED(d.depthHr)||!depth.p){
+  d.reason=ldgf_live_binding::ReadReason::DepthStencilApi;return result;
+ }
  VkImage colorHandle{},depthHandle{};
  VkImageLayout colorLayout=VK_IMAGE_LAYOUT_UNDEFINED;
  VkImageLayout depthLayout=VK_IMAGE_LAYOUT_UNDEFINED;
@@ -556,6 +577,10 @@ ldgf_phase_surface::Pair readBoundPhasePair(IDirect3DDevice9* device) {
                                colorHandle,colorLayout,colorInfo);
  const bool depthOk=trialImage(depth.p,vp.Width,vp.Height,true,
                                depthHandle,depthLayout,depthInfo);
+ d.reason=colorOk?(depthOk?ldgf_live_binding::ReadReason::Complete:
+                      ldgf_live_binding::ReadReason::DepthInterop):
+                 (depthOk?ldgf_live_binding::ReadReason::ColorInterop:
+                          ldgf_live_binding::ReadReason::BothInterop);
  auto encode=[](VkImage handle)->uint64_t {
   uint64_t opaque=0;
   static_assert(sizeof(handle)<=sizeof(opaque),"VkImage identity size");
@@ -570,6 +595,17 @@ ldgf_phase_surface::Pair readBoundPhasePair(IDirect3DDevice9* device) {
     depthInfo.extent.width,depthInfo.extent.height,depthOk};
  return result;
 }
+void liveBoundReadLog(const State& s,const char* stage,uint32_t view,
+                      uint32_t uid,const BoundReadDiagnostic& d) {
+ if(!logFile)return;
+ std::fprintf(logFile,
+  "LDGF_LIVE_BINDING_READ schema=2 device=%u generation=%u stage=%s view=%u uid=%u reason=%u viewport_hr=%08x rt_hr=%08x depth_hr=%08x viewport=%u,%u,%u,%u z=%.6g,%.6g world_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+  s.id,s.generation,stage,view,uid,unsigned(d.reason),
+  unsigned(d.viewportHr),unsigned(d.rtHr),unsigned(d.depthHr),
+  d.vp.X,d.vp.Y,d.vp.Width,d.vp.Height,
+  double(d.vp.MinZ),double(d.vp.MaxZ));
+}
+
 void phaseSurfaceLog(State& s,const char* stage,uint32_t uid,
                      const ldgf_phase_surface::Pair& pair,
                      const ldgf_phase_surface::Comparison& comparison,
@@ -781,9 +817,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(liveBindingPilot&&s->phaseDevice==e->device&&
      s->liveBinding.wantsCamera(s->generation,s->view)==false){
    // Only take a Present snapshot if a preceding game Camera was sampled.
-   if(s->liveBinding.hasPendingCamera(s->generation,s->view))
-    s->liveBinding.before(s->generation,s->view,e->uid,
-                          readBoundPhasePair(e->device));
+   if(s->liveBinding.hasPendingCamera(s->generation,s->view)){
+    BoundReadDiagnostic d{};
+    const auto pair=readBoundPhasePair(e->device,&d);
+    if(s->liveBinding.before(s->generation,s->view,e->uid,pair))
+     liveBoundReadLog(*s,"present",s->view,e->uid,d);
+   }
   }
 #endif
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
@@ -1363,9 +1402,12 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   s->view=c.view;++s->cameras;++s->cameraSince;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
   if(liveBindingPilot&&s->phaseDevice==m->device&&
-     s->liveBinding.wantsCamera(s->generation,c.view))
-   s->liveBinding.camera(s->generation,c.view,m->uid,
-                         readBoundPhasePair(m->device));
+     s->liveBinding.wantsCamera(s->generation,c.view)){
+   BoundReadDiagnostic d{};
+   const auto pair=readBoundPhasePair(m->device,&d);
+   if(s->liveBinding.camera(s->generation,c.view,m->uid,pair))
+    liveBoundReadLog(*s,"camera",c.view,m->uid,d);
+  }
 #endif
   s->observedViews.camera(c,m->uid);
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
@@ -1389,7 +1431,8 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   // The only expensive GPU diagnostic remains explicitly opt-in.
   // Camera and EHANDLE message parsing are unchanged in baseline mode.
   if(syncDepthPilot)inspectDepth(*s,m->device);
-  std::fprintf(logFile,"LDGF_DEPTH_MARKER view=%u uid=%u kind=%u call=%u flags=%08x available=%u extent=%u,%u format=%u\n",c.view,m->uid,c.kind,c.call,c.flags,s->depthOk,s->depthWidth,s->depthHeight,s->depthFormat);
+  // Without the separate synchronous depth pilot these fields are not probed.
+  std::fprintf(logFile,"LDGF_DEPTH_MARKER view=%u uid=%u kind=%u call=%u flags=%08x probed=%u available=%u extent=%u,%u format=%u\n",c.view,m->uid,c.kind,c.call,c.flags,unsigned(syncDepthPilot),s->depthOk,s->depthWidth,s->depthHeight,s->depthFormat);
   gpuProbe(*s,c,m->device,m->uid);
   report("camera",*s,m->uid);
  }

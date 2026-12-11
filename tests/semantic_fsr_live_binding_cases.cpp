@@ -10,6 +10,17 @@ static Pair pair(uint64_t color=11,uint64_t depth=22,
  return p;
 }
 int main(){
+ static_assert(viewportBounds(0,0,1920,1200),"full-screen viewport");
+ static_assert(!viewportBounds(3,0,1920,1200),"offset viewport");
+ static_assert(!viewportBounds(0,0,1920,8192),"oversized viewport");
+ static_assert(depthRange(0.f,1.f)&&!depthRange(.2f,1.f),"z-range");
+ assert(unsigned(ReadReason::Complete)==0);
+ assert(unsigned(ReadReason::ViewportApi)==2);
+ assert(unsigned(ReadReason::ViewportBounds)==3);
+ assert(unsigned(ReadReason::ViewportDepthRange)==4);
+ assert(unsigned(ReadReason::RenderTargetApi)==5);
+ assert(unsigned(ReadReason::DepthStencilApi)==6);
+ assert(unsigned(ReadReason::BothInterop)==9);
  Gate t;
  assert(!t.wantsCamera(1,0));
  assert(!t.before(1,1,100,pair()));

@@ -8,6 +8,18 @@
 // The VkImage identities are ephemeral, never borrowed or used as GPU owners.
 namespace ldgf_live_binding {
 using Pair=ldgf_phase_surface::Pair;
+// Native metadata read failure; none of these statuses grants world/depth proof.
+enum class ReadReason : uint32_t {
+ Complete=0, NullDevice=1, ViewportApi=2, ViewportBounds=3,
+ ViewportDepthRange=4, RenderTargetApi=5, DepthStencilApi=6,
+ ColorInterop=7, DepthInterop=8, BothInterop=9
+};
+constexpr bool viewportBounds(uint32_t x,uint32_t y,uint32_t w,uint32_t h) noexcept {
+ return !x&&!y&&w>=64&&h>=64&&w<=4096&&h<=4096;
+}
+constexpr bool depthRange(float nearZ,float farZ) noexcept {
+ return nearZ==0.f&&farZ==1.f;
+}
 struct Receipt {
  uint32_t generation=0,view=0,cameraUid=0,presentUid=0;
  bool sampled=false,ordered=false,backendOk=false,complete=false;
