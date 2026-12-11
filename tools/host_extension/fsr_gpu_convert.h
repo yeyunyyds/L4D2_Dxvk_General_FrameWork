@@ -440,6 +440,117 @@ class Converter {
   pending=false;
   ldgf_depth::check(vkResetFences(device,1,&fence),"FSR input reset fence");
  }
+ // Match existing 25 x 8x8 D24 CPU patches with 19,200 bytes of
+ // PRIVATE converted R32F+RG32F output; an extra fence gates mapping.
+ void sampleSceneOutputs(const uint32_t* expected) {
+  constexpr uint32_t N=ldgf_f7_pixels::Samples;
+  constexpr VkDeviceSize DepthBytes=N*sizeof(float),Bytes=3*DepthBytes;
+  ldgf_depth::require(expected!=nullptr,"F7 output missing expected D24");
+  VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  info.size=Bytes;info.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  info.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  ldgf_depth::check(vkCreateBuffer(device,&info,nullptr,&sampleBuffer),
+                    "F7 output create staging");
+  VkMemoryRequirements req{};
+  vkGetBufferMemoryRequirements(device,sampleBuffer,&req);
+  uint32_t index=memory.memoryTypeCount;
+  for(uint32_t i=0;i<memory.memoryTypeCount;++i)
+   if((req.memoryTypeBits&(1u<<i))&&
+      (memory.memoryTypes[i].propertyFlags&
+       (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))==
+      (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)){
+    index=i;break;
+   }
+  ldgf_depth::require(index<memory.memoryTypeCount,
+                      "F7 output no coherent staging memory");
+  VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  alloc.allocationSize=req.size;alloc.memoryTypeIndex=index;
+  ldgf_depth::check(vkAllocateMemory(device,&alloc,nullptr,&sampleMemory),
+                    "F7 output allocate staging");
+  ldgf_depth::check(vkBindBufferMemory(device,sampleBuffer,sampleMemory,0),
+                    "F7 output bind staging");
+  ldgf_depth::check(vkResetCommandPool(device,pool,0),"F7 output reset pool");
+  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  ldgf_depth::check(vkBeginCommandBuffer(cmd,&begin),"F7 output begin");
+  VkImage imgs[2]{depthCurrent.image,motion.image};
+  VkImageMemoryBarrier bar[2]{};
+  for(uint32_t i=0;i<2;++i){
+   auto& b=bar[i];b.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+   b.oldLayout=VK_IMAGE_LAYOUT_GENERAL;
+   b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+   b.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+   b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+   b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   b.image=imgs[i];b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+  }
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+   VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,2,bar);
+  for(uint32_t aspect=0;aspect<2;++aspect){
+   VkBufferImageCopy regions[ldgf_f7_pixels::Tiles]{};
+   for(uint32_t t=0;t<ldgf_f7_pixels::Tiles;++t){
+    auto& x=regions[t];
+    x.bufferOffset=(aspect?DepthBytes:0u)+
+     VkDeviceSize(t)*ldgf_f7_pixels::PixelsPerTile*(aspect?8u:4u);
+    x.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+    x.imageOffset={int32_t(ldgf_f7_pixels::offset(width,t%ldgf_f7_pixels::Grid)),
+                   int32_t(ldgf_f7_pixels::offset(height,t/ldgf_f7_pixels::Grid)),0};
+    x.imageExtent={ldgf_f7_pixels::Tile,ldgf_f7_pixels::Tile,1};
+   }
+   vkCmdCopyImageToBuffer(cmd,imgs[aspect],
+    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,sampleBuffer,ldgf_f7_pixels::Tiles,regions);
+  }
+  for(auto& b:bar){
+   b.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+   b.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+   b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+   b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
+  }
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,2,bar);
+  ldgf_depth::check(vkEndCommandBuffer(cmd),"F7 output end");
+  VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
+  interop->LockSubmissionQueue();
+  pending=true;
+  const VkResult status=vkQueueSubmit(queue,1,&submit,fence);
+  interop->ReleaseSubmissionQueue();
+  ldgf_depth::check(status,"F7 output submit");
+  ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,250000000ull),
+                    "F7 output fence");
+  pending=false;
+  void* mapped=nullptr;
+  ldgf_depth::check(vkMapMemory(device,sampleMemory,0,Bytes,0,&mapped),
+                    "F7 output map");
+  ldgf_depth::require(mapped!=nullptr,"F7 output mapped null");
+  const float* z=static_cast<const float*>(mapped);
+  const float* flow=z+N;
+  SampleStats result{};result.count=N;
+  for(uint32_t i=0;i<N;++i){
+   const uint32_t d=expected[i]&ldgf_f7_pixels::Mask;
+   if(!std::isfinite(z[i])||z[i]<0||z[i]>1.000001f){
+    ++result.disagree;
+   }else if(d>0&&d<ldgf_f7_pixels::Mask){
+    ++result.midDepth;
+    if(std::abs(double(z[i])-double(d)/double(ldgf_f7_pixels::Mask))<=0.002)
+     ++result.agree;
+    else ++result.disagree;
+   }
+   const float dx=flow[2u*i],dy=flow[2u*i+1u];
+   if(!std::isfinite(dx)||!std::isfinite(dy)||
+      std::abs(dx)>float(width)||std::abs(dy)>float(height)){
+    ++result.invalid;
+   }else{
+    const float length=std::hypot(dx,dy);
+    if(length>0.01f)++result.nonzero;
+    if(length>result.motionMax)result.motionMax=length;
+   }
+  }
+  vkUnmapMemory(device,sampleMemory);
+  result.readback=true;sample=result;
+  ldgf_depth::check(vkResetFences(device,1,&fence),"F7 output reset fence");
+ }
+
 public:
  // A previously timed-out converter may later finish; checking its fence
  // is a nonblocking ownership query, not evidence of FSR3 source validity.
