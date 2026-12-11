@@ -15,7 +15,7 @@ def main():
  prod=a.plugin.read_bytes();host=a.host.read_bytes();ini=a.ini.read_bytes()
  check(prod,0x14c,b'LDGF_F7_ENGINE_CAMERA_BIND schema=1')
  check(host,0x8664,b'LDGF_F7_SCENE_GPU_CONFIG schema=1')
- if b'LDGF_F7_GPU_COPY schema=2' not in host or b'LDGF_F7_SCENE_GPU_CONVERT schema=2' not in host or b'LDGF_F7_SCENE_REFUSED schema=2' not in host:
+ if b'LDGF_F7_GPU_COPY schema=2' not in host or b'LDGF_F7_SCENE_GPU_CONVERT schema=2' not in host or b'LDGF_F7_SCENE_REFUSED schema=2' not in host or b'LDGF_F7_GPU_CONSUME schema=1' not in host or b'LDGF_F7_GPU_CONSUMER_REFUSED schema=1' not in host:
   raise ValueError('Host does not include GPU fail-closed path')
  if b'F7GpuSnapshot=1' not in ini or b'F7StageProbe=1' not in ini or b'F7DepthTemporal=1' not in ini or b'F7CameraAudit=1' not in ini or b'F7AdjacentMotion=1' not in ini or b'F7SceneGpuConvert=1' not in ini:
   raise ValueError('research snapshot disabled')
@@ -23,7 +23,7 @@ def main():
   'bin/neko/plugins/LDGFF7Stage.dll':prod,
   'bin/.l4d2bridge/HostPlugins/LDBHostExtension.dll':host,
   'bin/.l4d2bridge/HostPlugins/hostplugin.ini':ini,
-  'README-F7-SCENE-GPU-CONVERT.txt':(ROOT/'scripts/f7-scene-gpu-convert/README.txt').read_bytes(),
+  'README-F7-GPU-CONSUMER.txt':(ROOT/'scripts/f7-scene-gpu-convert/README.txt').read_bytes(),
   'Analyze-F7-One-Run.py':(ROOT/'scripts/f7-scene-gpu-convert/analyze_one_run.py').read_bytes(),
   'Licenses/LDGF-LICENSE':(ROOT/'LICENSE').read_bytes(),
   'Licenses/MinHook-LICENSE':a.minhook_license.read_bytes()
@@ -35,5 +35,5 @@ def main():
  with zipfile.ZipFile(a.out) as z:
   assert all(z.read(n)==b for n,b in files.items())
   assert not any('Dango' in n for n in z.namelist())
- print('F7 scene-only two-owner private GPU conversion pilot:',a.out,a.out.stat().st_size)
+ print('F7 independent GPU output consumer pilot:',a.out,a.out.stat().st_size)
 if __name__=='__main__':main()
