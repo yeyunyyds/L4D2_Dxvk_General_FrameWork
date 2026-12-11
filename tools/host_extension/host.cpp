@@ -89,6 +89,11 @@ struct State {
  uint64_t phaseLastFrame=0;
  ldgf_live_binding::Gate liveBinding;
  ldgf_f7_stage::Gate f7Stage;
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+ // One standalone F7 depth+HDR-color owner, independent of prior Camera pilots.
+ ldgf_fsr_snapshot::Snapshot* f7PrivateSnapshot=nullptr;
+ bool f7CopyAttempted=false,f7CopyQuarantined=false;
+#endif
 
 #endif
 #endif
@@ -157,6 +162,18 @@ bool requestedWorldPhaseAudit() noexcept {
 bool phaseSurfacePilot=false;
 bool liveBindingPilot=false;
 bool f7StagePilot=false;
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+bool f7GpuSnapshotPilot=false;
+bool requestedF7GpuSnapshotPilot() noexcept {
+ wchar_t path[32768]{};
+ const DWORD n=GetModuleFileNameW(module,path,32768);
+ if(!n||n>=32768)return false;
+ wchar_t* slash=wcsrchr(path,L'\\');
+ if(!slash||wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
+                     L"hostplugin.ini")!=0)return false;
+ return GetPrivateProfileIntW(L"LDGF",L"F7GpuSnapshot",0,path)==1;
+}
+#endif
 bool requestedF7StagePilot() noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -230,6 +247,31 @@ bool requestedGpuSnapshotPilot() noexcept {
  wchar_t v[3]{};
  DWORD n=GetEnvironmentVariableW(L"LDGF_HOST_FSR_GPU_SNAPSHOT",v,3);
  return n==1u&&v[0]==L'1'&&v[1]==L'\0';
+}
+// Retire only if both Vulkan fence and DXVK source layout return completed.
+// Quarantined owners are deliberately detached at Reset/Destroy so they are
+// NEVER touched after VkDevice retirement (bounded to one attempted frame).
+void retireF7PrivateSnapshot(State& s,bool liveDevice) noexcept {
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+ auto* p=s.f7PrivateSnapshot;
+ if(!p)return;
+ if(liveDevice)p->pollRetiredFence();
+ if(p->gpuPending()){
+  s.f7CopyQuarantined=true;
+  std::fprintf(logFile,
+   "LDGF_F7_GPU_QUARANTINE device=%u generation=%u pending=1 detached=%u gpu_copy_authority=0 sdk_dispatch=0\n",
+    s.id,s.generation,unsigned(!liveDevice));
+  // Never free or re-query this pointer after a dying D3D9/Vulkan device.
+  if(!liveDevice)s.f7PrivateSnapshot=nullptr;
+  return;
+ }
+ delete p;s.f7PrivateSnapshot=nullptr;
+ std::fprintf(logFile,
+  "LDGF_F7_GPU_RETIRED device=%u generation=%u fence_and_source_return=1 sdk_dispatch=0\n",
+  s.id,s.generation);
+#else
+ (void)s;(void)liveDevice;
+#endif
 }
 void retireTrialSnapshot(State& s,bool pollFences=false) noexcept {
  // A converter timeout may leave GPU commands reading all four owned
@@ -644,6 +686,61 @@ void liveBoundReadLog(const State& s,const char* stage,uint32_t view,
 }
 
 // No GPU work and no raw native image/pointer identifiers leave this callback.
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+void tryF7SingleGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
+                        const ldgf_bridge::F7StageWitness& witness,
+                        const ldgf_phase_surface::Pair& pair,
+                        const BoundReadDiagnostic& diagnostic) noexcept {
+ if(!f7GpuSnapshotPilot||s.f7CopyAttempted||s.f7CopyQuarantined)return;
+ s.f7CopyAttempted=true; // Mark first, BEFORE any GPU or COM operation.
+ const auto review=ldgf_f7_meta::inspect(diagnostic.colorMeta,diagnostic.depthMeta);
+ const bool eligible=pair.full()&&review.metadataCandidate&&
+   diagnostic.vp.X==0&&diagnostic.vp.Y==0&&
+   diagnostic.vp.Width==witness.width&&diagnostic.vp.Height==witness.height&&
+   diagnostic.colorMeta.vkFormat==uint32_t(VK_FORMAT_R16G16B16A16_SFLOAT)&&
+   diagnostic.depthMeta.vkFormat==uint32_t(VK_FORMAT_D24_UNORM_S8_UINT)&&
+   witness.width<=2560&&witness.height<=1440;
+ if(!eligible){
+  std::fprintf(logFile,
+    "LDGF_F7_GPU_COPY_REFUSED schema=1 device=%u generation=%u uid=%u preflight=%08x eligible=0 once=1 sdk_dispatch=0\n",
+    s.id,s.generation,uid,review.refusal);
+  return;
+ }
+ try {
+  ldgf_depth::Ref<IDirect3DSurface9> color,depth;
+  ldgf_depth::require(SUCCEEDED(device->GetRenderTarget(0,color.put()))&&color.p,
+                      "F7 color surface changed");
+  ldgf_depth::require(SUCCEEDED(device->GetDepthStencilSurface(depth.put()))&&depth.p,
+                      "F7 depth surface changed");
+  // Source & private memory lifetimes are owned by Snapshot, NEVER the
+  // transient pair of borrowed native resource identities logged above.
+  auto* owner=new ldgf_fsr_snapshot::Snapshot;
+  s.f7PrivateSnapshot=owner;
+  const auto copy=owner->once(device,color.p,depth.p,witness.width,witness.height);
+  ldgf_depth::require(copy.privateGpuComplete&&!owner->gpuPending(),
+                      "F7 copy or return fence incomplete");
+  std::fprintf(logFile,
+   "LDGF_F7_GPU_COPY schema=1 device=%u generation=%u uid=%u captured=1 private_gpu_fenced=1 source_returned=1 extent=%u,%u color_format=%u depth_format=%u elapsed_ms=%.3f world_pixels_verified=0 sdk_dispatch=0\n",
+   s.id,s.generation,uid,copy.width,copy.height,
+   copy.colorFormat,copy.depthFormat,copy.elapsedMs);
+ }catch(const std::exception& e){
+  const bool unsafe=s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending();
+  if(unsafe)s.f7CopyQuarantined=true;
+  else{delete s.f7PrivateSnapshot;s.f7PrivateSnapshot=nullptr;}
+  std::fprintf(logFile,
+   "LDGF_F7_GPU_COPY_REFUSED schema=1 device=%u generation=%u uid=%u reason=%s quarantine=%u once=1 sdk_dispatch=0\n",
+   s.id,s.generation,uid,e.what(),unsigned(unsafe));
+ }catch(...){
+  const bool unsafe=s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending();
+  if(unsafe)s.f7CopyQuarantined=true;
+  else{delete s.f7PrivateSnapshot;s.f7PrivateSnapshot=nullptr;}
+  std::fprintf(logFile,
+   "LDGF_F7_GPU_COPY_REFUSED schema=1 device=%u generation=%u uid=%u reason=unknown quarantine=%u once=1 sdk_dispatch=0\n",
+   s.id,s.generation,uid,unsigned(unsafe));
+ }
+ std::fflush(logFile);
+}
+#endif
 void f7MetadataLog(const State& s,const char* stage,uint32_t uid,
                    const BoundReadDiagnostic& d){
  const auto emit=[&](const char* aspect,
@@ -802,6 +899,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
    s->phaseAudit.rejected());
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  retireF7PrivateSnapshot(*s,false);
   retireTrialSnapshot(*s);
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
@@ -842,6 +940,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
   dropAsyncPresent(*s,true,e->device);
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  retireF7PrivateSnapshot(*s,true); // Active generation; never restart after Reset.
+  // Quarantine any uncertain source owner instead of ever carrying it into Reset.
+  if(s->f7PrivateSnapshot) {
+   s->f7CopyQuarantined=true;
+   s->f7PrivateSnapshot=nullptr; // Intentional bounded device-lifetime quarantine.
+  }
   retireTrialSnapshot(*s,true); // BeforeReset, VkDevice still live
   s->trialPendingValid=false;
   s->trialPair.reset();
@@ -1382,6 +1486,12 @@ bool openLog(){
     requestedPhaseSurfacePilot();
  liveBindingPilot=requestedLiveBindingPilot()&&!syncDepthPilot;
  f7StagePilot=requestedF7StagePilot()&&!syncDepthPilot;
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+ f7GpuSnapshotPilot=f7StagePilot&&requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
+ std::fprintf(logFile,
+   "LDGF_F7_GPU_CONFIG schema=1 compiled=1 enabled=%u maximum=1 verified_world_pixels=0 sdk_dispatch=0\n",
+   unsigned(f7GpuSnapshotPilot));
+#endif
  std::fprintf(logFile,
   "LDGF_F7_STAGE_CONFIG schema=1 compiled=1 enabled=%u cap=24 postscene_claim_only=1 gpu_lease=0 sdk_dispatch=0\n",
   unsigned(f7StagePilot));
@@ -1510,6 +1620,9 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
     unsigned(d.reason),unsigned(pair.color.available),
     unsigned(pair.depth.available));
    f7MetadataLog(*s,"postscene",m->uid,d);
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+   tryF7SingleGpuCopy(*s,m->device,m->uid,f,pair,d);
+#endif
   }
   return;
  }

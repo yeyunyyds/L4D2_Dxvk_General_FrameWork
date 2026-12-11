@@ -1,0 +1,11 @@
+# LDGF isolated F7, one native Color/Depth copy (research only)
+
+The pinned Bridge processes Type 8 within the Host command dispatcher synchronously: Client sent the packet from a validated post-call instruction after the verified F7 main-scene callback. This is a **Host CPU command-stream position** but not proof GPU work completed. The existing native DXVK Snapshot API explicitly transitions, flushes and waits for both prior source-resource writes; it queues one private Vulkan HDR-color/depth copy with submission-queue lock, waits the fence (250ms cap), restores both source layouts and waits for source return. It does **not** change the game's Present, generate frames or call FSR3.
+
+Field metadata: F7 color VK_FORMAT_R16G16B16A16_SFLOAT (97), depth VK_FORMAT_D24_UNORM_S8_UINT (129), 1920x1200, usages 0x13/0x23 and single samples. The existing private image allocation is modified to accept HDR RGBA16F; the copied private color/depth objects have SAMPLED and TRANSFER usage and are not released until their private fence AND both DXVK source-return waits complete.
+
+The research ZIP deliberately sets `F7GpuSnapshot=1` and `F7StageProbe=1` in the new hostplugin.ini. Exactly **one** capture attempt per device State, attempted at the first valid F7 witness; never retries a failed or timed-out submission; never uses Camera's invalid offscreen viewport. It does not start other GPU pilots because LDGF_HOST_FSR_GPU_SNAPSHOT environment flag remains off. This test can stall a frame and has native hooking/GPU risks. Only deploy offline/non-VAC after backing up original Host DLL and INI.
+
+A success log `LDGF_F7_GPU_COPY ... captured=1 private_gpu_fenced=1 source_returned=1` proves a fenced and returned *private* native image. It does **not** verify its real world/depth pixel contents, pre-HUD, actual temporal coherence, or FSR3 suitability. Errors emit `LDGF_F7_GPU_COPY_REFUSED`; ambiguous GPU work quarantines the private image and pinned COM references until the device retires. It is intentionally not retryable.
+
+This branch only builds the x64 Host once, reuses the already tested standalone LDGF x86 F7 producer and packages one directly extractable ZIP with no DangoMusic binaries, scripts, shader recompilation, new Bridge or other variants.

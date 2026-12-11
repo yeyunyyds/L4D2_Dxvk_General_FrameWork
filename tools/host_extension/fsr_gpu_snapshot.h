@@ -58,7 +58,8 @@ class Snapshot {
  SNAP_FN(vkCmdPipelineBarrier);SNAP_FN(vkCmdCopyImage);
 #undef SNAP_FN
  static bool isColor(VkFormat f) noexcept {
-  return f==VK_FORMAT_B8G8R8A8_UNORM||f==VK_FORMAT_R8G8B8A8_UNORM;
+  return f==VK_FORMAT_B8G8R8A8_UNORM||f==VK_FORMAT_R8G8B8A8_UNORM||
+         f==VK_FORMAT_R16G16B16A16_SFLOAT;
  }
  static bool isDepth(VkFormat f) noexcept {
   return f==VK_FORMAT_D24_UNORM_S8_UINT||
