@@ -1241,7 +1241,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
    s->phaseAudit.rejected());
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
-  retireF7PrivateSnapshot(*s,false);
+  if(f7SceneGpuConvertPilot)retireF7SceneResources(*s,false,true);
+  else retireF7PrivateSnapshot(*s,false);
   retireTrialSnapshot(*s);
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
@@ -1282,7 +1283,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
   dropAsyncPresent(*s,true,e->device);
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
-  retireF7PrivateSnapshot(*s,true); // Active generation; previous copy already fenced.
+  if(f7SceneGpuConvertPilot)retireF7SceneResources(*s,true,true);
+  else retireF7PrivateSnapshot(*s,true); // Active generation.
   s->f7HasPrevious=false; // Never compare depth summaries across Reset.
   s->f7HasPreviousCamera=false;
   s->f7HasPreviousEngine=false;
@@ -1292,9 +1294,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->f7PendingEngineUid=0;
   s->f7LastEpoch=0;s->f7LastSerial=0;
   // Quarantine any uncertain source owner instead of ever carrying it into Reset.
-  if(s->f7PrivateSnapshot) {
+  if(s->f7PrivateSnapshot||s->f7PreviousGpuSnapshot||s->f7SceneConverter) {
    s->f7CopyQuarantined=true;
-   s->f7PrivateSnapshot=nullptr; // Intentional bounded device-lifetime quarantine.
+   s->f7PrivateSnapshot=nullptr;s->f7PreviousGpuSnapshot=nullptr;
+   s->f7SceneConverter=nullptr; // Quarantine through old device lifetime.
   }
   retireTrialSnapshot(*s,true); // BeforeReset, VkDevice still live
   s->trialPendingValid=false;
@@ -1338,7 +1341,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
    const bool rearmed=e->result==S_OK&&
       s->f7Adjacent.rearmAfterSuccessfulReset(
        s->f7CopyAttempts,s->f7CopyDisabled||s->f7CopyQuarantined||
-       s->f7PrivateSnapshot!=nullptr);
+       s->f7PrivateSnapshot!=nullptr||
+       s->f7PreviousGpuSnapshot!=nullptr||s->f7SceneConverter!=nullptr);
    std::fprintf(logFile,
     "LDGF_F7_ADJACENT_RESET schema=1 device=%u generation=%u uid=%u hr=%08x rearmed=%u attempted=%u disabled=%u quarantined=%u sdk_dispatch=0\n",
     s->id,s->generation,e->uid,
@@ -1423,7 +1427,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
    if(f7AdjacentMotionPilot&&s->f7Adjacent.awaitingPresent()){
     const bool accepted=s->f7Adjacent.afterPresent(
      receipt,s->frames,e->result==S_OK&&ordered);
-    if(!accepted)s->f7CopyDisabled=true;
+    if(!accepted){
+     s->f7CopyDisabled=true;
+     if(f7SceneGpuConvertPilot)retireF7SceneResources(*s,true);
+    }
     std::fprintf(logFile,
      "LDGF_F7_ADJACENT_PRESENT schema=1 device=%u generation=%u present_uid=%u next_host_frame=%u paired=%u capture_count=%u sdk_dispatch=0\n",
      s->id,s->generation,e->uid,s->frames+1u,
