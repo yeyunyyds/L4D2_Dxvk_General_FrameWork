@@ -128,3 +128,10 @@ add_executable(f7_sparse_reproject_test
 target_compile_features(f7_sparse_reproject_test PRIVATE cxx_std_17)
 target_compile_definitions(f7_sparse_reproject_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 set_property(TARGET f7_sparse_reproject_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# Exact F7 stage to successful primary Present and serial-continuity test.
+add_executable(f7_adjacent_capture_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_f7_adjacent_capture_cases.cpp")
+target_compile_features(f7_adjacent_capture_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_adjacent_capture_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_adjacent_capture_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

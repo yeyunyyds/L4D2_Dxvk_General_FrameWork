@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Direct-root adjacent F7 rigid-motion research producer and Host."""
+from pathlib import Path
+import argparse,struct,hashlib,zipfile
+ROOT=Path(__file__).resolve().parents[2]
+def check(blob,arch,marker):
+ if len(blob)<512 or blob[:2]!=b'MZ':raise ValueError('not PE')
+ off=struct.unpack_from('<I',blob,0x3c)[0]
+ if blob[off:off+4]!=b'PE\x00\x00' or struct.unpack_from('<H',blob,off+4)[0]!=arch or marker not in blob:
+  raise ValueError('wrong platform or missing research marker')
+def main():
+ p=argparse.ArgumentParser()
+ for key in ('plugin','host','ini','minhook-license','out'):p.add_argument('--'+key,required=True,type=Path)
+ a=p.parse_args()
+ prod=a.plugin.read_bytes();host=a.host.read_bytes();ini=a.ini.read_bytes()
+ check(prod,0x14c,b'LDGF_F7_ENGINE_CAMERA_BIND schema=1')
+ check(host,0x8664,b'LDGF_F7_ADJACENT_CONFIG schema=1')
+ if b'LDGF_F7_GPU_COPY schema=2' not in host or b'LDGF_F7_SPARSE_MOTION schema=1' not in host:
+  raise ValueError('Host does not include GPU fail-closed path')
+ if b'F7GpuSnapshot=1' not in ini or b'F7StageProbe=1' not in ini or b'F7DepthTemporal=1' not in ini or b'F7CameraAudit=1' not in ini or b'F7AdjacentMotion=1' not in ini:
+  raise ValueError('research snapshot disabled')
+ files={
+  'bin/neko/plugins/LDGFF7Stage.dll':prod,
+  'bin/.l4d2bridge/HostPlugins/LDBHostExtension.dll':host,
+  'bin/.l4d2bridge/HostPlugins/hostplugin.ini':ini,
+  'README-F7-ADJACENT-MOTION.txt':(ROOT/'scripts/f7-adjacent-motion/README.txt').read_bytes(),
+  'Licenses/LDGF-LICENSE':(ROOT/'LICENSE').read_bytes(),
+  'Licenses/MinHook-LICENSE':a.minhook_license.read_bytes()
+ }
+ files['SHA256SUMS.txt']=('\n'.join(hashlib.sha256(b).hexdigest()+'  '+n for n,b in sorted(files.items()))+'\n').encode()
+ a.out.parent.mkdir(parents=True,exist_ok=True)
+ with zipfile.ZipFile(a.out,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+  for n,b in sorted(files.items()):z.writestr(n,b)
+ with zipfile.ZipFile(a.out) as z:
+  assert all(z.read(n)==b for n,b in files.items())
+  assert not any('Dango' in n for n in z.namelist())
+ print('F7 strictly adjacent 3 frame motion pilot:',a.out,a.out.stat().st_size)
+if __name__=='__main__':main()

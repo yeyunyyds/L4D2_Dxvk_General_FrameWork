@@ -25,16 +25,22 @@ int main(){
  assert(z.nonClearCurrent==ldgf_f7_pixels::Samples);
  assert(z.overlap==ldgf_f7_pixels::Samples&&z.agree==z.overlap);
  assert(z.disagree==0&&z.coveredTiles==ldgf_f7_pixels::Tiles);
+ assert(z.rigidMotionCandidate&&z.motionMatches==z.overlap);
+ assert(z.meanMotionXPixels==0.0&&z.meanMotionYPixels==0.0);
  Frame different=a;
  different.words.fill(ldgf_f7_pixels::Mask/2u);
  z=assess(a,m,different,m);
  assert(z.comparable&&z.coverageSufficient&&z.agree==0);
  assert(z.disagree==ldgf_f7_pixels::Samples);
+ assert(!z.rigidMotionCandidate&&z.motionMatches==0);
  // A subpixel camera offset must still leave overlap but not
  // incorrectly validate depth from unrelated samples.
  Matrix slight=m;slight[3]=0.001f;
  z=assess(a,m,a,slight);
  assert(z.comparable&&z.projectedInside>0&&z.overlap>0);
+ assert(z.motionMatches>0&&z.rigidMotionCandidate);
+ assert(z.meanMotionXPixels<0&&z.meanMotionXPixels>-2.0);
+ assert(z.maxMotionPixels>0);
  Matrix displaced=m;displaced[3]=0.2f;
  z=assess(a,m,a,displaced);
  assert(z.comparable&&!z.coverageSufficient);
