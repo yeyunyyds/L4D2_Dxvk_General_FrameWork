@@ -56,6 +56,15 @@ def assess(raw: str) -> dict:
     result("source_to_present", serial_ok,
            f"Valid stage-to-Present receipts: {len(valid_pair)}; first24={serials[:24]}")
 
+    held = ev.get("LDGF_F7_SCENE_HOLD", [])
+    registered = ev.get("LDGF_F7_SCENE_AWAIT_PRESENT", [])
+    hold_seq = {_int(x, "seq") for x in held if _int(x, "fence") == 1}
+    armed_seq = {_int(x, "seq") for x in registered
+                 if _int(x, "private_owner_retained") == 1 and
+                    _int(x, "receipt_registered") == 1}
+    result("retained_owner_present_armed", {1,2,3}.issubset(hold_seq & armed_seq),
+           f"Fenced held owners={sorted(hold_seq)}, exact primary Present receipt registered={sorted(armed_seq)}")
+
     adjacent = ev.get("LDGF_F7_ADJACENT_PRESENT", [])
     paired = {_int(x,"capture_count") for x in adjacent if _int(x,"paired")==1}
     result("adjacent_present", {1,2,3}.issubset(paired),
@@ -119,7 +128,7 @@ def assess(raw: str) -> dict:
         nodes["no_fatal_faults"]={"status":"pass","detail":"No explicit GPU/Present fault found"}
     # Stop a truncated or incomplete run being misread as success.
     essential = ("opt_in","exact_stage_camera","source_to_present",
-      "adjacent_present","native_gpu_copies","native_depth_tiles",
+      "retained_owner_present_armed","adjacent_present","native_gpu_copies","native_depth_tiles",
       "scene_gpu_depth_motion","gpu_output_tiles","final_gpu_retirement",
       "no_fatal_faults")
     passed = all(nodes[x]["status"]=="pass" for x in essential)
@@ -133,6 +142,8 @@ def self_test():
         prefix += f"LDGF_F7_ENGINE_CAMERA_SAMPLE seq={seq} candidate_ready=1 finite=1 nonidentity=1\n"
         prefix += f"LDGF_F7_GPU_COPY seq={seq} private_gpu_fenced=1 source_returned=1\n"
         prefix += f"LDGF_F7_DEPTH_PIXELS seq={seq} count=1600 nontrivial=1\n"
+        prefix += f"LDGF_F7_SCENE_HOLD seq={seq} fence=1\n"
+        prefix += f"LDGF_F7_SCENE_AWAIT_PRESENT seq={seq} private_owner_retained=1 receipt_registered=1\n"
         prefix += f"LDGF_F7_ADJACENT_PRESENT paired=1 capture_count={seq} present_uid={100+seq}\n"
         if seq>1:
             prefix += f"LDGF_F7_SCENE_GPU_CONVERT seq={seq} present_uid={100+seq} gpu_fenced=1 scene_only=1 sdk_dispatch=0\n"
@@ -142,6 +153,10 @@ def self_test():
     prefix += "LDGF_F7_SPARSE_MOTION rigid_candidate=1 depth_agree_pixels=17\n"
     prefix += "LDGF_F7_SCENE_COMPLETE paired=3 conversions=2 private_owners=0 gpu_fences_ok=1\n"
     assert assess(prefix)["single_run_accepted"]
+    # Regression: first GPU hold without Present receipt registration is a stall.
+    assert not assess(prefix.replace(
+        "LDGF_F7_SCENE_AWAIT_PRESENT seq=1",
+        "LDGF_F7_SCENE_STALLED seq=1", 1))["single_run_accepted"]
     assert not assess(prefix.replace("motion_invalid=0","motion_invalid=3",1))["single_run_accepted"]
     assert not assess(prefix.replace("LDGF_F7_SCENE_COMPLETE","LDGF_F7_SCENE_REFUSED"))["single_run_accepted"]
     assert not assess(prefix.replace("source_serial=12","source_serial=99"))["single_run_accepted"]
