@@ -804,13 +804,19 @@ void finishF7SceneAfterPresent(State& s,IDirect3DDevice9* d,
    const auto converted=s.f7SceneConverter->runSceneOnly(
      d,s.f7PreviousGpuSnapshot->resources(),
      s.f7PrivateSnapshot->resources(),s.f7PreviousGpuClip.data(),
-     s.f7PendingGpuClip.data());
+     s.f7PendingGpuClip.data(),s.f7PreviousSparse.words.data());
    ldgf_depth::require(converted.shaderCompleted&&converted.historyUsed&&
                        !s.f7SceneConverter->gpuPending(),
                        "F7 scene converter fence incomplete");
    ++s.f7SceneConversions;
    std::fprintf(logFile,
-    "LDGF_F7_SCENE_GPU_CONVERT schema=2 device=%u generation=%u present_uid=%u seq=%u prior_serial=%llu serial=%llu extent=%u,%u private_depth_r32f=1 private_motion_rg32f=1 gpu_fenced=1 depth_pixel_verified=0 motion_pixel_verified=0 dynamic_motion=0 scene_only=1 hud_verified=0 sdk_dispatch=0\n",
+    "LDGF_F7_SCENE_OUTPUT_SAMPLE schema=1 device=%u generation=%u present_uid=%u seq=%u count=%u mid_depth=%u depth_agree=%u depth_disagree=%u motion_nonzero=%u motion_invalid=%u motion_max_px=%.5g bytes=19200 readback=%u source_d24_patches=25 dynamic_motion_verified=0 world_verified=0 sdk_dispatch=0\n",
+    s.id,s.generation,presentUid,seq,converted.sampleCount,
+    converted.depthMid,converted.depthAgree,converted.depthDisagree,
+    converted.motionNonzero,converted.motionInvalid,
+    double(converted.maxMotionPx),unsigned(converted.sampleReadback));
+   std::fprintf(logFile,
+    "LDGF_F7_SCENE_GPU_CONVERT schema=2 device=%u generation=%u present_uid=%u seq=%u prior_serial=%llu serial=%llu extent=%u,%u private_depth_r32f=1 private_motion_rg32f=1 gpu_fenced=1 depth_pixel_sampled=1 motion_pixel_sampled=1 dynamic_motion=0 scene_only=1 hud_verified=0 sdk_dispatch=0\n",
     s.id,s.generation,presentUid,seq,
     static_cast<unsigned long long>(s.f7PreviousGpuSerial),
     static_cast<unsigned long long>(s.f7PendingGpuSerial),
@@ -828,7 +834,7 @@ void finishF7SceneAfterPresent(State& s,IDirect3DDevice9* d,
    retireF7SceneResources(s,true);
    s.f7CopyDisabled=true;
    std::fprintf(logFile,
-    "LDGF_F7_SCENE_COMPLETE schema=2 device=%u generation=%u primary_present_uid=%u paired=3 conversions=%u private_owners=%u gpu_fences_ok=%u gpu_pixels_verified=0 sdk_dispatch=0\n",
+    "LDGF_F7_SCENE_COMPLETE schema=2 device=%u generation=%u primary_present_uid=%u paired=3 conversions=%u private_owners=%u gpu_fences_ok=%u gpu_pixels_sampled=1 sdk_dispatch=0\n",
     s.id,s.generation,presentUid,s.f7SceneConversions,
     unsigned(s.f7PrivateSnapshot!=nullptr)+
       unsigned(s.f7PreviousGpuSnapshot!=nullptr),
