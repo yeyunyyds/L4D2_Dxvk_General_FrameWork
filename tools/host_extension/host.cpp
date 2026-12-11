@@ -1157,10 +1157,26 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
   }else{
    retireF7SceneResources(s,true);
   }
-  if(s.f7PrivateSnapshot||s.f7CopyQuarantined)s.f7CopyDisabled=true;
+  // A retained scene snapshot is the EXPECTED ownership state until the
+  // exact stage's primary Present is confirmed. The legacy temporal path
+  // retired this snapshot immediately and must not disable scene-only mode.
+  const bool expectedSceneHold=f7SceneGpuConvertPilot&&
+    !s.f7CopyDisabled&&s.f7PrivateSnapshot&&
+    !s.f7PrivateSnapshot->gpuPending()&&
+    s.f7PendingGpuSerial==witness.serial;
+  if(s.f7CopyQuarantined||(s.f7PrivateSnapshot&&!expectedSceneHold))
+   s.f7CopyDisabled=true;
+  // Register the Present receipt EVEN WHILE the GPU owner is retained;
+  // otherwise AfterPresent never calls finishF7SceneAfterPresent(), leaving
+  // the pilot permanently stuck after the first successful copy.
   if(f7AdjacentMotionPilot&&!s.f7CopyDisabled&&
-     !s.f7PrivateSnapshot&&s.f7HasPreviousEngine)
+     (expectedSceneHold||!s.f7PrivateSnapshot)&&s.f7HasPreviousEngine){
    s.f7Adjacent.captured(s.generation,uid,witness.serial);
+   if(expectedSceneHold)std::fprintf(logFile,
+    "LDGF_F7_SCENE_AWAIT_PRESENT schema=1 device=%u generation=%u stage_uid=%u seq=%u source_serial=%llu private_owner_retained=1 receipt_registered=1 sdk_dispatch=0\\n",
+    s.id,s.generation,uid,sequence,
+    static_cast<unsigned long long>(witness.serial));
+  }
  }catch(const std::exception& e){
   const bool unsafe=s.f7PrivateSnapshot&&s.f7PrivateSnapshot->gpuPending();
   if(unsafe)s.f7CopyQuarantined=true;
