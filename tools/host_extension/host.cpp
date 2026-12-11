@@ -1443,10 +1443,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->f7PendingEngineUid=0;
   s->f7LastEpoch=0;s->f7LastSerial=0;
   // Quarantine any uncertain source owner instead of ever carrying it into Reset.
-  if(s->f7PrivateSnapshot||s->f7PreviousGpuSnapshot||s->f7SceneConverter) {
+  if(s->f7PrivateSnapshot||s->f7PreviousGpuSnapshot||s->f7SceneConverter||
+     s->f7PinnedOutput[0]||s->f7PinnedOutput[1]) {
    s->f7CopyQuarantined=true;
    s->f7PrivateSnapshot=nullptr;s->f7PreviousGpuSnapshot=nullptr;
-   s->f7SceneConverter=nullptr; // Quarantine through old device lifetime.
+   s->f7SceneConverter=nullptr;
+   s->f7PinnedOutput[0]=s->f7PinnedOutput[1]=nullptr;
+   s->f7PinnedOutputCount=s->f7OutputTailRemaining=0;
+   // Quarantine all uncertain ownership through old device lifetime.
   }
   retireTrialSnapshot(*s,true); // BeforeReset, VkDevice still live
   s->trialPendingValid=false;
@@ -1491,7 +1495,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
       s->f7Adjacent.rearmAfterSuccessfulReset(
        s->f7CopyAttempts,s->f7CopyDisabled||s->f7CopyQuarantined||
        s->f7PrivateSnapshot!=nullptr||
-       s->f7PreviousGpuSnapshot!=nullptr||s->f7SceneConverter!=nullptr);
+       s->f7PreviousGpuSnapshot!=nullptr||s->f7SceneConverter!=nullptr||
+      s->f7PinnedOutputCount!=0);
    std::fprintf(logFile,
     "LDGF_F7_ADJACENT_RESET schema=1 device=%u generation=%u uid=%u hr=%08x rearmed=%u attempted=%u disabled=%u quarantined=%u sdk_dispatch=0\n",
     s->id,s->generation,e->uid,
@@ -1588,6 +1593,45 @@ void WINAPI onEvent(const ldb_host::Event* e){
      unsigned(accepted),s->f7Adjacent.captures());
    }
 #endif
+   // Keep both source-detached GPU output images alive through two MORE
+   // validated primary Presents. This tests bounded consumer-window
+   // ownership without ever pretending an SDK lease was granted.
+   if(f7SceneGpuConvertPilot&&s->f7OutputTailRemaining&&
+      s->f7PinnedOutputCount==2u&&receipt.seen&&
+      receipt.producerSerial>s->f7PreviousGpuSerial){
+    const auto first=s->f7PinnedOutput[0]->outputs();
+    const auto second=s->f7PinnedOutput[1]->outputs();
+    const bool identity=receipt.backendOk&&receipt.ordered&&
+      receipt.stageComplete&&receipt.presentComplete&&
+      receipt.sameDepth&&receipt.sameExtent&&
+      first.fenceComplete&&second.fenceComplete&&
+      first.device==second.device&&first.queue==second.queue&&
+      first.width==second.width&&first.height==second.height&&
+      first.currentDepth&&first.motion&&second.currentDepth&&second.motion&&
+      s->f7PinnedOutput[0]->sceneSourcesDetached()&&
+      s->f7PinnedOutput[1]->sceneSourcesDetached();
+    if(!identity){
+     std::fprintf(logFile,
+      "LDGF_F7_OUTPUT_WINDOW_REFUSED schema=1 device=%u generation=%u present_uid=%u serial=%llu reason=present_or_output_identity sdk_dispatch=0\n",
+      s->id,s->generation,e->uid,
+      static_cast<unsigned long long>(receipt.producerSerial));
+     retireF7SceneResources(*s,true);
+    }else{
+     --s->f7OutputTailRemaining;
+     std::fprintf(logFile,
+      "LDGF_F7_OUTPUT_WINDOW schema=1 device=%u generation=%u present_uid=%u serial=%llu pinned_outputs=%u remaining=%u gpu_fence=1 sdk_lease=0 sdk_dispatch=0\n",
+      s->id,s->generation,e->uid,
+      static_cast<unsigned long long>(receipt.producerSerial),
+      s->f7PinnedOutputCount,s->f7OutputTailRemaining);
+     if(!s->f7OutputTailRemaining){
+      const uint32_t ownersBefore=s->f7PinnedOutputCount;
+      retireF7SceneResources(*s,true);
+      std::fprintf(logFile,
+       "LDGF_F7_OUTPUT_RETIRE schema=1 device=%u generation=%u present_uid=%u owners_before=%u owners_after=%u gpu_fence=1 sdk_lease=0 sdk_dispatch=0\n",
+       s->id,s->generation,e->uid,ownersBefore,s->f7PinnedOutputCount);
+     }
+    }
+   }
    if(receipt.seen)std::fprintf(logFile,
     "LDGF_F7_STAGE_PAIR schema=1 device=%u generation=%u stage_uid=%u present_uid=%u source_epoch=%u source_serial=%llu ordered=%u backend_ok=%u stage_complete=%u present_complete=%u same_color=%u same_depth=%u same_extent=%u same_formats=%u stage_authenticated=0 world_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
     s->id,receipt.hostGeneration,receipt.stageUid,receipt.presentUid,
