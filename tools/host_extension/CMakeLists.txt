@@ -121,3 +121,10 @@ add_executable(f7_camera_witness_test
 target_compile_features(f7_camera_witness_test PRIVATE cxx_std_17)
 target_compile_definitions(f7_camera_witness_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 set_property(TARGET f7_camera_witness_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# No graphics runtime: sparse, bounded CPU reprojection validation.
+add_executable(f7_sparse_reproject_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_f7_sparse_reproject_cases.cpp")
+target_compile_features(f7_sparse_reproject_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_sparse_reproject_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_sparse_reproject_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
