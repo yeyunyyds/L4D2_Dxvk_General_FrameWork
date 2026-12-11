@@ -1173,7 +1173,7 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
      (expectedSceneHold||!s.f7PrivateSnapshot)&&s.f7HasPreviousEngine){
    s.f7Adjacent.captured(s.generation,uid,witness.serial);
    if(expectedSceneHold)std::fprintf(logFile,
-    "LDGF_F7_SCENE_AWAIT_PRESENT schema=1 device=%u generation=%u stage_uid=%u seq=%u source_serial=%llu private_owner_retained=1 receipt_registered=1 sdk_dispatch=0\\n",
+    "LDGF_F7_SCENE_AWAIT_PRESENT schema=1 device=%u generation=%u stage_uid=%u seq=%u source_serial=%llu private_owner_retained=1 receipt_registered=1 sdk_dispatch=0\n",
     s.id,s.generation,uid,sequence,
     static_cast<unsigned long long>(witness.serial));
   }
