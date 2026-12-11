@@ -14,6 +14,7 @@
 #include "fsr_world_phase_audit.h"
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #include "fsr_phase_surface_probe.h"
+#include "fsr_live_binding_probe.h"
 #endif
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
@@ -84,6 +85,8 @@ struct State {
  IDirect3DDevice9* phaseDevice=nullptr; // borrowed identity, never AddRef
  uint32_t phaseSurfaceCalls=0,phaseLastView=0;
  uint64_t phaseLastFrame=0;
+ ldgf_live_binding::Gate liveBinding;
+
 #endif
 #endif
 #if defined(LDGF_HOST_FSR_ASYNC_PRESENT)
@@ -149,6 +152,19 @@ bool requestedWorldPhaseAudit() noexcept {
 #endif
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 bool phaseSurfacePilot=false;
+bool liveBindingPilot=false;
+bool requestedLiveBindingPilot() noexcept {
+ // Explicit opt-in from the same adjacent research-only INI as UID receipts.
+ // Strictly default OFF; never enable with a producer-provided phase claim.
+ wchar_t path[32768]{};
+ const DWORD len=GetModuleFileNameW(module,path,32768);
+ if(!len||len>=32768)return false;
+ wchar_t* slash=wcsrchr(path,L'\\');
+ if(!slash||wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
+                     L"hostplugin.ini")!=0)return false;
+ return GetPrivateProfileIntW(L"LDGF",L"LiveBindingProbe",0,path)==1u;
+}
+
 bool requestedPhaseSurfacePilot() noexcept {
  wchar_t v[3]{};
  const DWORD n=GetEnvironmentVariableW(
@@ -668,6 +684,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(liveBindingPilot)std::fprintf(logFile,
+   "LDGF_LIVE_BINDING_STOP schema=1 device=%u generation=%u sampled=%u complete=%u changed_depth=%u world_verified=0 prehud_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+   s->id,s->generation,s->liveBinding.sampled(),
+   s->liveBinding.complete(),s->liveBinding.changedDepth());
   if(phaseSurfacePilot)std::fprintf(logFile,
    "LDGF_WORLD_SURFACE_STOP device=%u host_generation=%u calls=%u samples=%u complete_pairs=%u invalid=%u world_render_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
    s->id,s->generation,s->phaseSurfaceCalls,
@@ -738,6 +758,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   s->phaseAudit.reset();
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(liveBindingPilot)std::fprintf(logFile,
+   "LDGF_LIVE_BINDING_STOP schema=1 device=%u generation=%u sampled=%u complete=%u changed_depth=%u world_verified=0 prehud_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+   s->id,s->generation,s->liveBinding.sampled(),
+   s->liveBinding.complete(),s->liveBinding.changedDepth());
+  s->liveBinding.reset();
   s->phaseSurface.reset();
   s->phaseSurfaceCalls=s->phaseLastView=0;s->phaseLastFrame=0;
   s->phaseDevice=e->device;
@@ -752,6 +777,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(!primary(*e))break;
   if(s->before){++s->orphan;clearHistory(*s);}
   s->before=true;s->lastBefore=e->uid;
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(liveBindingPilot&&s->phaseDevice==e->device&&
+     s->liveBinding.wantsCamera(s->generation,s->view)==false){
+   // Only take a Present snapshot if a preceding game Camera was sampled.
+   if(s->liveBinding.hasPendingCamera(s->generation,s->view))
+    s->liveBinding.before(s->generation,s->view,e->uid,
+                          readBoundPhasePair(e->device));
+  }
+#endif
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   if(worldPhaseAuditPilot){
    const bool candidate=s->phaseAudit.beforePresent(e->uid);
@@ -790,6 +824,24 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(s->trialSnapshotPoisoned)retireTrialSnapshot(*s,true);
 #endif
   const bool ordered=s->before&&s->lastBefore==e->uid;
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(liveBindingPilot){
+   const auto receipt=s->liveBinding.after(
+     s->generation,s->view,e->uid,e->result==S_OK&&ordered);
+   if(receipt.sampled){
+    std::fprintf(logFile,
+     "LDGF_LIVE_BINDING schema=1 device=%u generation=%u view=%u camera_uid=%u present_uid=%u ordered=%u backend_ok=%u camera_color=%u camera_depth=%u present_color=%u present_depth=%u complete=%u same_color=%u same_depth=%u same_extent=%u same_formats=%u same_layouts=%u camera_authenticated=0 world_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+     s->id,receipt.generation,receipt.view,receipt.cameraUid,
+     receipt.presentUid,unsigned(receipt.ordered),unsigned(receipt.backendOk),
+     unsigned(receipt.cameraColor),unsigned(receipt.cameraDepth),
+     unsigned(receipt.presentColor),unsigned(receipt.presentDepth),
+     unsigned(receipt.complete),unsigned(receipt.sameColor),
+     unsigned(receipt.sameDepth),unsigned(receipt.sameExtent),
+     unsigned(receipt.sameFormats),unsigned(receipt.sameLayouts));
+    std::fflush(logFile);
+   }
+  }
+#endif
 #if defined(LDGF_HOST_WIRE_PRESENT)
   if(wirePresentPilot){
    if(s->wireSeen<0xffffffffu)++s->wireSeen;
@@ -1195,6 +1247,10 @@ bool openLog(){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
  phaseSurfacePilot=worldPhaseAuditPilot&&
     requestedPhaseSurfacePilot();
+ liveBindingPilot=requestedLiveBindingPilot()&&!syncDepthPilot;
+ std::fprintf(logFile,
+  "LDGF_LIVE_BINDING_CONFIG schema=1 compiled=1 enabled=%u max_pairs=24 camera_authenticated=0 world_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+  unsigned(liveBindingPilot));
  std::fprintf(logFile,
   "LDGF_WORLD_SURFACE_CONFIG compiled=1 enabled=%u max_samples=24 interop=readonly producer_authenticated=0 world_render_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
   unsigned(phaseSurfacePilot));
@@ -1305,6 +1361,12 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   if(!ldgf_bridge::camera(m->data,m->bytes,c)||c.view<s->view){++s->rejected;return;}
   if(s->view!=c.view)s->currentPose.clear();
   s->view=c.view;++s->cameras;++s->cameraSince;
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(liveBindingPilot&&s->phaseDevice==m->device&&
+     s->liveBinding.wantsCamera(s->generation,c.view))
+   s->liveBinding.camera(s->generation,c.view,m->uid,
+                         readBoundPhasePair(m->device));
+#endif
   s->observedViews.camera(c,m->uid);
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   if(worldPhaseAuditPilot)

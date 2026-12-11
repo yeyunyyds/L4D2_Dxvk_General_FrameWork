@@ -91,6 +91,9 @@ on:
       - 'tests/semantic_fsr_observed_warmup_cases.cpp'
       - 'tests/semantic_fsr_world_phase_audit_cases.cpp'
       - 'tests/semantic_fsr_phase_surface_cases.cpp'
+      - 'tests/semantic_fsr_live_binding_cases.cpp'
+      - 'tools/host_extension/fsr_live_binding_probe.h'
+      - 'tools/host_extension/hostplugin.ini'
       - 'scripts/verify_ldgf_world_phase.py'
       - 'scripts/verify_ldgf_phase_surfaces.py'
       - 'tests/test_verify_ldgf_world_phase.py'
@@ -178,6 +181,10 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -pedantic -Werror tests/semantic_fsr_phase_surface_cases.cpp -o /tmp/ldgf-phase-surfaces
           /tmp/ldgf-phase-surfaces
+      - name: Refuse false world proof from genuine Camera-to-Present binding identity
+        run: |
+          g++ -std=c++17 -Wall -Wextra -pedantic -Werror tests/semantic_fsr_live_binding_cases.cpp -o /tmp/ldgf-live-binding
+          /tmp/ldgf-live-binding
       - name: Verify bound native phase surface metadata and refuse false GPU authority
         run: python -m unittest discover -s tests -p test_verify_ldgf_phase_surfaces.py -v
       - name: Distinguish real field phase producer gaps from unqualified native D3D9 depth observations
@@ -822,11 +829,13 @@ jobs:
             & "$dir/host_extension_test.exe" $dll
             if ($LASTEXITCODE -ne 0) { throw 'Host ABI fixture failed with INI enabled' }
             if (-not (Select-String -Path $log -SimpleMatch 'LDGF_HOST_WIRE_CONFIG schema=1 compiled=1 enabled=1 ' -Quiet)) { throw 'Host INI did not enable UID3 wire observation' }
-            Set-Content -Path $ini -Value @('[LDGF]','WirePresent=0') -Encoding ascii
+            if (-not (Select-String -Path $log -SimpleMatch 'LDGF_LIVE_BINDING_CONFIG schema=1 compiled=1 enabled=1 ' -Quiet)) { throw 'Host INI did not enable bounded live Camera-to-Present bindings' }
+            Set-Content -Path $ini -Value @('[LDGF]','WirePresent=0','LiveBindingProbe=0') -Encoding ascii
             $env:LDGF_HOST_WIRE_PRESENT='1'
             & "$dir/host_extension_test.exe" $dll
             if ($LASTEXITCODE -ne 0) { throw 'Host ABI fixture failed with INI disabled' }
             if (-not (Select-String -Path $log -SimpleMatch 'LDGF_HOST_WIRE_CONFIG schema=1 compiled=1 enabled=0 ' -Quiet)) { throw 'Host INI did not override legacy environment setting' }
+            if (-not (Select-String -Path $log -SimpleMatch 'LDGF_LIVE_BINDING_CONFIG schema=1 compiled=1 enabled=0 ' -Quiet)) { throw 'Host live binding probe was not disabled by INI' }
             Remove-Item $ini -Force
             & "$dir/host_extension_test.exe" $dll
             if ($LASTEXITCODE -ne 0) { throw 'Host ABI fixture failed with environment fallback' }
