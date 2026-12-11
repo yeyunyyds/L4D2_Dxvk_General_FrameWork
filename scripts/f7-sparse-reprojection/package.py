@@ -10,7 +10,7 @@ def check(blob,arch,marker):
   raise ValueError('wrong platform or missing research marker')
 def main():
  p=argparse.ArgumentParser()
- for key in ('plugin','host','ini','out'):p.add_argument('--'+key,required=True,type=Path)
+ for key in ('plugin','host','ini','minhook-license','out'):p.add_argument('--'+key,required=True,type=Path)
  a=p.parse_args()
  prod=a.plugin.read_bytes();host=a.host.read_bytes();ini=a.ini.read_bytes()
  check(prod,0x14c,b'LDGF_F7_ENGINE_CAMERA_BIND schema=1')
@@ -24,7 +24,8 @@ def main():
   'bin/.l4d2bridge/HostPlugins/LDBHostExtension.dll':host,
   'bin/.l4d2bridge/HostPlugins/hostplugin.ini':ini,
   'README-F7-SPARSE-REPROJECT.txt':(ROOT/'scripts/f7-sparse-reprojection/README.txt').read_bytes(),
-  'Licenses/LDGF-LICENSE':(ROOT/'LICENSE').read_bytes()
+  'Licenses/LDGF-LICENSE':(ROOT/'LICENSE').read_bytes(),
+  'Licenses/MinHook-LICENSE':a.minhook_license.read_bytes()
  }
  files['SHA256SUMS.txt']=('\n'.join(hashlib.sha256(b).hexdigest()+'  '+n for n,b in sorted(files.items()))+'\n').encode()
  a.out.parent.mkdir(parents=True,exist_ok=True)

@@ -74,7 +74,7 @@ jobs:
         shell: pwsh
         run: |
           Expand-Archive -LiteralPath build/producer/LDGF-F7-Native-Engine-Camera-ONE-ZIP.zip -DestinationPath build/previous -Force
-          python scripts/f7-sparse-reprojection/package.py --plugin build/previous/bin/neko/plugins/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --ini tools/host_extension/hostplugin.ini --out build/LDGF-F7-Sparse-Reprojection-ONE-ZIP.zip
+          python scripts/f7-sparse-reprojection/package.py --plugin build/previous/bin/neko/plugins/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/previous/Licenses/MinHook-LICENSE --out build/LDGF-F7-Sparse-Reprojection-ONE-ZIP.zip
           if($LASTEXITCODE -ne 0){throw 'F7 GPU archive validation failed'}
       - uses: actions/upload-artifact@v4
         with:
