@@ -751,6 +751,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(liveBindingPilot)std::fprintf(logFile,
+   "LDGF_LIVE_BINDING_STOP schema=1 device=%u generation=%u sampled=%u complete=%u changed_depth=%u world_verified=0 prehud_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+   s->id,s->generation,s->liveBinding.sampled(),
+   s->liveBinding.complete(),s->liveBinding.changedDepth());
   if(phaseSurfacePilot)std::fprintf(logFile,
    "LDGF_WORLD_SURFACE_STOP device=%u host_generation=%u calls=%u samples=%u complete_pairs=%u invalid=%u world_render_verified=0 prehud_verified=0 depth_pixels_verified=0 gpu_lease=0 sdk_dispatch=0\n",
    s->id,s->generation,s->phaseSurfaceCalls,
@@ -794,10 +798,6 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   s->phaseAudit.reset();
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
-  if(liveBindingPilot)std::fprintf(logFile,
-   "LDGF_LIVE_BINDING_STOP schema=1 device=%u generation=%u sampled=%u complete=%u changed_depth=%u world_verified=0 prehud_verified=0 gpu_lease=0 sdk_dispatch=0\n",
-   s->id,s->generation,s->liveBinding.sampled(),
-   s->liveBinding.complete(),s->liveBinding.changedDepth());
   s->liveBinding.reset();
   s->phaseSurface.reset();
   s->phaseSurfaceCalls=s->phaseLastView=0;s->phaseLastFrame=0;
