@@ -99,6 +99,7 @@ struct State {
  uint32_t f7CopyAttempts=0,f7CopySuccess=0;
  uint32_t f7LastEpoch=0;
  uint64_t f7LastSerial=0;
+ uint32_t f7LastSourceThread=0,f7LastSourceWidth=0,f7LastSourceHeight=0;
  bool f7CopyQuarantined=false,f7CopyDisabled=false,f7HasPrevious=false;
  ldgf_f7_pixels::Summary f7Previous{};
  bool f7HasPreviousCamera=false;
@@ -746,6 +747,17 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
  // Only compare ordered callbacks from the same producer epoch. The x86
  // producer already spaces observations by at least 45 valid main scenes.
  if(f7AdjacentMotionPilot){
+  if(s.f7CopyAttempts>0&&
+     (s.f7LastEpoch!=witness.epoch||
+      s.f7LastSourceThread!=witness.thread||
+      s.f7LastSourceWidth!=witness.width||
+      s.f7LastSourceHeight!=witness.height)){
+   s.f7CopyDisabled=true;s.f7Adjacent.stop();
+   std::fprintf(logFile,
+    "LDGF_F7_ADJACENT_REFUSED schema=1 device=%u generation=%u uid=%u reason=source_epoch_thread_extent_changed no_gpu_copy=1 sdk_dispatch=0\n",
+    s.id,s.generation,uid);
+   return;
+  }
   const auto decision=s.f7Adjacent.inspect(
    s.generation,uid,witness.serial,s.frames);
   if(decision!=ldgf_f7_adjacent::Reason::First&&
@@ -764,6 +776,9 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
  ++s.f7CopyAttempts; // Mark before first native/D3D9 operation.
  s.f7LastEpoch=witness.epoch;
  s.f7LastSerial=witness.serial;
+ s.f7LastSourceThread=witness.thread;
+ s.f7LastSourceWidth=witness.width;
+ s.f7LastSourceHeight=witness.height;
  const uint32_t sequence=s.f7CopyAttempts;
  // Independent F7 producer's type 9 must precede THIS type 8 on the same
  // producer serial/thread/extent, not an earlier Studio camera observation.

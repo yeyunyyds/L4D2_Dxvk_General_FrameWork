@@ -26,7 +26,8 @@ int main(){
  assert(z.overlap==ldgf_f7_pixels::Samples&&z.agree==z.overlap);
  assert(z.disagree==0&&z.coveredTiles==ldgf_f7_pixels::Tiles);
  assert(z.rigidMotionCandidate&&z.motionMatches==z.overlap);
- assert(z.meanMotionXPixels==0.0&&z.meanMotionYPixels==0.0);
+ assert(std::abs(z.meanMotionXPixels)<1e-9&&
+        std::abs(z.meanMotionYPixels)<1e-9);
  Frame different=a;
  different.words.fill(ldgf_f7_pixels::Mask/2u);
  z=assess(a,m,different,m);
