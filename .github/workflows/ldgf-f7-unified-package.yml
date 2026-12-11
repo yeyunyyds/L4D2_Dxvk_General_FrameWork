@@ -1,0 +1,55 @@
+name: One-piece LDGF F7 research bundle (no rebuild)
+on:
+  push:
+    branches: [research/ldgf-f7-unified-package]
+    paths:
+      - '.github/workflows/ldgf-f7-unified-package.yml'
+      - 'scripts/f7-unified/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package-only:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Known successful builds; don't build Studio, seven Host variants,
+      # shaders, DXVK or unchanged DangoMusic sources again.
+      - name: Obtain tested x64 Host PhaseSurface artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ldgf-host-async-present-research-not-release
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          github-token: ${{ github.token }}
+          path: build/input-host
+      - name: Obtain tested x86 F7 DangoMusic research artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: DangoMusic-LDGF-F7-stage-witness-x86-RESEARCH-ONLY
+          repository: yeyunyyds/LDBDangoMusic
+          run-id: 48705874606
+          github-token: ${{ github.token }}
+          path: build/input-dango
+      - name: Fetch exact DangoMusic licensing notices
+        run: |
+          mkdir -p build/input-dango-license
+          for file in LICENSE NOTICE.md DISCLAIMER.md; do
+            curl --fail --silent --show-error --location --retry 2 \
+              "https://raw.githubusercontent.com/yeyunyyds/LDBDangoMusic/8d17c92b2bf87fe6353a9075ff14d49780432b66/$file" \
+              -o "build/input-dango-license/$file"
+          done
+      - name: Verify machine architectures and package one installable ZIP
+        run: |
+          python3 scripts/f7-unified/package.py \
+            --dango build/input-dango/L4D2DangoMusic.dll \
+            --host build/input-host/HostPluginsPhaseSurface/LDBHostExtension.dll \
+            --ini build/input-host/HostPluginsPhaseSurface/hostplugin.ini \
+            --license-dir build/input-dango-license \
+            --out build/LDGF-F7-Combined-Research-ONE-ZIP.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-F7-Combined-Research-ONE-ZIP
+          path: build/LDGF-F7-Combined-Research-ONE-ZIP.zip
+          if-no-files-found: error
