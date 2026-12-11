@@ -565,6 +565,19 @@ public:
   pending=false;return true;
  }
  bool gpuPending() const noexcept {return pending;}
+ // The output images may outlive BOTH source snapshots only after the final
+ // fenced sample completes and borrowed source VkImageViews are destroyed.
+ // Never destroy a source VkImage while the converter still owns its view.
+ bool detachCompletedSceneSources() noexcept {
+  if(!sceneOnly||!completed||pending||!device||!vkDestroyImageView)
+   return false;
+  if(sourcePrevious){vkDestroyImageView(device,sourcePrevious,nullptr);sourcePrevious=nullptr;}
+  if(sourceCurrent){vkDestroyImageView(device,sourceCurrent,nullptr);sourceCurrent=nullptr;}
+  return !sourcePrevious&&!sourceCurrent;
+ }
+ bool sceneSourcesDetached() const noexcept {
+  return sceneOnly&&completed&&!pending&&!sourcePrevious&&!sourceCurrent;
+ }
  Converter()=default;
  Converter(const Converter&)=delete;
  Converter& operator=(const Converter&)=delete;
