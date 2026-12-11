@@ -1056,9 +1056,60 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
     "LDGF_F7_DEPTH_PIXELS_REFUSED schema=2 device=%u generation=%u uid=%u seq=%u reason=%s gpu_copy_submitted=1 no_retry=1 sdk_dispatch=0\n",
     s.id,s.generation,uid,sequence,err.what());
   }
-  // Last use of both private images and staging memory is this bounded
-  // CPU readback. Return immediately, no retained GPU owner across frames.
-  retireF7PrivateSnapshot(s,true);
+  if(f7SceneGpuConvertPilot&&!s.f7CopyDisabled){
+   try{
+    ldgf_depth::require(nativeReady&&nonidentity,
+                        "F7 scene conversion missing exact-stage camera");
+    ldgf_depth::require(s.f7PrivateSnapshot&&!s.f7PrivateSnapshot->gpuPending(),
+                        "F7 current private snapshot unavailable");
+    if(sequence>1u){
+     ldgf_depth::require(s.f7PreviousGpuSnapshot&&
+                         !s.f7PreviousGpuSnapshot->gpuPending()&&
+                         !s.f7SceneConverter,
+                         "F7 previous private snapshot unavailable");
+     s.f7SceneConverter=new ldgf_fsr_convert::Converter;
+     const auto converted=s.f7SceneConverter->runSceneOnly(
+        device,s.f7PreviousGpuSnapshot->resources(),
+        s.f7PrivateSnapshot->resources(),s.f7PreviousGpuClip.data(),
+        nativeObs.projection.data());
+     ldgf_depth::require(converted.shaderCompleted&&converted.historyUsed&&
+                         !s.f7SceneConverter->gpuPending(),
+                         "F7 scene GPU conversion was not fully fenced");
+     std::fprintf(logFile,
+      "LDGF_F7_SCENE_GPU_CONVERT schema=1 device=%u generation=%u uid=%u seq=%u prior_serial=%llu serial=%llu width=%u height=%u private_depth_r32f=1 private_motion_rg32f=1 shader_fenced=1 scene_only=1 hud_verified=0 dynamic_motion=0 fsr3_dispatch=0\n",
+      s.id,s.generation,uid,sequence,
+      static_cast<unsigned long long>(witness.serial-1),
+      static_cast<unsigned long long>(witness.serial),
+      converted.width,converted.height);
+     delete s.f7SceneConverter;s.f7SceneConverter=nullptr;
+     delete s.f7PreviousGpuSnapshot;s.f7PreviousGpuSnapshot=nullptr;
+    }
+    // Explicit ownership transfer; never copy native Vulkan RAII owners.
+    s.f7PreviousGpuSnapshot=s.f7PrivateSnapshot;
+    s.f7PrivateSnapshot=nullptr;
+    s.f7PreviousGpuClip=nativeObs.projection;
+    std::fprintf(logFile,
+     "LDGF_F7_SCENE_HOLD schema=1 device=%u generation=%u uid=%u seq=%u gpu_owners=1 fence=1 source_returned=1 awaiting_primary_present=1 sdk_dispatch=0\n",
+     s.id,s.generation,uid,sequence);
+   }catch(const std::exception& err){
+    s.f7CopyDisabled=true;s.f7Adjacent.stop();
+    std::fprintf(logFile,
+     "LDGF_F7_SCENE_REFUSED schema=1 device=%u generation=%u uid=%u seq=%u reason=%s no_retry=1 sdk_dispatch=0\n",
+     s.id,s.generation,uid,sequence,err.what());
+    retireF7SceneResources(s,true);
+   }catch(...){
+    s.f7CopyDisabled=true;s.f7Adjacent.stop();
+    std::fprintf(logFile,
+     "LDGF_F7_SCENE_REFUSED schema=1 device=%u generation=%u uid=%u seq=%u reason=unknown no_retry=1 sdk_dispatch=0\n",
+     s.id,s.generation,uid,sequence);
+    retireF7SceneResources(s,true);
+   }
+  }else if(!f7SceneGpuConvertPilot){
+   // Legacy diagnostic leaves no GPU owner across F7 frames.
+   retireF7PrivateSnapshot(s,true);
+  }else if(s.f7CopyDisabled){
+   retireF7SceneResources(s,true);
+  }
   if(s.f7PrivateSnapshot||s.f7CopyQuarantined)s.f7CopyDisabled=true;
   if(f7AdjacentMotionPilot&&!s.f7CopyDisabled&&
      !s.f7PrivateSnapshot&&s.f7HasPreviousEngine)
