@@ -16,6 +16,7 @@
 #include "fsr_phase_surface_probe.h"
 #include "fsr_live_binding_probe.h"
 #include "fsr_f7_stage_probe.h"
+#include "../../integration/host_extension/f7_camera_witness.h"
 #include "fsr_f7_metadata_gate.h"
 #include "fsr_f7_camera_audit.h"
 #endif
@@ -100,6 +101,10 @@ struct State {
  ldgf_f7_pixels::Summary f7Previous{};
  bool f7HasPreviousCamera=false;
  ldgf_f7_camera::Observation f7PreviousCamera{};
+ ldgf_bridge::F7EngineCameraWitness f7PendingEngineCamera{};
+ uint32_t f7PendingEngineUid=0;
+ bool f7PendingEngine=false,f7HasPreviousEngine=false;
+ ldgf_f7_camera::Observation f7PreviousEngine{};
 #endif
 
 #endif
@@ -733,6 +738,50 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
  s.f7LastEpoch=witness.epoch;
  s.f7LastSerial=witness.serial;
  const uint32_t sequence=s.f7CopyAttempts;
+ // Independent F7 producer's type 9 must precede THIS type 8 on the same
+ // producer serial/thread/extent, not an earlier Studio camera observation.
+ const auto& native=s.f7PendingEngineCamera;
+ const bool wireMatch=s.f7PendingEngine&&
+   s.f7PendingEngineUid<uid&&uid-s.f7PendingEngineUid<=4u&&
+   native.epoch==witness.epoch&&native.serial==witness.serial&&
+   native.thread==witness.thread&&native.width==witness.width&&
+   native.height==witness.height;
+ const bool nativeReady=wireMatch&&
+   native.status==ldgf_bridge::F7EngineCameraReady;
+ ldgf_f7_camera::Observation nativeObs{};
+ if(nativeReady){
+  nativeObs.viewRead=nativeObs.projectionRead=true;
+  std::memcpy(nativeObs.view.data(),native.worldToView,sizeof(native.worldToView));
+  std::memcpy(nativeObs.projection.data(),native.worldToScreen,sizeof(native.worldToScreen));
+ }
+ const auto nativeQuality=ldgf_f7_camera::evaluate(nativeObs);
+ const bool nonidentity=nativeReady&&nativeQuality.viewFinite&&
+   nativeQuality.projectionFinite&&
+   !nativeQuality.viewIdentity&&!nativeQuality.projectionIdentity;
+ ldgf_f7_camera::Delta nativeDelta{};
+ if(nativeReady&&s.f7HasPreviousEngine)
+  nativeDelta=ldgf_f7_camera::compare(s.f7PreviousEngine,nativeObs);
+ if(f7CameraAuditPilot){
+  std::fprintf(logFile,
+   "LDGF_F7_ENGINE_CAMERA_SAMPLE schema=1 device=%u generation=%u uid=%u seq=%u wire_matched=%u wire_uid_gap=%u engine_status=%u candidate_ready=%u finite=%u nonidentity=%u view_hash=%08x world_to_screen_hash=%08x exact_stage_serial=%llu real_shader_camera_verified=0 gpu_lease=0 sdk_dispatch=0\n",
+   s.id,s.generation,uid,sequence,unsigned(wireMatch),
+   wireMatch?uid-s.f7PendingEngineUid:0u,
+   wireMatch?native.status:0u,unsigned(nativeReady),
+   unsigned(nativeQuality.viewFinite&&nativeQuality.projectionFinite),
+   unsigned(nonidentity),nativeQuality.viewDigest,
+   nativeQuality.projectionDigest,
+   static_cast<unsigned long long>(witness.serial));
+  if(nativeReady&&s.f7HasPreviousEngine)
+   std::fprintf(logFile,
+    "LDGF_F7_ENGINE_CAMERA_DELTA schema=1 uid=%u seq=%u comparable=%u engine_view_changed=%u engine_screen_changed=%u engine_view_delta=%.7g engine_screen_delta=%.7g geometry_certified=0 sdk_dispatch=0\n",
+    uid,sequence,unsigned(nativeDelta.comparable),
+    unsigned(nativeDelta.viewChanged),unsigned(nativeDelta.projectionChanged),
+    double(nativeDelta.viewMaxAbsolute),
+    double(nativeDelta.projectionMaxAbsolute));
+ }
+ // Consume even failed camera metadata. It can NEVER be used on a later
+ // F7 message, even if that message has a different producer serial.
+ s.f7PendingEngine=false;
  // D3D9 fixed-function state is merely a CANDIDATE for the shader camera.
  // It is sampled on exactly the same Host command boundary as the F7 copy.
  ldgf_f7_camera::Observation camera{};
@@ -859,6 +908,18 @@ void tryF7TemporalGpuCopy(State& s,IDirect3DDevice9* device,uint32_t uid,
               depthDelta.changedMeanTiles==0&&
               depthDelta.changedCoverageTiles==0));
    }
+   if(f7CameraAuditPilot&&nativeReady){
+    if(s.f7HasPreviousEngine){
+     const auto dd=ldgf_f7_pixels::compare(s.f7Previous,stats);
+     std::fprintf(logFile,
+      "LDGF_F7_ENGINE_DEPTH_CORRELATION schema=1 uid=%u seq=%u camera_comparable=%u engine_view_changed=%u engine_screen_changed=%u depth_mean_changed_tiles=%u depth_coverage_changed_tiles=%u candidate_camera_only=1 world_geometry_verified=0 motion_vectors=0 sdk_dispatch=0\n",
+      uid,sequence,unsigned(nativeDelta.comparable),
+      unsigned(nativeDelta.viewChanged),
+      unsigned(nativeDelta.projectionChanged),
+      dd.changedMeanTiles,dd.changedCoverageTiles);
+    }
+    s.f7PreviousEngine=nativeObs;s.f7HasPreviousEngine=true;
+   }else s.f7HasPreviousEngine=false;
    s.f7Previous=stats;
    s.f7HasPrevious=true;
    if(f7CameraAuditPilot){
@@ -1097,6 +1158,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
   retireF7PrivateSnapshot(*s,true); // Active generation; previous copy already fenced.
   s->f7HasPrevious=false; // Never compare depth summaries across Reset.
   s->f7HasPreviousCamera=false;
+  s->f7HasPreviousEngine=false;
+  s->f7PendingEngine=false;
+  s->f7PendingEngineUid=0;
   s->f7LastEpoch=0;s->f7LastSerial=0;
   // Quarantine any uncertain source owner instead of ever carrying it into Reset.
   if(s->f7PrivateSnapshot) {
@@ -1767,6 +1831,21 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   return;
  }
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+ if(m->type==ldgf_bridge::F7EngineCameraType){
+  ldgf_bridge::F7EngineCameraWitness native{};
+  if(!ldgf_bridge::f7Camera(m->data,m->bytes,native)||
+     !f7StagePilot||m->device!=s->phaseDevice){
+   ++s->rejected;return;
+  }
+  // Store only one valid, exact-serial predecessor; a bad packet never
+  // falls through to a previous, otherwise-stale engine camera.
+  s->f7PendingEngineCamera=native;
+  s->f7PendingEngineUid=m->uid;
+  s->f7PendingEngine=true;
+  return;
+ }
+#endif
  if(m->type==ldgf_bridge::F7StageType){
   ldgf_bridge::F7StageWitness f{};
   if(!ldgf_bridge::f7Stage(m->data,m->bytes,f)){
