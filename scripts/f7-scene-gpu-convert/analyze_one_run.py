@@ -207,7 +207,7 @@ def self_test():
     assert not assess(prefix.replace("source_views_detached=1", "source_views_detached=0", 1))["single_run_accepted"]
     assert not assess(prefix.replace("fingerprints_matched=2", "fingerprints_matched=1", 1))["single_run_accepted"]
     assert not assess(prefix.replace("LDGF_F7_GPU_CONSUME present_uid=104", "LDGF_F7_GPU_CONSUMER_REFUSED present_uid=104", 1))["single_run_accepted"]
-    assert not assess(prefix.replace("LDGF_F7_OUTPUT_WINDOW serial=5", "LDGF_F7_OUTPUT_WINDOW serial=7", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("serial=5 pinned_outputs=2 remaining=0", "serial=7 pinned_outputs=2 remaining=0", 1))["single_run_accepted"]
     assert not assess(prefix.replace("LDGF_F7_OUTPUT_RETIRE", "LDGF_F7_OUTPUT_MISSING_RETIRE", 1))["single_run_accepted"]
     # Regression: first GPU hold without Present receipt registration is a stall.
     assert not assess(prefix.replace(
