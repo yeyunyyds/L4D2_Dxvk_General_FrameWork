@@ -1602,6 +1602,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
     const auto first=s->f7PinnedOutput[0]->outputs();
     const auto second=s->f7PinnedOutput[1]->outputs();
     const bool identity=receipt.backendOk&&receipt.ordered&&
+      receipt.hostGeneration==s->generation&&
+      receipt.producerSerial==s->f7PreviousGpuSerial+
+       (3u-s->f7OutputTailRemaining)&&
       receipt.stageComplete&&receipt.presentComplete&&
       receipt.sameDepth&&receipt.sameExtent&&
       first.fenceComplete&&second.fenceComplete&&
