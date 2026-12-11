@@ -1,4 +1,4 @@
-LDGF F7 PRIVATE GPU OUTPUT OWNERSHIP WINDOW, OFFLINE RESEARCH
+LDGF F7 INDEPENDENT GPU OUTPUT CONSUMER, OFFLINE RESEARCH
 =================================================================
 
 This is an EXPERIMENTAL independent LDGF F7 x86 + x64 Host package.
@@ -21,7 +21,7 @@ be HDR16F, and NO overlay/HUD/near-protection work is performed.
 After the GPU fence AND readback, the converter destroys both borrowed
 SOURCE-image views, leaving R32F and RG32F output allocations alive.
 Two independent GPU output owners remain pinned across the NEXT TWO
-valid primary Presents (source serials 4 and 5), then retire safely.
+valid primary Presents (source serials 4 and 5). An INDEPENDENT\nVulkan command pool/queue submission reads both pinned depth-motion\npairs on each later Present, fences its 38,400-byte bounded staging\ncopy, and compares the original byte fingerprints. The consumer must\nretire before its source output images. This is NOT FSR SDK dispatch.
 This is bounded private ownership only; NOT an SDK consumer lease.
 Reset, lost continuity, or fence timeout fails closed and quarantines
 any potentially in-flight resources. No SDK dispatch or Present injection.
@@ -35,12 +35,12 @@ Expected LDGFHost.log evidence:
  LDGF_F7_OUTPUT_PIN ... seq=2,3 source_views_detached=1
  LDGF_F7_SCENE_COMPLETE ... paired=3 conversions=2
  LDGF_F7_OUTPUT_WINDOW_READY ... pinned_outputs=2
- LDGF_F7_OUTPUT_WINDOW ... serial=4,5 remaining=1,0
+ LDGF_F7_GPU_CONSUME ... serial=4,5 outputs=2 fingerprints_matched=2\n LDGF_F7_OUTPUT_WINDOW ... serial=4,5 remaining=1,0
  LDGF_F7_OUTPUT_RETIRE ... owners_before=2 owners_after=0
 
 On failure:
  LDGF_F7_SCENE_REFUSED ... no_retry=1
- LDGF_F7_SCENE_QUARANTINE ... pending=1
+ LDGF_F7_SCENE_QUARANTINE ... pending=1\n LDGF_F7_GPU_CONSUMER_REFUSED ... reason=...
 Never assume a timeout or partial log means success.
 
 Important: three native GPU copies plus two compute conversions can
@@ -53,7 +53,7 @@ One session now checks stage/Present pairing, three native GPU copies,
 two scene-only compute conversions, two private 19,200-byte R32F/RG32F
 output readbacks, source D24 depth agreement, camera-only motion and
 GPU source-view detachment, two surviving GPU output allocations across
-two later ordered Presents, and their final retirement. One launch tests
+two actual later Vulkan consumer submissions, 4 image reads per Present,\nexact bounded output fingerprints, and final consumer-first retirement. One launch tests
 all nodes rather than repeating separate isolated experiments.
 
 After the experiment, from the extracted research ZIP directory run:
