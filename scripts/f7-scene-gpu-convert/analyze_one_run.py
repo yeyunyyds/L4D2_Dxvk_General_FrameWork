@@ -133,10 +133,19 @@ def assess(raw: str) -> dict:
            window_serials==[4,5] and
            [_int(x,"remaining") for x in window]==[1,0],
            f"Output owners preserved through exact later primary Presents {window_serials}")
+    colors = ev.get("LDGF_F7_SCENE_COLOR_PIN", [])
+    color_seqs = {_int(x,"seq") for x in colors if
+        _int(x,"hdr16f_source")==1 and
+        _int(x,"private_rgba8_pair")==1 and
+        _int(x,"clamped_not_tonemapped")==1 and
+        _int(x,"gpu_fenced")==1 and _int(x,"sdk_dispatch")==0}
+    result("private_scene_color_inputs",color_seqs=={2,3},
+           f"Independent HDR16F->RGBA8 private GPU color candidates: {sorted(color_seqs)}")
     consumer = ev.get("LDGF_F7_GPU_CONSUME", [])
     consumer_by_serial = {_int(x,"serial"):x for x in consumer
-        if _int(x,"outputs")==2 and _int(x,"gpu_reads")==4 and
-           _int(x,"bytes")==38400 and _int(x,"motion_invalid")==0 and
+        if _int(x,"outputs")==2 and _int(x,"gpu_reads")==8 and
+           _int(x,"bytes")==64000 and _int(x,"motion_invalid")==0 and
+           _int(x,"color_samples")==6400 and _int(x,"color_nonzero")>0 and
            _int(x,"fingerprints_matched")==2 and
            _int(x,"gpu_submitted")==1 and _int(x,"gpu_fence")==1 and
            _int(x,"sources_retired")==1 and _int(x,"sdk_dispatch")==0}
@@ -145,6 +154,9 @@ def assess(raw: str) -> dict:
         if serial in consumer_by_serial and serial in window_by_serial and
            _int(consumer_by_serial[serial],"present_uid")==
            _int(window_by_serial[serial],"present_uid")]
+    color_repeat_ok = (_int(consumer_by_serial.get(5,{}),"color_stable")==4)
+    result("independent_gpu_color_readback",valid_consumer_serials==[4,5] and color_repeat_ok,
+           "Eight native GPU images per later Present, 64000 bytes, four RGBA8 color fingerprints retained across serial 4->5")
     result("separate_gpu_consumer_reads", valid_consumer_serials==[4,5],
            f"Independent GPU submissions sampled both pinned depth/motion outputs after native sources were freed: {valid_consumer_serials}")
 
@@ -173,7 +185,8 @@ def assess(raw: str) -> dict:
       "retained_owner_present_armed","adjacent_present","native_gpu_copies","native_depth_tiles",
       "scene_gpu_depth_motion","gpu_output_tiles","final_gpu_retirement",
       "source_detached_gpu_output_owners","pinned_window_ready",
-      "two_later_primary_presents","separate_gpu_consumer_reads",
+      "two_later_primary_presents","private_scene_color_inputs",
+      "independent_gpu_color_readback","separate_gpu_consumer_reads",
       "pinned_outputs_retired",
       "no_fatal_faults")
     passed = all(nodes[x]["status"]=="pass" for x in essential)
@@ -194,18 +207,21 @@ def self_test():
             prefix += f"LDGF_F7_SCENE_GPU_CONVERT seq={seq} present_uid={100+seq} gpu_fenced=1 scene_only=1 sdk_dispatch=0\n"
             prefix += f"LDGF_F7_SCENE_OUTPUT_SAMPLE seq={seq} present_uid={100+seq} count=1600 bytes=19200 readback=1 depth_agree=920 depth_disagree=0 motion_invalid=0 motion_nonzero=17\n"
             prefix += f"LDGF_F7_OUTPUT_PIN seq={seq} slot={seq-2} source_views_detached=1 gpu_fence=1 consumer_attached=0 sdk_lease=0\n"
+            prefix += f"LDGF_F7_SCENE_COLOR_PIN seq={seq} hdr16f_source=1 private_rgba8_pair=1 clamped_not_tonemapped=1 gpu_fenced=1 sdk_dispatch=0\n"
     for seq in range(1,25):
         prefix += f"LDGF_F7_STAGE_PAIR source_serial={seq} ordered=1 backend_ok=1 stage_complete=1 present_complete=1 same_depth=1 same_extent=1\n"
     prefix += "LDGF_F7_SPARSE_MOTION rigid_candidate=1 depth_agree_pixels=17\n"
     prefix += "LDGF_F7_SCENE_COMPLETE paired=3 conversions=2 private_owners=0 gpu_fences_ok=1\n"
     prefix += "LDGF_F7_OUTPUT_WINDOW_READY seq=3 pinned_outputs=2 future_primary_presents=2 sources_retired=1\n"
     for serial,remaining in ((4,1),(5,0)):
-        prefix += f"LDGF_F7_GPU_CONSUME present_uid={100+serial} serial={serial} outputs=2 gpu_reads=4 bytes=38400 motion_invalid=0 fingerprints_matched=2 gpu_submitted=1 gpu_fence=1 sources_retired=1 sdk_dispatch=0\n"
+        prefix += f"LDGF_F7_GPU_CONSUME present_uid={100+serial} serial={serial} outputs=2 gpu_reads=8 bytes=64000 motion_invalid=0 fingerprints_matched=2 color_samples=6400 color_nonzero=2400 color_stable={0 if serial==4 else 4} gpu_submitted=1 gpu_fence=1 sources_retired=1 sdk_dispatch=0\n"
         prefix += f"LDGF_F7_OUTPUT_WINDOW present_uid={100+serial} serial={serial} pinned_outputs=2 remaining={remaining} gpu_fence=1\n"
     prefix += "LDGF_F7_OUTPUT_RETIRE owners_before=2 owners_after=0 gpu_fence=1\n"
     assert assess(prefix)["single_run_accepted"]
     assert not assess(prefix.replace("source_views_detached=1", "source_views_detached=0", 1))["single_run_accepted"]
     assert not assess(prefix.replace("fingerprints_matched=2", "fingerprints_matched=1", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("color_stable=4", "color_stable=1", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("color_nonzero=2400", "color_nonzero=0", 1))["single_run_accepted"]
     assert not assess(prefix.replace("LDGF_F7_GPU_CONSUME present_uid=104", "LDGF_F7_GPU_CONSUMER_REFUSED present_uid=104", 1))["single_run_accepted"]
     assert not assess(prefix.replace("serial=5 pinned_outputs=2 remaining=0", "serial=7 pinned_outputs=2 remaining=0", 1))["single_run_accepted"]
     assert not assess(prefix.replace("LDGF_F7_OUTPUT_RETIRE", "LDGF_F7_OUTPUT_MISSING_RETIRE", 1))["single_run_accepted"]
