@@ -20,7 +20,7 @@ enum class Result:std::uint8_t {
  Captured,Dropped,Refused,AlreadyPending,NotReady,Ready,Quarantined
 };
 struct Receipt {
- std::uint32_t slot=UINT32_MAX,generation=0,stageUid=0,presentUid=0;
+ std::uint32_t slot=UINT32_MAX,generation=0,stageUid=0,presentUid=0,sourceEpoch=0;
  std::uint64_t serial=0;
  std::uint32_t width=0,height=0;
  bool gpuFenced=false,sourceReturnFenced=false,presentConfirmed=false;
@@ -81,11 +81,12 @@ public:
   return n;
  }
  Result capture(IDirect3DDevice9* d,std::uint32_t gen,
-                std::uint32_t stageUid,std::uint64_t serial,
+                std::uint32_t stageUid,std::uint32_t sourceEpoch,
+                std::uint64_t serial,
                 std::uint32_t width,std::uint32_t height)noexcept {
   if(disabled_)return Result::Refused;
   if(waitingSlot_!=UINT32_MAX)return Result::AlreadyPending;
-  if(!d||!gen||!stageUid||!serial||width<64||height<64||
+  if(!d||!gen||!stageUid||!sourceEpoch||!serial||width<64||height<64||
      width>2560||height>1440){
    ++counts_.refused;return Result::Refused;
   }
@@ -111,7 +112,7 @@ public:
   // The owner MUST be registered before any DXVK transition; failure
   // after a submit attempt can leave an external Vulkan owner alive.
   s.stage=Stage::CopyPending;
-  s.receipt={index,gen,stageUid,0,serial,width,height};
+  s.receipt={index,gen,stageUid,0,sourceEpoch,serial,width,height};
   ldgf_depth::Ref<IDirect3DSurface9> color,depth;
   try{
    ldgf_depth::require(
@@ -215,7 +216,7 @@ public:
     const ldgf_fsr_snapshot::Snapshot::Resources& gpu){
    ldgf_f7_gpu_pair::Source v{};
    v.generation=r.generation;
-   v.epoch=0; // Set by true F7 Producer metadata below.
+   v.epoch=r.sourceEpoch;
    v.width=gpu.width;v.height=gpu.height;
    v.colorFormat=uint32_t(gpu.colorFormat);
    v.depthFormat=uint32_t(gpu.depthFormat);
@@ -238,8 +239,7 @@ public:
   };
   auto a=source(out.previous,out.previousGpu);
   auto b=source(out.current,out.currentGpu);
-  // The F7 wire's source epoch is metadata, NOT actual Vulkan generation.
-  a.epoch=b.epoch=1;
+  // Transport epoch is observed F7 metadata, never invented by Host.
   out.decision=ldgf_f7_gpu_pair::assess(a,b);
   return true;
  }
