@@ -1420,6 +1420,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   if(f7AsyncGpuPilot&&s->f7AsyncGpu){
    const auto c=s->f7AsyncGpu->counters();
    std::fprintf(logFile,
@@ -1428,6 +1429,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
     c.refused,c.quarantined,s->f7AsyncGpu->occupied());
    s->f7AsyncGpu->reset();delete s->f7AsyncGpu;s->f7AsyncGpu=nullptr;
   }
+#endif
   if(f7ContinuousWire){
    const auto c=s->f7Continuous.counts();
    std::fprintf(logFile,
