@@ -218,6 +218,7 @@ bool f7CameraAuditPilot=false;
 bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
+bool f7GpuOrderedPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -1678,16 +1679,17 @@ void WINAPI onEvent(const ldb_host::Event* e){
   // Never call SDK Submit or grant an early consumer lease from here.
   if(f7AsyncGpuPilot&&s->f7AsyncGpu){
    const auto probe=s->f7AsyncGpu->probeBeforePresent(
-       e->device,s->generation,e->uid);
+       e->device,s->generation,e->uid,f7GpuOrderedPilot);
    if(probe.status!=ldgf_f7_async_gpu::EarlyStatus::NoWaiting)
     std::fprintf(logFile,
-     "LDGF_C03_EARLY_FENCE schema=1 device=%u generation=%u epoch=%u stage_uid=%u present_uid=%u serial=%llu slot=%u probe_status=%u copy_and_return_fenced=%u adjacent_previous_serial=%llu adjacent_pair_candidate=%u ticket_reason=%u ticket_pair_candidate=%u native_old_frame=%llu native_frame=%llu native_acquire=%llu native_swapchain=%llu source_present_returned=0 native_window=unobserved scene_verified=0 ui_verified=0 layer_submission_authorized=0 sdk_dispatch=0 generated_present=0\n",
+     "LDGF_C03_EARLY_FENCE schema=1 device=%u generation=%u epoch=%u stage_uid=%u present_uid=%u serial=%llu slot=%u probe_status=%u copy_and_return_fenced=%u adjacent_previous_serial=%llu adjacent_pair_candidate=%u gpu_ordered_pair_candidate=%u ticket_reason=%u ticket_pair_candidate=%u native_old_frame=%llu native_frame=%llu native_acquire=%llu native_swapchain=%llu source_present_returned=0 native_window=unobserved scene_verified=0 ui_verified=0 layer_submission_authorized=0 sdk_dispatch=0 generated_present=0\n",
      s->id,probe.generation,probe.epoch,probe.stageUid,probe.presentUid,
      static_cast<unsigned long long>(probe.serial),probe.slot,
      unsigned(probe.status),
      unsigned(probe.status==ldgf_f7_async_gpu::EarlyStatus::Fenced),
      static_cast<unsigned long long>(probe.previousSerial),
-     unsigned(probe.adjacentPairCandidate),unsigned(probe.ticketReason),
+     unsigned(probe.adjacentPairCandidate),
+     unsigned(probe.gpuOrderedPairCandidate),unsigned(probe.ticketReason),
      unsigned(probe.ticketPairCandidate),
      static_cast<unsigned long long>(probe.nativePreviousFrame),
      static_cast<unsigned long long>(probe.nativeCurrentFrame),
@@ -1698,10 +1700,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
    // two fenced private source images, exact Layer ticket pair and
    // still-unreturned current source. The GPU output remains private.
    if(f7EarlyConvertPilot&&!s->f7StreamDisabled&&
-      probe.status==ldgf_f7_async_gpu::EarlyStatus::Fenced&&
-      probe.adjacentPairCandidate&&probe.ticketPairCandidate){
+      ((probe.status==ldgf_f7_async_gpu::EarlyStatus::Fenced&&
+        probe.adjacentPairCandidate)||
+       (f7GpuOrderedPilot&&
+        probe.status==ldgf_f7_async_gpu::EarlyStatus::Queued&&
+        probe.gpuOrderedPairCandidate))&&
+      probe.ticketPairCandidate){
     ldgf_f7_async_gpu::Pair early{};
-    if(s->f7AsyncGpu->pairBeforePresent(probe,early)){
+    if(s->f7AsyncGpu->pairBeforePresent(probe,e->device,early)){
      if(!s->f7StreamConverter)
       s->f7StreamConverter=
         new(std::nothrow) ldgf_f7_stream_convert::Converter;
@@ -1737,12 +1743,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
      ldgf_f7_stream_convert::Push camera{};
      const bool rigidCamera=ldgf_f7_stream_host::cameraPush(early,camera);
      std::fprintf(logFile,
-      "LDGF_C03_PRIVATE_EARLY_CONVERT schema=1 device=%u generation=%u old_serial=%llu serial=%llu source_before_uid=%u layer_frame=%llu layer_acquire=%llu gpu_fenced=1 exact_ticket_pair=1 retained=%u native_submit_result=%u private_converter_submitted=%u output_slot=%u rigid_camera_candidate=%u source_present_returned=0 native_layer_present_proven=0 world_verified=0 ui_verified=0 sdk_dispatch=0 generated_present=0\n",
+      "LDGF_C03_PRIVATE_EARLY_CONVERT schema=1 device=%u generation=%u old_serial=%llu serial=%llu source_before_uid=%u layer_frame=%llu layer_acquire=%llu gpu_fenced=%u gpu_ordered_queued=%u exact_ticket_pair=1 retained=%u native_submit_result=%u private_converter_submitted=%u output_slot=%u rigid_camera_candidate=%u source_present_returned=0 native_layer_present_proven=0 world_verified=0 ui_verified=0 sdk_dispatch=0 generated_present=0\n",
       s->id,early.current.generation,
       static_cast<unsigned long long>(early.previous.serial),
       static_cast<unsigned long long>(early.current.serial),e->uid,
       static_cast<unsigned long long>(early.current.observedTicket.frame),
       static_cast<unsigned long long>(early.current.observedTicket.acquireId),
+      unsigned(early.current.gpuFenced),
+      unsigned(early.currentGpuOrderedQueued),
       unsigned(pinned),unsigned(result),unsigned(submitted),outputSlot,
       unsigned(rigidCamera));
     }
@@ -2686,6 +2694,8 @@ bool openLog(){
  f7TicketPilot=(f7ClonePilot||f7EarlyConvertPilot)&&
     requestedF7StreamConvertPilot(L"F7AsteriaObserveTicket");
  f7EarlyConvertPilot=f7EarlyConvertPilot&&f7TicketPilot;
+ f7GpuOrderedPilot=f7EarlyConvertPilot&&
+    requestedF7StreamConvertPilot(L"F7GpuOrderedFast");
  std::fprintf(logFile,
   "LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=%u source_slots=3 output_slots=3 camera_motion_certified=0 world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
   unsigned(f7StreamConvertPilot));
@@ -2694,6 +2704,9 @@ bool openLog(){
  std::fprintf(logFile,
    "LDGF_C03_PRIVATE_CONVERT_CONFIG schema=1 enabled=%u exact_ticket_required=1 private_gpu_only=1 source_present_required=0 world_verified=0 ui_verified=0 sdk_dispatch=0 generated_present=0\n",
    unsigned(f7EarlyConvertPilot));
+ std::fprintf(logFile,
+    "LDGF_C03_GPU_ORDERED_CONFIG schema=1 enabled=%u same_queue_only=1 source_copy_fence_not_required=1 explicit_transfer_to_compute_barrier=1 private_gpu_only=1 native_present=0 sdk_dispatch=0\\n",
+    unsigned(f7GpuOrderedPilot));
  f7GpuSnapshotPilot=f7StagePilot&&!f7AsyncGpuPilot&&
     requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
  std::fprintf(logFile,
