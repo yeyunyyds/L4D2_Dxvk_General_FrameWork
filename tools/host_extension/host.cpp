@@ -1671,6 +1671,22 @@ void WINAPI onEvent(const ldb_host::Event* e){
    s->ticketObserver.query(reinterpret_cast<uintptr_t>(live.device),0,ticket);
    s->f7AsyncGpu->attachObservedTicket(s->generation,e->uid,ticket,s->ticketObserver.reason);
   }
+  // C03 evidence-only: a pre-Present GPU fence can complete even when
+  // the AfterPresent-only capture state machine never observed it.
+  // Never call SDK Submit or grant an early consumer lease from here.
+  if(f7AsyncGpuPilot&&s->f7AsyncGpu){
+   const auto probe=s->f7AsyncGpu->probeBeforePresent(
+       e->device,s->generation,e->uid);
+   if(probe.status!=ldgf_f7_async_gpu::EarlyStatus::NoWaiting)
+    std::fprintf(logFile,
+     "LDGF_C03_EARLY_FENCE schema=1 device=%u generation=%u epoch=%u stage_uid=%u present_uid=%u serial=%llu slot=%u probe_status=%u copy_and_return_fenced=%u adjacent_previous_serial=%llu adjacent_pair_candidate=%u source_present_returned=0 native_window=unobserved scene_verified=0 ui_verified=0 exact_layer_ticket=0 sdk_dispatch=0 generated_present=0\n",
+     s->id,probe.generation,probe.epoch,probe.stageUid,probe.presentUid,
+     static_cast<unsigned long long>(probe.serial),probe.slot,
+     unsigned(probe.status),
+     unsigned(probe.status==ldgf_f7_async_gpu::EarlyStatus::Fenced),
+     static_cast<unsigned long long>(probe.previousSerial),
+     unsigned(probe.adjacentPairCandidate));
+  }
 #endif
   if(f7StagePilot&&s->phaseDevice==e->device){
    BoundReadDiagnostic d{};
