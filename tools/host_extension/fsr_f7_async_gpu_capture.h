@@ -199,17 +199,26 @@ public:
  }
  // Two smallest READY serials in one generation. This only qualifies
  // private image chronology and ownership, not engine render semantics.
- bool pairReady(Pair& out)const noexcept {
+ bool pairReady(Pair& out,uint64_t afterCurrentSerial=0)const noexcept {
   out={};
-  std::uint32_t first=UINT32_MAX,second=UINT32_MAX;
-  for(std::uint32_t i=0;i<Slots;++i){
-   if(entries_[i].stage!=Stage::Ready)continue;
-   const auto serial=entries_[i].receipt.serial;
-   if(first==UINT32_MAX||serial<entries_[first].receipt.serial){
-    second=first;first=i;
-   }else if(second==UINT32_MAX||serial<entries_[second].receipt.serial){
-    second=i;
+  std::array<uint32_t,Slots> ordered{};
+  uint32_t count=0;
+  for(uint32_t i=0;i<Slots;++i)
+   if(entries_[i].stage==Stage::Ready)ordered[count++]=i;
+  if(count<2)return false;
+  for(uint32_t i=1;i<count;++i){
+   const auto index=ordered[i];
+   uint32_t j=i;
+   while(j>0&&entries_[index].receipt.serial<
+                entries_[ordered[j-1]].receipt.serial){
+    ordered[j]=ordered[j-1];--j;
    }
+   ordered[j]=index;
+  }
+  uint32_t first=UINT32_MAX,second=UINT32_MAX;
+  for(uint32_t i=1;i<count;++i){
+   if(entries_[ordered[i]].receipt.serial<=afterCurrentSerial)continue;
+   first=ordered[i-1];second=ordered[i];break;
   }
   if(first==UINT32_MAX||second==UINT32_MAX)return false;
   if(!inspect(first,out.previous,out.previousGpu)||
