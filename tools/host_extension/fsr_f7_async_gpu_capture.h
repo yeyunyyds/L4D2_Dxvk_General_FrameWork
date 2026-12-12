@@ -8,6 +8,7 @@
 #include "fsr_f7_continuous_source.h"
 #include <array>
 #include <cstdint>
+#include <new>
 namespace ldgf_f7_async_gpu {
 inline constexpr std::uint32_t Slots=3;
 enum class Stage:std::uint8_t {
@@ -52,13 +53,10 @@ public:
  ~Capture(){
   for(auto& item:entries_){
    if(item.owner){
-    if(item.stage==Stage::Free||item.stage==Stage::Ready){
-     delete item.owner;
-    }else{
-     // Intentional quarantine until native device retirement; do not
-     // issue Vulkan fences or release pinned COM from an unknown device.
-     (void)item.owner;
-    }
+    // Destruction is also invoked after a potentially lost VkDevice.
+    // All live snapshots must be explicitly retired on a known-live
+    // Host callback; never call VkDestroyImage from a device teardown.
+    (void)item.owner;
     item.owner=nullptr;
    }
   }
