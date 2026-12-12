@@ -4,11 +4,44 @@
 // SHADER_READ_ONLY sources. No game, UI, swapchain or forged ticket.
 #include "semantic_vulkan_fixture.h"
 #include "host_extension/fsr_asteria_source_copy.h"
+#include "host_extension/fsr_asteria_source_handoff.h"
 #include <cassert>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
 
+// Fake Asteria Layer only; UI/color claims in this synthetic test must
+// NEVER be emitted as authenticated gameplay evidence.
+namespace {
+ldgf_asteria_v2::Submission accepted{};
+int32_t regMock(const ldgf_asteria_v2::Registration* cfg,uint64_t* out){
+ if(!cfg||!out||cfg->size!=16)return -1;
+ *out=42;return 0;
+}
+int32_t unregMock(uint64_t id){return id==42?0:-1;}
+int32_t queryMock(uint64_t id,uint64_t device,uint64_t swap,
+                  ldgf_asteria_v2::Ticket* out){
+ if(id!=42||device!=11||swap!=22||!out)return -2;
+ *out={};out->registration=42;out->device=11;out->swapchain=22;
+ out->generation=1;out->frame=2;out->width=W;out->height=H;
+ out->imageIndex=1;out->acquireId=100;return 0;
+}
+int32_t submitMock(const ldgf_asteria_v2::Submission* frame){
+ if(!frame||!ldgf_asteria_v2::validateSubmission(*frame))return -1;
+ accepted=*frame;
+ frame->retain(frame->leaseContext);
+ return 0;
+}
+ldgf_asteria_v2::SourceProof testOnlyFullProof(){
+ ldgf_asteria_v2::SourceProof p{};
+ p.trueWorldPhase=p.gameCorrectToneMap=p.verifiedPreHudBoundary=true;
+ p.uiOverlayFromSameFrame=p.dynamicMotionCertified=true;
+ p.sceneDepthMatchesFrame=p.nativeCameraCalibrated=true;
+ p.producerGpuFenceCompleted=p.queueOwnershipResolved=true;
+ p.nativeAcquireAuthenticated=p.realLeaseLifetime=p.explicitUserOptIn=true;
+ return p;
+}
+}
 int main(){
  try{
   W=128;H=96;Driver d(true,true);
@@ -100,18 +133,43 @@ int main(){
   if(std::memcmp(depthRead.mapped,depthUpload.mapped,count*4u)!=0||
      std::memcmp(motionRead.mapped,motionUpload.mapped,count*8u)!=0)
     throw std::runtime_error("Asteria native Vulkan R32F/RG32F pixel mismatch");
+  ldgf_asteria_v2::Functions fakeLayer{regMock,unregMock,queryMock,submitMock};
+  ldgf_asteria_v2::Provider provider(fakeLayer);
+  if(!provider.registerProvider(11,22))
+   throw std::runtime_error("mock Layer provider registration failed");
+  ldgf_asteria_v2::Ticket t{};
+  if(!provider.query(1,2,W,H,t))
+   throw std::runtime_error("mock Layer did not issue an Acquire ticket");
+  ldgf_asteria_v2::Submission sub{};sub.ticket=t;
+  sub.depthImage=ldgf_asteria_handoff::nativeImage(owner.depthImage());
+  sub.motionImage=ldgf_asteria_handoff::nativeImage(owner.motionImage());
+  sub.hudlessImage=0xaaa1;sub.uiImage=0xaaa2; // mock only, NOT real UI
+  sub.producerQueue=77;sub.depthFormat=ldgf_asteria_v2::FormatR32;
+  sub.motionFormat=ldgf_asteria_v2::FormatRG32;
+  sub.hudlessFormat=sub.uiFormat=ldgf_asteria_v2::FormatRGBA8;
+  sub.imageLayout=ldgf_asteria_v2::LayoutShaderReadOnly;sub.motionSource=1;
+  sub.flags=ldgf_asteria_v2::DepthScene|ldgf_asteria_v2::HudAbsent|
+            ldgf_asteria_v2::GpuOrdered;
+  sub.frameTimeMs=16.67f;sub.nearPlane=.1f;sub.farPlane=1000.f;
+  sub.verticalFov=1.2f;sub.metersPerUnit=.0254f;
   ldgf_asteria_v2::CallbackLease callback{};
-  callback.outstanding=std::make_shared<std::atomic<uint32_t>>(0);
-  if(owner.leaseToPresenter(callback))
-   throw std::runtime_error("Asteria image was leased before native retain");
-  ldgf_asteria_v2::CallbackLease::retain(&callback);
-  if(!owner.leaseToPresenter(callback)||owner.retire()||
-     owner.releasedByPresenter(callback))
-   throw std::runtime_error("Asteria image retired before native release");
-  ldgf_asteria_v2::CallbackLease::release(&callback);
-  if(!owner.releasedByPresenter(callback)||!owner.retire()||
+  if(owner.leaseToPresenter(callback)||
+     ldgf_asteria_handoff::submit(owner,provider,sub,callback,{}))
+    throw std::runtime_error("source was authorized without native retain/proof");
+  auto forged=sub;forged.depthImage^=1u;
+  if(ldgf_asteria_handoff::submit(owner,provider,forged,callback,
+                                 testOnlyFullProof()))
+   throw std::runtime_error("Asteria accepted image not owned by GPU clone");
+  if(!ldgf_asteria_handoff::submit(owner,provider,sub,callback,
+                                  testOnlyFullProof())||
+     owner.stage()!=Stage::Leased||provider.outstandingLeases()!=1u||
+     ldgf_asteria_handoff::retire(owner,callback)||provider.unregisterWhenSafe())
+    throw std::runtime_error("Asteria submitted source without correct lease");
+  accepted.release(accepted.leaseContext); // mock Layer callback
+  if(!ldgf_asteria_handoff::retire(owner,callback)||
+     provider.outstandingLeases()!=0u||!provider.unregisterWhenSafe()||
      owner.depthImage()||owner.motionImage())
-    throw std::runtime_error("Asteria source lease presenter ownership invalid");
+    throw std::runtime_error("Asteria source GPU image retired unsafely");
   // Sources may share one converter owner; mismatched generations/queues,
   // false producer completion and image aliasing must be refused.
   const auto negative=[&](Source a,Source b){
@@ -138,6 +196,7 @@ int main(){
     <<" preserved_sources_general=1"
     <<" owned_destinations_shader_read_only=1"
     <<" presenter_lease_guard=1"
+    <<" native_provider_mock_submit_and_release=1"
     <<" validation_errors=0 generated_present=0\n";
   return 0;
  }catch(const std::exception& e){
