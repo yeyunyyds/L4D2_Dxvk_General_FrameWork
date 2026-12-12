@@ -46,6 +46,7 @@ class Capture {
   ldgf_fsr_snapshot::Snapshot* owner=nullptr;
   Stage stage=Stage::Free;
   Receipt receipt{};
+  uint32_t gpuConsumers=0;
  };
  std::array<Item,Slots> entries_{};
  std::uint32_t waitingSlot_=UINT32_MAX,waitingUid_=0;
@@ -244,11 +245,46 @@ public:
   out.decision=ldgf_f7_gpu_pair::assess(a,b);
   return true;
  }
+ // Pin BOTH original fenced private Snapshots until the downstream
+ // converter's own GPU fence completes; no early source-slot recycling.
+ bool retainPair(const Pair& p)noexcept{
+  if(p.decision!=ldgf_f7_gpu_pair::Decision::Accepted||
+     p.previous.slot>=Slots||p.current.slot>=Slots||
+     p.previous.slot==p.current.slot)return false;
+  auto& a=entries_[p.previous.slot];
+  auto& b=entries_[p.current.slot];
+  if(a.stage!=Stage::Ready||b.stage!=Stage::Ready||
+     a.receipt.serial!=p.previous.serial||
+     b.receipt.serial!=p.current.serial||
+     a.receipt.generation!=p.previous.generation||
+     b.receipt.generation!=p.current.generation||
+     a.gpuConsumers==UINT32_MAX||b.gpuConsumers==UINT32_MAX)
+   return false;
+  ++a.gpuConsumers;++b.gpuConsumers;return true;
+ }
+ bool releasePair(const Pair& p)noexcept{
+  if(p.previous.slot>=Slots||p.current.slot>=Slots||
+     p.previous.slot==p.current.slot)return false;
+  auto& a=entries_[p.previous.slot];
+  auto& b=entries_[p.current.slot];
+  if(a.stage!=Stage::Ready||b.stage!=Stage::Ready||
+     !a.gpuConsumers||!b.gpuConsumers||
+     a.receipt.serial!=p.previous.serial||
+     b.receipt.serial!=p.current.serial)return false;
+  --a.gpuConsumers;--b.gpuConsumers;return true;
+ }
+ bool nativeMatches(IDirect3DDevice9* d)const noexcept{
+  if(!d)return false;
+  for(const auto& e:entries_)
+   if(e.owner&&e.stage!=Stage::Quarantined&&
+      !e.owner->nativeMatches(d))return false;
+  return true;
+ }
  bool retire(std::uint32_t slot,std::uint32_t gen,
              std::uint64_t serial)noexcept {
   if(slot>=Slots)return false;
   auto& s=entries_[slot];
-  if(s.stage!=Stage::Ready||!s.owner||
+  if(s.stage!=Stage::Ready||!s.owner||s.gpuConsumers||
      s.receipt.generation!=gen||s.receipt.serial!=serial||
      !s.owner->asyncReady())return false;
   // The private images, VkCommandPool and two native VkFences stay
@@ -265,7 +301,7 @@ public:
   for(auto& s:entries_){
    if(!s.owner)continue;
    if((s.stage==Stage::Free||s.stage==Stage::Ready)&&
-      !s.owner->gpuPending()&&s.owner->nativeMatches(d)){
+      !s.gpuConsumers&&!s.owner->gpuPending()&&s.owner->nativeMatches(d)){
     delete s.owner;s.owner=nullptr;
     s.stage=Stage::Free;s.receipt={};++destroyed;
    }else quarantine(s);
