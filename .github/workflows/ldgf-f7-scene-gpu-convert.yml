@@ -9,6 +9,8 @@ on:
       - 'tools/host_extension/fsr_scene_sdk_probe.h'
       - 'tools/host_extension/fsr_quality_stats.h'
       - 'tools/host_extension/fsr_integrated_gate.h'
+      - 'tools/host_extension/fsr_private_output_compose.h'
+      - 'shaders/ldgf_private_output_compose.comp'
       - 'tests/semantic_fsr_integrated_gate_cases.cpp'
       - 'tests/semantic_fsr_quality_stats_cases.cpp'
       - 'tools/ldgf_fsr_scene_api.h'
@@ -68,6 +70,18 @@ jobs:
           for exe in x86_64-w64-mingw32-g++-posix x86_64-w64-mingw32-dlltool x86_64-w64-mingw32-as x86_64-w64-mingw32-objdump; do
             ln -s "$(command -v "$exe")" ".research/windows-tools/root/usr/bin/$exe"
           done
+      - name: Compile, validate and embed private offscreen compositing shader
+        run: |
+          set -euo pipefail
+          mkdir -p build/f7-compose
+          glslangValidator -V --target-env vulkan1.1 -S comp shaders/ldgf_private_output_compose.comp -o build/f7-compose/private-compose.spv
+          spirv-val build/f7-compose/private-compose.spv
+          python3 scripts/f7-scene-gpu-convert/embed_private_shader.py --spv build/f7-compose/private-compose.spv --out build/f7-compose/ldgf_private_output_compose_spv.h
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f7-private-compositor-shader-header
+          path: build/f7-compose/ldgf_private_output_compose_spv.h
+          if-no-files-found: error
       - name: Fetch locked FidelityFX SDK and Vulkan headers
         run: python3 scripts/prepare_research.py --only fidelityfx vulkan_headers
       - name: Build pinned official FidelityFX components
@@ -114,6 +128,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'F7 camera x86 compile failed' }
       - name: Prepare pinned Host headers
         run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - uses: actions/download-artifact@v4
+        with:
+          name: f7-private-compositor-shader-header
+          path: build/host-deps
       - name: Build one x64 Host and F7 adjacency regression tests
         shell: pwsh
         run: |
