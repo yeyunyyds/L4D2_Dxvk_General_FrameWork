@@ -1,0 +1,138 @@
+name: LDGF F7 nonblocking camera input GPU converter (research)
+on:
+  push:
+    branches: [research/ldgf-f7-stream-converter]
+    paths:
+      - 'tools/f7_stage/**'
+      - 'integration/host_extension/f7_stage_witness.h'
+      - 'tools/host_extension/fsr_f7_continuous_source.h'
+      - 'tools/host_extension/fsr_gpu_snapshot.h'
+      - 'tools/host_extension/fsr_f7_async_gpu_capture.h'
+      - 'tools/host_extension/fsr_f7_gpu_pair_contract.h'
+      - 'tests/semantic_fsr_f7_gpu_pair_contract_cases.cpp'
+      - 'tools/fsr_f7_async_dual_vulkan_smoke.cpp'
+      - 'tools/host_extension/fsr_f7_stream_converter.h'
+      - 'tools/fsr_f7_stream_converter_vulkan_smoke.cpp'
+      - 'shaders/fsr_camera_inputs.comp'
+      - 'tools/host_extension/host.cpp'
+      - 'tools/host_extension/CMakeLists.txt'
+      - 'tests/semantic_fsr_f7_continuous_source_cases.cpp'
+      - '.github/workflows/ldgf-f7-stream-converter.yml'
+      - 'docs/research/ldgf-f7-continuous-source-2026-12-12.md'
+      - 'docs/research/ldgf-f7-async-gpu-2026-12-12.md'
+      - 'docs/research/ldgf-f7-stream-converter-2026-12-12.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ldgf-f7-stream-converter-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify real-present association, source drops, reset and bounded queue
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_f7_continuous_source_cases.cpp -o /tmp/ldgf-f7-continuous
+          /tmp/ldgf-f7-continuous
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_f7_gpu_pair_contract_cases.cpp -o /tmp/ldgf-f7-gpu-pair
+          /tmp/ldgf-f7-gpu-pair
+  native-vulkan-dual-fence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native Vulkan validation and software ICD
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers vulkan-tools glslang-tools
+      - name: Submit nine real Vulkan dual-image frames with three reusable GPU slots
+        run: |
+          set -euo pipefail
+          mkdir -p build/f7-async-native
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Itools tools/fsr_f7_async_dual_vulkan_smoke.cpp -lvulkan -o build/f7-async-native/native-smoke
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          timeout 90s build/f7-async-native/native-smoke | tee build/f7-async-native/results.log
+          grep -q 'LDGF_F7_ASYNC_DUAL_VULKAN_PASS frames=9 slots=3 resident_reuses=6' build/f7-async-native/results.log
+          grep -q 'validation_errors=0 generated_present=0' build/f7-async-native/results.log
+          glslangValidator -V shaders/fsr_camera_inputs.comp -o build/f7-async-native/f7-camera.spv
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Itools tools/fsr_f7_stream_converter_vulkan_smoke.cpp -lvulkan -o build/f7-async-native/stream-converter
+          timeout 90s build/f7-async-native/stream-converter build/f7-async-native/f7-camera.spv | tee build/f7-async-native/stream.log
+          grep -q 'LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6 resident_slots=3 reused=3' build/f7-async-native/stream.log
+          grep -q 'validation_errors=0' build/f7-async-native/stream.log
+  producer-and-host:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    needs: [gate, native-vulkan-dual-fence]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48922176308
+          name: f7-private-compositor-shader-header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Build real x86 F7 producer with strict legacy and continuous opt-in
+        shell: pwsh
+        run: |
+          cmake -S tools/f7_stage -B build/f7-cont-x86 -A Win32
+          if($LASTEXITCODE -ne 0){throw 'F7 producer configure failed'}
+          cmake --build build/f7-cont-x86 --config Release --target LDGFF7Stage --parallel
+          if($LASTEXITCODE -ne 0){throw 'F7 producer compile failed'}
+      - name: Prepare exact pinned Host GPU headers and compute shader
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - name: Build actual x64 Host callback consumer plus new long-stream fixture
+        shell: pwsh
+        run: |
+          cmake -S tools/host_extension -B build/f7-cont-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON
+          if($LASTEXITCODE -ne 0){throw 'Continuous Host configure failed'}
+          cmake --build build/f7-cont-x64 --config Release --target LDBHostExtension host_extension_test f7_continuous_source_test --parallel
+          if($LASTEXITCODE -ne 0){throw 'Continuous Host compile failed'}
+          & build/f7-cont-x64/Release/f7_continuous_source_test.exe
+          if($LASTEXITCODE -ne 0){throw 'F7 Host continuous ring regression failed'}
+          Copy-Item tools/host_extension/hostplugin.ini build/f7-cont-x64/Release/hostplugin.ini
+          Add-Content build/f7-cont-x64/Release/hostplugin.ini 'F7ContinuousWire=1'
+          Add-Content build/f7-cont-x64/Release/hostplugin.ini 'F7AsyncGpu=1'
+          & build/f7-cont-x64/Release/host_extension_test.exe (Resolve-Path build/f7-cont-x64/Release/LDBHostExtension.dll).Path
+          if($LASTEXITCODE -ne 0){throw 'F7 x64 Host callback test failed'}
+          $log='build/f7-cont-x64/Release/LDGFHost.log'
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_CONTINUOUS_CONFIG schema=1 compiled=1 enabled=1' -Quiet)){
+            throw 'F7 continuous Host INI not enabled'
+          }
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_ASYNC_GPU_CONFIG schema=1 enabled=1' -Quiet)){
+            throw 'F7 async native GPU opt-in not enabled'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldgf-f7-stream-converter-build-proof-not-for-installation
+          path: |
+            build/f7-cont-x86/Release/LDGFF7Stage.dll
+            build/f7-cont-x64/Release/LDBHostExtension.dll
+            build/f7-cont-x64/Release/LDGFHost.log
+          if-no-files-found: error
