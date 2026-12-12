@@ -21,6 +21,10 @@ struct Receipt {
  uint32_t dispatched=0,fenced=0;
  VkImage privateOutput{};
  bool contextCreated=false,hadOutput=false;
+ uint32_t samplePixels=0,sampleBytes=0,sampleNonblack=0,sampleAlpha=0;
+ uint32_t sampleDistinctTiles=0;
+ uint64_t sampleHash=0;
+ bool sampleSubmitted=false,sampleFenced=false,sampleReadback=false;
 };
 struct DeviceAudit {
  const char* stage="not-started";
@@ -43,6 +47,8 @@ class Probe {
  VkCommandPool pool{};
  VkCommandBuffer cmd{};
  VkFence fence{};
+ VkBuffer sampleBuffer{};VkDeviceMemory sampleMemory{};
+ uint32_t auditWidth=0,auditHeight=0;
  bool pending=false;
  DeviceAudit audit_{};
 #define F7SDK_FN(name) PFN_##name name=nullptr
@@ -52,6 +58,11 @@ class Probe {
  F7SDK_FN(vkCreateFence);F7SDK_FN(vkDestroyFence);
  F7SDK_FN(vkResetFences);F7SDK_FN(vkWaitForFences);
  F7SDK_FN(vkGetFenceStatus);F7SDK_FN(vkQueueSubmit);
+ F7SDK_FN(vkCreateBuffer);F7SDK_FN(vkDestroyBuffer);
+ F7SDK_FN(vkGetBufferMemoryRequirements);F7SDK_FN(vkAllocateMemory);
+ F7SDK_FN(vkFreeMemory);F7SDK_FN(vkBindBufferMemory);
+ F7SDK_FN(vkMapMemory);F7SDK_FN(vkUnmapMemory);
+ F7SDK_FN(vkCmdPipelineBarrier);F7SDK_FN(vkCmdCopyImageToBuffer);
 #undef F7SDK_FN
  static bool eligible(const Outputs& x) noexcept {
   return x.device&&x.queue&&x.width>=64&&x.height>=64&&
@@ -67,6 +78,7 @@ class Probe {
  void start(IDirect3DDevice9* d,HMODULE hostModule,
             const Outputs& a,const Outputs& b) {
   audit_.stage="verify-private-inputs";
+  auditWidth=a.width;auditHeight=a.height;
   ldgf_depth::require(d&&hostModule&&eligible(a)&&eligible(b)&&
    a.device==b.device&&a.queue==b.queue&&
    a.width==b.width&&a.height==b.height&&
@@ -201,6 +213,11 @@ class Probe {
   F7SDK_LOAD(vkCreateFence);F7SDK_LOAD(vkDestroyFence);
   F7SDK_LOAD(vkResetFences);F7SDK_LOAD(vkWaitForFences);
   F7SDK_LOAD(vkGetFenceStatus);F7SDK_LOAD(vkQueueSubmit);
+  F7SDK_LOAD(vkCreateBuffer);F7SDK_LOAD(vkDestroyBuffer);
+  F7SDK_LOAD(vkGetBufferMemoryRequirements);F7SDK_LOAD(vkAllocateMemory);
+  F7SDK_LOAD(vkFreeMemory);F7SDK_LOAD(vkBindBufferMemory);
+  F7SDK_LOAD(vkMapMemory);F7SDK_LOAD(vkUnmapMemory);
+  F7SDK_LOAD(vkCmdPipelineBarrier);F7SDK_LOAD(vkCmdCopyImageToBuffer);
 #undef F7SDK_LOAD
   audit_.stage="create-native-command-owner";
   VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -262,6 +279,10 @@ public:
  ~Probe(){
   if(pending)return; // Quarantine owner & dependent DLL on uncertain GPU work.
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
+  if(sampleBuffer&&vkDestroyBuffer)
+   vkDestroyBuffer(device,sampleBuffer,nullptr);
+  if(sampleMemory&&vkFreeMemory)
+   vkFreeMemory(device,sampleMemory,nullptr);
   if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
   if(backend&&legacy&&legacy->destroy)legacy->destroy(backend);
   if(dll)FreeLibrary(dll);
