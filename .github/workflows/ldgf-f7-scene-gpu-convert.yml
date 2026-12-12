@@ -1,7 +1,7 @@
-name: LDGF F7 private official SDK output pilot
+name: LDGF F7 official SDK create failure audit pilot
 on:
   push:
-    branches: [research/ldgf-f7-private-sdk-dispatch]
+    branches: [research/ldgf-f7-sdk-create-audit]
     paths:
       - 'tools/host_extension/host.cpp'
       - 'tools/host_extension/fsr_gpu_convert.h'
@@ -34,6 +34,7 @@ on:
       - 'docs/research/ldgf-f7-gpu-consumer-2026-12-11.md'
       - 'docs/research/ldgf-f7-sdk-color-2026-12-11.md'
       - 'docs/research/ldgf-f7-private-sdk-dispatch-2026-12-12.md'
+      - 'docs/research/ldgf-f7-sdk-create-audit-2026-12-12.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -123,6 +124,7 @@ jobs:
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_CAMERA_CONFIG schema=1 compiled=1 enabled=1' -Quiet)){throw 'F7 camera INI not enabled'}
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_ADJACENT_CONFIG schema=1 enabled=1' -Quiet)){throw 'F7 adjacent motion INI not enabled'}
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_SCENE_GPU_CONFIG schema=1 enabled=1' -Quiet)){throw 'F7 scene-only GPU convert INI not enabled'}
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_SDK_CONFIG schema=1 compiled=1 enabled=1' -Quiet)){throw 'F7 private SDK opt-in not enabled'}
       - uses: actions/download-artifact@v4
         with:
           name: f7-private-official-fsr3-sdk64
@@ -132,10 +134,10 @@ jobs:
       - name: Assemble independent LDGF scene-only GPU research ZIP
         shell: pwsh
         run: |
-          python scripts/f7-scene-gpu-convert/package.py --plugin build/f7-x86/Release/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --sdk build/sdk-input/LDGFFsrTrial64.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/f7-x86/_deps/minhook-src/LICENSE.txt --out build/LDGF-F7-Private-SDK-ONE-ZIP.zip
+          python scripts/f7-scene-gpu-convert/package.py --plugin build/f7-x86/Release/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --sdk build/sdk-input/LDGFFsrTrial64.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/f7-x86/_deps/minhook-src/LICENSE.txt --out build/LDGF-F7-SDK-Create-Audit-ONE-ZIP.zip
           if($LASTEXITCODE -ne 0){throw 'F7 GPU archive validation failed'}
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-F7-Private-SDK-ONE-ZIP
-          path: build/LDGF-F7-Private-SDK-ONE-ZIP.zip
+          name: LDGF-F7-SDK-Create-Audit-ONE-ZIP
+          path: build/LDGF-F7-SDK-Create-Audit-ONE-ZIP.zip
           if-no-files-found: error
