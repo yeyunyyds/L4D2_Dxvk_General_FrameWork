@@ -2,7 +2,7 @@
 #include "../tools/host_extension/fsr_c03_private_convert_contract.h"
 #include <cassert>
 using namespace ldgf_f7_early_fence;
-using namespace ldgf_c03_private_convert;
+using PrivateDecision=ldgf_c03_private_convert::Decision;
 static ldgf_asteria_v2::Ticket ticket(unsigned frame,unsigned acquire){
  ldgf_asteria_v2::Ticket x{};
  x.registration=1;x.device=7;x.swapchain=2;
@@ -33,35 +33,35 @@ int main(){
  c.ticket=ticket(301,51);
  const auto check=[&](bool oldReady=true,bool nowReady=true,
                        bool sameNative=true,bool distinct=true){
-  return assess(old,now,a,c,105,oldReady,nowReady,sameNative,distinct);
+  return ldgf_c03_private_convert::assess(old,now,a,c,105,oldReady,nowReady,sameNative,distinct);
  };
- assert(check()==Decision::PrivateOnly);
- assert(check(false)==Decision::NativeResourcesMismatch);
- assert(check(true,false)==Decision::NativeResourcesMismatch);
- assert(check(true,true,false)==Decision::NativeResourcesMismatch);
- assert(check(true,true,true,false)==Decision::NativeResourcesMismatch);
+ assert(check()==PrivateDecision::PrivateOnly);
+ assert(check(false)==PrivateDecision::NativeResourcesMismatch);
+ assert(check(true,false)==PrivateDecision::NativeResourcesMismatch);
+ assert(check(true,true,false)==PrivateDecision::NativeResourcesMismatch);
+ assert(check(true,true,true,false)==PrivateDecision::NativeResourcesMismatch);
  now.presentConfirmed=true;
- assert(check()==Decision::CurrentWindowClosed);
+ assert(check()==PrivateDecision::CurrentWindowClosed);
  now.presentConfirmed=false;
  c.sourcePresentConfirmed=true;
- assert(check()==Decision::CurrentWindowClosed);
+ assert(check()==PrivateDecision::CurrentWindowClosed);
  c.sourcePresentConfirmed=false;
  old.presentConfirmed=false;
- assert(check()==Decision::OldSourceUnready);
+ assert(check()==PrivateDecision::OldSourceUnready);
  old.presentConfirmed=true;
  now.copyFenced=false;
- assert(check()==Decision::Unfenced);
+ assert(check()==PrivateDecision::Unfenced);
  now.copyFenced=true;now.returnFenced=false;
- assert(check()==Decision::Unfenced);
+ assert(check()==PrivateDecision::Unfenced);
  now.returnFenced=true;now.serial=84;
- assert(check()==Decision::WrongSourcePair);
+ assert(check()==PrivateDecision::WrongSourcePair);
  now.serial=82;c.exactlyRequeried=false;
- assert(check()==Decision::WrongTicketPair);
+ assert(check()==PrivateDecision::WrongTicketPair);
  c.exactlyRequeried=true;c.ticket.frame=300;
- assert(check()==Decision::WrongTicketPair);
+ assert(check()==PrivateDecision::WrongTicketPair);
  c.ticket.frame=301;c.ticket.swapchain++;
- assert(check()==Decision::WrongTicketPair);
+ assert(check()==PrivateDecision::WrongTicketPair);
  c.ticket.swapchain=2;c.ticket.acquireId=51;
- assert(check()==Decision::PrivateOnly);
+ assert(check()==PrivateDecision::PrivateOnly);
  return 0;
 }
