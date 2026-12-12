@@ -9,6 +9,7 @@
 // release callback. No implicit cross-queue ownership transfer.
 #include <vulkan/vulkan.h>
 #include <cstdint>
+#include <initializer_list>
 #include <stdexcept>
 namespace ldgf_asteria_copy {
 inline void require(bool ok,const char* reason){
@@ -88,7 +89,7 @@ class Lease {
   ci.tiling=VK_IMAGE_TILING_OPTIMAL;
   ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
   ci.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
-           VK_IMAGE_USAGE_STORAGE_BIT;
+           VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_STORAGE_BIT;
   Image image{};
   check(f_.createImage(device_,&ci,nullptr,&image.handle),
         "Asteria source copy image allocation");
@@ -177,7 +178,7 @@ public:
   require(stage_==Stage::Empty&&device&&functions.complete()&&
     valid(depth,VK_FORMAT_R32_SFLOAT)&&
     valid(motion,VK_FORMAT_R32G32_SFLOAT)&&
-    depth.image!=motion.image&&depth.owner!=motion.owner&&
+    depth.image!=motion.image&&
     depth.width==motion.width&&depth.height==motion.height&&
     depth.generation==motion.generation&&
     depth.queueFamily==motion.queueFamily,
