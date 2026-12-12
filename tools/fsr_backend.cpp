@@ -339,6 +339,23 @@ struct Backend {
                                FFX_RESOURCE_STATE_UNORDERED_ACCESS,
                                L"LDGF private camera-only motion");
     try{
+      // Legacy adapter did this before first SDK submission; direct
+      // scene ABI must ALSO initialize the ten private adapter/scratch
+      // images. Otherwise FFX uses descriptor layout GENERAL while the
+      // underlying Vulkan image is still UNDEFINED (VUID-09600).
+      if(!initialized){
+        for(auto& owned:images){
+          barrier(cmd,owned.image,VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_GENERAL);
+          VkClearColorValue zero{};
+          VkImageSubresourceRange region{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+          vkCmdClearColorImage(cmd,owned.image,VK_IMAGE_LAYOUT_GENERAL,
+                               &zero,1,&region);
+          barrier(cmd,owned.image,VK_IMAGE_LAYOUT_GENERAL,
+                  VK_IMAGE_LAYOUT_GENERAL);
+        }
+        initialized=true;
+      }
       // Official FidelityFX optical flow + frame-interpolation dispatch.
       // This records to a CALLER-owned command buffer, never a Present
       // and never the L4D2 game backbuffer.
