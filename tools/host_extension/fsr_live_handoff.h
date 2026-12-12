@@ -33,10 +33,6 @@ struct Frame {
  // Resource names are opaque tokens, not Host-owned Vulkan handles.
  std::uint64_t sceneColor=0,depth=0,motion=0;
  bool gpuInputsReady=false;
- bool exactFrameProven=false;
- bool cameraProven=false;
- bool gameCorrectColor=false;
- bool preHudProven=false;
 };
 struct Output {
  std::uint64_t generation=0,frame=0,producerUid=0;
