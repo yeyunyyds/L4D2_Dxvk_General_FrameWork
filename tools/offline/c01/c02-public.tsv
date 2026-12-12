@@ -1,0 +1,2 @@
+session	build	origin	device	generation	previous	current	epoch	slot	chain	depth	motion	converter_submit	copy	clone	ticket	display_attempt	display_submit	layer_release	final_gpu_use	generated_present	visible	reason
+c01-example	b2a9e127b0948b35b4e7b62cfe600f456849dbdf	synthetic	1	2	4	5	7	0	matched	synthetic	zero-fallback	submitted	complete	unused-retired	layer-absent	unattempted	not-submitted	unobserved	unobserved	unobserved	unobserved	unbound_native_ticket_and_scene_inputs
