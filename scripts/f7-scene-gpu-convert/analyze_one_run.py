@@ -133,6 +133,17 @@ def assess(raw: str) -> dict:
            window_serials==[4,5] and
            [_int(x,"remaining") for x in window]==[1,0],
            f"Output owners preserved through exact later primary Presents {window_serials}")
+    sdk_cfg = ev.get("LDGF_F7_SDK_CONFIG", [])
+    result("private_sdk_opt_in",any(_int(x,"enabled")==1 and
+           _int(x,"offscreen_only")==1 and _int(x,"max_sdk_dispatches")==2
+           for x in sdk_cfg),"Official FidelityFX private offscreen pilot explicitly enabled")
+    sdk_dispatch = ev.get("LDGF_F7_SDK_OFFSCREEN", [])
+    result("actual_sdk_offscreen_dispatch",len(sdk_dispatch)==1 and any(
+           _int(x,"official_fsr3")==1 and _int(x,"private_input_frames")==2 and
+           _int(x,"sdk_dispatches")==2 and _int(x,"gpu_fences")==2 and
+           _int(x,"private_output")==1 and _int(x,"source_snapshots_retired")==1 and
+           _int(x,"generated_present")==0 for x in sdk_dispatch),
+           "Official SDK OF+FI submitted twice and fenced, with private output but no generated Present")
     colors = ev.get("LDGF_F7_SCENE_COLOR_PIN", [])
     color_seqs = {_int(x,"seq") for x in colors if
         _int(x,"hdr16f_source")==1 and
@@ -175,7 +186,7 @@ def assess(raw: str) -> dict:
         k in ("LDGF_F7_SCENE_REFUSED","LDGF_F7_SCENE_QUARANTINE",
               "LDGF_F7_GPU_COPY_REFUSED","LDGF_F7_GPU_QUARANTINE",
               "LDGF_F7_ADJACENT_REFUSED","LDGF_F7_OUTPUT_WINDOW_REFUSED",
-              "LDGF_F7_GPU_CONSUMER_REFUSED") and v}
+              "LDGF_F7_GPU_CONSUMER_REFUSED","LDGF_F7_SDK_REFUSED") and v}
     if faults:
         nodes["no_fatal_faults"]={"status":"fail","detail":str(faults)}
     else:
@@ -186,16 +197,18 @@ def assess(raw: str) -> dict:
       "scene_gpu_depth_motion","gpu_output_tiles","final_gpu_retirement",
       "source_detached_gpu_output_owners","pinned_window_ready",
       "two_later_primary_presents","private_scene_color_inputs",
+      "private_sdk_opt_in","actual_sdk_offscreen_dispatch",
       "independent_gpu_color_readback","separate_gpu_consumer_reads",
       "pinned_outputs_retired",
       "no_fatal_faults")
     passed = all(nodes[x]["status"]=="pass" for x in essential)
     return {"single_run_accepted":passed,"nodes":nodes,
-            "warning":"Offline research only: no FSR3 SDK dispatch, HUD separation, dynamic motion, or generated Present."}
+            "warning":"Offline research only: official SDK offscreen only; no HUD separation, dynamic motion, accurate tone mapping, or generated Present."}
 
 
 def self_test():
     prefix = "LDGF_F7_SCENE_GPU_CONFIG enabled=1\n"
+    prefix += "LDGF_F7_SDK_CONFIG enabled=1 offscreen_only=1 max_sdk_dispatches=2\n"
     for seq in (1,2,3):
         prefix += f"LDGF_F7_ENGINE_CAMERA_SAMPLE seq={seq} candidate_ready=1 finite=1 nonidentity=1\n"
         prefix += f"LDGF_F7_GPU_COPY seq={seq} private_gpu_fenced=1 source_returned=1\n"
@@ -216,11 +229,13 @@ def self_test():
     for serial,remaining in ((4,1),(5,0)):
         prefix += f"LDGF_F7_GPU_CONSUME present_uid={100+serial} serial={serial} outputs=2 gpu_reads=8 bytes=64000 motion_invalid=0 fingerprints_matched=2 color_samples=6400 color_nonzero=2400 color_stable={0 if serial==4 else 4} gpu_submitted=1 gpu_fence=1 sources_retired=1 sdk_dispatch=0\n"
         prefix += f"LDGF_F7_OUTPUT_WINDOW present_uid={100+serial} serial={serial} pinned_outputs=2 remaining={remaining} gpu_fence=1\n"
+    prefix += "LDGF_F7_SDK_OFFSCREEN official_fsr3=1 private_input_frames=2 sdk_dispatches=2 gpu_fences=2 private_output=1 source_snapshots_retired=1 generated_present=0\n"
     prefix += "LDGF_F7_OUTPUT_RETIRE owners_before=2 owners_after=0 gpu_fence=1\n"
     assert assess(prefix)["single_run_accepted"]
     assert not assess(prefix.replace("source_views_detached=1", "source_views_detached=0", 1))["single_run_accepted"]
     assert not assess(prefix.replace("fingerprints_matched=2", "fingerprints_matched=1", 1))["single_run_accepted"]
     assert not assess(prefix.replace("color_stable=4", "color_stable=1", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("sdk_dispatches=2 gpu_fences=2", "sdk_dispatches=1 gpu_fences=2", 1))["single_run_accepted"]
     assert not assess(prefix.replace("color_nonzero=2400", "color_nonzero=0", 1))["single_run_accepted"]
     assert not assess(prefix.replace("LDGF_F7_GPU_CONSUME present_uid=104", "LDGF_F7_GPU_CONSUMER_REFUSED present_uid=104", 1))["single_run_accepted"]
     assert not assess(prefix.replace("serial=5 pinned_outputs=2 remaining=0", "serial=7 pinned_outputs=2 remaining=0", 1))["single_run_accepted"]
