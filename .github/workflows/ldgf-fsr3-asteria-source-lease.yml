@@ -1,0 +1,54 @@
+name: LDGF FSR3 Asteria source-image GPU lease
+on:
+  push:
+    branches: [research/ldgf-fsr3-asteria-source-lease]
+    paths:
+      - 'tools/host_extension/fsr_asteria_source_copy.h'
+      - 'tools/fsr_asteria_source_copy_vulkan_smoke.cpp'
+      - 'tools/semantic_vulkan_fixture.h'
+      - 'tools/host_extension/fsr_asteria_v2_provider.h'
+      - 'tools/host_extension/fsr_asteria_v2_ticket.h'
+      - 'tests/semantic_fsr_asteria_v2_provider_cases.cpp'
+      - 'tests/semantic_fsr_asteria_v2_ticket_cases.cpp'
+      - 'docs/research/ldgf-fsr3-asteria-source-lease-2026-12-12.md'
+      - '.github/workflows/ldgf-fsr3-asteria-source-lease.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ldgf-fsr3-asteria-source-lease-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-vulkan-layout-and-lease:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system Vulkan validation and Lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers vulkan-tools
+      - name: Validate exact-layout private Vulkan ownership and Asteria leases
+        run: |
+          set -euo pipefail
+          mkdir -p build/asteria-lease
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Itools tools/fsr_asteria_source_copy_vulkan_smoke.cpp -lvulkan -o build/asteria-lease/vulkan-lease
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          timeout 90s build/asteria-lease/vulkan-lease | tee build/asteria-lease/vulkan.log
+          grep -q 'LDGF_ASTERIA_LAYOUT_COPY_PASS' build/asteria-lease/vulkan.log
+          grep -q 'validation_errors=0 generated_present=0' build/asteria-lease/vulkan.log
+      - name: Revalidate presenter V2 acquire and callback ownership contracts
+        run: |
+          set -euo pipefail
+          for case in asteria_v2_ticket asteria_v2_provider; do
+            g++ -std=c++17 -D__stdcall= -O2 -Wall -Wextra -Werror -pedantic "tests/semantic_fsr_${case}_cases.cpp" -o "build/asteria-lease/${case}"
+            "build/asteria-lease/${case}"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ldgf-fsr3-asteria-native-vulkan-source-lease-logs
+          path: build/asteria-lease/vulkan.log
+          if-no-files-found: warn
