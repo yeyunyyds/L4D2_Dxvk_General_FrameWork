@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <stdexcept>
 
 namespace ldgf_f7_stream_convert {
@@ -407,8 +408,9 @@ public:
    s.newSource=view(src.newDepth,src.format,VK_IMAGE_ASPECT_DEPTH_BIT);
    descriptors(s);
    record(s,camera);
-   const VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO,
-         nullptr,0,0,nullptr,nullptr,1,&s.command,0,nullptr};
+   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   submit.commandBufferCount=1;
+   submit.pCommandBuffers=&s.command;
    // If a native QueueSubmit fails after touching the queue, ownership
    // is ambiguous; a corrupted frame must be quarantined.
    if(lock)lock(queueOwner);
