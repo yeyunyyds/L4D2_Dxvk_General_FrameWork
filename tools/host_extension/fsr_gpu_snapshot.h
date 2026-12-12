@@ -335,6 +335,26 @@ public:
           completed&&!colorOnly?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:VK_IMAGE_LAYOUT_UNDEFINED,
           completed};
  }
+ // NOT a completion proof: only an authenticated native queue-order
+ // snapshot AFTER both our copy and the original DXVK return marker
+ // have been successfully enqueued on exactly this live queue.
+ // The private images must stay pinned until the downstream converter
+ // fence AND both producer fences retire.
+ bool asyncQueued(IDirect3DDevice9* d)const noexcept{
+  return d&&asyncStarted&&asyncReturnSubmitted&&pending&&!completed&&
+    !asyncFaulted&&fence&&asyncReturnFence&&device&&queue&&
+    privateColor.image&&privateDepth.image&&
+    colorPin.valid()&&depthPin.valid()&&nativeMatches(d);
+ }
+ Resources orderedResources(IDirect3DDevice9* d)const noexcept{
+  if(!asyncQueued(d))return {};
+  return {device,physical,queue,family,snapshotWidth,snapshotHeight,
+    privateColor.image,privateDepth.image,
+    privateColor.format,privateDepth.format,
+    // Layout is only a *scheduled GPU result*: it is not CPU-ready.
+    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,false};
+ }
  // A previously timed-out copy can retire on a later valid Host frame.
  // Never poll an expired VkDevice and never infer success from VK_NOT_READY.
  // This only makes an already-submitted private copy safe to destroy.
