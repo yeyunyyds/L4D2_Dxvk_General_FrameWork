@@ -1,13 +1,16 @@
 name: LDGF isolated official FSR3 trial build
 on:
   push:
-    branches: [research/source-semantic-fg]
+    branches: [research/source-semantic-fg, research/ldgf-f7-private-sdk-dispatch]
     paths:
       - 'tools/ldgf_fsr_trial_*.h'
+      - 'tools/ldgf_fsr_scene_api.h'
       - 'tools/fsr_backend.cpp'
       - 'tools/fsr_vulkan_smoke.cpp'
       - 'tools/fsr_trial_native_abi_smoke.cpp'
+      - 'tools/fsr_scene_native_abi_smoke.cpp'
       - 'tools/fsr_trial_backend_vulkan_smoke.cpp'
+      - 'tools/fsr_scene_backend_vulkan_smoke.cpp'
       - 'tools/semantic_vulkan_fixture.h'
       - 'tools/fsr_component_backend.h'
       - 'tools/fsr_sdk_support.cpp'
@@ -64,6 +67,7 @@ jobs:
           python3 scripts/build_fsr_backend.py --target native --ldgf-trial
           test -s .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so
           nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetTrialInterface
+          nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetSceneInterface
       - name: Verify experimental native DLL runtime ABI and reject wrong versions
         run: |
           set -euo pipefail
@@ -98,6 +102,7 @@ jobs:
           "$cross/x86_64-w64-mingw32-objdump" -f "$dll" | grep -q 'pei-x86-64'
           "$cross/x86_64-w64-mingw32-objdump" -p "$dll" > /tmp/ldgf-fsr-exports.txt
           grep -q 'LdgfFsrGetTrialInterface' /tmp/ldgf-fsr-exports.txt
+          grep -q 'LdgfFsrGetSceneInterface' /tmp/ldgf-fsr-exports.txt
           grep -q 'LdbFsrGetInterface' /tmp/ldgf-fsr-exports.txt
           sha256sum "$dll"
       - uses: actions/upload-artifact@v4
