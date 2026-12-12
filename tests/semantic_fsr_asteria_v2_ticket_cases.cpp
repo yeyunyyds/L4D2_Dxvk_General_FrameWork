@@ -57,7 +57,7 @@ int main(){
  assert(validateSubmission(bad));
  bad=s;bad.ticket.acquireId++;
  assert(validateSubmission(bad)); // structure alone cannot authenticate a ticket.
- assert(!validateTicket(bad.ticket,70,101,900,7,15,1920,1200,n)==false);
+ assert(validateTicket(bad.ticket,70,101,900,7,15,1920,1200,n));
  std::puts("LDGF_ASTERIA_V2_TICKET_PASS ticket_abi=72 submission_abi=256 strict_identity=1 native_source_contract=1 not_generated_present=1");
  return 0;
 }
