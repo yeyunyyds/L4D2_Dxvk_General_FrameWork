@@ -115,17 +115,126 @@ def analyze(lines, session, build, origin):
     return rows.values()
 
 
+C02_FIELDS = ("session build origin device generation previous current epoch slot chain depth "
+              "motion converter_submit copy clone ticket display_attempt display_submit "
+              "layer_release final_gpu_use generated_present visible reason").split()
+EVENT = re.compile(r"(?:^|\s)LDGF_(F7_ASYNC_GPU_READY|F7_STREAM_CONVERTER_SUBMIT|"
+                   r"F7_STREAM_CONVERTER_READY|C01_CLONE|C01_TICKET)\s")
+
+
+def unique(records):
+    if not records:
+        return {}, U
+    if len(records) == 1:
+        return records[0], "unique"
+    return {}, "duplicate" if all(r == records[0] for r in records) else "conflict"
+
+
+def compare_fields(pairs):
+    if any(a is not None and b is not None and a != b for a, b in pairs):
+        return "wrong-link"
+    return U if any(a is None or b is None for a, b in pairs) else "matched"
+
+
+def analyze_c02(lines, session, build, origin):
+    from collections import defaultdict
+    sources, tickets, groups = defaultdict(list), defaultdict(list), {}
+    for line in lines:
+        marker = EVENT.search(line)
+        if not marker:
+            continue
+        d = dict(re.findall(r"(\w+)=([^\s]+)", line[marker.end():]))
+        if d.get("schema") != "1":
+            continue
+        scope = (d.get("device"), d.get("generation"))
+        kind = marker[1]
+        if kind == "F7_ASYNC_GPU_READY":
+            sources[scope + (d.get("serial"),)].append(d)
+        elif kind == "C01_TICKET":
+            tickets[scope + (d.get("serial"),)].append(d)
+        else:
+            key = scope + (d.get("old_serial"), d.get("current_serial"))
+            groups.setdefault(key, defaultdict(list))[kind].append(d)
+
+    for (dev, gen, prev, curr), events in groups.items():
+        row = dict.fromkeys(C02_FIELDS, U)
+        row.update(session=session, build=build, origin=origin, device=dev or U,
+                   generation=gen or U, previous=prev or U, current=curr or U)
+        items = [unique(records) for records in (
+            sources[dev, gen, prev], sources[dev, gen, curr],
+            events["F7_STREAM_CONVERTER_SUBMIT"], events["C01_CLONE"])]
+        (a, b, submit, clone) = [r for r, status in items]
+        ready, ready_status = unique(events["F7_STREAM_CONVERTER_READY"])
+        checks = [(a.get("epoch"), clone.get("epoch")), (b.get("epoch"), clone.get("epoch")),
+                  (submit.get("output_slot"), clone.get("output_slot"))]
+        for src, prefix, slot in ((a, "old_", "old_slot"), (b, "", "current_slot")):
+            for field in ("stage_uid", "present_uid"):
+                checks.append((src.get(field), clone.get(prefix + field)))
+            checks.append((src.get("slot"), clone.get(slot)))
+        if ready:
+            checks.append((ready.get("output_slot"), clone.get("output_slot")))
+        status = compare_fields(checks)
+        if not all((dev, gen, prev, curr)) or not all(s and s.isdecimal() for s in (prev,curr)):
+            status = U
+        elif int(curr) != int(prev) + 1:
+            status = "wrong-link"
+        statuses = [s for r,s in items] + [ready_status]
+        for ambiguity in ("duplicate", "conflict"):
+            if ambiguity in statuses:
+                status = ambiguity
+        row.update(chain=status, slot=submit.get("output_slot", U), epoch=b.get("epoch", U))
+        row["converter_submit"] = {"0":"not-submitted","1":"submitted"}.get(submit.get("submitted"), U)
+        if status == "matched" and submit.get("submitted") == "0":
+            row["chain"] = "conflict"
+        if row["chain"] == "matched" and submit.get("submitted") == submit.get("pinned_pair") == "1":
+            if all(r.get(k) == "1" for r in (a,b) for k in ("copy_fenced","dxvk_return_fenced","original_present_ok")):
+                if origin == "synthetic":
+                    row["depth"] = "synthetic"
+                elif origin == "game" and a.get("format_depth") == b.get("format_depth") == "129":
+                    row["depth"] = "game-D24S8-receipt"
+            if clone.get("copy_fence") == "1":
+                row["copy"] = "complete"
+            if clone.get("motion") == "zero_fallback":
+                row["motion"] = "zero-fallback"
+            if clone.get("clone_unused_retired") == "1":
+                row["clone"] = "unused-retired"
+            if clone.get("display_attempted") == "0":
+                row.update(display_attempt="unattempted", display_submit="not-submitted")
+            row["reason"] = clone.get("reason", U)
+        ticket, ts = unique(tickets[dev, gen, curr])
+        if ts == "unique":
+            ts = compare_fields([(ticket.get(k), b.get(k)) for k in ("epoch","present_uid","serial")])
+            if ts == "matched":
+                before, after = ticket.get("before_acquire"), ticket.get("requery_acquire")
+                if ticket.get("same_ticket") == "0" and all(x and x.isdecimal() and int(x) > 0 for x in (before,after,ticket.get("swapchain"))) and before != after:
+                    ts = "expired-replaced"
+                elif ticket.get("same_ticket") == "1" and before == after and before not in (None,"0"):
+                    ts = "same-observed"
+                elif ticket.get("before_status") == "layer_absent":
+                    ts = "layer-absent"
+                else:
+                    ts = U
+                if ticket.get("display_attempted") == "0":
+                    row.update(display_attempt="unattempted", display_submit="not-submitted")
+                if clone.get("display_attempted") == "1" and row["chain"] == "matched" and ticket.get("display_attempted") == "0":
+                    row.update(display_attempt="conflict", display_submit=U)
+        row["ticket"] = ts
+        yield row
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", help="one session file, or - for stdin")
     parser.add_argument("--session", required=True)
     parser.add_argument("--build", required=True)
     parser.add_argument("--origin", choices=["game", "synthetic", "unknown"], default="unknown")
+    parser.add_argument("--c02", action="store_true", help="join C01 clone and ticket evidence")
     args = parser.parse_args()
     lines = sys.stdin if args.log == "-" else Path(args.log).open(encoding="utf-8-sig")
-    writer = csv.DictWriter(sys.stdout, FIELDS, delimiter="\t", extrasaction="ignore", lineterminator="\n")
+    writer = csv.DictWriter(sys.stdout, C02_FIELDS if args.c02 else FIELDS, delimiter="\t", extrasaction="ignore", lineterminator="\n")
     writer.writeheader()
-    for row in analyze(lines, args.session, args.build, args.origin):
+    reader = analyze_c02 if args.c02 else analyze
+    for row in reader(lines, args.session, args.build, args.origin):
         writer.writerow(row)
 
 
