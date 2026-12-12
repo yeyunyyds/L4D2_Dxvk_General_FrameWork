@@ -469,6 +469,63 @@ class Converter {
   pending=false;
   ldgf_depth::check(vkResetFences(device,1,&fence),"FSR input reset fence");
  }
+ // Native, privately fenced HDR16F -> RGBA8 transfer for the next FSR
+ // input research stage. Color conversion saturates HDR, it is NOT the
+ // engine's display tone mapper and grants no HUD/source semantics.
+ void blitSceneColor(VkImage from,Image& to){
+  ldgf_depth::require(sceneOnly&&from&&to.image&&
+   to.format==VK_FORMAT_R8G8B8A8_UNORM,"F7 scene blit input absent");
+  ldgf_depth::check(vkResetCommandPool(device,pool,0),"F7 color pool reset");
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  ldgf_depth::check(vkBeginCommandBuffer(cmd,&bi),"F7 color begin");
+  VkImageMemoryBarrier b[2]{};
+  for(auto& x:b){
+   x.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+   x.srcQueueFamilyIndex=x.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   x.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+  }
+  b[0].image=from;
+  b[0].oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  b[0].newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  b[0].srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
+  b[0].dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+  b[1].image=to.image;
+  b[1].oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+  b[1].newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  b[1].dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+   VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,2,b);
+  VkImageBlit region{};
+  region.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+  region.dstSubresource=region.srcSubresource;
+  region.srcOffsets[1]={int32_t(width),int32_t(height),1};
+  region.dstOffsets[1]=region.srcOffsets[1];
+  vkCmdBlitImage(cmd,from,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+   to.image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&region,VK_FILTER_NEAREST);
+  b[0].oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  b[0].newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  b[0].srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+  b[0].dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+  b[1].oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  b[1].newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  b[1].srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+  b[1].dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,2,b);
+  ldgf_depth::check(vkEndCommandBuffer(cmd),"F7 color end");
+  VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
+  interop->LockSubmissionQueue();
+  pending=true;
+  const auto status=vkQueueSubmit(queue,1,&submit,fence);
+  interop->ReleaseSubmissionQueue();
+  ldgf_depth::check(status,"F7 color transfer submit");
+  ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,250000000ull),
+                    "F7 color transfer fence");
+  pending=false;
+  ldgf_depth::check(vkResetFences(device,1,&fence),"F7 color reset fence");
+ }
  // Match existing 25 x 8x8 D24 CPU patches with 19,200 bytes of
  // PRIVATE converted R32F+RG32F output; an extra fence gates mapping.
  void sampleSceneOutputs(const uint32_t* expected) {
