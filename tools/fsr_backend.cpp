@@ -3,6 +3,7 @@
 #include "ldgf_fsr_trial_api.h"
 #include "ldgf_fsr_trial_resources.h"
 #include "ldgf_fsr_scene_api.h"
+#include "ldgf_fsr_stream_api.h"
 #endif
 #include "fsr_component_backend.h"
 #include "fsr_compose_spirv.h"
@@ -65,6 +66,11 @@ struct Backend {
   bool sceneFaulted = false;
   uint64_t sceneLastFrame = 0;
   uint32_t sceneDispatches = 0;
+  uint32_t streamDispatches = 0;
+  uint64_t streamGeneration = 0, streamLastFrame = 0;
+  bool streamFaulted = false;
+  uint8_t sdkSceneMode = 0; // 0=unselected, 1=two-frame pilot, 2=continuous output
+
   void resetTrial() noexcept {
     // This API only invalidates history for the same living generation.
     // A dispatch failure may leave partially recorded GPU commands; the
@@ -306,6 +312,8 @@ struct Backend {
   int sceneDispatch(VkCommandBuffer cmd,const ldgf_fsr_scene::Frame& f) {
     if(sceneFaulted)
       throw std::runtime_error("LDGF private SDK scene context poisoned");
+    if(sdkSceneMode==2)
+      throw std::runtime_error("LDGF cannot mix 2-frame and continuous SDK contexts");
     if(!cmd||f.size!=sizeof(f)||f.version!=ldgf_fsr_scene::Version||
        f.flags!=ldgf_fsr_scene::Required||f.reserved||
        !f.frame||f.width!=width||f.height!=height||
@@ -365,6 +373,7 @@ struct Backend {
                     images[9].resource,f.frame,sceneDispatches==0,
                     f.frameTimeMs,camera);
       sceneLastFrame=f.frame;
+      sdkSceneMode=1;
       ++sceneDispatches;
       return int(sceneDispatches);
     }catch(...){
@@ -372,6 +381,92 @@ struct Backend {
       // Caller MUST NOT submit and must quarantine any uncertain GPU work.
       sceneFaulted=true;
       throw;
+    }
+  }
+  // Record one real source frame into a distinct caller-owned VkImage.
+  // Unlike sceneDispatch(), this path never recycles images[4] as the
+  // generated output and has no two-frame cap. Each output can therefore
+  // remain in a three-slot producer/Present lease until its own GPU fence.
+  int streamDispatch(VkCommandBuffer cmd,const ldgf_fsr_stream::Frame& f) {
+    if(sceneFaulted||streamFaulted)
+      throw std::runtime_error("LDGF continuous FFX context poisoned");
+    if(sdkSceneMode==1)
+      throw std::runtime_error("LDGF cannot mix 2-frame and continuous SDK contexts");
+    if(!cmd||f.size!=sizeof(f)||
+       f.version!=ldgf_fsr_stream::Version||
+       f.flags!=ldgf_fsr_stream::Required||f.reserved||f.reservedEnd||
+       !f.generation||!f.frame||f.width!=width||f.height!=height||
+       !f.color||!f.depth||!f.motion||!f.output||
+       f.color==f.depth||f.color==f.motion||f.color==f.output||
+       f.depth==f.motion||f.depth==f.output||f.motion==f.output||
+       !std::isfinite(f.frameTimeMs)||f.frameTimeMs<1.f||
+       f.frameTimeMs>250.f||f.resetHistory>1)
+      throw std::runtime_error("LDGF continuous FFX frame/owners invalid");
+    if(streamDispatches>0){
+      if(streamGeneration!=f.generation)
+        throw std::runtime_error("LDGF stream generation changed: recreate SDK context");
+      if(f.frame<=streamLastFrame||
+         (f.frame!=streamLastFrame+1&&!f.resetHistory))
+        throw std::runtime_error("LDGF stream source serial discontinuity without reset");
+    }
+    ldb_camera::Matrix vp{};
+    std::copy(std::begin(f.viewProjection),
+              std::end(f.viewProjection),vp.begin());
+    ldb_fsr::Camera camera{};
+    if(!ldb_fsr::cameraFromViewProjection(vp,.0254f,camera))
+      throw std::runtime_error("LDGF stream camera projection not SDK-compatible");
+    const auto external=[&](VkImage image,FfxSurfaceFormat format,
+                            FfxResourceStates state,const wchar_t* name)
+                            ->FfxResource{
+      FfxResourceDescription description{
+        FFX_RESOURCE_TYPE_TEXTURE2D,format,width,height,1,1,
+        FFX_RESOURCE_FLAGS_NONE,FFX_RESOURCE_USAGE_UAV};
+      return ffxGetResourceVK(reinterpret_cast<void*>(image),
+                              description,name,state);
+    };
+    const auto color=external(f.color,FFX_SURFACE_FORMAT_R8G8B8A8_UNORM,
+                               FFX_RESOURCE_STATE_COMPUTE_READ,
+                               L"LDGF continuous source RGBA8");
+    const auto depth=external(f.depth,FFX_SURFACE_FORMAT_R32_FLOAT,
+                               FFX_RESOURCE_STATE_UNORDERED_ACCESS,
+                               L"LDGF continuous source R32F");
+    const auto motion=external(f.motion,FFX_SURFACE_FORMAT_R32G32_FLOAT,
+                               FFX_RESOURCE_STATE_UNORDERED_ACCESS,
+                               L"LDGF continuous source RG32F");
+    const auto output=external(f.output,FFX_SURFACE_FORMAT_R8G8B8A8_UNORM,
+                               FFX_RESOURCE_STATE_UNORDERED_ACCESS,
+                               L"LDGF caller-owned interpolation output");
+    try {
+      // All nine FFX scratch resources stay inside this SDK context.
+      // Only the destination image is independent for each source frame.
+      if(!initialized){
+        for(auto& owned:images){
+          barrier(cmd,owned.image,VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_GENERAL);
+          VkClearColorValue zero{};
+          VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+          vkCmdClearColorImage(cmd,owned.image,VK_IMAGE_LAYOUT_GENERAL,
+                               &zero,1,&range);
+          barrier(cmd,owned.image,VK_IMAGE_LAYOUT_GENERAL,
+                  VK_IMAGE_LAYOUT_GENERAL);
+        }
+        initialized=true;
+      }
+      // Optical flow + FI only; the SDK cannot Present or overwrite a
+      // different frame's output. Caller owns all VkImage lifetimes.
+      sdk->dispatch(cmd,color,depth,motion,output,
+        images[5].resource,images[6].resource,images[7].resource,
+        images[8].resource,images[9].resource,
+        f.frame,streamDispatches==0||f.resetHistory!=0,
+        f.frameTimeMs,camera);
+      streamLastFrame=f.frame;
+      streamGeneration=f.generation;
+      sdkSceneMode=2;
+      return int(++streamDispatches);
+    }catch(...){
+      // SDK may have recorded partial work: caller must abandon command
+      // buffer and quarantine ambiguous GPU resources, not submit it.
+      streamFaulted=true;throw;
     }
   }
   VkImage sceneOutput()const noexcept {
@@ -568,6 +663,21 @@ int sceneDispatch(void* context,VkCommandBuffer cmd,
     error(message,size,"LDGF offscreen SDK unexpected failure");return -1;
   }
 }
+int streamDispatch(void* context,VkCommandBuffer cmd,
+                   const ldgf_fsr_stream::Frame* frame,
+                   char* message,size_t size) {
+  try {
+    if(!context||!cmd||!frame)
+      throw std::runtime_error("LDGF continuous FFX context/frame missing");
+    return static_cast<Backend*>(context)->streamDispatch(cmd,*frame);
+  }catch(const std::exception& e){
+    error(message,size,e.what());return -1;
+  }catch(...){
+    error(message,size,"LDGF continuous FFX unexpected error");return -1;
+  }
+}
+const ldgf_fsr_stream::Api streamApi{
+  ldgf_fsr_stream::Version,sizeof(ldgf_fsr_stream::Api),streamDispatch};
 VkImage sceneOutput(void* context) {
   return context?static_cast<Backend*>(context)->sceneOutput():
     VK_NULL_HANDLE;
@@ -597,5 +707,9 @@ LdgfFsrGetTrialInterface(uint32_t version) {
 extern "C" FSR_EXPORT const ldgf_fsr_scene::Api *
 LdgfFsrGetSceneInterface(uint32_t version) {
   return version==ldgf_fsr_scene::Version?&sceneApi:nullptr;
+}
+extern "C" FSR_EXPORT const ldgf_fsr_stream::Api *
+LdgfFsrGetSceneStreamInterface(uint32_t version) {
+  return version==ldgf_fsr_stream::Version?&streamApi:nullptr;
 }
 #endif
