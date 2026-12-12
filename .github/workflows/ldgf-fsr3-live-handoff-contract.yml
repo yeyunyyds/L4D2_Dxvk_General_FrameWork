@@ -7,6 +7,8 @@ on:
       - 'tools/host_extension/fsr_integrated_gate.h'
       - 'tools/host_extension/fsr_presenter_ticket_bridge.h'
       - 'tools/host_extension/fsr_asteria_v2_ticket.h'
+      - 'tools/host_extension/fsr_asteria_v2_provider.h'
+      - 'tests/semantic_fsr_asteria_v2_provider_cases.cpp'
       - 'tests/semantic_fsr_asteria_v2_ticket_cases.cpp'
       - 'tests/semantic_fsr_presenter_ticket_bridge_cases.cpp'
       - 'tests/semantic_fsr_live_handoff_cases.cpp'
@@ -31,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/live-handoff
-          for test in live_handoff integrated_gate quality_stats presenter_ticket_bridge asteria_v2_ticket; do
+          for test in live_handoff integrated_gate quality_stats presenter_ticket_bridge asteria_v2_ticket asteria_v2_provider; do
             g++ -std=c++17 -D__stdcall= -Wall -Wextra -Werror -pedantic -O2 "tests/semantic_fsr_${test}_cases.cpp" -o "build/live-handoff/${test}"
             "build/live-handoff/${test}"
           done
