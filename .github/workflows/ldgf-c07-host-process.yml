@@ -80,7 +80,7 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           $csc = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          & $csc /nologo /platform:x64 /out:C07Process.exe tools/offline/c07/C07Process.cs
+          & $csc /nologo /platform:x64 /out:C07Process.exe (Resolve-Path 'tools/offline/c07/C07Process.cs').Path
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           foreach ($mode in 'enabled','disabled','missing') {
             $dir = New-Item -ItemType Directory -Path "c07-$mode"
