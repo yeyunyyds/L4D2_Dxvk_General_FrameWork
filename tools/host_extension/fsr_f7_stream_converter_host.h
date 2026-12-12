@@ -49,6 +49,17 @@ struct Live {
  VkDevice device{};
  VkQueue queue{};
  uint32_t family=UINT32_MAX;
+ Live()=default;
+ Live(const Live&)=delete;
+ Live& operator=(const Live&)=delete;
+ // The existing ldgf_depth::Ref is not move-aware. Explicitly STEAL
+ // its raw pointer on function return to prevent COM double-Release
+ // when compiler NRVO is disabled.
+ Live(Live&& x)noexcept:
+  instance(x.instance),physical(x.physical),device(x.device),
+  queue(x.queue),family(x.family){
+  dxvk.p=x.dxvk.p;x.dxvk.p=nullptr;
+ }
  bool match(const Source& s)const noexcept{
   return dxvk.p&&instance&&physical==s.physical&&
          device==s.device&&queue==s.queue&&family==s.family;
