@@ -371,6 +371,10 @@ public:
    slots_[i].descriptors[1]=sets[i*2+1];
   }
  }
+ bool resetHistoryIfDrained()noexcept{
+  if(!initialized()||poisoned_||occupied())return false;
+  lastSerial_=0;lastGeneration_=lastEpoch_=0;return true;
+ }
  bool sameNative(const Source& s)const noexcept{
   return device_==s.device&&physical_==s.physical&&queue_==s.queue&&
          family_==s.family&&width_==s.width&&height_==s.height&&
