@@ -6,6 +6,8 @@
 // Asteria native Acquire; no generated frame is displayed.
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_continuous_source.h"
+#include "fsr_f7_gpu_pair_contract.h"
+#include <cstring>
 #include <array>
 #include <cstdint>
 #include <new>
@@ -28,6 +30,16 @@ struct Receipt {
 struct Counters {
  std::uint32_t attempts=0,submitted=0,dropped=0,refused=0;
  std::uint32_t completed=0,retired=0,reused=0,quarantined=0,failedPresents=0;
+};
+struct Pair {
+ ldgf_f7_gpu_pair::Decision decision=ldgf_f7_gpu_pair::Decision::Missing;
+ Receipt previous{},current{};
+ ldgf_fsr_snapshot::Snapshot::Resources previousGpu{},currentGpu{};
+ // Both private resource owners remain inside Capture. Snapshot handles
+ // must NOT be retained past this Host callback without an explicit GPU
+ // consumer fence and subsequent matching retirement callback.
+ bool worldVerified=false,preHudVerified=false,dynamicMotionVerified=false;
+ bool sdkDispatched=false,nativePresent=false;
 };
 class Capture {
  struct Item {
@@ -181,6 +193,55 @@ public:
   gpu=entries_[slot].owner->resources();
   return gpu.complete&&gpu.color&&gpu.depth&&
          data.gpuFenced&&data.sourceReturnFenced&&data.presentConfirmed;
+ }
+ // Two smallest READY serials in one generation. This only qualifies
+ // private image chronology and ownership, not engine render semantics.
+ bool pairReady(Pair& out)const noexcept {
+  out={};
+  std::uint32_t first=UINT32_MAX,second=UINT32_MAX;
+  for(std::uint32_t i=0;i<Slots;++i){
+   if(entries_[i].stage!=Stage::Ready)continue;
+   const auto serial=entries_[i].receipt.serial;
+   if(first==UINT32_MAX||serial<entries_[first].receipt.serial){
+    second=first;first=i;
+   }else if(second==UINT32_MAX||serial<entries_[second].receipt.serial){
+    second=i;
+   }
+  }
+  if(first==UINT32_MAX||second==UINT32_MAX)return false;
+  if(!inspect(first,out.previous,out.previousGpu)||
+     !inspect(second,out.current,out.currentGpu))return false;
+  const auto source=[](const Receipt& r,
+    const ldgf_fsr_snapshot::Snapshot::Resources& gpu){
+   ldgf_f7_gpu_pair::Source v{};
+   v.generation=r.generation;
+   v.epoch=0; // Set by true F7 Producer metadata below.
+   v.width=gpu.width;v.height=gpu.height;
+   v.colorFormat=uint32_t(gpu.colorFormat);
+   v.depthFormat=uint32_t(gpu.depthFormat);
+   v.stageUid=r.stageUid;v.presentUid=r.presentUid;v.serial=r.serial;
+   v.device=uint64_t(reinterpret_cast<uintptr_t>(gpu.device));
+   v.queue=uint64_t(reinterpret_cast<uintptr_t>(gpu.queue));
+   auto token=[](VkImage image){
+    uint64_t t=0;static_assert(sizeof(VkImage)<=sizeof(t),
+        "opaque private Vulkan image is too large");
+    std::memcpy(&t,&image,sizeof(image));return t;
+   };
+   v.colorImage=token(gpu.color);v.depthImage=token(gpu.depth);
+   v.privateImageLayoutsReady=gpu.complete&&
+      gpu.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+      gpu.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   v.copyFenceCompleted=r.gpuFenced;
+   v.dxvkReturnCompleted=r.sourceReturnFenced;
+   v.originalPresentAccepted=r.presentConfirmed;
+   return v;
+  };
+  auto a=source(out.previous,out.previousGpu);
+  auto b=source(out.current,out.currentGpu);
+  // The F7 wire's source epoch is metadata, NOT actual Vulkan generation.
+  a.epoch=b.epoch=1;
+  out.decision=ldgf_f7_gpu_pair::assess(a,b);
+  return true;
  }
  bool retire(std::uint32_t slot,std::uint32_t gen,
              std::uint64_t serial)noexcept {
