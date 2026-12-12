@@ -2705,7 +2705,7 @@ bool openLog(){
    "LDGF_C03_PRIVATE_CONVERT_CONFIG schema=1 enabled=%u exact_ticket_required=1 private_gpu_only=1 source_present_required=0 world_verified=0 ui_verified=0 sdk_dispatch=0 generated_present=0\n",
    unsigned(f7EarlyConvertPilot));
  std::fprintf(logFile,
-    "LDGF_C03_GPU_ORDERED_CONFIG schema=1 enabled=%u same_queue_only=1 source_copy_fence_not_required=1 explicit_transfer_to_compute_barrier=1 private_gpu_only=1 native_present=0 sdk_dispatch=0\\n",
+    "LDGF_C03_GPU_ORDERED_CONFIG schema=1 enabled=%u same_queue_only=1 source_copy_fence_not_required=1 explicit_transfer_to_compute_barrier=1 private_gpu_only=1 native_present=0 sdk_dispatch=0\n",
     unsigned(f7GpuOrderedPilot));
  f7GpuSnapshotPilot=f7StagePilot&&!f7AsyncGpuPilot&&
     requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
