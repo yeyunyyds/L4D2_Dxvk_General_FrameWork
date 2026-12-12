@@ -217,7 +217,7 @@ bool f7GpuSnapshotPilot=false,f7DepthTemporalPilot=false;
 bool f7CameraAuditPilot=false;
 bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
-bool f7ClonePilot=false,f7TicketPilot=false;
+bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -2627,12 +2627,19 @@ bool openLog(){
     !gpuSnapshotPilot;
  f7StreamConvertPilot=f7AsyncGpuPilot&&requestedF7StreamConvertPilot();
  f7ClonePilot=f7StreamConvertPilot&&requestedF7StreamConvertPilot(L"F7AsteriaClone");
- f7TicketPilot=f7ClonePilot&&requestedF7StreamConvertPilot(L"F7AsteriaObserveTicket");
+ f7EarlyConvertPilot=f7StreamConvertPilot&&
+    requestedF7StreamConvertPilot(L"F7EarlyConvert");
+ f7TicketPilot=(f7ClonePilot||f7EarlyConvertPilot)&&
+    requestedF7StreamConvertPilot(L"F7AsteriaObserveTicket");
+ f7EarlyConvertPilot=f7EarlyConvertPilot&&f7TicketPilot;
  std::fprintf(logFile,
   "LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=%u source_slots=3 output_slots=3 camera_motion_certified=0 world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
   unsigned(f7StreamConvertPilot));
  std::fprintf(logFile,"LDGF_C01_CONFIG schema=1 clone=%u ticket_observer=%u\n",
      unsigned(f7ClonePilot),unsigned(f7TicketPilot));
+ std::fprintf(logFile,
+   "LDGF_C03_PRIVATE_CONVERT_CONFIG schema=1 enabled=%u exact_ticket_required=1 private_gpu_only=1 source_present_required=0 world_verified=0 ui_verified=0 sdk_dispatch=0 generated_present=0\n",
+   unsigned(f7EarlyConvertPilot));
  f7GpuSnapshotPilot=f7StagePilot&&!f7AsyncGpuPilot&&
     requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
  std::fprintf(logFile,
