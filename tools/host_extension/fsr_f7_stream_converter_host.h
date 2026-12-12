@@ -97,6 +97,33 @@ inline bool init(ldgf_f7_stream_convert::Converter& converter,
   return true;
  }catch(...){return false;}
 }
+// Form a rigid CAMERA reprojection candidate only when BOTH private
+// source receipts carry exact-stage, source-serial-matched camera data
+// and their independently extracted projections agree. This never
+// certifies animated models, occlusion, or native FFX admission.
+inline bool cameraPush(const Pair& pair,
+                      ldgf_f7_stream_convert::Push& out)noexcept{
+ out={};
+ if(pair.decision!=ldgf_f7_gpu_pair::Decision::Accepted||
+    !pair.previous.cameraCandidate||!pair.current.cameraCandidate||
+    !pair.previous.presentConfirmed||!pair.current.presentConfirmed||
+    pair.previous.serial+1u!=pair.current.serial||
+    pair.previous.sourceEpoch!=pair.current.sourceEpoch||
+    pair.previous.generation!=pair.current.generation)return false;
+ float projectionDelta=0;
+ const auto& prior=pair.previous;
+ const auto& current=pair.current;
+ if(!ldgf_depth::projectionCompatible(
+      current.worldToScreen.data(),current.worldToView.data(),
+      prior.worldToScreen.data(),prior.worldToView.data(),
+      projectionDelta)||
+    !ldgf_depth::transform(current.worldToScreen.data(),
+      prior.worldToScreen.data(),out.rows)){
+  out={};return false;
+ }
+ out.flags[0]=1u;
+ return true;
+}
 inline ldgf_f7_stream_convert::Result submit(
  ldgf_f7_stream_convert::Converter& converter,
  IDirect3DDevice9* device,const Pair& pair,uint32_t& outSlot)noexcept{
@@ -105,12 +132,14 @@ inline ldgf_f7_stream_convert::Result submit(
  Live live=native(device);
  if(!live.match(s)||!init(converter,live,s))
   return ldgf_f7_stream_convert::Result::Invalid;
- // No shader-correct, source-serial-attested camera motion exists in
- // the long F7 metadata path yet. Run the real shader with disabled
- // reprojection rather than manufacture a dynamic-model motion vector.
- // Depth RG/R32 output is real, but cannot authorize FG Present.
- ldgf_f7_stream_convert::Push conservative{};
- return converter.submit(s,conservative,
+ // Compute the same candidate rigid-camera transform as the proven
+ // short F7 converter, but only from the continuously retained pair's
+ // exact-stage receipts. Fall back to zero when any evidence is missing.
+ // This never enables dynamic-object motion or FG native presentation.
+ ldgf_f7_stream_convert::Push camera{};
+ const bool rigidCameraCandidate=cameraPush(pair,camera);
+ (void)rigidCameraCandidate;
+ return converter.submit(s,camera,
      &queueLock,&queueUnlock,live.dxvk.p,outSlot);
 }
 } // namespace ldgf_f7_stream_host
