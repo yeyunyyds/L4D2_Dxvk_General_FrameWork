@@ -35,6 +35,9 @@ struct Source {
  bool priorCopyFenced=false,currentCopyFenced=false;
  bool priorReturnFenced=false,currentReturnFenced=false;
  bool priorPresented=false,currentPresented=false;
+ // This alternative is ONLY for a fenced private conversion in the
+ // owning BeforePresent callback; it does not grant native FG admission.
+ bool currentPrePresentQualified=false;
  bool privateSourceOwnership=true;
  bool valid()const noexcept {
   return device&&physical&&queue&&oldDepth&&newDepth&&
@@ -45,7 +48,8 @@ struct Source {
    family!=UINT32_MAX&&width>=64&&height>=64&&width<=2560&&height<=1440&&
    generation&&epoch&&oldSerial&&newSerial==oldSerial+1&&
    priorCopyFenced&&currentCopyFenced&&priorReturnFenced&&
-   currentReturnFenced&&priorPresented&&currentPresented&&
+   currentReturnFenced&&priorPresented&&
+   (currentPresented!=currentPrePresentQualified)&&
    privateSourceOwnership;
  }
 };
