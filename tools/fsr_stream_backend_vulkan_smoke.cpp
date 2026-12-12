@@ -48,7 +48,8 @@ void run(const char* path){
  int code=legacy->create(d.device,d.physical,W,H,&ctx,err,sizeof(err));
  if(code||!ctx)throw std::runtime_error(std::string("stream context: ")+err);
  constexpr VkImageUsageFlags srcUsage=VK_IMAGE_USAGE_SAMPLED_BIT|
-     VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+     VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
+     VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
  constexpr VkImageUsageFlags outUsage=VK_IMAGE_USAGE_STORAGE_BIT|
      VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|
      VK_IMAGE_USAGE_TRANSFER_DST_BIT;
