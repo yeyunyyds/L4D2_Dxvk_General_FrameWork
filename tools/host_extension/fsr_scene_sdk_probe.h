@@ -5,6 +5,7 @@
 // Input: two private, source-detached F7 RGBA8/R32F/RG32F GPU image owners.
 // Output: private SDK-owned VkImage, never shared with the game's swapchain.
 #include "fsr_gpu_convert.h"
+#include "fsr_quality_stats.h"
 #include "../fsr_backend_api.h"
 #include "../ldgf_fsr_scene_api.h"
 #include "../../integration/ldb/fsr_camera.h"
@@ -14,6 +15,7 @@
 #include <cwchar>
 #include <stdexcept>
 #include <string>
+#include <chrono>
 
 namespace ldgf_f7_sdk {
 using Outputs=ldgf_fsr_convert::Converter::PrivateOutputs;
@@ -25,6 +27,8 @@ struct Receipt {
  uint32_t sampleDistinctTiles=0;
  uint64_t sampleHash=0;
  bool sampleSubmitted=false,sampleFenced=false,sampleReadback=false;
+ ldgf_fsr_quality::Stats compared{};
+ uint32_t sdkFrame2WallUs=0,sdkFrame3WallUs=0,sampleWallUs=0,contextWallUs=0;
 };
 struct DeviceAudit {
  const char* stage="not-started";
@@ -233,9 +237,10 @@ class Probe {
   VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   ldgf_depth::check(vkCreateFence(device,&fi,nullptr,&fence),
                     "F7 SDK create fence");
-  // A bounded 25 x 8x8 RGBA8 staging buffer; no full-frame CPU export.
+  // Three matching 25 x 8x8 RGBA8 samples: generated and both scene
+  // source colors. No full-frame CPU export or game Present access.
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=ldgf_f7_pixels::Bytes;
+  bi.size=3u*ldgf_f7_pixels::Bytes;
   bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
   bi.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
   ldgf_depth::check(vkCreateBuffer(device,&bi,nullptr,&sampleBuffer),
@@ -313,11 +318,14 @@ class Probe {
  // Runs on a distinct queue submit/fence, never game Present or its image.
  // Only sparse fixed tiles are copied; sampled content is NOT full-image
  // semantic certification, native tone mapping or successful presentation.
- void sampleOutput(Receipt& r){
+ void sampleOutput(Receipt& r,const Outputs& previous,const Outputs& current){
   const VkImage output=scene&&backend?
     scene->outputImage(backend):VK_NULL_HANDLE;
   ldgf_depth::require(output&&sampleBuffer&&sampleMemory&&
-   r.dispatched==2u&&r.fenced==2u&&r.privateOutput==output,
+   r.dispatched==2u&&r.fenced==2u&&r.privateOutput==output&&
+   previous.currentColor&&current.currentColor&&
+   previous.currentColor!=current.currentColor&&
+   previous.device==device&&current.device==device,
    "F7 SDK output sampler requires fenced private SDK image");
   ldgf_depth::check(vkResetCommandPool(device,pool,0),
                     "F7 SDK output sampler reset pool");
@@ -353,6 +361,39 @@ class Probe {
   bar.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&bar);
+  // Compare with the two actual source frames passed to the FFX SDK.
+  VkImageMemoryBarrier sources[2]{};
+  const VkImage sourceImages[2]{previous.currentColor,current.currentColor};
+  for(unsigned i=0;i<2;++i){
+   auto& b=sources[i];b.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+   b.image=sourceImages[i];
+   b.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+   b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
+   b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+   b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+  }
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+   VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,2,sources);
+  for(uint32_t owner=0;owner<2u;++owner){
+   VkBufferImageCopy patches[ldgf_f7_pixels::Tiles]{};
+   for(uint32_t t=0;t<ldgf_f7_pixels::Tiles;++t){
+    patches[t]=regions[t];
+    patches[t].bufferOffset+=VkDeviceSize(owner+1u)*ldgf_f7_pixels::Bytes;
+   }
+   vkCmdCopyImageToBuffer(cmd,sourceImages[owner],
+    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,sampleBuffer,
+    ldgf_f7_pixels::Tiles,patches);
+  }
+  for(auto& b:sources){
+   b.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+   b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+   b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+  }
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,2,sources);
   ldgf_depth::check(vkEndCommandBuffer(cmd),
                     "F7 SDK output sampler command end");
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -368,7 +409,7 @@ class Probe {
   pending=false;r.sampleFenced=true;
   void* raw=nullptr;
   ldgf_depth::check(vkMapMemory(device,sampleMemory,0,
-                    ldgf_f7_pixels::Bytes,0,&raw),
+                    3u*ldgf_f7_pixels::Bytes,0,&raw),
                     "F7 SDK output sample map");
   ldgf_depth::require(raw!=nullptr,
                       "F7 SDK output sample map returned null");
@@ -392,6 +433,9 @@ class Probe {
    else if(tileHash!=firstTileHash)++r.sampleDistinctTiles;
   }
   r.sampleHash=hash;r.sampleReadback=true;
+  r.compared=ldgf_fsr_quality::analyze(pixels,
+   pixels+ldgf_f7_pixels::Bytes,
+   pixels+2u*ldgf_f7_pixels::Bytes,ldgf_f7_pixels::Bytes);
   vkUnmapMemory(device,sampleMemory);
   ldgf_depth::check(vkResetFences(device,1,&fence),
                     "F7 SDK output sampler reset fence");
@@ -440,9 +484,22 @@ public:
   Receipt r{};
   start(d,hostModule,a,b);
   r.contextCreated=true;
+  using Clock=std::chrono::steady_clock;
+  const auto before2=Clock::now();
   one(a,2,r);
+  const auto before3=Clock::now();
   one(b,3,r);
-  sampleOutput(r); // An independent third GPU fence; still offscreen.
+  const auto beforeSample=Clock::now();
+  sampleOutput(r,a,b); // Third fence, plus two source color images.
+  const auto finished=Clock::now();
+  const auto usec=[](Clock::time_point x,Clock::time_point y){
+   return static_cast<uint32_t>(std::chrono::duration_cast<
+    std::chrono::microseconds>(y-x).count());
+  };
+  r.sdkFrame2WallUs=usec(before2,before3);
+  r.sdkFrame3WallUs=usec(before3,beforeSample);
+  r.sampleWallUs=usec(beforeSample,finished);
+  r.contextWallUs=usec(before2,finished);
   return r;
  }
 };
