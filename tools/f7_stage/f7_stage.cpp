@@ -31,7 +31,7 @@ std::atomic<bool> g_started{false},g_hooked{false};
 std::atomic<IDirect3DDevice9*> g_device{nullptr};
 std::atomic<uint32_t> g_epoch{0},g_ownerThread{0};
 std::atomic<uint64_t> g_calls{0},g_valid{0},g_sent{0},g_failed{0};
-std::atomic<uint32_t> g_attempted{0};
+std::atomic<uint32_t> g_attempted{0},g_reportCap{24};
 uint64_t g_lastSample=0; // Only accessed by render callback on one owner thread.
 int hex(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
 bool shaModule(HMODULE module,const char* expectedHash) noexcept {
@@ -215,7 +215,8 @@ extern "C" __declspec(naked) void __cdecl LDGFAfterSceneThunk(){
 }
 extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
  if(!g_hooked.load(std::memory_order_acquire)||
-    g_attempted.load(std::memory_order_relaxed)>=24)return;
+    g_attempted.load(std::memory_order_relaxed)>=
+    g_reportCap.load(std::memory_order_relaxed))return;
  g_calls.fetch_add(1,std::memory_order_relaxed);
  try {
   auto* d=g_device.load(std::memory_order_acquire);
@@ -232,10 +233,11 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   uint32_t width=0,height=0;
   if(!validSurfaces(d,width,height))return;
   const auto serial=g_valid.fetch_add(1,std::memory_order_relaxed)+1;
-  // Adjacent-frame offline research: first 24 valid F7 callbacks, not
-  // every 45th. The Host still caps GPU work at three fenced snapshots.
+  // Legacy research: 24 samples. Explicit continuous metadata mode
+  // sends at most 16,384 claims. Host GPU work stays capped at 3.
   g_lastSample=serial;
-  if(g_attempted.fetch_add(1,std::memory_order_relaxed)>=24)return;
+  const uint32_t attempt=g_attempted.fetch_add(1,std::memory_order_relaxed);
+  if(attempt>=g_reportCap.load(std::memory_order_relaxed))return;
   ldgf_bridge::F7StageWitness msg{};
   msg.epoch=epoch;msg.width=width;msg.height=height;
   msg.serial=serial;msg.thread=now;
@@ -248,7 +250,7 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   const auto active=stream->Activate(ldb_extension::Version);
   // Emit camera candidate before Type 8, on the exact same producer
   // thread and serial, so the Host never correlates stale observer frames.
-  if(active==S_OK){
+  if(active==S_OK&&attempt<24u){
    const auto cam=cameraAtF7(epoch,serial,width,height,now);
    // Camera failure is not permitted to suppress the core Stage witness.
    stream->Submit(ldgf_bridge::Channel,ldgf_bridge::F7EngineCameraType,
@@ -278,6 +280,15 @@ DWORD WINAPI worker(void*) {
  if(wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
              L"LDGFF7Stage.log")!=0)return 0;
  if(_wfopen_s(&g_log,path,L"w")!=0||!g_log)return 0;
+ wchar_t continuousFlag[4]{};
+ const DWORD flagLength=GetEnvironmentVariableW(
+   L"LDGF_F7_CONTINUOUS",continuousFlag,4);
+ const bool continuous=flagLength==1&&continuousFlag[0]==L'1';
+ g_reportCap.store(continuous?ldgf_bridge::F7ContinuousCap:24u,
+                   std::memory_order_release);
+ std::fprintf(g_log,
+  "LDGF_F7_CONTINUOUS_PRODUCER schema=1 enabled=%u cap=%u camera_claim_cap=24 source_claim_only=1 gpu_copy=0 generated_present=0\n",
+  unsigned(continuous),g_reportCap.load());
  std::fprintf(g_log,"LDGF_F7_INTERNAL schema=1 mode=postcall x86=1 "
   "dango_dependency=0 world_certified=0 gpu_copy_submitted=0\n");
  HMODULE client=nullptr;
@@ -312,11 +323,12 @@ DWORD WINAPI worker(void*) {
  }
  g_hooked.store(true,std::memory_order_release);
  std::fprintf(g_log,"LDGF_F7_INTERNAL_READY hook=postcall shared_vtable_modified=0 "
-                     "samples=24 postcall_rva=%08x\n",unsigned(PostCallRva));
+                     "samples=%u postcall_rva=%08x\n",
+                     g_reportCap.load(),unsigned(PostCallRva));
  std::fflush(g_log);
  for(unsigned n=0;n<72;++n){
   Sleep(5000);
-  if(n%2==1||g_attempted.load()==24) {
+  if(n%2==1||g_attempted.load()==g_reportCap.load()) {
    std::fprintf(g_log,
     "LDGF_F7_INTERNAL_STATS sec=%u calls=%llu valid=%llu attempted=%u sent=%llu failed=%llu epoch=%u thread=%u\n",
     (n+1)*5,static_cast<unsigned long long>(g_calls.load()),
@@ -326,7 +338,7 @@ DWORD WINAPI worker(void*) {
     g_ownerThread.load());
    std::fflush(g_log);
   }
-  if(g_attempted.load()>=24)break;
+  if(g_attempted.load()>=g_reportCap.load())break;
  }
  std::fprintf(g_log,"LDGF_F7_INTERNAL_DONE hook_pinned_until_exit=1\n");
  std::fclose(g_log);g_log=nullptr;
