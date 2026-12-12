@@ -173,7 +173,7 @@ void test(const char* path){
            <<ldgf_f7_pixels::Samples<<" bytes="<<ldgf_f7_pixels::Bytes
            <<" hash="<<fingerprint
            <<" validation_errors="<<validationErrors.load()
-           <<" generated_present=0\\n";
+           <<" generated_present=0\n";
   if(validationErrors.load())
    throw std::runtime_error("scene SDK generated output Vulkan layout errors");
   // Retire the owned FFX context before inspecting validation results; a
