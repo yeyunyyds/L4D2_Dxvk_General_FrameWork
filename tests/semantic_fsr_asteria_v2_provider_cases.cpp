@@ -69,7 +69,7 @@ int main(){
  assert(provider.query(1,2,1920,1200,t));
  CallbackLease lease{};
  assert(!provider.submit(make(t),lease,SourceProof{}));
- const bool SourceProof::*required[]{
+ bool SourceProof::*required[]{
   &SourceProof::trueWorldPhase,&SourceProof::gameCorrectToneMap,
   &SourceProof::verifiedPreHudBoundary,&SourceProof::uiOverlayFromSameFrame,
   &SourceProof::dynamicMotionCertified,&SourceProof::sceneDepthMatchesFrame,
