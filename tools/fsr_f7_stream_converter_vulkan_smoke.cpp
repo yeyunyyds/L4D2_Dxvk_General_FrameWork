@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: MIT
+// Execute the SAME 8x8 F7 camera-input compute shader used by the x64
+// Host on real Vulkan: six adjacent private depth pairs, three resident
+// converters, nine output image owners, six GPU fences. This test is
+// synthetic D32 rather than borrowed game DXVK D24/HDR scene content.
+#include "semantic_vulkan_fixture.h"
+#include "host_extension/fsr_f7_stream_converter.h"
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <vector>
+
+namespace {
+struct Depth {
+ VkImage image{};VkDeviceMemory memory{};
+};
+Depth makeDepth(Driver& d){
+ Depth result{};
+ VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+ ci.imageType=VK_IMAGE_TYPE_2D;ci.format=VK_FORMAT_D32_SFLOAT;
+ ci.extent={W,H,1};ci.mipLevels=ci.arrayLayers=1;
+ ci.samples=VK_SAMPLE_COUNT_1_BIT;
+ ci.tiling=VK_IMAGE_TILING_OPTIMAL;
+ ci.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+ vkcheck(vkCreateImage(d.device,&ci,nullptr,&result.image),"depth create");
+ VkMemoryRequirements requirements{};
+ vkGetImageMemoryRequirements(d.device,result.image,&requirements);
+ VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+ ai.allocationSize=requirements.size;
+ ai.memoryTypeIndex=d.memory(requirements.memoryTypeBits,
+                             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+ vkcheck(vkAllocateMemory(d.device,&ai,nullptr,&result.memory),"depth alloc");
+ vkcheck(vkBindImageMemory(d.device,result.image,result.memory,0),"depth bind");
+ return result;
+}
+void barrier(VkCommandBuffer cmd,VkImage image,VkImageLayout from,
+             VkImageLayout to,VkAccessFlags oldAccess,VkAccessFlags newAccess,
+             VkImageAspectFlags aspect,VkPipelineStageFlags earlier,
+             VkPipelineStageFlags later){
+ VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+ b.image=image;b.oldLayout=from;b.newLayout=to;
+ b.srcAccessMask=oldAccess;b.dstAccessMask=newAccess;
+ b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+ b.subresourceRange={aspect,0,1,0,1};
+ vkCmdPipelineBarrier(cmd,earlier,later,0,0,nullptr,0,nullptr,1,&b);
+}
+std::vector<uint32_t> spv(const char* path){
+ std::ifstream file(path,std::ios::binary|std::ios::ate);
+ if(!file)throw std::runtime_error("stream smoke shader not found");
+ const auto n=file.tellg();
+ if(n<20||n>1000000||n%4)throw std::runtime_error("bad SPIR-V shader");
+ std::vector<uint32_t> words(static_cast<size_t>(n)/4);
+ file.seekg(0);file.read(reinterpret_cast<char*>(words.data()),n);
+ if(!file||words[0]!=0x07230203)throw std::runtime_error("not SPIR-V");
+ return words;
+}
+}
+int main(int argc,char** argv){
+ try{
+  if(argc<2)throw std::runtime_error("supply camera SPIR-V shader file");
+  W=128;H=96;Driver d(true,true);
+  std::array<Depth,7> sources{};
+  d.begin();
+  for(uint32_t i=0;i<sources.size();++i){
+   sources[i]=makeDepth(d);
+   const VkImage image=sources[i].image;
+   barrier(d.cmd,image,VK_IMAGE_LAYOUT_UNDEFINED,
+     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,0,VK_ACCESS_TRANSFER_WRITE_BIT,
+     VK_IMAGE_ASPECT_DEPTH_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+     VK_PIPELINE_STAGE_TRANSFER_BIT);
+   VkClearDepthStencilValue clear{};
+   clear.depth=0.3f+float(i/2)*0.05f;
+   VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
+   vkCmdClearDepthStencilImage(d.cmd,image,
+      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&clear,1,&range);
+   barrier(d.cmd,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_ACCESS_TRANSFER_WRITE_BIT,
+     VK_ACCESS_SHADER_READ_BIT,VK_IMAGE_ASPECT_DEPTH_BIT,
+     VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  }
+  d.submit(); // source images are now independent, GPU-fenced Snapshots
+  using namespace ldgf_f7_stream_convert;
+  const auto words=spv(argv[1]);
+  VkPhysicalDeviceMemoryProperties props{};
+  vkGetPhysicalDeviceMemoryProperties(d.physical,&props);
+  Source sample{};
+  sample.device=d.device;sample.physical=d.physical;sample.queue=d.queue;
+  sample.family=d.family;sample.width=W;sample.height=H;
+  sample.format=VK_FORMAT_D32_SFLOAT;
+  sample.oldLayout=sample.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  sample.generation=2;sample.epoch=7;
+  sample.priorCopyFenced=sample.currentCopyFenced=true;
+  sample.priorReturnFenced=sample.currentReturnFenced=true;
+  sample.priorPresented=sample.currentPresented=true;
+  sample.oldDepth=sources[0].image;sample.newDepth=sources[1].image;
+  sample.oldSerial=1;sample.newSerial=2;
+  Converter stream;
+  stream.init(sample,Ops::load(d.device,vkGetDeviceProcAddr),
+             props,words.data(),words.size());
+  const size_t depthBytes=size_t(W)*H*4u;
+  const size_t motionBytes=size_t(W)*H*8u;
+  Buffer depthRead(d,depthBytes*3),motionRead(d,motionBytes*3);
+  uint32_t accepted=0,retired=0,zeroMotion=0,depthOk=0;
+  for(uint32_t batch=0;batch<2;++batch){
+   std::array<uint32_t,3> slots{};
+   for(uint32_t i=0;i<3;++i){
+    const uint32_t frame=batch*3u+i;
+    sample.oldDepth=sources[frame].image;
+    sample.newDepth=sources[frame+1u].image;
+    sample.oldSerial=frame+1u;sample.newSerial=frame+2u;
+    // Identity reprojection: depth buffers differ on some frames but
+    // no fabricated object flow is produced; motion remains zero.
+    Push push{};
+    push.flags[0]=1;
+    push.rows[0]=push.rows[5]=push.rows[10]=push.rows[15]=1.f;
+    auto result=stream.submit(sample,push,nullptr,nullptr,nullptr,slots[i]);
+    if(result!=Result::Submitted)throw std::runtime_error("stream submit refused");
+    ++accepted;
+   }
+   // Deliberately request a FOURTH conversion before any submitted
+   // GPU fence/consumer retirement. It MUST be refused as backpressure.
+   uint32_t invalidSlot=UINT32_MAX;
+   if(stream.submit(sample,Push{},nullptr,nullptr,nullptr,invalidSlot)
+       !=Result::Invalid)
+    throw std::runtime_error("stream accepted duplicate serial");
+   vkcheck(vkQueueWaitIdle(d.queue),"fixture batch GPU wait only");
+   d.begin();
+   for(uint32_t i=0;i<3;++i){
+    const uint32_t slot=slots[i];
+    if(!stream.poll(slot,sample))
+      throw std::runtime_error("nonblocking converter output fence missing");
+    Outputs output{};
+    if(!stream.inspect(slot,output)||!output.fenceComplete||
+       output.layout!=VK_IMAGE_LAYOUT_GENERAL||
+       output.previousDepth==output.currentDepth||
+       output.previousDepth==output.motion||
+       output.motion==output.currentDepth||
+       output.generatedPresent||output.worldCertified||output.hudCertified)
+     throw std::runtime_error("converter output owner contract incorrect");
+    const auto copy=[&](VkImage image,Buffer& dest,VkDeviceSize offset){
+     barrier(d.cmd,image,VK_IMAGE_LAYOUT_GENERAL,
+       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+       VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,
+       VK_IMAGE_ASPECT_COLOR_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+       VK_PIPELINE_STAGE_TRANSFER_BIT);
+     VkBufferImageCopy region{};
+     region.bufferOffset=offset;
+     region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+     region.imageExtent={W,H,1};
+     vkCmdCopyImageToBuffer(d.cmd,image,
+          VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,dest.buffer,1,&region);
+     barrier(d.cmd,image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+       VK_IMAGE_LAYOUT_GENERAL,
+       VK_ACCESS_TRANSFER_READ_BIT,VK_ACCESS_SHADER_READ_BIT,
+       VK_IMAGE_ASPECT_COLOR_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
+       VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    };
+    copy(output.currentDepth,depthRead,depthBytes*i);
+    copy(output.motion,motionRead,motionBytes*i);
+   }
+   d.submit(); // fixture readback only, not part of real Host hot loop
+   for(uint32_t i=0;i<3;++i){
+    const float* depth=reinterpret_cast<const float*>(
+       static_cast<const uint8_t*>(depthRead.mapped)+depthBytes*i);
+    const float* motion=reinterpret_cast<const float*>(
+       static_cast<const uint8_t*>(motionRead.mapped)+motionBytes*i);
+    const uint32_t frame=batch*3u+i;
+    const float expected=0.3f+float((frame+1u)/2u)*0.05f;
+    if(std::fabs(depth[W*H/2]-expected)<.001f)++depthOk;
+    if(std::fabs(motion[W*H]-0.f)<.0001f&&
+       std::fabs(motion[W*H+1]-0.f)<.0001f)++zeroMotion;
+    if(!stream.retire(slots[i],frame+2u))
+     throw std::runtime_error("converter image retired too early");
+    ++retired;
+   }
+  }
+  if(accepted!=6||retired!=6||depthOk!=6||zeroMotion!=6||
+     stream.reused()!=3||stream.occupied()!=0)
+   throw std::runtime_error("F7 stream shader or reuse mismatch");
+  if(!stream.closeOnLiveDevice(true))
+   throw std::runtime_error("stream could not cleanly retire resources");
+  for(auto& x:sources){
+   vkDestroyImage(d.device,x.image,nullptr);
+   vkFreeMemory(d.device,x.memory,nullptr);
+  }
+  if(validationErrors.load())
+   throw std::runtime_error("F7 stream Vulkan synchronization validation");
+  std::cout<<"LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6"
+           <<" resident_slots=3 reused=3 depth_readback=6"
+           <<" motion_checked=6 no_present=1 validation_errors=0\n";
+  return 0;
+ }catch(const std::exception& e){
+  std::cerr<<e.what()<<'\n';return 1;
+ }
+}
