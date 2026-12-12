@@ -146,3 +146,11 @@ foreach(case IN ITEMS integrated_gate quality_stats)
   set_property(TARGET f7_${case}_test PROPERTY MSVC_RUNTIME_LIBRARY
     "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endforeach()
+
+# Long-lived F7 source association: bounded metadata only, no GPU owners.
+add_executable(f7_continuous_source_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_f7_continuous_source_cases.cpp")
+target_compile_features(f7_continuous_source_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_continuous_source_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_continuous_source_test PROPERTY MSVC_RUNTIME_LIBRARY
+  "MultiThreaded$<$<CONFIG:Debug>:Debug>")
