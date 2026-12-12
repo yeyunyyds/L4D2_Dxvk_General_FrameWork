@@ -135,7 +135,8 @@ public:
    return Result::Captured;
   }catch(...){
    ++counts_.refused;disabled_=true;
-   if(s.owner->gpuPending()||s.owner->asyncPoisoned()){
+   if(s.owner->gpuPending()||s.owner->asyncPoisoned()||
+      (reused&&!s.owner->nativeMatches(d))){
     quarantine(s);
    }else{
     delete s.owner;s.owner=nullptr;
