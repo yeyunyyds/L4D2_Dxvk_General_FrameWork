@@ -1,4 +1,4 @@
-LDGF F7 PRIVATE OFFSCREEN OFFICIAL FSR3 OF+FI SDK PILOT
+LDGF F7 OFFICIAL SDK CREATE-FAILURE AUDIT PILOT
 =================================================================
 
 This is an EXPERIMENTAL independent LDGF F7 x86 + x64 Host package.
@@ -36,7 +36,7 @@ Expected LDGFHost.log evidence:
  LDGF_F7_SCENE_COMPLETE ... paired=3 conversions=2
  LDGF_F7_OUTPUT_WINDOW_READY ... pinned_outputs=2
  LDGF_F7_SCENE_COLOR_PIN ... seq=2,3 private_rgba8_pair=1\n LDGF_F7_GPU_CONSUME ... serial=4,5 gpu_reads=8 bytes=64000\n LDGF_F7_GPU_CONSUME ... serial=5 color_stable=4\n LDGF_F7_OUTPUT_WINDOW ... serial=4,5 remaining=1,0
- LDGF_F7_SDK_CONFIG ... enabled=1 offscreen_only=1\n LDGF_F7_SDK_OFFSCREEN ... official_fsr3=1 sdk_dispatches=2 gpu_fences=2 private_output=1 generated_present=0\n LDGF_F7_OUTPUT_RETIRE ... owners_before=2 owners_after=0
+ LDGF_F7_SDK_CONFIG ... enabled=1 offscreen_only=1\n LDGF_F7_SDK_CREATE_AUDIT ... stage=ready-for-dispatch create_status=0\n LDGF_F7_SDK_OFFSCREEN ... official_fsr3=1 sdk_dispatches=2 gpu_fences=2 private_output=1 generated_present=0\n LDGF_F7_OUTPUT_RETIRE ... owners_before=2 owners_after=0
 
 On failure:
  LDGF_F7_SCENE_REFUSED ... no_retry=1
@@ -61,3 +61,18 @@ After the experiment, from the extracted research ZIP directory run:
 Share both the JSON and original LDGFHost.log for interpretation.
 No nonzero motion on a stationary scene is not automatically a defect.
 \nIMPORTANT COLOR LIMITATION: F7 scene is HDR16F. This pilot uses Vulkan\nformat-conversion blits into RGBA8, which SATURATE HDR values. It does\nnot reproduce the game's tone mapping, match BGRA8 final Present, or\nprove any HUD/viewmodel separation. It provides actual private native\nSDK-format color IMAGE OWNERSHIP only; SDK dispatch remains DISABLED.\n\nThe FSR3 SDK is run ONLY after the existing eight-input GPU sample\nconsumer has passed, using the two real private scene frames at serials\n2 and 3. It records OF+FI GPU commands and submits/fences them on the\nDXVK queue. It creates a PRIVATE SDK output VkImage, but it does not\nsample the entire generated frame, display it, alter game Present, or\nclaim visual correctness. Each frame uses an illustrative 16.6667 ms\nframe delta, not yet measured engine time; camera motion remains a\ncandidate and HDR->RGBA8 clamping is not the game's tone mapper.\n\nIf the SDK DLL cannot load or rejects device/camera/format, the Host\nlogs LDGF_F7_SDK_REFUSED, and the independent pre-existing inputs can\nstill complete and retire. On unknown GPU fence completion, all affected\nresources are quarantined rather than freed while in flight.\n
+NEW SDK CREATE DIAGNOSTICS (2026-12-12):
+The last real Host log (20261212-015911) passed all native color,
+depth, motion and consumer checks but refused the SDK before recording
+any FSR3 work: 'F7 SDK create context failed'. Static review found
+that create() and error[0] were previously evaluated as independent
+function parameters. MSVC may evaluate error[0] before create() fills
+it, hiding the real error. The new pilot separates these operations
+and records create_status, create_detail, failure stage, real Vulkan
+API version, GPU vendor/device, shader 16/64-bit feature flags, six
+SDK-relevant storage-format feature bits and memory type counts.
+This builds directly on the same GPU pipeline, not another rewrite.
+If the native SDK rejects context creation, upload LDGFHost.log and
+look for LDGF_F7_SDK_CREATE_AUDIT followed by SDK_REFUSED. The real
+error will identify which stage/device requirement needs remediation.
+No SDK refusal is to be mislabeled a successful frame generation.
