@@ -3,6 +3,7 @@
 #include "fsr_asteria_v2_ticket.h"
 #include <atomic>
 #include <cstdint>
+#include <memory>
 // Native Presenter adapter for the pinned Asteria V2 source-input ABI.
 // Only the *actual* Vulkan Layer can issue a valid Acquire ticket.
 // This adapter never synthesizes a ticket or a GPU completion signal.
@@ -27,7 +28,9 @@ struct Functions {
 };
 struct CallbackLease {
  std::atomic<uint32_t> retained{0},released{0};
- std::atomic<uint32_t>* outstanding=nullptr;
+ // Shared independently of Provider lifetime: the Layer may call back
+ // on another thread after an ambiguous submit or Host Reset.
+ std::shared_ptr<std::atomic<uint32_t>> outstanding{};
  static void
 #if defined(_WIN32)
  __stdcall
@@ -64,7 +67,8 @@ struct CallbackLease {
 class Provider {
  Functions api_{};
  uint64_t registration_=0,device_=0,swapchain_=0;
- std::atomic<uint32_t> outstanding_{0};
+ std::shared_ptr<std::atomic<uint32_t>> outstanding_=
+   std::make_shared<std::atomic<uint32_t>>(0);
  bool poisoned_=false;
 public:
  explicit Provider(Functions api):api_(api){}
@@ -72,7 +76,7 @@ public:
  Provider& operator=(const Provider&)=delete;
  uint64_t registration()const noexcept{return registration_;}
  uint32_t outstandingLeases()const noexcept {
-  return outstanding_.load(std::memory_order_acquire);
+  return outstanding_->load(std::memory_order_acquire);
  }
  bool poisoned()const noexcept{return poisoned_;}
  bool registerProvider(uint64_t device,uint64_t swapchain)noexcept {
@@ -111,7 +115,7 @@ public:
                      submission.ticket.generation,submission.ticket.frame,
                      submission.ticket.width,submission.ticket.height,valid))
    return false;
-  owner.outstanding=&outstanding_;
+  owner.outstanding=outstanding_;
   submission.leaseContext=&owner;
   submission.retain=&CallbackLease::retain;
   submission.release=&CallbackLease::release;
