@@ -39,6 +39,9 @@ on:
 permissions:
   contents: read
   actions: read
+concurrency:
+  group: ldgf-f7-sdk-create-audit-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   sdk-trial-windows:
     runs-on: ubuntu-latest
