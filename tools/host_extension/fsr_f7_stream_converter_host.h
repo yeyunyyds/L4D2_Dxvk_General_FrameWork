@@ -16,7 +16,11 @@ using Pair=ldgf_f7_async_gpu::Pair;
 using Source=ldgf_f7_stream_convert::Source;
 inline Source source(const Pair& pair)noexcept{
  Source s{};
- if(pair.decision!=ldgf_f7_gpu_pair::Decision::Accepted)return s;
+ const bool ordinary=pair.decision==ldgf_f7_gpu_pair::Decision::Accepted&&
+    !pair.currentPrePresentQualified;
+ const bool early=pair.privateEarlyConversion&&
+    pair.currentPrePresentQualified&&!pair.current.presentConfirmed;
+ if(!ordinary&&!early)return s;
  const auto& a=pair.previousGpu;
  const auto& b=pair.currentGpu;
  if(a.device!=b.device||a.physical!=b.physical||a.queue!=b.queue||
@@ -35,6 +39,7 @@ inline Source source(const Pair& pair)noexcept{
  s.currentReturnFenced=pair.current.sourceReturnFenced;
  s.priorPresented=pair.previous.presentConfirmed;
  s.currentPresented=pair.current.presentConfirmed;
+ s.currentPrePresentQualified=early;
  return s;
 }
 inline void queueLock(void* interop)noexcept{
@@ -105,7 +110,8 @@ inline bool init(ldgf_f7_stream_convert::Converter& converter,
 inline bool cameraPush(const Pair& pair,
                       ldgf_f7_stream_convert::Push& out)noexcept{
  out={};
- if(pair.decision!=ldgf_f7_gpu_pair::Decision::Accepted)return false;
+ if(pair.decision!=ldgf_f7_gpu_pair::Decision::Accepted&&
+    !pair.privateEarlyConversion)return false;
  const auto toFrame=[](const ldgf_f7_async_gpu::Receipt& receipt){
   ldgf_f7_camera_push::Frame f{};
   f.generation=receipt.generation;f.epoch=receipt.sourceEpoch;
@@ -116,7 +122,8 @@ inline bool cameraPush(const Pair& pair,
   return f;
  };
  if(!ldgf_f7_camera_push::prepare(
-      toFrame(pair.previous),toFrame(pair.current),out.rows))return false;
+      toFrame(pair.previous),toFrame(pair.current),out.rows,
+      pair.privateEarlyConversion))return false;
  out.flags[0]=1u;
  return true;
 }
