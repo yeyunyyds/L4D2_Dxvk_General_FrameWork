@@ -1821,6 +1821,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
          before.acquireId,now.acquireId,unsigned(same),item.sources.current.ticketStatus,
          before.acquireId?s->ticketObserver.reason:"not_attempted");
        }
+       // Snapshot admission requires the source primary Present to have
+       // returned successfully. Clone readiness is observed on a later
+       // AfterPresent. The original Host submission window has elapsed.
+       std::fprintf(logFile,
+        "LDGF_C02_WINDOW schema=1 device=%u epoch=%u host_generation=%u old_serial=%llu current_serial=%llu old_slot=%u current_slot=%u old_stage_uid=%u stage_uid=%u old_present_uid=%u source_present_uid=%u clone_poll_present_uid=%u output_slot=%u source_present_returned=%u copy_fence=1 decision=source_host_window_elapsed native_boundary=unobserved submit_attempted=0 generated_present_attempted=0\n",
+        s->id,output.epoch,output.generation,
+        static_cast<unsigned long long>(output.previousSerial),
+        static_cast<unsigned long long>(output.currentSerial),
+        item.sources.previous.slot,item.sources.current.slot,
+        item.sources.previous.stageUid,item.sources.current.stageUid,
+        item.sources.previous.presentUid,item.sources.current.presentUid,
+        e->uid,item.outputSlot,unsigned(item.sources.current.presentConfirmed));
        const bool dropped=clone->retire();
        delete clone;
        std::fprintf(logFile,

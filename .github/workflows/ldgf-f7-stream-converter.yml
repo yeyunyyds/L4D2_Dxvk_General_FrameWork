@@ -4,6 +4,7 @@ on:
     branches: [research/ldgf-f7-stream-converter, research/ldgf-c01-runtime]
     paths:
       - 'tools/f7_stage/**'
+      - 'tools/offline/c02/**'
       - 'integration/host_extension/f7_stage_witness.h'
       - 'tools/host_extension/fsr_f7_continuous_source.h'
       - 'tools/host_extension/fsr_gpu_snapshot.h'
@@ -38,6 +39,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Replay C02 synthetic exact-swapchain windows
+        run: python3 tools/offline/c02/replay.py tools/offline/c02/windows.jsonl
       - name: Verify real-present association, source drops, reset and bounded queue
         run: |
           set -euo pipefail
