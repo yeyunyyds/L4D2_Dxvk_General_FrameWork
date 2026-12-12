@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Vulkan-native, PRESENTER-ISOLATED GPU copy of pinned F7 R32F+RG32F inputs.
+// F7 images remain in GENERAL for the original SDK/Converter. New independent
+// images become SHADER_READ_ONLY_OPTIMAL for Asteria V2. This component
+// records commands ONLY, never submits, waits, modifies game Present, or
+// invents an Acquire ticket. The caller MUST retain both source owners until
+// its GPU completion fence and the destination lease until the real Asteria
+// release callback. No implicit cross-queue ownership transfer.
+#include <vulkan/vulkan.h>
+#include <cstdint>
+#include <stdexcept>
+namespace ldgf_asteria_copy {
+inline void require(bool ok,const char* reason){
+ if(!ok)throw std::runtime_error(reason);
+}
+inline void check(VkResult value,const char* reason){
+ if(value!=VK_SUCCESS)throw std::runtime_error(reason);
+}
+struct Dispatch {
+ PFN_vkCreateImage createImage{};
+ PFN_vkDestroyImage destroyImage{};
+ PFN_vkGetImageMemoryRequirements imageMemory{};
+ PFN_vkAllocateMemory allocate{};
+ PFN_vkFreeMemory free{};
+ PFN_vkBindImageMemory bind{};
+ PFN_vkCmdPipelineBarrier barrier{};
+ PFN_vkCmdCopyImage copy{};
+ bool complete()const noexcept {
+  return createImage&&destroyImage&&imageMemory&&allocate&&free&&bind&&barrier&&copy;
+ }
+ static Dispatch fromDevice(VkDevice device,PFN_vkGetDeviceProcAddr get){
+  require(device&&get,"Asteria copy Vulkan dispatch unavailable");
+  Dispatch f{};
+#define GET(member,symbol) f.member=reinterpret_cast<PFN_##symbol>(get(device,#symbol))
+  GET(createImage,vkCreateImage);GET(destroyImage,vkDestroyImage);
+  GET(imageMemory,vkGetImageMemoryRequirements);
+  GET(allocate,vkAllocateMemory);GET(free,vkFreeMemory);
+  GET(bind,vkBindImageMemory);
+  GET(barrier,vkCmdPipelineBarrier);GET(copy,vkCmdCopyImage);
+#undef GET
+  require(f.complete(),"Asteria source copy Vulkan functions missing");
+  return f;
+ }
+};
+struct Source {
+ VkImage image{};
+ VkFormat format=VK_FORMAT_UNDEFINED;
+ VkImageLayout layout=VK_IMAGE_LAYOUT_UNDEFINED;
+ std::uint32_t width=0,height=0,queueFamily=UINT32_MAX;
+ std::uint64_t generation=0,owner=0;
+ bool producerFenceCompleted=false;
+};
+enum class Stage : std::uint8_t {
+ Empty,Allocated,Recorded,Submitted,Ready,Leased,Retired,Quarantined
+};
+class Lease {
+ VkDevice device_{};
+ Dispatch f_{};
+ VkPhysicalDeviceMemoryProperties memory_{};
+ Source depth_{},motion_{};
+ struct Image {VkImage handle{};VkDeviceMemory memory{};};
+ Image depthCopy_{},motionCopy_{};
+ Stage stage_=Stage::Empty;
+ std::uint32_t width_=0,height_=0;
+ std::uint64_t generation_=0;
+ std::uint64_t submittedValue_=0;
+ bool everLeased_=false;
+ static bool valid(const Source& s,VkFormat format) noexcept {
+  return s.image&&s.format==format&&
+    s.layout==VK_IMAGE_LAYOUT_GENERAL&&
+    s.width>=64&&s.height>=64&&s.width<=4096&&s.height<=4096&&
+    s.queueFamily!=UINT32_MAX&&s.generation&&s.owner&&
+    s.producerFenceCompleted;
+ }
+ void releaseResources()noexcept {
+  for(auto* image:{&motionCopy_,&depthCopy_}){
+   if(image->handle&&f_.destroyImage)f_.destroyImage(device_,image->handle,nullptr);
+   if(image->memory&&f_.free)f_.free(device_,image->memory,nullptr);
+   *image={};
+  }
+ }
+ Image allocate(VkFormat format){
+  VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  ci.imageType=VK_IMAGE_TYPE_2D;ci.format=format;
+  ci.extent={width_,height_,1};ci.mipLevels=ci.arrayLayers=1;
+  ci.samples=VK_SAMPLE_COUNT_1_BIT;
+  ci.tiling=VK_IMAGE_TILING_OPTIMAL;
+  ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  ci.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
+           VK_IMAGE_USAGE_STORAGE_BIT;
+  Image image{};
+  check(f_.createImage(device_,&ci,nullptr,&image.handle),
+        "Asteria source copy image allocation");
+  VkMemoryRequirements req{};
+  f_.imageMemory(device_,image.handle,&req);
+  std::uint32_t type=memory_.memoryTypeCount;
+  for(std::uint32_t i=0;i<memory_.memoryTypeCount;++i){
+   if((req.memoryTypeBits&(1u<<i))&&
+      (memory_.memoryTypes[i].propertyFlags&VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)){
+    type=i;break;
+   }
+  }
+  if(type==memory_.memoryTypeCount){
+   f_.destroyImage(device_,image.handle,nullptr);
+   throw std::runtime_error("Asteria source copy device-local memory missing");
+  }
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.allocationSize=req.size;ai.memoryTypeIndex=type;
+  try{
+   check(f_.allocate(device_,&ai,nullptr,&image.memory),
+         "Asteria source copy memory allocation");
+   check(f_.bind(device_,image.handle,image.memory,0),
+         "Asteria source copy memory bind");
+  }catch(...){
+   if(image.memory)f_.free(device_,image.memory,nullptr);
+   f_.destroyImage(device_,image.handle,nullptr);
+   throw;
+  }
+  return image;
+ }
+ void barriers(VkCommandBuffer cmd,bool forward){
+  VkImageMemoryBarrier b[4]{};
+  const VkImage images[4]{depth_.image,motion_.image,
+                          depthCopy_.handle,motionCopy_.handle};
+  for(std::uint32_t i=0;i<4;++i){
+   auto& v=b[i];v.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+   v.image=images[i];
+   v.srcQueueFamilyIndex=v.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   v.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+   if(forward){
+    v.oldLayout=i<2?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED;
+    v.newLayout=i<2?VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    v.srcAccessMask=i<2?(VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT):0;
+    v.dstAccessMask=i<2?VK_ACCESS_TRANSFER_READ_BIT:VK_ACCESS_TRANSFER_WRITE_BIT;
+   }else{
+    v.oldLayout=i<2?VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    v.newLayout=i<2?VK_IMAGE_LAYOUT_GENERAL:
+                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    v.srcAccessMask=i<2?VK_ACCESS_TRANSFER_READ_BIT:VK_ACCESS_TRANSFER_WRITE_BIT;
+    v.dstAccessMask=i<2?(VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT):
+                     VK_ACCESS_SHADER_READ_BIT;
+   }
+  }
+  f_.barrier(cmd,forward?VK_PIPELINE_STAGE_ALL_COMMANDS_BIT:
+                       VK_PIPELINE_STAGE_TRANSFER_BIT,
+             forward?VK_PIPELINE_STAGE_TRANSFER_BIT:
+                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+             0,0,nullptr,0,nullptr,4,b);
+ }
+public:
+ Lease()=default;
+ Lease(const Lease&)=delete;
+ Lease& operator=(const Lease&)=delete;
+ ~Lease(){
+  // UNKNOWN GPU work or an outstanding Asteria lease must not be freed.
+  // Resources are intentionally quarantined until the owner and VkDevice
+  // themselves are retired. The Host must retain this object on failure.
+  if(stage_==Stage::Submitted||stage_==Stage::Leased||
+     stage_==Stage::Quarantined)return;
+  releaseResources();
+ }
+ Stage stage()const noexcept{return stage_;}
+ std::uint64_t generation()const noexcept{return generation_;}
+ VkImage depthImage()const noexcept {
+  return (stage_==Stage::Ready||stage_==Stage::Leased)?depthCopy_.handle:VK_NULL_HANDLE;
+ }
+ VkImage motionImage()const noexcept {
+  return (stage_==Stage::Ready||stage_==Stage::Leased)?motionCopy_.handle:VK_NULL_HANDLE;
+ }
+ // Record on the SAME Vulkan queue family as both original F7 sources.
+ void init(VkDevice device,const Dispatch& functions,
+           const VkPhysicalDeviceMemoryProperties& properties,
+           const Source& depth,const Source& motion){
+  require(stage_==Stage::Empty&&device&&functions.complete()&&
+    valid(depth,VK_FORMAT_R32_SFLOAT)&&
+    valid(motion,VK_FORMAT_R32G32_SFLOAT)&&
+    depth.image!=motion.image&&depth.owner!=motion.owner&&
+    depth.width==motion.width&&depth.height==motion.height&&
+    depth.generation==motion.generation&&
+    depth.queueFamily==motion.queueFamily,
+    "Asteria source lease invalid private fenced images or queue generation");
+  device_=device;f_=functions;memory_=properties;
+  depth_=depth;motion_=motion;width_=depth.width;height_=depth.height;
+  generation_=depth.generation;
+  stage_=Stage::Allocated;
+  depthCopy_=allocate(VK_FORMAT_R32_SFLOAT);
+  motionCopy_=allocate(VK_FORMAT_R32G32_SFLOAT);
+ }
+ void record(VkCommandBuffer cmd){
+  require(stage_==Stage::Allocated&&cmd,
+          "Asteria source copy requires allocated image owners");
+  barriers(cmd,true);
+  for(std::uint32_t i=0;i<2;++i){
+   VkImageCopy region{};
+   region.srcSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+   region.dstSubresource=region.srcSubresource;
+   region.extent={width_,height_,1};
+   f_.copy(cmd,i?motion_.image:depth_.image,
+    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+    i?motionCopy_.handle:depthCopy_.handle,
+    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&region);
+  }
+  barriers(cmd,false);
+  stage_=Stage::Recorded;
+ }
+ void submitted(std::uint64_t completionValue) {
+  require(stage_==Stage::Recorded&&completionValue,
+          "Asteria source copy missing submit/fence owner");
+  submittedValue_=completionValue;
+  stage_=Stage::Submitted;
+ }
+ bool completed(std::uint64_t actualCompletedValue) noexcept{
+  if(stage_!=Stage::Submitted||!submittedValue_||
+     actualCompletedValue<submittedValue_)return false;
+  stage_=Stage::Ready;return true;
+ }
+ bool leaseToPresenter() noexcept {
+  if(stage_!=Stage::Ready)return false;
+  stage_=Stage::Leased;everLeased_=true;return true;
+ }
+ bool releasedByPresenter(bool realCallbackComplete) noexcept {
+  if(stage_!=Stage::Leased||!realCallbackComplete)return false;
+  stage_=Stage::Retired;return true;
+ }
+ bool retire() noexcept{
+  if(stage_!=Stage::Ready&&stage_!=Stage::Retired)return false;
+  releaseResources();
+  stage_=Stage::Empty;
+  return true;
+ }
+ void quarantine()noexcept{stage_=Stage::Quarantined;}
+};
+} // namespace ldgf_asteria_copy
