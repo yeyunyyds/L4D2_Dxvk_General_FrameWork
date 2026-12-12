@@ -102,6 +102,15 @@ target_compile_definitions(f7_camera_push_test PRIVATE NOMINMAX WIN32_LEAN_AND_M
 set_property(TARGET f7_camera_push_test PROPERTY MSVC_RUNTIME_LIBRARY
   "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+# Exact Layer ticket pairing is a portable identity-only contract:
+# no running Layer and no native FFX presenter is required.
+add_executable(f7_exact_ticket_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_exact_ticket_cases.cpp")
+target_compile_features(f7_exact_ticket_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_exact_ticket_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_exact_ticket_test PROPERTY MSVC_RUNTIME_LIBRARY
+  "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 # C03 early GPU fence observation: portable, non-authorizing pair gate.
 add_executable(f7_early_fence_test
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_f7_early_fence_cases.cpp")

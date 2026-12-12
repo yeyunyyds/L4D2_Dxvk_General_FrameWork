@@ -1668,8 +1668,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(f7TicketPilot&&!s->f7StreamDisabled&&s->f7AsyncGpu){
    const auto live=ldgf_f7_stream_host::native(e->device);
    ldgf_asteria_v2::Ticket ticket{};
-   s->ticketObserver.query(reinterpret_cast<uintptr_t>(live.device),0,ticket);
-   s->f7AsyncGpu->attachObservedTicket(s->generation,e->uid,ticket,s->ticketObserver.reason);
+   const bool exact=s->ticketObserver.queryExact(
+     reinterpret_cast<uintptr_t>(live.device),ticket);
+   s->f7AsyncGpu->attachObservedTicket(
+     s->generation,e->uid,ticket,s->ticketObserver.reason,exact);
   }
   // C03 evidence-only: a pre-Present GPU fence can complete even when
   // the AfterPresent-only capture state machine never observed it.
@@ -1679,13 +1681,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
        e->device,s->generation,e->uid);
    if(probe.status!=ldgf_f7_async_gpu::EarlyStatus::NoWaiting)
     std::fprintf(logFile,
-     "LDGF_C03_EARLY_FENCE schema=1 device=%u generation=%u epoch=%u stage_uid=%u present_uid=%u serial=%llu slot=%u probe_status=%u copy_and_return_fenced=%u adjacent_previous_serial=%llu adjacent_pair_candidate=%u source_present_returned=0 native_window=unobserved scene_verified=0 ui_verified=0 exact_layer_ticket=0 sdk_dispatch=0 generated_present=0\n",
+     "LDGF_C03_EARLY_FENCE schema=1 device=%u generation=%u epoch=%u stage_uid=%u present_uid=%u serial=%llu slot=%u probe_status=%u copy_and_return_fenced=%u adjacent_previous_serial=%llu adjacent_pair_candidate=%u ticket_reason=%u ticket_pair_candidate=%u native_old_frame=%llu native_frame=%llu native_acquire=%llu native_swapchain=%llu source_present_returned=0 native_window=unobserved scene_verified=0 ui_verified=0 layer_submission_authorized=0 sdk_dispatch=0 generated_present=0\n",
      s->id,probe.generation,probe.epoch,probe.stageUid,probe.presentUid,
      static_cast<unsigned long long>(probe.serial),probe.slot,
      unsigned(probe.status),
      unsigned(probe.status==ldgf_f7_async_gpu::EarlyStatus::Fenced),
      static_cast<unsigned long long>(probe.previousSerial),
-     unsigned(probe.adjacentPairCandidate));
+     unsigned(probe.adjacentPairCandidate),unsigned(probe.ticketReason),
+     unsigned(probe.ticketPairCandidate),
+     static_cast<unsigned long long>(probe.nativePreviousFrame),
+     static_cast<unsigned long long>(probe.nativeCurrentFrame),
+     static_cast<unsigned long long>(probe.nativeCurrentAcquire),
+     static_cast<unsigned long long>(probe.nativeSwapchain));
   }
 #endif
   if(f7StagePilot&&s->phaseDevice==e->device){

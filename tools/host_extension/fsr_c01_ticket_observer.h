@@ -2,6 +2,7 @@
 #pragma once
 #include <windows.h>
 #include "fsr_asteria_v2_provider.h"
+#include "fsr_c03_exact_ticket_contract.h"
 
 namespace ldgf_c01 {
 // Optional observer for a research process with the sole pinned Layer.
@@ -54,6 +55,23 @@ struct TicketObserver {
    reason="invalid_ticket";return false;
   }
   out=actual;reason="observed";return true;
+ }
+ // Discover the sole Layer ticket, then independently requery by its
+ // exact swapchain. The second query must still return every immutable
+ // acquisition field, including image index and acquire sequence.
+ // Both queries run before the Host source Present has returned.
+ bool queryExact(uint64_t device,ldgf_asteria_v2::Ticket& out)noexcept{
+  out={};
+  ldgf_asteria_v2::Ticket discovery{},exact{};
+  if(!query(device,0,discovery))return false;
+  if(!query(device,discovery.swapchain,exact))return false;
+  if(!ldgf_c03_exact_ticket::verifyExactRequery(
+       discovery,exact,registration,device)){
+   reason="native_acquire_changed_during_exact_requery";
+   return false;
+  }
+  out=exact;reason="observed_exact";
+  return true;
  }
  void close() noexcept {
   if(registration&&unregisterProvider(registration)==ldgf_asteria_v2::Ok){
