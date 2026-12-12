@@ -1686,6 +1686,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
          "F7 SDK duplicate offscreen dispatch");
         s->f7SdkProbe=new ldgf_f7_sdk::Probe;
         const auto trial=s->f7SdkProbe->run(e->device,module,first,second);
+        s->f7SdkProbe->logAudit(logFile,s->id,s->generation,e->uid);
         ldgf_depth::require(trial.contextCreated&&trial.hadOutput&&
          trial.dispatched==2u&&trial.fenced==2u&&trial.privateOutput,
          "F7 SDK private output/fence incomplete");
@@ -1695,12 +1696,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
          static_cast<unsigned long long>(receipt.producerSerial),
          trial.dispatched,trial.fenced);
        }catch(const std::exception& err){
+        if(s->f7SdkProbe)
+         s->f7SdkProbe->logAudit(logFile,s->id,s->generation,e->uid);
         std::fprintf(logFile,
          "LDGF_F7_SDK_REFUSED schema=1 device=%u generation=%u present_uid=%u serial=%llu reason=%s generated_present=0\n",
          s->id,s->generation,e->uid,
          static_cast<unsigned long long>(receipt.producerSerial),err.what());
         if(s->f7SdkProbe&&s->f7SdkProbe->gpuPending())throw;
        }catch(...){
+        if(s->f7SdkProbe)
+         s->f7SdkProbe->logAudit(logFile,s->id,s->generation,e->uid);
         std::fprintf(logFile,
          "LDGF_F7_SDK_REFUSED schema=1 device=%u generation=%u present_uid=%u serial=%llu reason=unknown generated_present=0\n",
          s->id,s->generation,e->uid,
