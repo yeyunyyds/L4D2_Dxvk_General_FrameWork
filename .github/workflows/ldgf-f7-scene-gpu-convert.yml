@@ -13,6 +13,7 @@ on:
       - 'shaders/ldgf_private_output_compose.comp'
       - 'tests/semantic_fsr_integrated_gate_cases.cpp'
       - 'tests/semantic_fsr_quality_stats_cases.cpp'
+      - 'tools/fsr_private_compose_vulkan_smoke.cpp'
       - 'tools/ldgf_fsr_scene_api.h'
       - 'tools/fsr_backend.cpp'
       - 'tools/fsr_component_backend.h'
@@ -77,6 +78,15 @@ jobs:
           glslangValidator -V --target-env vulkan1.1 -S comp shaders/ldgf_private_output_compose.comp -o build/f7-compose/private-compose.spv
           spirv-val build/f7-compose/private-compose.spv
           python3 scripts/f7-scene-gpu-convert/embed_private_shader.py --spv build/f7-compose/private-compose.spv --out build/f7-compose/ldgf_private_output_compose_spv.h
+      - name: Execute full-resolution private compositor under Vulkan validation
+        run: |
+          set -euo pipefail
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          c++ -std=c++17 -O2 -Itools tools/fsr_private_compose_vulkan_smoke.cpp -lvulkan -o build/f7-compose/private-compose-smoke
+          timeout 90s build/f7-compose/private-compose-smoke build/f7-compose/private-compose.spv | tee build/f7-compose/private-compose.log
+          grep -q 'LDGF_PRIVATE_COMPOSE_VULKAN_PASS' build/f7-compose/private-compose.log
       - uses: actions/upload-artifact@v4
         with:
           name: f7-private-compositor-shader-header
