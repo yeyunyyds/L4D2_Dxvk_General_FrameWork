@@ -398,11 +398,22 @@ public:
  // after queueing the copy. VkFence status is polled on later live Host
  // callbacks; never block the Present callback with vkWaitForFences.
  // No SDK dispatch, native Acquire, or frame-generation admission here.
+ bool nativeMatches(IDirect3DDevice9* d) const noexcept {
+  if(!device||!d)return false;
+  RefDevice live;
+  if(FAILED(d->QueryInterface(__uuidof(ID3D9VkInteropDevice),
+       reinterpret_cast<void**>(live.put())))||!live.p)return false;
+  VkInstance i{};VkPhysicalDevice p{};VkDevice v{};VkQueue q{};
+  uint32_t fam=0;
+  live->GetVulkanHandles(&i,&p,&v);
+  live->GetSubmissionQueue(&q,nullptr,&fam);
+  return i==instance&&p==physical&&v==device&&q==queue&&fam==family;
+ }
  void beginAsync(IDirect3DDevice9* d,IDirect3DSurface9* color,
                  IDirect3DSurface9* depth,
                  uint32_t width,uint32_t height){
-  ldgf_depth::require(!device&&!asyncStarted&&d&&color&&depth,
-                      "F7 async new owner and both sources required");
+  ldgf_depth::require(d&&color&&depth&&(!device||asyncReady()),
+                      "F7 async requires fresh or fully retired owner");
   ldgf_depth::require(width>=64&&height>=64&&width<=2560&&height<=1440,
                       "F7 async viewport rejected");
   Source a{},b{};
@@ -411,10 +422,25 @@ public:
   ldgf_depth::require(colorPin.hold(a.surface,a.interop.p)&&
                       depthPin.hold(b.surface,b.interop.p),
                       "F7 async source pin failed");
-  load(d);make(privateColor,a);make(privateDepth,b);
-  VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-  ldgf_depth::check(vkCreateFence(device,&fi,nullptr,&asyncReturnFence),
-                    "F7 async return marker fence");
+  if(!device){
+   load(d);make(privateColor,a);make(privateDepth,b);
+   VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+   ldgf_depth::check(vkCreateFence(device,&fi,nullptr,&asyncReturnFence),
+                     "F7 async return marker fence");
+  }else{
+   ldgf_depth::require(nativeMatches(d)&&
+       width==snapshotWidth&&height==snapshotHeight&&
+       a.info.format==privateColor.format&&
+       b.info.format==privateDepth.format,
+       "F7 async reused owner extent/format/device mismatch");
+   ldgf_depth::check(vkResetCommandPool(device,pool,0),
+                     "F7 async reset existing command pool");
+   const VkFence fences[]{fence,asyncReturnFence};
+   ldgf_depth::check(vkResetFences(device,2,fences),
+                     "F7 async reset both completed fences");
+   asyncStarted=asyncReturnSubmitted=asyncFaulted=false;
+   pending=completed=false;
+  }
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   ldgf_depth::check(vkBeginCommandBuffer(cmd,&bi),"F7 async record begin");
@@ -454,18 +480,7 @@ public:
  bool pollAsync(IDirect3DDevice9* d) noexcept {
   if(!asyncStarted||asyncFaulted||!asyncReturnSubmitted||
      !device||!fence||!asyncReturnFence||!d)return false;
-  RefDevice live;
-  if(FAILED(d->QueryInterface(__uuidof(ID3D9VkInteropDevice),
-      reinterpret_cast<void**>(live.put())))||!live.p){
-   asyncFaulted=true;return false;
-  }
-  VkInstance i{};VkPhysicalDevice p{};VkDevice v{};VkQueue q{};
-  uint32_t fam=0;
-  live->GetVulkanHandles(&i,&p,&v);
-  live->GetSubmissionQueue(&q,nullptr,&fam);
-  if(i!=instance||p!=physical||v!=device||q!=queue||fam!=family){
-   asyncFaulted=true;return false;
-  }
+  if(!nativeMatches(d)){asyncFaulted=true;return false;}
   const VkResult copyStatus=vkGetFenceStatus(device,fence);
   if(copyStatus==VK_NOT_READY)return false;
   if(copyStatus!=VK_SUCCESS){asyncFaulted=true;return false;}
