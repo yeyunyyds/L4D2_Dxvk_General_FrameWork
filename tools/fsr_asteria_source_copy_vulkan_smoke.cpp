@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MIT
+// Fully native Vulkan validation of real R32F/RG32F GPU copies from
+// preserved GENERAL-layout F7 owners to separately fenced Asteria V2
+// SHADER_READ_ONLY sources. No game, UI, swapchain or forged ticket.
+#include "semantic_vulkan_fixture.h"
+#include "host_extension/fsr_asteria_source_copy.h"
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+
+int main(){
+ try{
+  W=128;H=96;Driver d(true,true);
+  using namespace ldgf_asteria_copy;
+  const auto usage=VkImageUsageFlags(
+      VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
+      VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_STORAGE_BIT);
+  Image depth(d,VK_FORMAT_R32_SFLOAT,usage);
+  Image motion(d,VK_FORMAT_R32G32_SFLOAT,usage);
+  const std::size_t count=std::size_t(W)*H;
+  Buffer depthUpload(d,count*4u),motionUpload(d,count*8u);
+  Buffer depthRead(d,count*4u),motionRead(d,count*8u);
+  float* dz=static_cast<float*>(depthUpload.mapped);
+  float* mv=static_cast<float*>(motionUpload.mapped);
+  for(std::size_t i=0;i<count;++i){
+   dz[i]=0.02f+float(i%107)/119.f;
+   mv[2*i]=float(int(i%29)-14)/53.f;
+   mv[2*i+1]=float(int(i%43)-21)/71.f;
+  }
+  d.begin();
+  depth.transition(VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    0,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+    VK_PIPELINE_STAGE_TRANSFER_BIT);
+  motion.transition(VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    0,VK_ACCESS_TRANSFER_WRITE_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+    VK_PIPELINE_STAGE_TRANSFER_BIT);
+  VkBufferImageCopy full{};full.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+  full.imageExtent={W,H,1};
+  vkCmdCopyBufferToImage(d.cmd,depthUpload.buffer,depth.image,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&full);
+  vkCmdCopyBufferToImage(d.cmd,motionUpload.buffer,motion.image,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&full);
+  depth.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_GENERAL,
+    VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,
+    VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  motion.transition(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_GENERAL,
+    VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,
+    VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  d.submit();
+  VkPhysicalDeviceMemoryProperties props{};
+  vkGetPhysicalDeviceMemoryProperties(d.physical,&props);
+  const Source sd{depth.image,VK_FORMAT_R32_SFLOAT,VK_IMAGE_LAYOUT_GENERAL,
+                  W,H,d.family,1,9001,true};
+  const Source sm{motion.image,VK_FORMAT_R32G32_SFLOAT,VK_IMAGE_LAYOUT_GENERAL,
+                  W,H,d.family,1,9001,true};
+  const auto funcs=Dispatch::fromDevice(d.device,vkGetDeviceProcAddr);
+  Lease owner;
+  owner.init(d.device,funcs,props,sd,sm);
+  if(owner.stage()!=Stage::Allocated||owner.depthImage()||owner.motionImage())
+   throw std::runtime_error("Asteria source lease acquired before GPU copy");
+  d.begin();owner.record(d.cmd);owner.submitted(42);
+  d.submit();  // Test GPU completion, not a production blocking path.
+  if(owner.completed(41)||!owner.completed(42)||
+     !owner.depthImage()||!owner.motionImage()||
+     owner.depthImage()==sd.image||owner.motionImage()==sm.image)
+    throw std::runtime_error("Asteria source lease fence or separate owners invalid");
+  // Both destination images are now SHADER_READ_ONLY, while original
+  // sources remain GENERAL. Do not mutate source owners after copying.
+  d.begin();
+  VkImageMemoryBarrier barriers[2]{};
+  const VkImage images[]{owner.depthImage(),owner.motionImage()};
+  for(int i=0;i<2;++i){
+   auto& b=barriers[i];b.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+   b.image=images[i];
+   b.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+   b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;
+   b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+   b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+  }
+  vkCmdPipelineBarrier(d.cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                       VK_PIPELINE_STAGE_TRANSFER_BIT,0,
+                       0,nullptr,0,nullptr,2,barriers);
+  vkCmdCopyImageToBuffer(d.cmd,owner.depthImage(),
+    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,depthRead.buffer,1,&full);
+  vkCmdCopyImageToBuffer(d.cmd,owner.motionImage(),
+    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,motionRead.buffer,1,&full);
+  for(auto& b:barriers){
+   b.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+   b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+   b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+  }
+  vkCmdPipelineBarrier(d.cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,
+                       0,nullptr,0,nullptr,2,barriers);
+  d.submit();
+  if(std::memcmp(depthRead.mapped,depthUpload.mapped,count*4u)!=0||
+     std::memcmp(motionRead.mapped,motionUpload.mapped,count*8u)!=0)
+    throw std::runtime_error("Asteria native Vulkan R32F/RG32F pixel mismatch");
+  if(!owner.leaseToPresenter()||owner.retire()||
+     owner.releasedByPresenter(false)||!owner.releasedByPresenter(true)||
+     !owner.retire()||owner.depthImage()||owner.motionImage())
+    throw std::runtime_error("Asteria source lease presenter ownership invalid");
+  // Sources may share one converter owner; mismatched generations/queues,
+  // false producer completion and image aliasing must be refused.
+  const auto negative=[&](Source a,Source b){
+   Lease invalid;
+   try{
+    invalid.init(d.device,funcs,props,a,b);
+   }catch(const std::exception&){return true;}
+   return false;
+  };
+  auto bad=sm;bad.producerFenceCompleted=false;
+  if(!negative(sd,bad))throw std::runtime_error("accepted unfinished source");
+  bad=sm;bad.generation=2;
+  if(!negative(sd,bad))throw std::runtime_error("accepted changed generation");
+  bad=sm;bad.queueFamily++;
+  if(!negative(sd,bad))throw std::runtime_error("accepted changed queue family");
+  bad=sm;bad.image=sd.image;
+  if(!negative(sd,bad))throw std::runtime_error("accepted source-image alias");
+  if(validationErrors.load())
+   throw std::runtime_error("Asteria source copy Vulkan validation errors");
+  std::cout<<"LDGF_ASTERIA_LAYOUT_COPY_PASS depth_pixels="<<count
+    <<" motion_pixels="<<count<<" exact_match=1"
+    <<" preserved_sources_general=1"
+    <<" owned_destinations_shader_read_only=1"
+    <<" presenter_lease_guard=1"
+    <<" validation_errors=0 generated_present=0\n";
+  return 0;
+ }catch(const std::exception& e){
+  std::cerr<<e.what()<<'\n';return 1;
+ }
+}
