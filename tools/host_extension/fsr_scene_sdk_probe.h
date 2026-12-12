@@ -233,6 +233,39 @@ class Probe {
   VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   ldgf_depth::check(vkCreateFence(device,&fi,nullptr,&fence),
                     "F7 SDK create fence");
+  // A bounded 25 x 8x8 RGBA8 staging buffer; no full-frame CPU export.
+  VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bi.size=ldgf_f7_pixels::Bytes;
+  bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  bi.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  ldgf_depth::check(vkCreateBuffer(device,&bi,nullptr,&sampleBuffer),
+                    "F7 SDK output staging buffer");
+  VkMemoryRequirements req{};
+  vkGetBufferMemoryRequirements(device,sampleBuffer,&req);
+  const auto memoryQuery=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+   gipa(instance,"vkGetPhysicalDeviceMemoryProperties"));
+  ldgf_depth::require(memoryQuery!=nullptr,
+                      "F7 SDK output memory query missing");
+  VkPhysicalDeviceMemoryProperties props{};memoryQuery(physical,&props);
+  uint32_t index=props.memoryTypeCount;
+  for(uint32_t i=0;i<props.memoryTypeCount;++i){
+   const auto flags=props.memoryTypes[i].propertyFlags;
+   if((req.memoryTypeBits&(1u<<i))&&
+      (flags&(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|
+              VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))==
+             (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|
+              VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)){
+    index=i;break;
+   }
+  }
+  ldgf_depth::require(index<props.memoryTypeCount,
+                      "F7 SDK output coherent staging unsupported");
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.allocationSize=req.size;ai.memoryTypeIndex=index;
+  ldgf_depth::check(vkAllocateMemory(device,&ai,nullptr,&sampleMemory),
+                    "F7 SDK output sample memory");
+  ldgf_depth::check(vkBindBufferMemory(device,sampleBuffer,sampleMemory,0),
+                    "F7 SDK output sample memory binding");
   audit_.stage="ready-for-dispatch";
  }
  void one(const Outputs& x,uint64_t serial,Receipt& result) {
