@@ -41,7 +41,7 @@ struct Frame {
 struct Output {
  std::uint64_t generation=0,frame=0,producerUid=0;
  std::uint64_t nativeDevice=0,privateImage=0;
- std::uint64_t gpuCompletionValue=0;
+ std::uint64_t gpuCompletionValue=0,presenterRetireValue=0;
  NativeTicket ticket{};
  std::uint32_t index=UINT32_MAX;
 };
@@ -157,15 +157,18 @@ public:
  // swapchain/image and generation before recording a GPU read.
  Result handoff(std::uint32_t slot,const NativeTicket& ticket,
                 const ldgf_fsr_gate::Evidence& proof,
-                Output& lease) noexcept {
+                std::uint64_t presenterRetireValue,Output& lease) noexcept {
   lease={};
   auto* p=target(slot);
   if(poisoned)return Result::Quarantined;
   if(!p||p->state!=State::Ready)return Result::NotReady;
-  if(!ticket.valid()||ticket.generation!=p->out.generation||
+  if(!ticket.valid()||!presenterRetireValue||
+     ticket.generation!=p->out.generation||
      ticket.frame!=p->out.frame)return Result::Stale;
   if(!ldgf_fsr_gate::authorized(proof))return Result::Unauthorized;
-  p->out.ticket=ticket;p->state=State::Leased;
+  p->out.ticket=ticket;
+  p->out.presenterRetireValue=presenterRetireValue;
+  p->state=State::Leased;
   lease=p->out;++counts.leased;
   return Result::Accepted;
  }
@@ -181,7 +184,8 @@ public:
      p->out.ticket.imageIndex!=lease.ticket.imageIndex||
      p->out.ticket.acquireSequence!=lease.ticket.acquireSequence||
      p->out.privateImage!=lease.privateImage||
-     presentCompletedValue<p->out.gpuCompletionValue)
+     p->out.presenterRetireValue!=lease.presenterRetireValue||
+     presentCompletedValue<p->out.presenterRetireValue)
     return false;
   p->state=State::Free;p->out={};++counts.retired;return true;
  }
