@@ -88,6 +88,12 @@ public:
   if(index==UINT32_MAX){++counts_.dropped;return Result::Dropped;}
   auto& s=entries_[index];
   const bool reused=s.owner!=nullptr;
+  // A recycled GPU owner must match the CURRENT DXVK device before
+  // touching its native command pool, VkImage, Vulkan fence or COM pins.
+  if(reused&&!s.owner->nativeMatches(d)){
+   disabled_=true;++counts_.refused;quarantine(s);
+   return Result::Quarantined;
+  }
   if(!s.owner)s.owner=new(std::nothrow) ldgf_fsr_snapshot::Snapshot;
   if(!s.owner){++counts_.refused;return Result::Refused;}
   // The owner MUST be registered before any DXVK transition; failure
