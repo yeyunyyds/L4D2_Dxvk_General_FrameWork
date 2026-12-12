@@ -30,6 +30,7 @@
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #include "fsr_gpu_snapshot.h"
+#include "fsr_f7_async_gpu_capture.h"
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
 #include "fsr_gpu_consumer.h"
@@ -101,6 +102,7 @@ struct State {
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  // One standalone F7 depth+HDR-color owner, independent of prior Camera pilots.
  ldgf_fsr_snapshot::Snapshot* f7PrivateSnapshot=nullptr;
+ ldgf_f7_async_gpu::Capture* f7AsyncGpu=nullptr;
  ldgf_fsr_snapshot::Snapshot* f7PreviousGpuSnapshot=nullptr;
  ldgf_fsr_convert::Converter* f7SceneConverter=nullptr;
  // Two independent GPU output owners; no consumer lease granted.
@@ -199,7 +201,17 @@ bool f7StagePilot=false,f7ContinuousWire=false;
 bool f7GpuSnapshotPilot=false,f7DepthTemporalPilot=false;
 bool f7CameraAuditPilot=false;
 bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
-bool f7SceneSdkPilot=false;
+bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false;
+bool requestedF7AsyncGpuPilot() noexcept {
+ wchar_t path[32768]{};
+ const DWORD n=GetModuleFileNameW(module,path,32768);
+ if(!n||n>=32768)return false;
+ wchar_t* slash=wcsrchr(path,L'\\');
+ if(!slash||wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
+                     L"hostplugin.ini")!=0)return false;
+ return GetPrivateProfileIntW(L"LDGF",L"F7AsyncGpu",0,path)==1;
+}
+
 bool requestedF7SceneSdkPilot() noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -2288,7 +2300,13 @@ bool openLog(){
  f7StagePilot=requestedF7StagePilot()&&!syncDepthPilot;
  f7ContinuousWire=f7StagePilot&&requestedF7ContinuousWire();
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
- f7GpuSnapshotPilot=f7StagePilot&&requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
+ f7AsyncGpuPilot=f7ContinuousWire&&requestedF7AsyncGpuPilot()&&
+    !gpuSnapshotPilot;
+ f7GpuSnapshotPilot=f7StagePilot&&!f7AsyncGpuPilot&&
+    requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
+ std::fprintf(logFile,
+  "LDGF_F7_ASYNC_GPU_CONFIG schema=1 enabled=%u slots=3 depth_color=1 copy_blocking_wait=0 dxvk_return_marker=1 native_acquire=0 generated_present=0\n",
+  unsigned(f7AsyncGpuPilot));
  f7DepthTemporalPilot=f7GpuSnapshotPilot&&requestedF7DepthTemporalPilot();
  f7CameraAuditPilot=f7DepthTemporalPilot&&requestedF7CameraAuditPilot();
  f7AdjacentMotionPilot=f7CameraAuditPilot&&requestedF7AdjacentMotionPilot();
