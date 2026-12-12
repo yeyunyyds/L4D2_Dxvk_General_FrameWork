@@ -28,13 +28,13 @@ int main(){
  assert(std::abs(rows[3])>0.01f);
  b.presented=false;
  assert(!prepare(a,b,rows)); // historical post-Present contract
+ for(float value:rows)assert(value==0.0f);
  assert(prepare(a,b,rows,true)); // explicit private-only early admission
  assert(std::abs(rows[3])>0.01f);
  b.cameraCandidate=false;
  assert(!prepare(a,b,rows,true));
  b.cameraCandidate=true;
  assert(prepare(a,b,rows,true));
- for(float value:rows)assert(value==0.0f);
  b.presented=true;b.serial=23;assert(!prepare(a,b,rows));
  b.serial=21;b.generation=4;assert(!prepare(a,b,rows));
  b.generation=3;b.epoch=11;assert(!prepare(a,b,rows));
