@@ -391,6 +391,94 @@ public:
   double elapsedMs=0;
   bool privateGpuComplete=false;
  };
+ // F7 async experiment: records two real D3D9/DXVK images into an
+ // independent owned color/depth pair. The source layouts are restored
+ // after queueing the copy. VkFence status is polled on later live Host
+ // callbacks; never block the Present callback with vkWaitForFences.
+ // No SDK dispatch, native Acquire, or frame-generation admission here.
+ void beginAsync(IDirect3DDevice9* d,IDirect3DSurface9* color,
+                 IDirect3DSurface9* depth,
+                 uint32_t width,uint32_t height){
+  ldgf_depth::require(!device&&!asyncStarted&&d&&color&&depth,
+                      "F7 async new owner and both sources required");
+  ldgf_depth::require(width>=64&&height>=64&&width<=2560&&height<=1440,
+                      "F7 async viewport rejected");
+  Source a{},b{};
+  get(a,color,false,width,height);get(b,depth,true,width,height);
+  ldgf_depth::require(a.image!=b.image,"F7 async source alias");
+  ldgf_depth::require(colorPin.hold(a.surface,a.interop.p)&&
+                      depthPin.hold(b.surface,b.interop.p),
+                      "F7 async source pin failed");
+  load(d);make(privateColor,a);make(privateDepth,b);
+  VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  ldgf_depth::check(vkCreateFence(device,&fi,nullptr,&asyncReturnFence),
+                    "F7 async return marker fence");
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  ldgf_depth::check(vkBeginCommandBuffer(cmd,&bi),"F7 async record begin");
+  copy(a,privateColor);copy(b,privateDepth);
+  ldgf_depth::check(vkEndCommandBuffer(cmd),"F7 async record end");
+  snapshotWidth=width;snapshotHeight=height;asyncStarted=true;
+  try{
+   sourceReturn.beginBorrow();
+   dxvk->TransitionTextureLayout(a.interop.p,&a.range,a.layout,
+                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+   a.transitioned=true;
+   dxvk->TransitionTextureLayout(b.interop.p,&b.range,b.layout,
+                                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+   b.transitioned=true;
+   dxvk->FlushRenderingCommands();
+   VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   sub.commandBufferCount=1;sub.pCommandBuffers=&cmd;
+   dxvk->LockSubmissionQueue();
+   pending=true; // Ambiguous native submission always quarantines owner.
+   const VkResult submitStatus=vkQueueSubmit(queue,1,&sub,fence);
+   dxvk->ReleaseSubmissionQueue();
+   restore(b);restore(a);
+   dxvk->FlushRenderingCommands();
+   ldgf_depth::check(submitStatus,"F7 async native copy submit");
+   VkSubmitInfo marker{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   dxvk->LockSubmissionQueue();
+   const VkResult markerStatus=vkQueueSubmit(queue,1,&marker,asyncReturnFence);
+   dxvk->ReleaseSubmissionQueue();
+   ldgf_depth::check(markerStatus,"F7 async original source return marker");
+   asyncReturnSubmitted=true;
+  }catch(...){
+   asyncFaulted=true;
+   restore(b);restore(a);dxvk->FlushRenderingCommands();
+   throw;
+  }
+ }
+ bool pollAsync(IDirect3DDevice9* d) noexcept {
+  if(!asyncStarted||asyncFaulted||!asyncReturnSubmitted||
+     !device||!fence||!asyncReturnFence||!d)return false;
+  RefDevice live;
+  if(FAILED(d->QueryInterface(__uuidof(ID3D9VkInteropDevice),
+      reinterpret_cast<void**>(live.put())))||!live.p){
+   asyncFaulted=true;return false;
+  }
+  VkInstance i{};VkPhysicalDevice p{};VkDevice v{};VkQueue q{};
+  uint32_t fam=0;
+  live->GetVulkanHandles(&i,&p,&v);
+  live->GetSubmissionQueue(&q,nullptr,&fam);
+  if(i!=instance||p!=physical||v!=device||q!=queue||fam!=family){
+   asyncFaulted=true;return false;
+  }
+  const VkResult copyStatus=vkGetFenceStatus(device,fence);
+  if(copyStatus==VK_NOT_READY)return false;
+  if(copyStatus!=VK_SUCCESS){asyncFaulted=true;return false;}
+  const VkResult returnStatus=vkGetFenceStatus(device,asyncReturnFence);
+  if(returnStatus==VK_NOT_READY)return false;
+  if(returnStatus!=VK_SUCCESS){asyncFaulted=true;return false;}
+  sourceReturn.confirmedReturn(true,true);
+  pending=false;completed=true;
+  colorPin.release();depthPin.release();
+  return true;
+ }
+ bool asyncReady()const noexcept{
+  return asyncStarted&&completed&&!asyncFaulted&&!gpuPending();
+ }
+ bool asyncPoisoned()const noexcept{return asyncFaulted;}
  Result once(IDirect3DDevice9* d,IDirect3DSurface9* color,
              IDirect3DSurface9* depth,uint32_t width,uint32_t height,
              bool captureColorOnly=false,bool depthPixelSample=false) {
