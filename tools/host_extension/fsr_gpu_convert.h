@@ -6,6 +6,7 @@
 #include "host_fsr_inputs_spirv.h"
 #include "host_fsr_overlay_spirv.h"
 #include <cstring>
+#include <array>
 namespace ldgf_fsr_convert {
 using Resources=ldgf_fsr_snapshot::Snapshot::Resources;
 class Converter {
@@ -27,6 +28,7 @@ class Converter {
  // Native F7 HDR16F -> bounded, private RGBA8 scene-color candidates.
  Image sceneColorPrevious,sceneColorCurrent;
  bool sceneColorsConverted=false;
+ std::array<float,16> sceneVp{};
  VkImageView sourcePrevious{},sourceCurrent{},sourceCameraColor{},sourcePresentColor{};
  VkDescriptorSetLayout overlaySetLayout{};
  VkPipelineLayout overlayLayout{};
@@ -727,6 +729,7 @@ public:
   VkImageLayout sceneColorLayout=VK_IMAGE_LAYOUT_UNDEFINED;
   VkFormat sceneColorFormat=VK_FORMAT_UNDEFINED;
   bool sceneColorsConverted=false;
+  std::array<float,16> sceneViewProjection{};
  };
  PrivateOutputs outputs() const noexcept {
   return {device,queue,depthPrevious.image,depthCurrent.image,
@@ -743,7 +746,7 @@ public:
            sceneColorsConverted?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
              VK_IMAGE_LAYOUT_UNDEFINED,
            sceneColorsConverted?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_UNDEFINED,
-           sceneColorsConverted};
+           sceneColorsConverted,sceneVp};
  }
  Result run(IDirect3DDevice9* d,const Resources& previous,
             const Resources& current,const Resources& present,
@@ -775,6 +778,7 @@ public:
   ldgf_depth::require(ldgf_depth::transform(currentClip,previousClip,next.rows),
                       "F7 scene camera reprojection invalid");
   next.flags[0]=1u; // Candidate only; NOT dynamic-object motion.
+  std::memcpy(sceneVp.data(),currentClip,sizeof(float)*16u);
   init(d,previous,current,nullptr);
   ldgf_depth::Push first{};
   record(true,sourcePrevious,depthPrevious,depthCurrent,first);
