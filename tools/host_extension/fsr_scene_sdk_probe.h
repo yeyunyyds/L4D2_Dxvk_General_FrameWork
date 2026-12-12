@@ -305,6 +305,94 @@ class Probe {
   ldgf_depth::check(vkResetFences(device,1,&fence),
                     "F7 SDK reset submission fence");
  }
+
+ // Observe the private official SDK output AFTER two dispatched frames.
+ // Runs on a distinct queue submit/fence, never game Present or its image.
+ // Only sparse fixed tiles are copied; sampled content is NOT full-image
+ // semantic certification, native tone mapping or successful presentation.
+ void sampleOutput(Receipt& r){
+  const VkImage output=scene&&backend?
+    scene->outputImage(backend):VK_NULL_HANDLE;
+  ldgf_depth::require(output&&sampleBuffer&&sampleMemory&&
+   r.dispatched==2u&&r.fenced==2u&&r.privateOutput==output,
+   "F7 SDK output sampler requires fenced private SDK image");
+  ldgf_depth::check(vkResetCommandPool(device,pool,0),
+                    "F7 SDK output sampler reset pool");
+  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  ldgf_depth::check(vkBeginCommandBuffer(cmd,&begin),
+                    "F7 SDK output sampler begin");
+  VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  bar.image=output;
+  bar.oldLayout=VK_IMAGE_LAYOUT_GENERAL;
+  bar.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  bar.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT;
+  bar.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+  bar.srcQueueFamilyIndex=bar.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+  bar.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+   VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&bar);
+  VkBufferImageCopy regions[ldgf_f7_pixels::Tiles]{};
+  for(uint32_t t=0;t<ldgf_f7_pixels::Tiles;++t){
+   auto& x=regions[t];
+   x.bufferOffset=VkDeviceSize(t)*ldgf_f7_pixels::PixelsPerTile*4u;
+   x.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+   x.imageOffset={
+    int32_t(ldgf_f7_pixels::offset(auditWidth,t%ldgf_f7_pixels::Grid)),
+    int32_t(ldgf_f7_pixels::offset(auditHeight,t/ldgf_f7_pixels::Grid)),0};
+   x.imageExtent={ldgf_f7_pixels::Tile,ldgf_f7_pixels::Tile,1};
+  }
+  vkCmdCopyImageToBuffer(cmd,output,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         sampleBuffer,ldgf_f7_pixels::Tiles,regions);
+  bar.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  bar.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+  bar.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+  bar.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&bar);
+  ldgf_depth::check(vkEndCommandBuffer(cmd),
+                    "F7 SDK output sampler command end");
+  VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
+  interop->LockSubmissionQueue();
+  pending=true; // Never free a possibly in-flight Vulkan owner.
+  const VkResult status=vkQueueSubmit(queue,1,&submit,fence);
+  interop->ReleaseSubmissionQueue();
+  ldgf_depth::check(status,"F7 SDK output sampler queue submit");
+  r.sampleSubmitted=true;
+  ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,500000000ull),
+                    "F7 SDK output sampler fence");
+  pending=false;r.sampleFenced=true;
+  void* raw=nullptr;
+  ldgf_depth::check(vkMapMemory(device,sampleMemory,0,
+                    ldgf_f7_pixels::Bytes,0,&raw),
+                    "F7 SDK output sample map");
+  ldgf_depth::require(raw!=nullptr,
+                      "F7 SDK output sample map returned null");
+  const auto* pixels=static_cast<const uint8_t*>(raw);
+  r.sampleBytes=ldgf_f7_pixels::Bytes;
+  r.samplePixels=ldgf_f7_pixels::Samples;
+  uint64_t hash=14695981039346656037ull;
+  uint64_t firstTileHash=0;
+  for(uint32_t t=0;t<ldgf_f7_pixels::Tiles;++t){
+   uint64_t tileHash=14695981039346656037ull;
+   for(uint32_t i=0;i<ldgf_f7_pixels::PixelsPerTile;++i){
+    const uint32_t n=(t*ldgf_f7_pixels::PixelsPerTile+i)*4u;
+    if(pixels[n]||pixels[n+1u]||pixels[n+2u])++r.sampleNonblack;
+    if(pixels[n+3u])++r.sampleAlpha;
+    for(uint32_t c=0;c<4;++c){
+     hash^=pixels[n+c];hash*=1099511628211ull;
+     tileHash^=pixels[n+c];tileHash*=1099511628211ull;
+    }
+   }
+   if(t==0)firstTileHash=tileHash;
+   else if(tileHash!=firstTileHash)++r.sampleDistinctTiles;
+  }
+  r.sampleHash=hash;r.sampleReadback=true;
+  vkUnmapMemory(device,sampleMemory);
+  ldgf_depth::check(vkResetFences(device,1,&fence),
+                    "F7 SDK output sampler reset fence");
+ }
 public:
  Probe()=default;
  Probe(const Probe&)=delete;
