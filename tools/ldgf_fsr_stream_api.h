@@ -24,7 +24,7 @@ struct Frame {
  std::uint32_t width=0,height=0;
  std::uint32_t flags=0,reserved=0;
  std::uint64_t generation=0,frame=0; // continuous input sequence
- VkImage color=VK_NULL_HANDLE; // RGBA8 SHADER_READ_ONLY_OPTIMAL
+ VkImage color=VK_NULL_HANDLE; // RGBA8 SHADER_READ_ONLY_OPTIMAL; TRANSFER_SRC usage required
  VkImage depth=VK_NULL_HANDLE; // R32F GENERAL
  VkImage motion=VK_NULL_HANDLE; // RG32F GENERAL
  VkImage output=VK_NULL_HANDLE; // caller-owned RGBA8 GENERAL (distinct)
