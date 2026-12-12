@@ -56,6 +56,7 @@ class Snapshot {
  uint32_t snapshotWidth=0,snapshotHeight=0;
 #define SNAP_FN(n) PFN_##n n=nullptr
  SNAP_FN(vkCreateCommandPool);SNAP_FN(vkDestroyCommandPool);
+ SNAP_FN(vkResetCommandPool);SNAP_FN(vkResetFences);
  SNAP_FN(vkAllocateCommandBuffers);SNAP_FN(vkBeginCommandBuffer);
  SNAP_FN(vkEndCommandBuffer);SNAP_FN(vkCreateFence);SNAP_FN(vkDestroyFence);
  SNAP_FN(vkWaitForFences);SNAP_FN(vkGetFenceStatus);SNAP_FN(vkQueueSubmit);
@@ -121,6 +122,7 @@ class Snapshot {
   ldgf_depth::require(gdpa!=nullptr,"snapshot device dispatch unavailable");
 #define SNAP_LOAD(n) n=reinterpret_cast<PFN_##n>(gdpa(device,#n));ldgf_depth::require(n!=nullptr,#n)
   SNAP_LOAD(vkCreateCommandPool);SNAP_LOAD(vkDestroyCommandPool);
+  SNAP_LOAD(vkResetCommandPool);SNAP_LOAD(vkResetFences);
   SNAP_LOAD(vkAllocateCommandBuffers);SNAP_LOAD(vkBeginCommandBuffer);
   SNAP_LOAD(vkEndCommandBuffer);SNAP_LOAD(vkCreateFence);
   SNAP_LOAD(vkDestroyFence);SNAP_LOAD(vkWaitForFences);
