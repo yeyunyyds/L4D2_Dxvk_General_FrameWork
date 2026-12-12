@@ -1,4 +1,4 @@
-LDGF F7 OFFICIAL SDK CREATE-FAILURE AUDIT PILOT
+LDGF F7 OFFICIAL FSR3 PRIVATE OUTPUT GPU READBACK PILOT
 =================================================================
 
 This is an EXPERIMENTAL independent LDGF F7 x86 + x64 Host package.
@@ -36,7 +36,7 @@ Expected LDGFHost.log evidence:
  LDGF_F7_SCENE_COMPLETE ... paired=3 conversions=2
  LDGF_F7_OUTPUT_WINDOW_READY ... pinned_outputs=2
  LDGF_F7_SCENE_COLOR_PIN ... seq=2,3 private_rgba8_pair=1\n LDGF_F7_GPU_CONSUME ... serial=4,5 gpu_reads=8 bytes=64000\n LDGF_F7_GPU_CONSUME ... serial=5 color_stable=4\n LDGF_F7_OUTPUT_WINDOW ... serial=4,5 remaining=1,0
- LDGF_F7_SDK_CONFIG ... enabled=1 offscreen_only=1\n LDGF_F7_SDK_CREATE_AUDIT ... stage=ready-for-dispatch create_status=0\n LDGF_F7_SDK_OFFSCREEN ... official_fsr3=1 sdk_dispatches=2 gpu_fences=2 private_output=1 generated_present=0\n LDGF_F7_OUTPUT_RETIRE ... owners_before=2 owners_after=0
+ LDGF_F7_SDK_CONFIG ... enabled=1 offscreen_only=1\n LDGF_F7_SDK_CREATE_AUDIT ... stage=ready-for-dispatch create_status=0\n LDGF_F7_SDK_OFFSCREEN ... official_fsr3=1 sdk_dispatches=2 gpu_fences=2 private_output=1 generated_present=0\n LDGF_F7_SDK_OUTPUT_SAMPLE ... count=1600 bytes=6400 nonblack>0 distinct_tiles>0 gpu_fence=1\n LDGF_F7_OUTPUT_RETIRE ... owners_before=2 owners_after=0
 
 On failure:
  LDGF_F7_SCENE_REFUSED ... no_retry=1
@@ -76,3 +76,18 @@ If the native SDK rejects context creation, upload LDGFHost.log and
 look for LDGF_F7_SDK_CREATE_AUDIT followed by SDK_REFUSED. The real
 error will identify which stage/device requirement needs remediation.
 No SDK refusal is to be mislabeled a successful frame generation.
+
+OUTPUT VALIDATION (12 December 2026):
+The latest real-game Host log (20261212-022838) has SDK create_status=0,
+1920x1200 Vulkan 1.4 Intel Arc B580, both scene cameras compatible,
+2 official FidelityFX OF+FI SDK dispatches and 2 GPU fences complete,
+with an independent private SDK output VkImage and safe 2->0 owner
+retirement. This new single-run pilot then launches a THIRD native
+Vulkan submission, reading only 25 interior 8x8 RGBA8 tiles (6.4KB)
+from that private FFX interpolation output. It logs non-black samples,
+alpha nonzero count, distinct-tile count and FNV64 sample digest.
+No generated image is ever copied to the L4D2 game swapchain or shown.
+Passing nontrivial tile content DOES NOT establish visually correct
+interpolation, HUD separation, full-scene color accuracy, or FPS uplift.
+The requested game test stays identical: offline -insecure, enter map,
+no need to press F7, send LDGFHost.log. Do not manually start scripts.
