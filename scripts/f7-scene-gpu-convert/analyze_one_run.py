@@ -186,6 +186,16 @@ def assess(raw: str) -> dict:
         _int(admission[0],"sdk_output_private")==1 and
         admission[0].get("missing_mask") not in (None,"00000000"),
         "Generated frames remain private until HUD/world/motion and queue/ticket ownership are certified")
+    composed=ev.get("LDGF_F7_PRIVATE_COMPOSE", [])
+    result("private_full_resolution_rgba_compositor",len(composed)==1 and
+        _int(composed[0],"full_resolution_compute")==1 and
+        _int(composed[0],"private_rgba8")==1 and
+        _int(composed[0],"sampled_pixels")==1600 and
+        _int(composed[0],"sampled_rgba_matches_generated")==1600 and
+        _int(composed[0],"sampled_alpha_opaque")==1600 and
+        _int(composed[0],"gpu_fence")==1 and
+        _int(composed[0],"game_present_modified")==0,
+        "Full-frame private GPU compositor copied generated RGB and normalized alpha; Present remains unchanged")
     sdk_dispatch = ev.get("LDGF_F7_SDK_OFFSCREEN", [])
     result("actual_sdk_offscreen_dispatch",len(sdk_dispatch)==1 and any(
            _int(x,"official_fsr3")==1 and _int(x,"private_input_frames")==2 and
@@ -249,6 +259,7 @@ def assess(raw: str) -> dict:
       "private_sdk_opt_in","sdk_context_created","actual_sdk_offscreen_dispatch",
       "sdk_generated_output_gpu_sample","sdk_generated_output_nontrivial",
       "paired_generated_source_color","sdk_bounded_wall_timing",
+      "private_full_resolution_rgba_compositor",
       "present_admission_fail_closed",
       "independent_gpu_color_readback","separate_gpu_consumer_reads",
       "pinned_outputs_retired",
@@ -286,6 +297,7 @@ def self_test():
     prefix += "LDGF_F7_SDK_QUALITY serial=5 samples=1600 alpha_zero=1600 alpha_opaque=0 alpha_partial=0 compared_source_frames=2 source_motion_pixels=100 output_vs_prev_rgb_abs=10000 output_vs_current_rgb_abs=11000 prev_vs_current_rgb_abs=12000 gpu_fence=1 generated_present=0\n"
     prefix += "LDGF_F7_SDK_TIMING sdk_frame2_host_wait_us=3200 sdk_frame3_host_wait_us=3300 gpu_readback_host_wait_us=1500 sdk_and_readback_host_wall_us=8000 gpu_timestamp_verified=0 generated_present=0\n"
     prefix += "LDGF_FSR_INTEGRATED_GATE generated_pixels=1 missing_mask=00000fdf required_mask=00000fff display_authorized=0 display_attempted=0 game_present_unmodified=1 sdk_output_private=1\n"
+    prefix += "LDGF_F7_PRIVATE_COMPOSE serial=5 full_resolution_compute=1 private_rgba8=1 sampled_pixels=1600 sampled_rgba_matches_generated=1600 sampled_alpha_opaque=1600 gpu_fence=1 game_present_modified=0\n"
     prefix += "LDGF_F7_SDK_OFFSCREEN official_fsr3=1 private_input_frames=2 sdk_dispatches=2 gpu_fences=2 private_output=1 source_snapshots_retired=1 generated_present=0\n"
     prefix += "LDGF_F7_OUTPUT_RETIRE owners_before=2 owners_after=0 gpu_fence=1\n"
     assert assess(prefix)["single_run_accepted"]
@@ -295,6 +307,8 @@ def self_test():
     assert not assess(prefix.replace("sdk_dispatches=2 gpu_fences=2", "sdk_dispatches=1 gpu_fences=2", 1))["single_run_accepted"]
     assert not assess(prefix.replace("create_status=0", "create_status=-1", 1))["single_run_accepted"]
     assert not assess(prefix.replace("display_authorized=0", "display_authorized=1", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("sampled_alpha_opaque=1600", "sampled_alpha_opaque=0", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("sampled_rgba_matches_generated=1600", "sampled_rgba_matches_generated=0", 1))["single_run_accepted"]
     assert not assess(prefix.replace("alpha_zero=1600", "alpha_zero=100", 1))["single_run_accepted"]
     assert not assess(prefix.replace("compared_source_frames=2", "compared_source_frames=1", 1))["single_run_accepted"]
     assert not assess(prefix.replace("gpu_timestamp_verified=0", "gpu_timestamp_verified=1", 1))["single_run_accepted"]
