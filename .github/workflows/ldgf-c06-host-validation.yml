@@ -36,7 +36,7 @@ jobs:
           Copy-Item Directory.Build.Props _captureRelease_x64
           meson compile -C _captureRelease_x64
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Get-FileHash _captureRelease_x64/server/L4D2Bridge64.exe
+          Get-FileHash _captureRelease_x64/src/server/L4D2Bridge64.exe
       - uses: actions/download-artifact@v4
         with:
           repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
@@ -73,7 +73,7 @@ jobs:
       - name: Check native Host V1 loader prerequisite
         shell: pwsh
         run: |
-          $hostExe = '.research/ldb-capture-source/bridge/_captureRelease_x64/server/L4D2Bridge64.exe'
+          $hostExe = '.research/ldb-capture-source/bridge/_captureRelease_x64/src/server/L4D2Bridge64.exe'
           $image = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Resolve-Path $hostExe)))
           if (!$image.Contains('LDBHostExtensionGetApiV1')) {
             throw 'C06_STOP: staged Host lacks the V1 named export lookup; standalone DLL validation cannot establish combined initialization'
