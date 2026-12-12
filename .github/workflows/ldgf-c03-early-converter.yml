@@ -100,7 +100,11 @@ jobs:
           Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7AsyncGpu=1'
           Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7StreamConvert=1'
           Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7AsteriaObserveTicket=1'
-          Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7EarlyConvert=1'
+          $ini='build/c03-integrated-x64/Release/hostplugin.ini'
+          $settings=Get-Content $ini -Raw
+          if(-not $settings.Contains('F7EarlyConvert=0')){throw 'Missing default-off early converter key'}
+          $settings=$settings.Replace('F7EarlyConvert=0','F7EarlyConvert=1')
+          Set-Content $ini $settings -Encoding ascii
           & build/c03-integrated-x64/Release/host_extension_test.exe (Resolve-Path build/c03-integrated-x64/Release/LDBHostExtension.dll).Path
           if($LASTEXITCODE -ne 0){throw 'C03 x64 Host load/callback test failed'}
           $log='build/c03-integrated-x64/Release/LDGFHost.log'
