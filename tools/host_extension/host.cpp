@@ -1724,28 +1724,122 @@ void WINAPI onEvent(const ldb_host::Event* e){
        unsigned(receipt.presentConfirmed));
     }
    }
-   // The two oldest READY private images remain alive until their
-   // frame pairing contract has been assessed. This does NOT grant
-   // a native FSR3/Presenter lease or world/HUD certification.
-   ldgf_f7_async_gpu::Pair pair{};
-   for(uint32_t n=0;n<ldgf_f7_async_gpu::Slots&&
-       s->f7AsyncGpu->pairReady(pair);++n){
-    const bool adjacent=pair.decision==
-      ldgf_f7_gpu_pair::Decision::Accepted;
-    const bool retired=s->f7AsyncGpu->retire(
-      pair.previous.slot,pair.previous.generation,pair.previous.serial);
-    if(pair.current.serial<=8u||pair.current.serial%128u==0u||
-       !adjacent||!retired)
+   if(f7StreamConvertPilot&&!s->f7StreamDisabled&&s->f7StreamConverter){
+    const auto live=ldgf_f7_stream_host::native(e->device);
+    if(!s->f7StreamConverter->matchesNative(live.device,live.queue)||
+       !s->f7AsyncGpu->nativeMatches(e->device)){
+     s->f7StreamDisabled=true;
      std::fprintf(logFile,
-      "LDGF_F7_ASYNC_GPU_PAIR schema=1 device=%u generation=%u previous_serial=%llu current_serial=%llu previous_slot=%u current_slot=%u reason=%u fenced_pair=%u same_native_device=%u private_images_ready=%u previous_retired=%u current_retained=1 scene_color_verified=0 world_verified=0 hud_verified=0 dynamic_motion_verified=0 sdk_dispatch=0 generated_present=0\n",
-      s->id,pair.current.generation,
-      static_cast<unsigned long long>(pair.previous.serial),
-      static_cast<unsigned long long>(pair.current.serial),
-      pair.previous.slot,pair.current.slot,unsigned(pair.decision),
-      unsigned(adjacent),
-      unsigned(pair.previousGpu.device==pair.currentGpu.device),
-      unsigned(pair.previousGpu.complete&&pair.currentGpu.complete),
-      unsigned(retired));
+      "LDGF_F7_STREAM_CONVERTER_QUARANTINE schema=1 device=%u generation=%u reason=native_device_or_queue_mismatch existing_gpu_owners_retained=1 generated_present=0\n",
+      s->id,s->generation);
+    }else{
+     for(auto& item:s->f7StreamPending){
+      if(!item.active)continue;
+      if(!s->f7StreamConverter->poll(item.outputSlot,item.native))continue;
+      ldgf_f7_stream_convert::Outputs output{};
+      const bool inspected=s->f7StreamConverter->inspect(
+         item.outputSlot,output);
+      const bool converted=inspected&&output.fenceComplete&&
+         output.layout==VK_IMAGE_LAYOUT_GENERAL&&
+         output.currentDepth&&output.previousDepth&&output.motion&&
+         output.currentSerial==item.sources.current.serial;
+      const bool outputRetired=converted&&
+        s->f7StreamConverter->retire(item.outputSlot,output.currentSerial);
+      const bool sourceReleased=outputRetired&&
+        s->f7AsyncGpu->releasePair(item.sources);
+      const bool olderRetired=sourceReleased&&
+        s->f7AsyncGpu->retire(item.sources.previous.slot,
+                             item.sources.previous.generation,
+                             item.sources.previous.serial);
+      if(!sourceReleased||!olderRetired)s->f7StreamDisabled=true;
+      if(item.sources.current.serial<=8u||
+          item.sources.current.serial%128u==0u||
+          s->f7StreamDisabled)
+       std::fprintf(logFile,
+        "LDGF_F7_STREAM_CONVERTER_READY schema=1 device=%u generation=%u old_serial=%llu current_serial=%llu output_slot=%u r32_depth=%u rg32_motion=%u gpu_fence=%u output_retired=%u source_pair_released=%u old_snapshot_retired=%u projection_verified=0 dynamic_motion_verified=0 world_verified=0 hud_verified=0 sdk_dispatch=0 generated_present=0\n",
+        s->id,item.sources.current.generation,
+        static_cast<unsigned long long>(item.sources.previous.serial),
+        static_cast<unsigned long long>(item.sources.current.serial),
+        item.outputSlot,unsigned(output.currentDepth!=VK_NULL_HANDLE),
+        unsigned(output.motion!=VK_NULL_HANDLE),
+        unsigned(output.fenceComplete),unsigned(outputRetired),
+        unsigned(sourceReleased),unsigned(olderRetired));
+      if(!s->f7StreamDisabled)item={};
+     }
+    }
+   }
+   // Both private Snapshots must remain owned until the stream
+   // Converter's separate GPU fence retires. Without stream opt-in,
+   // retain the legacy diagnostic-only pair and immediate retirement.
+   ldgf_f7_async_gpu::Pair pair{};
+   if(f7StreamConvertPilot){
+    if(!s->f7StreamDisabled&&
+       s->f7AsyncGpu->pairReady(pair,s->f7StreamLastSubmittedSerial)){
+     const bool valid=pair.decision==
+        ldgf_f7_gpu_pair::Decision::Accepted;
+     bool submitted=false,pinned=false;
+     uint32_t slot=UINT32_MAX;
+     unsigned status=unsigned(ldgf_f7_stream_convert::Result::Invalid);
+     if(valid){
+      if(!s->f7StreamConverter)
+       s->f7StreamConverter=
+         new(std::nothrow) ldgf_f7_stream_convert::Converter;
+      pinned=s->f7StreamConverter&&s->f7AsyncGpu->retainPair(pair);
+      if(pinned){
+       auto result=ldgf_f7_stream_host::submit(
+         *s->f7StreamConverter,e->device,pair,slot);
+       if(result==ldgf_f7_stream_convert::Result::Invalid&&
+          s->f7StreamConverter->resetHistoryIfDrained())
+        result=ldgf_f7_stream_host::submit(
+          *s->f7StreamConverter,e->device,pair,slot);
+       status=unsigned(result);
+       submitted=result==ldgf_f7_stream_convert::Result::Submitted&&
+         slot<ldgf_f7_stream_convert::Slots&&
+         !s->f7StreamPending[slot].active;
+       if(submitted){
+        auto& pending=s->f7StreamPending[slot];
+        pending.active=true;pending.outputSlot=slot;
+        pending.sources=pair;
+        pending.native=ldgf_f7_stream_host::source(pair);
+        s->f7StreamLastSubmittedSerial=pair.current.serial;
+       }else if(result==ldgf_f7_stream_convert::Result::Poisoned){
+        s->f7StreamDisabled=true; // unknown GPU owner: do NOT unpin
+       }else s->f7AsyncGpu->releasePair(pair);
+      }else s->f7StreamDisabled=true;
+     }else{
+      // A discontinuous source serial cannot contribute to motion
+      // history. Discard the older Snapshot and retry future adjacent
+      // sources; never manufacture an intermediate frame.
+      s->f7AsyncGpu->retire(pair.previous.slot,
+         pair.previous.generation,pair.previous.serial);
+     }
+     if(pair.current.serial<=8u||pair.current.serial%128u==0u||
+        !submitted||s->f7StreamDisabled)
+      std::fprintf(logFile,
+       "LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=%u generation=%u old_serial=%llu current_serial=%llu pair_reason=%u pinned_pair=%u output_slot=%u submit_result=%u submitted=%u live_source_slots=%u world_verified=0 hud_verified=0 camera_motion_certified=0 generated_present=0\n",
+       s->id,pair.current.generation,
+       static_cast<unsigned long long>(pair.previous.serial),
+       static_cast<unsigned long long>(pair.current.serial),
+       unsigned(pair.decision),unsigned(pinned),slot,status,
+       unsigned(submitted),s->f7AsyncGpu->occupied());
+    }
+   }else{
+    for(uint32_t n=0;n<ldgf_f7_async_gpu::Slots&&
+        s->f7AsyncGpu->pairReady(pair);++n){
+     const bool adjacent=pair.decision==
+       ldgf_f7_gpu_pair::Decision::Accepted;
+     const bool retired=s->f7AsyncGpu->retire(
+       pair.previous.slot,pair.previous.generation,pair.previous.serial);
+     if(pair.current.serial<=8u||pair.current.serial%128u==0u||
+        !adjacent||!retired)
+      std::fprintf(logFile,
+       "LDGF_F7_ASYNC_GPU_PAIR schema=1 device=%u generation=%u previous_serial=%llu current_serial=%llu previous_slot=%u current_slot=%u reason=%u fenced_pair=%u previous_retired=%u current_retained=1 sdk_dispatch=0 generated_present=0\n",
+       s->id,pair.current.generation,
+       static_cast<unsigned long long>(pair.previous.serial),
+       static_cast<unsigned long long>(pair.current.serial),
+       pair.previous.slot,pair.current.slot,unsigned(pair.decision),
+       unsigned(adjacent),unsigned(retired));
+    }
    }
   }
   #endif
