@@ -12,6 +12,7 @@ on:
       - 'tests/semantic_fsr_f7_gpu_pair_contract_cases.cpp'
       - 'tools/fsr_f7_async_dual_vulkan_smoke.cpp'
       - 'tools/host_extension/fsr_f7_stream_converter.h'
+      - 'tools/host_extension/fsr_f7_stream_converter_host.h'
       - 'tools/fsr_f7_stream_converter_vulkan_smoke.cpp'
       - 'shaders/fsr_camera_inputs.comp'
       - 'tools/host_extension/host.cpp'
@@ -119,6 +120,7 @@ jobs:
           Copy-Item tools/host_extension/hostplugin.ini build/f7-cont-x64/Release/hostplugin.ini
           Add-Content build/f7-cont-x64/Release/hostplugin.ini 'F7ContinuousWire=1'
           Add-Content build/f7-cont-x64/Release/hostplugin.ini 'F7AsyncGpu=1'
+          Add-Content build/f7-cont-x64/Release/hostplugin.ini 'F7StreamConvert=1'
           & build/f7-cont-x64/Release/host_extension_test.exe (Resolve-Path build/f7-cont-x64/Release/LDBHostExtension.dll).Path
           if($LASTEXITCODE -ne 0){throw 'F7 x64 Host callback test failed'}
           $log='build/f7-cont-x64/Release/LDGFHost.log'
@@ -127,6 +129,9 @@ jobs:
           }
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_ASYNC_GPU_CONFIG schema=1 enabled=1' -Quiet)){
             throw 'F7 async native GPU opt-in not enabled'
+          }
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=1' -Quiet)){
+            throw 'F7 native async converter Host opt-in not enabled'
           }
       - uses: actions/upload-artifact@v4
         with:
