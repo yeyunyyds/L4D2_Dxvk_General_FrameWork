@@ -1442,6 +1442,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
  case ldb_host::DeviceDestroy:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  if(s->f7StreamConverter){
+   const auto* converter=s->f7StreamConverter;
+   std::fprintf(logFile,
+    "LDGF_F7_STREAM_CONVERTER_DESTROY schema=1 device=%u generation=%u submitted=%u retired=%u reused=%u output_slots=%u unresolved_gpu_quarantined=1 generated_present=0\n",
+    s->id,s->generation,converter->submitted(),converter->retired(),
+    converter->reused(),converter->occupied());
+   // Never call VkDevice functions after a possibly late DeviceDestroy.
+   delete s->f7StreamConverter;s->f7StreamConverter=nullptr;
+  }
   if(f7AsyncGpuPilot&&s->f7AsyncGpu){
    const auto c=s->f7AsyncGpu->counters();
    std::fprintf(logFile,
@@ -1525,6 +1534,19 @@ void WINAPI onEvent(const ldb_host::Event* e){
   dropAsyncPresent(*s,true,e->device);
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  if(s->f7StreamConverter){
+   const auto live=ldgf_f7_stream_host::native(e->device);
+   const bool same=s->f7StreamConverter->matchesNative(
+       live.device,live.queue);
+   const bool closed=s->f7StreamConverter->closeOnLiveDevice(same);
+   std::fprintf(logFile,
+    "LDGF_F7_STREAM_CONVERTER_RESET schema=1 device=%u generation=%u submitted=%u retired=%u reused=%u native_identical=%u closed=%u still_owned=%u quarantine_pending_gpu=1 generated_present=0\n",
+    s->id,s->generation,s->f7StreamConverter->submitted(),
+    s->f7StreamConverter->retired(),s->f7StreamConverter->reused(),
+    unsigned(same),unsigned(closed),s->f7StreamConverter->occupied());
+   delete s->f7StreamConverter;s->f7StreamConverter=nullptr;
+   s->f7StreamDisabled=true;f7StreamConvertPilot=false;
+  }
   if(f7AsyncGpuPilot&&s->f7AsyncGpu){
    // BeforeReset still has a live native device; free only already
    // fenced idle slots whose Vulkan/queue identity still matches.
