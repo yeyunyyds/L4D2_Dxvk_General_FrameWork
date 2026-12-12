@@ -1420,6 +1420,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(f7AsyncGpuPilot&&s->f7AsyncGpu){
+   const auto c=s->f7AsyncGpu->counters();
+   std::fprintf(logFile,
+    "LDGF_F7_ASYNC_GPU_STOP schema=1 device=%u generation=%u submitted=%u completed=%u retired=%u dropped=%u refused=%u quarantined=%u pending=%u sdk_dispatch=0 native_present=0\n",
+    s->id,s->generation,c.submitted,c.completed,c.retired,c.dropped,
+    c.refused,c.quarantined,s->f7AsyncGpu->occupied());
+   s->f7AsyncGpu->reset();delete s->f7AsyncGpu;s->f7AsyncGpu=nullptr;
+  }
   if(f7ContinuousWire){
    const auto c=s->f7Continuous.counts();
    std::fprintf(logFile,
@@ -1494,6 +1502,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
   dropAsyncPresent(*s,true,e->device);
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  if(f7AsyncGpuPilot&&s->f7AsyncGpu){
+   const auto c=s->f7AsyncGpu->counters();
+   std::fprintf(logFile,
+    "LDGF_F7_ASYNC_GPU_RESET schema=1 device=%u generation=%u submitted=%u completed=%u retired=%u pending=%u quarantine_without_native_poll=1 sdk_dispatch=0\n",
+    s->id,s->generation,c.submitted,c.completed,c.retired,
+    s->f7AsyncGpu->occupied());
+   s->f7AsyncGpu->reset();delete s->f7AsyncGpu;s->f7AsyncGpu=nullptr;
+   f7AsyncGpuPilot=false; // no new GPU submission after Reset
+  }
   if(f7SceneGpuConvertPilot)retireF7SceneResources(*s,true,true);
   else retireF7PrivateSnapshot(*s,true); // Active generation.
   if(f7ContinuousWire)s->f7Continuous.stop();
@@ -1587,6 +1604,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
   if(f7ContinuousWire&&s->phaseDevice==e->device)
    s->f7Continuous.before(s->generation,e->uid);
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  if(f7AsyncGpuPilot&&s->f7AsyncGpu&&
+     !s->f7AsyncGpu->beforePresent(s->generation,e->uid))
+   std::fprintf(logFile,
+    "LDGF_F7_ASYNC_GPU_REFUSED schema=1 stage=before_present device=%u uid=%u reason=missing_matching_stage sdk_dispatch=0\n",s->id,e->uid);
+#endif
   if(f7StagePilot&&s->phaseDevice==e->device){
    BoundReadDiagnostic d{};
    // Only read the real bound state for a pending post-scene message.
@@ -1651,6 +1674,33 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
   const bool ordered=s->before&&s->lastBefore==e->uid;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  if(f7AsyncGpuPilot&&s->f7AsyncGpu){
+   const bool accepted=s->f7AsyncGpu->afterPresent(
+       s->generation,e->uid,e->result==S_OK&&ordered);
+   const uint32_t ready=s->f7AsyncGpu->poll(e->device);
+   if(!accepted)std::fprintf(logFile,
+    "LDGF_F7_ASYNC_GPU_REFUSED schema=1 stage=after_present device=%u uid=%u reason=unpaired_or_failed_present sdk_dispatch=0\n",s->id,e->uid);
+   if(ready){
+    for(uint32_t slot=0;slot<ldgf_f7_async_gpu::Slots;++slot){
+     ldgf_f7_async_gpu::Receipt receipt{};
+     ldgf_fsr_snapshot::Snapshot::Resources native{};
+     if(!s->f7AsyncGpu->inspect(slot,receipt,native))continue;
+     const bool retired=s->f7AsyncGpu->retire(
+       slot,receipt.generation,receipt.serial);
+     if(receipt.serial<=8u||receipt.serial%128u==0u||!retired)
+      std::fprintf(logFile,
+       "LDGF_F7_ASYNC_GPU_READY schema=1 device=%u generation=%u stage_uid=%u present_uid=%u serial=%llu slot=%u size=%u,%u format_color=%u format_depth=%u copy_fenced=%u dxvk_return_fenced=%u original_present_ok=%u retired=%u sdk_dispatch=0 world_verified=0 hud_verified=0 generated_present=0\n",
+       s->id,receipt.generation,receipt.stageUid,receipt.presentUid,
+       static_cast<unsigned long long>(receipt.serial),slot,
+       native.width,native.height,unsigned(native.colorFormat),
+       unsigned(native.depthFormat),unsigned(receipt.gpuFenced),
+       unsigned(receipt.sourceReturnFenced),
+       unsigned(receipt.presentConfirmed),unsigned(retired));
+    }
+   }
+  }
+  #endif
   if(f7ContinuousWire){
    using Continuous=ldgf_f7_continuous::Result;
    using Clock=std::chrono::steady_clock;
@@ -2467,6 +2517,22 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   if(!f7StagePilot||m->device!=s->phaseDevice)return;
   if(f7ContinuousWire){
    const auto result=s->f7Continuous.offer(s->generation,m->uid,f);
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+   if(f7AsyncGpuPilot&&result==ldgf_f7_continuous::Result::Accepted){
+    if(!s->f7AsyncGpu)s->f7AsyncGpu=new(std::nothrow) ldgf_f7_async_gpu::Capture;
+    if(s->f7AsyncGpu){
+     const auto status=s->f7AsyncGpu->capture(
+        m->device,s->generation,m->uid,f.serial,f.width,f.height);
+     if(status!=ldgf_f7_async_gpu::Result::Captured&&
+        (f.serial<=8u||f.serial%128u==0u))
+      std::fprintf(logFile,
+       "LDGF_F7_ASYNC_GPU_CAPTURE schema=1 device=%u generation=%u stage_uid=%u serial=%llu result=%u live_slots=%u gpu_copy_submitted=0 sdk_dispatch=0 generated_present=0\n",
+       s->id,s->generation,m->uid,
+       static_cast<unsigned long long>(f.serial),unsigned(status),
+       s->f7AsyncGpu->occupied());
+    }
+   }
+#endif
    if(result!=ldgf_f7_continuous::Result::Accepted&&
       result!=ldgf_f7_continuous::Result::Duplicate&&
       s->f7Continuous.counts().invalid<=4u)
