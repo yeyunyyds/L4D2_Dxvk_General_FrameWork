@@ -12,6 +12,7 @@
 #include <cstring>
 #include <cwchar>
 #include <stdexcept>
+#include <string>
 
 namespace ldgf_f7_sdk {
 using Outputs=ldgf_fsr_convert::Converter::PrivateOutputs;
@@ -19,6 +20,15 @@ struct Receipt {
  uint32_t dispatched=0,fenced=0;
  VkImage privateOutput{};
  bool contextCreated=false,hadOutput=false;
+};
+struct DeviceAudit {
+ const char* stage="not-started";
+ int createStatus=-9999;
+ char createMessage[512]{};
+ char gpuName[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE]{};
+ uint32_t apiVersion=0,vendor=0,deviceId=0,driverVersion=0;
+ uint32_t memoryHeaps=0,memoryTypes=0,shaderInt64=0,shaderInt16=0;
+ uint32_t storageFormatMask=0;
 };
 class Probe {
  ldgf_depth::Ref<ID3D9VkInteropDevice> interop;
@@ -32,6 +42,7 @@ class Probe {
  VkCommandBuffer cmd{};
  VkFence fence{};
  bool pending=false;
+ DeviceAudit audit_{};
 #define F7SDK_FN(name) PFN_##name name=nullptr
  F7SDK_FN(vkCreateCommandPool);F7SDK_FN(vkDestroyCommandPool);
  F7SDK_FN(vkAllocateCommandBuffers);F7SDK_FN(vkResetCommandPool);
@@ -53,6 +64,7 @@ class Probe {
  }
  void start(IDirect3DDevice9* d,HMODULE hostModule,
             const Outputs& a,const Outputs& b) {
+  audit_.stage="verify-private-inputs";
   ldgf_depth::require(d&&hostModule&&eligible(a)&&eligible(b)&&
    a.device==b.device&&a.queue==b.queue&&
    a.width==b.width&&a.height==b.height&&
@@ -62,11 +74,60 @@ class Probe {
   ldgf_depth::require(SUCCEEDED(d->QueryInterface(
    __uuidof(ID3D9VkInteropDevice),reinterpret_cast<void**>(interop.put())))
    &&interop.p,"F7 SDK DXVK interop missing");
+  audit_.stage="dxvk-interop-handles";
   VkInstance instance{};
   interop->GetVulkanHandles(&instance,&physical,&device);
   interop->GetSubmissionQueue(&queue,nullptr,&family);
   ldgf_depth::require(instance&&physical&&device==a.device&&queue==a.queue,
                       "F7 SDK Vulkan device/queue mismatch");
+  // Diagnostic preflight only. Do not infer SDK compatibility from one
+  // feature flag or convert these facts into forged source admission.
+  // Collect them BEFORE context creation, so even an SDK exception leaves
+  // useful hardware evidence in the single-run Host log.
+  audit_.stage="physical-device-audit";
+  auto vulkan=GetModuleHandleW(L"vulkan-1.dll");
+  if(vulkan){
+   const auto gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+    GetProcAddress(vulkan,"vkGetInstanceProcAddr"));
+   if(gipa){
+    const auto props=reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+      gipa(instance,"vkGetPhysicalDeviceProperties"));
+    const auto features=reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures>(
+      gipa(instance,"vkGetPhysicalDeviceFeatures"));
+    const auto memory=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+      gipa(instance,"vkGetPhysicalDeviceMemoryProperties"));
+    const auto formats=reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(
+      gipa(instance,"vkGetPhysicalDeviceFormatProperties"));
+    if(props){
+     VkPhysicalDeviceProperties p{};props(physical,&p);
+     audit_.apiVersion=p.apiVersion;audit_.vendor=p.vendorID;
+     audit_.deviceId=p.deviceID;audit_.driverVersion=p.driverVersion;
+     std::snprintf(audit_.gpuName,sizeof(audit_.gpuName),"%s",p.deviceName);
+    }
+    if(features){
+     VkPhysicalDeviceFeatures f{};features(physical,&f);
+     audit_.shaderInt16=f.shaderInt16;
+     audit_.shaderInt64=f.shaderInt64;
+    }
+    if(memory){
+     VkPhysicalDeviceMemoryProperties m{};memory(physical,&m);
+     audit_.memoryHeaps=m.memoryHeapCount;
+     audit_.memoryTypes=m.memoryTypeCount;
+    }
+    if(formats){
+     constexpr VkFormat types[]{
+       VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R32_SFLOAT,
+       VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R16G16_SFLOAT,
+       VK_FORMAT_R16G16_SINT,VK_FORMAT_R32_UINT};
+     for(unsigned i=0;i<6;++i){
+      VkFormatProperties p{};formats(physical,types[i],&p);
+      if((p.optimalTilingFeatures&VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)!=0)
+       audit_.storageFormatMask|=1u<<i;
+     }
+    }
+   }
+  }
+  audit_.stage="dll-path";
   wchar_t path[32768]{};
   const DWORD n=GetModuleFileNameW(hostModule,path,32768);
   ldgf_depth::require(n&&n<32768,"F7 SDK Host module path missing");
@@ -75,10 +136,12 @@ class Probe {
   ldgf_depth::require(wcscpy_s(slash+1,32768-static_cast<size_t>(
    slash+1-path),L"LDGFFsrTrial64.dll")==0,
    "F7 SDK DLL name too long");
+  audit_.stage="dll-load";
   dll=LoadLibraryExW(path,nullptr,
                      LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|
                      LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
   ldgf_depth::require(dll!=nullptr,"F7 SDK trial DLL load failed");
+  audit_.stage="resolve-exports";
   auto getLegacy=reinterpret_cast<LdbFsrGetApi>(
    GetProcAddress(dll,"LdbFsrGetInterface"));
   auto getScene=reinterpret_cast<ldgf_fsr_scene::GetApi>(
@@ -92,10 +155,24 @@ class Probe {
    scene->version==ldgf_fsr_scene::Version&&scene->dispatch&&
    scene->outputImage,"F7 SDK private scene ABI mismatch");
   char error[512]{};
-  ldgf_depth::require(legacy->create(device,physical,a.width,a.height,
-                                     &backend,error,sizeof(error))==0&&backend,
-                      error[0]?error:"F7 SDK create context failed");
-  auto vulkan=GetModuleHandleW(L"vulkan-1.dll");
+  audit_.stage="official-sdk-context-create";
+  // The previous require(create(...)==0, error[0]?error:...) read error[0]
+  // as an UNSEQUENCED function argument. MSVC can evaluate the message
+  // before create() fills it, losing the precise SDK error every time.
+  const int status=legacy->create(device,physical,a.width,a.height,
+                                   &backend,error,sizeof(error));
+  audit_.createStatus=status;
+  std::snprintf(audit_.createMessage,sizeof(audit_.createMessage),
+                "%s",error[0]?error:"no detailed SDK error returned");
+  if(status!=0||!backend){
+   std::string reason="F7 official SDK context create status="+
+                       std::to_string(status)+" detail="+audit_.createMessage+
+                       (backend?" partial_context=1":" partial_context=0");
+   throw std::runtime_error(reason);
+  }
+  audit_.stage="sdk-context-created";
+  // Use the same physical Vulkan loader already queried in the audit.
+
   ldgf_depth::require(vulkan!=nullptr,"F7 SDK Vulkan loader missing");
   const auto gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(
    GetProcAddress(vulkan,"vkGetInstanceProcAddr"));
@@ -111,6 +188,7 @@ class Probe {
   F7SDK_LOAD(vkResetFences);F7SDK_LOAD(vkWaitForFences);
   F7SDK_LOAD(vkGetFenceStatus);F7SDK_LOAD(vkQueueSubmit);
 #undef F7SDK_LOAD
+  audit_.stage="create-native-command-owner";
   VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   poolInfo.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   poolInfo.queueFamilyIndex=family;
@@ -124,6 +202,7 @@ class Probe {
   VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   ldgf_depth::check(vkCreateFence(device,&fi,nullptr,&fence),
                     "F7 SDK create fence");
+  audit_.stage="ready-for-dispatch";
  }
  void one(const Outputs& x,uint64_t serial,Receipt& result) {
   ldgf_depth::check(vkResetCommandPool(device,pool,0),
@@ -173,6 +252,7 @@ public:
   if(backend&&legacy&&legacy->destroy)legacy->destroy(backend);
   if(dll)FreeLibrary(dll);
  }
+ const DeviceAudit& audit() const noexcept{return audit_;}
  bool gpuPending() const noexcept{return pending;}
  bool pollRetiredFence() noexcept {
   if(!pending)return true;
