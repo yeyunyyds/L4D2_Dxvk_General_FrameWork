@@ -57,9 +57,9 @@ void run(const char* path){
   Image color(d,VK_FORMAT_R8G8B8A8_UNORM,srcUsage);
   Image depth(d,VK_FORMAT_R32_SFLOAT,srcUsage);
   Image motion(d,VK_FORMAT_R32G32_SFLOAT,srcUsage);
-  constexpr int frames=6;
+  constexpr int frames=6,retained=frames+1;
   std::vector<std::unique_ptr<Image>> outputs;
-  for(int i=0;i<frames;++i)
+  for(int i=0;i<retained;++i)
    outputs.emplace_back(std::make_unique<Image>(
       d,VK_FORMAT_R8G8B8A8_UNORM,outUsage));
   d.begin();
@@ -105,14 +105,24 @@ void run(const char* path){
     throw std::runtime_error(std::string("native FFX stream record: ")+err);
    d.submit(); // GPU completion before scratch reuse. NOT frame pacing.
   }
-  f.frame=8;f.generation=2;f.output=outputs[0]->image;
+  // Real input frames may be dropped due to backpressure. Explicit
+  // resetHistory must allow a later source serial without interpolating
+  // across the missing interval. The seventh output remains separately
+  // owned for native Presenter retirement.
+  f.frame=10;f.resetHistory=1;f.output=outputs[frames]->image;
+  d.begin();std::memset(err,0,sizeof(err));
+  if(stream->record(ctx,d.cmd,&f,err,sizeof(err))!=frames+1)
+   throw std::runtime_error(std::string("SDK stream reset-history gap: ")+err);
+  d.submit();
+  f.resetHistory=0;
+  f.frame=11;f.generation=2;f.output=outputs[0]->image;
   d.begin();std::memset(err,0,sizeof(err));
   if(stream->record(ctx,d.cmd,&f,err,sizeof(err))>=0)
    throw std::runtime_error("SDK stream accepted generation change");
   constexpr VkDeviceSize tileBytes=8u*8u*4u;
-  Buffer staging(d,tileBytes*frames);
+  Buffer staging(d,tileBytes*retained);
   d.begin();
-  for(int i=0;i<frames;++i){
+  for(int i=0;i<retained;++i){
    Image& img=*outputs[std::size_t(i)];
    img.transition(VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                   VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,
@@ -131,17 +141,18 @@ void run(const char* path){
   d.submit();
   const auto* bytes=static_cast<const std::uint8_t*>(staging.mapped);
   uint64_t fingerprint=14695981039346656037ull;
-  for(std::size_t i=0;i<tileBytes*frames;++i){
+  for(std::size_t i=0;i<tileBytes*retained;++i){
    fingerprint^=bytes[i];fingerprint*=1099511628211ull;
   }
   legacy->destroy(ctx);ctx=nullptr;
   if(validationErrors.load())
    throw std::runtime_error("FFX continuous SDK Vulkan validation errors");
-  std::cout<<"FSR3_NATIVE_STREAM_PASS input_frames="<<frames
+  std::cout<<"FSR3_NATIVE_STREAM_PASS input_frames="<<retained
            <<" distinct_outputs="<<outputs.size()
+           <<" history_reset_after_gap=1"
            <<" retained_until_last_dispatch=1"
-           <<" gpu_submission_fences="<<frames
-           <<" bytes_readback="<<tileBytes*frames
+           <<" gpu_submission_fences="<<retained
+           <<" bytes_readback="<<tileBytes*retained
            <<" fingerprint="<<fingerprint
            <<" validation_errors=0 generated_present=0\n";
  }
