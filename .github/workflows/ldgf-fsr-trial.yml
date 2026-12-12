@@ -1,10 +1,12 @@
 name: LDGF isolated official FSR3 trial build
 on:
   push:
-    branches: [research/source-semantic-fg, research/ldgf-f7-private-sdk-dispatch, research/ldgf-f7-sdk-output-readback]
+    branches: [research/source-semantic-fg, research/ldgf-f7-private-sdk-dispatch, research/ldgf-f7-sdk-output-readback, research/ldgf-fsr3-stream-abi]
     paths:
       - 'tools/ldgf_fsr_trial_*.h'
       - 'tools/ldgf_fsr_scene_api.h'
+      - 'tools/ldgf_fsr_stream_api.h'
+      - 'tools/fsr_stream_backend_vulkan_smoke.cpp'
       - 'tools/fsr_backend.cpp'
       - 'tools/fsr_vulkan_smoke.cpp'
       - 'tools/fsr_trial_native_abi_smoke.cpp'
@@ -68,6 +70,7 @@ jobs:
           test -s .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so
           nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetTrialInterface
           nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetSceneInterface
+          nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetSceneStreamInterface
       - name: Verify experimental native DLL runtime ABI and reject wrong versions
         run: |
           set -euo pipefail
@@ -103,6 +106,18 @@ jobs:
           timeout 120s .research/fsr-backend/native-ldgf-trial/fsr_scene_backend_vulkan_smoke "$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)" | tee .research/fsr-backend/native-ldgf-trial/scene-smoke.log
           grep -q 'FSR3_SCENE_PRIVATE_DISPATCH_PASS' .research/fsr-backend/native-ldgf-trial/scene-smoke.log
           grep -q 'FSR3_SCENE_PRIVATE_READBACK_PASS' .research/fsr-backend/native-ldgf-trial/scene-smoke.log
+      - name: Execute six frames of actual official FSR3 with distinct retained output images
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          c++ -std=c++17 -O2 -Wno-missing-field-initializers -Itools -I.research/sources/vulkan_headers/include tools/fsr_stream_backend_vulkan_smoke.cpp -lvulkan -ldl -o .research/fsr-backend/native-ldgf-trial/fsr_stream_backend_vulkan_smoke
+          timeout 120s .research/fsr-backend/native-ldgf-trial/fsr_stream_backend_vulkan_smoke "$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)" | tee .research/fsr-backend/native-ldgf-trial/stream-smoke.log
+          grep -q 'FSR3_NATIVE_STREAM_PASS input_frames=6 distinct_outputs=6' .research/fsr-backend/native-ldgf-trial/stream-smoke.log
+          grep -q 'validation_errors=0 generated_present=0' .research/fsr-backend/native-ldgf-trial/stream-smoke.log
       - name: Cross-build isolated official LDGF trial DLL
         run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
       - name: Verify PE64 DLL and distinct experimental exports
@@ -115,6 +130,7 @@ jobs:
           "$cross/x86_64-w64-mingw32-objdump" -p "$dll" > /tmp/ldgf-fsr-exports.txt
           grep -q 'LdgfFsrGetTrialInterface' /tmp/ldgf-fsr-exports.txt
           grep -q 'LdgfFsrGetSceneInterface' /tmp/ldgf-fsr-exports.txt
+          grep -q 'LdgfFsrGetSceneStreamInterface' /tmp/ldgf-fsr-exports.txt
           grep -q 'LdbFsrGetInterface' /tmp/ldgf-fsr-exports.txt
           sha256sum "$dll"
       - uses: actions/upload-artifact@v4
