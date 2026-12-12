@@ -1,0 +1,7 @@
+# Synthetic schema example only. No user or game data.
+LDGF_F7_ASYNC_GPU_READY schema=1 device=1 generation=2 epoch=7 stage_uid=30 present_uid=31 serial=4 slot=0 format_depth=126 copy_fenced=1 dxvk_return_fenced=1 original_present_ok=1
+LDGF_F7_ASYNC_GPU_READY schema=1 device=1 generation=2 epoch=7 stage_uid=32 present_uid=33 serial=5 slot=1 format_depth=126 copy_fenced=1 dxvk_return_fenced=1 original_present_ok=1
+LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=1 generation=2 old_serial=4 current_serial=5 output_slot=0 submitted=1 pinned_pair=1 generated_present=0
+LDGF_C01_TICKET schema=1 device=1 epoch=7 generation=2 serial=5 present_uid=33 swapchain=0 ticket_generation=0 native_frame=0 image_index=4294967295 before_acquire=0 requery_acquire=0 same_ticket=0 display_attempted=0 before_status=layer_absent requery_status=not_attempted
+LDGF_C01_CLONE schema=1 device=1 epoch=7 generation=2 old_serial=4 current_serial=5 old_stage_uid=30 stage_uid=32 old_present_uid=31 present_uid=33 old_slot=0 current_slot=1 output_slot=0 copy_fence=1 clone_unused_retired=1 motion=zero_fallback native_acquire=0 display_attempted=0 generated_present=0 reason=unbound_native_ticket_and_scene_inputs
+LDGF_F7_STREAM_CONVERTER_READY schema=1 device=1 generation=2 old_serial=4 current_serial=5 output_slot=0 gpu_fence=1 rg32_motion=1 output_retired=1 source_pair_released=1 sdk_dispatch=0 generated_present=0
