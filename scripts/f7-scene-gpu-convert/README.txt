@@ -1,14 +1,14 @@
-LDGF F7 HDR16F-TO-RGBA8 + DEPTH/MOTION GPU INPUT PILOT
+LDGF F7 PRIVATE OFFSCREEN OFFICIAL FSR3 OF+FI SDK PILOT
 =================================================================
 
 This is an EXPERIMENTAL independent LDGF F7 x86 + x64 Host package.
 It is NOT a finished FSR3 implementation or a gameplay release.
-No changes to DangoMusic, Bridge, DXVK, or FSR3 SDK Dispatch.
+No changes to DangoMusic, Bridge, DXVK, or game Present. This research\npackage **DOES** execute two official FSR3 optical-flow and frame-\ninterpolation SDK calls on private GPU images after earlier gates pass.
 Only run offline with -insecure; do not use on VAC/public servers.
 
 Back up the existing F7 producer, LDBHostExtension.dll, hostplugin.ini.
 Extract the INNER ZIP's bin/ into the Left 4 Dead 2 installation root.
-The package replaces only the stand-alone F7 producer + Host plugin.
+The package contains the standalone F7 producer, Host plugin, research\nINI and pinned official LDGFFsrTrial64.dll in the same HostPlugins folder.\nIt does NOT install SDK code into the regular game or DXVK files.
 No hotkey is required. F7 denotes an internal research stage, NOT F7 key.
 
 The pilot uses exactly the FIRST 3 consecutive, exact-stage,
@@ -21,10 +21,10 @@ be HDR16F, and NO overlay/HUD/near-protection work is performed.
 After the GPU fence AND readback, the converter destroys both borrowed
 SOURCE-image views, leaving R32F and RG32F output allocations alive.
 Two independent GPU output owners remain pinned across the NEXT TWO
-valid primary Presents (source serials 4 and 5). An INDEPENDENT\nVulkan command pool/queue submission reads both pinned depth-motion\npairs PLUS four GPU-derived RGBA8 scene-color images, and fences a\n64,000-byte bounded tile sample. The two initial depth/motion signatures\nmust still match; serial 5 must repeat four color sample fingerprints. The consumer must\nretire before its source output images. This is NOT FSR SDK dispatch.
+valid primary Presents (source serials 4 and 5). An INDEPENDENT\nVulkan command pool/queue submission reads both pinned depth-motion\npairs PLUS four GPU-derived RGBA8 scene-color images, and fences a\n64,000-byte bounded tile sample. The two initial depth/motion signatures\nmust still match; serial 5 must repeat four color sample fingerprints. The consumer must\nretire before its source output images. The private FSR SDK step happens only at the last validated primary\nPresent, when both native F7 depth, camera-motion, color owners exist.
 This is bounded private ownership only; NOT an SDK consumer lease.
 Reset, lost continuity, or fence timeout fails closed and quarantines
-any potentially in-flight resources. No SDK dispatch or Present injection.
+any potentially in-flight resources. Two private FSR SDK Dispatch calls follow the last fence; no Present injection.
 
 Expected LDGFHost.log evidence:
  LDGF_F7_SCENE_GPU_CONFIG ... enabled=1
@@ -36,17 +36,17 @@ Expected LDGFHost.log evidence:
  LDGF_F7_SCENE_COMPLETE ... paired=3 conversions=2
  LDGF_F7_OUTPUT_WINDOW_READY ... pinned_outputs=2
  LDGF_F7_SCENE_COLOR_PIN ... seq=2,3 private_rgba8_pair=1\n LDGF_F7_GPU_CONSUME ... serial=4,5 gpu_reads=8 bytes=64000\n LDGF_F7_GPU_CONSUME ... serial=5 color_stable=4\n LDGF_F7_OUTPUT_WINDOW ... serial=4,5 remaining=1,0
- LDGF_F7_OUTPUT_RETIRE ... owners_before=2 owners_after=0
+ LDGF_F7_SDK_CONFIG ... enabled=1 offscreen_only=1\n LDGF_F7_SDK_OFFSCREEN ... official_fsr3=1 sdk_dispatches=2 gpu_fences=2 private_output=1 generated_present=0\n LDGF_F7_OUTPUT_RETIRE ... owners_before=2 owners_after=0
 
 On failure:
  LDGF_F7_SCENE_REFUSED ... no_retry=1
- LDGF_F7_SCENE_QUARANTINE ... pending=1\n LDGF_F7_GPU_CONSUMER_REFUSED ... reason=...
+ LDGF_F7_SCENE_QUARANTINE ... pending=1\n LDGF_F7_GPU_CONSUMER_REFUSED ... reason=...\n LDGF_F7_SDK_REFUSED ... reason=... (SDK did not pass)
 Never assume a timeout or partial log means success.
 
 Important: three native GPU copies plus two compute conversions can
 stall frames and potentially destabilize driver/game. GPU command completion AND a 19,200-byte bounded private output sample
 are measured. No full-image CPU export, dynamic geometry motion,
-occlusion truth, HUD separation, world-phase authority, FSR3 API call,
+occlusion truth, HUD separation, world-phase authority, generated Present,
 consumer release signal or generated Present is certified.
 
 One session now checks stage/Present pairing, three native GPU copies,
@@ -60,4 +60,4 @@ After the experiment, from the extracted research ZIP directory run:
  python Analyze-F7-One-Run.py "path/to/LDGFHost.log" --out F7-One-Run-Report.json
 Share both the JSON and original LDGFHost.log for interpretation.
 No nonzero motion on a stationary scene is not automatically a defect.
-\nIMPORTANT COLOR LIMITATION: F7 scene is HDR16F. This pilot uses Vulkan\nformat-conversion blits into RGBA8, which SATURATE HDR values. It does\nnot reproduce the game's tone mapping, match BGRA8 final Present, or\nprove any HUD/viewmodel separation. It provides actual private native\nSDK-format color IMAGE OWNERSHIP only; SDK dispatch remains DISABLED.\n
+\nIMPORTANT COLOR LIMITATION: F7 scene is HDR16F. This pilot uses Vulkan\nformat-conversion blits into RGBA8, which SATURATE HDR values. It does\nnot reproduce the game's tone mapping, match BGRA8 final Present, or\nprove any HUD/viewmodel separation. It provides actual private native\nSDK-format color IMAGE OWNERSHIP only; SDK dispatch remains DISABLED.\n\nThe FSR3 SDK is run ONLY after the existing eight-input GPU sample\nconsumer has passed, using the two real private scene frames at serials\n2 and 3. It records OF+FI GPU commands and submits/fences them on the\nDXVK queue. It creates a PRIVATE SDK output VkImage, but it does not\nsample the entire generated frame, display it, alter game Present, or\nclaim visual correctness. Each frame uses an illustrative 16.6667 ms\nframe delta, not yet measured engine time; camera motion remains a\ncandidate and HDR->RGBA8 clamping is not the game's tone mapper.\n\nIf the SDK DLL cannot load or rejects device/camera/format, the Host\nlogs LDGF_F7_SDK_REFUSED, and the independent pre-existing inputs can\nstill complete and retire. On unknown GPU fence completion, all affected\nresources are quarantined rather than freed while in flight.\n
