@@ -27,7 +27,7 @@ struct Receipt {
 };
 struct Counters {
  std::uint32_t attempts=0,submitted=0,dropped=0,refused=0;
- std::uint32_t completed=0,retired=0,quarantined=0,failedPresents=0;
+ std::uint32_t completed=0,retired=0,reused=0,quarantined=0,failedPresents=0;
 };
 class Capture {
  struct Item {
@@ -87,7 +87,8 @@ public:
    if(entries_[i].stage==Stage::Free){index=i;break;}
   if(index==UINT32_MAX){++counts_.dropped;return Result::Dropped;}
   auto& s=entries_[index];
-  s.owner=new(std::nothrow) ldgf_fsr_snapshot::Snapshot;
+  const bool reused=s.owner!=nullptr;
+  if(!s.owner)s.owner=new(std::nothrow) ldgf_fsr_snapshot::Snapshot;
   if(!s.owner){++counts_.refused;return Result::Refused;}
   // The owner MUST be registered before any DXVK transition; failure
   // after a submit attempt can leave an external Vulkan owner alive.
@@ -108,6 +109,7 @@ public:
      dd.MultiSampleType==D3DMULTISAMPLE_NONE,
      "F7 async D3D dimensions/multisampling refused");
    s.owner->beginAsync(d,color.p,depth.p,width,height);
+   if(reused)++counts_.reused;
    s.stage=Stage::AwaitPresent;
    waitingSlot_=index;
    ++counts_.submitted;
@@ -181,8 +183,26 @@ public:
   if(s.stage!=Stage::Ready||!s.owner||
      s.receipt.generation!=gen||s.receipt.serial!=serial||
      !s.owner->asyncReady())return false;
-  delete s.owner;s={};++counts_.retired;
+  // The private images, VkCommandPool and two native VkFences stay
+  // resident in this free slot; the next accepted F7 frame resets them
+  // ONLY after both GPU and original DXVK-return fences have retired.
+  s.stage=Stage::Free;s.receipt={};++counts_.retired;
   return true;
+ }
+ // Only invoke during a native Host callback while d is still live.
+ // This is the sole path that destroys resident GPU resources. A stale
+ // device identity, unfinished copy, or active Presenter lease quarantines.
+ std::uint32_t closeLive(IDirect3DDevice9* d) noexcept {
+  std::uint32_t destroyed=0;
+  for(auto& s:entries_){
+   if(!s.owner)continue;
+   if((s.stage==Stage::Free||s.stage==Stage::Ready)&&
+      !s.owner->gpuPending()&&s.owner->nativeMatches(d)){
+    delete s.owner;s.owner=nullptr;
+    s.stage=Stage::Free;s.receipt={};++destroyed;
+   }else quarantine(s);
+  }
+  return destroyed;
  }
  // Device Reset/Destroy: DO NOT query stale VkFence or destroy any owner
  // that is potentially still submitted. Only idle, completed owners
