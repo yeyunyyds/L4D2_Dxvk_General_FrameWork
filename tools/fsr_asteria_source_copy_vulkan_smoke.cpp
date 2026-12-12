@@ -165,11 +165,44 @@ int main(){
      owner.stage()!=Stage::Leased||provider.outstandingLeases()!=1u||
      ldgf_asteria_handoff::retire(owner,callback)||provider.unregisterWhenSafe())
     throw std::runtime_error("Asteria submitted source without correct lease");
-  accepted.release(accepted.leaseContext); // mock Layer callback
+  VkFenceCreateInfo finfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  VkFence lastUse{};
+  vkcheck(vkCreateFence(d.device,&finfo,nullptr,&lastUse),"fixture last-use fence");
+  ldgf_asteria_v2::CallbackLease other{};
+  other.retained.store(1);other.released.store(1);
+  if(owner.bindLastUse(other,d.device,lastUse)||
+     !owner.bindLastUse(callback,d.device,lastUse)||
+     owner.bindLastUse(callback,d.device,lastUse))
+   throw std::runtime_error("wrong callback or duplicate fence binding accepted");
+  accepted.release(accepted.leaseContext); // intentionally earlier than final GPU completion
+  if(ldgf_asteria_handoff::retire(owner,callback))
+   throw std::runtime_error("early callback recycled images before last GPU use");
+  d.begin();
+  for(auto& b:barriers){
+   b.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+   b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+  }
+  vkCmdPipelineBarrier(d.cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       0,0,nullptr,0,nullptr,2,barriers);
+  vkCmdCopyImageToBuffer(d.cmd,owner.depthImage(),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         depthRead.buffer,1,&full);
+  vkCmdCopyImageToBuffer(d.cmd,owner.motionImage(),VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         motionRead.buffer,1,&full);
+  vkcheck(vkEndCommandBuffer(d.cmd),"end last reads");
+  VkSubmitInfo lastReads{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  lastReads.commandBufferCount=1;lastReads.pCommandBuffers=&d.cmd;
+  vkcheck(vkQueueSubmit(d.queue,1,&lastReads,lastUse),"submit final reads");
+  vkcheck(vkWaitForFences(d.device,1,&lastUse,VK_TRUE,5000000000ULL),"fixture final reads");
+  if(ldgf_asteria_handoff::retire(owner,other)||
+     std::memcmp(depthRead.mapped,depthUpload.mapped,count*4u)||
+     std::memcmp(motionRead.mapped,motionUpload.mapped,count*8u))
+   throw std::runtime_error("final read bytes or exact lease identity mismatch");
   if(!ldgf_asteria_handoff::retire(owner,callback)||
      provider.outstandingLeases()!=0u||!provider.unregisterWhenSafe()||
      owner.depthImage()||owner.motionImage())
     throw std::runtime_error("Asteria source GPU image retired unsafely");
+  vkDestroyFence(d.device,lastUse,nullptr);
   // Sources may share one converter owner; mismatched generations/queues,
   // false producer completion and image aliasing must be refused.
   const auto negative=[&](Source a,Source b){
@@ -196,7 +229,7 @@ int main(){
     <<" preserved_sources_general=1"
     <<" owned_destinations_shader_read_only=1"
     <<" presenter_lease_guard=1"
-    <<" native_provider_mock_submit_and_release=1"
+    <<" native_provider_mock_submit_and_release=1 final_gpu_read_fenced=1 wrong_lease_rejected=1"
     <<" validation_errors=0 generated_present=0\n";
   return 0;
  }catch(const std::exception& e){

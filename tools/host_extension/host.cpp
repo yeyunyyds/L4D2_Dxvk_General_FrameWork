@@ -114,6 +114,7 @@ struct State {
   ldgf_f7_stream_convert::Source native{};
  };
  std::array<F7StreamPending,ldgf_f7_stream_convert::Slots> f7StreamPending{};
+ std::array<ldgf_f7_async_gpu::Receipt,ldgf_f7_async_gpu::Slots> loggedSources{};
  uint64_t f7StreamLastSubmittedSerial=0;
  bool f7StreamDisabled=false;
  ldgf_c01::TicketObserver ticketObserver{};
@@ -1747,15 +1748,21 @@ void WINAPI onEvent(const ldb_host::Event* e){
      ldgf_f7_async_gpu::Receipt receipt{};
      ldgf_fsr_snapshot::Snapshot::Resources native{};
      if(!s->f7AsyncGpu->inspect(slot,receipt,native))continue;
-     if(receipt.serial<=8u||receipt.serial%128u==0u)
+     auto& logged=s->loggedSources[slot];
+     if(f7ClonePilot){
+      if(logged.serial==receipt.serial&&logged.generation==receipt.generation&&
+         logged.sourceEpoch==receipt.sourceEpoch)continue;
+      logged=receipt;
+     }
+     if(f7ClonePilot||receipt.serial<=8u||receipt.serial%128u==0u)
       std::fprintf(logFile,
-       "LDGF_F7_ASYNC_GPU_READY schema=1 device=%u generation=%u stage_uid=%u present_uid=%u serial=%llu slot=%u size=%u,%u format_color=%u format_depth=%u copy_fenced=%u dxvk_return_fenced=%u original_present_ok=%u retained_for_pair=1 sdk_dispatch=0 world_verified=0 hud_verified=0 generated_present=0\n",
+       "LDGF_F7_ASYNC_GPU_READY schema=1 device=%u generation=%u stage_uid=%u present_uid=%u serial=%llu slot=%u size=%u,%u format_color=%u format_depth=%u copy_fenced=%u dxvk_return_fenced=%u original_present_ok=%u retained_for_pair=1 sdk_dispatch=0 world_verified=0 hud_verified=0 generated_present=0 epoch=%u\n",
        s->id,receipt.generation,receipt.stageUid,receipt.presentUid,
        static_cast<unsigned long long>(receipt.serial),slot,
        native.width,native.height,unsigned(native.colorFormat),
        unsigned(native.depthFormat),unsigned(receipt.gpuFenced),
        unsigned(receipt.sourceReturnFenced),
-       unsigned(receipt.presentConfirmed));
+       unsigned(receipt.presentConfirmed),receipt.sourceEpoch);
     }
    }
    if(f7StreamConvertPilot&&!s->f7StreamDisabled&&s->f7StreamConverter){
@@ -1834,7 +1841,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
         s->f7AsyncGpu->retireUnreferencedBefore(
            s->f7StreamLastSubmittedSerial):0u;
       if(!sourceReleased)s->f7StreamDisabled=true;
-      if(item.sources.current.serial<=8u||
+      if(f7ClonePilot||item.sources.current.serial<=8u||
           item.sources.current.serial%128u==0u||
           s->f7StreamDisabled)
        std::fprintf(logFile,
@@ -1895,7 +1902,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
       s->f7AsyncGpu->retire(pair.previous.slot,
          pair.previous.generation,pair.previous.serial);
      }
-     if(pair.current.serial<=8u||pair.current.serial%128u==0u||
+     if(f7ClonePilot||pair.current.serial<=8u||pair.current.serial%128u==0u||
         !submitted||s->f7StreamDisabled)
       std::fprintf(logFile,
        "LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=%u generation=%u old_serial=%llu current_serial=%llu pair_reason=%u pinned_pair=%u output_slot=%u submit_result=%u submitted=%u live_source_slots=%u world_verified=0 hud_verified=0 camera_motion_certified=0 generated_present=0\n",

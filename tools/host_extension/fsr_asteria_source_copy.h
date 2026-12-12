@@ -28,8 +28,9 @@ struct Dispatch {
  PFN_vkBindImageMemory bind{};
  PFN_vkCmdPipelineBarrier barrier{};
  PFN_vkCmdCopyImage copy{};
+ PFN_vkGetFenceStatus fenceStatus{};
  bool complete()const noexcept {
-  return createImage&&destroyImage&&imageMemory&&allocate&&free&&bind&&barrier&&copy;
+  return createImage&&destroyImage&&imageMemory&&allocate&&free&&bind&&barrier&&copy&&fenceStatus;
  }
  static Dispatch fromDevice(VkDevice device,PFN_vkGetDeviceProcAddr get){
   require(device&&get,"Asteria copy Vulkan dispatch unavailable");
@@ -40,6 +41,7 @@ struct Dispatch {
   GET(allocate,vkAllocateMemory);GET(free,vkFreeMemory);
   GET(bind,vkBindImageMemory);
   GET(barrier,vkCmdPipelineBarrier);GET(copy,vkCmdCopyImage);
+  GET(fenceStatus,vkGetFenceStatus);
 #undef GET
   require(f.complete(),"Asteria source copy Vulkan functions missing");
   return f;
@@ -70,7 +72,8 @@ class Lease {
  std::uint32_t width_=0,height_=0;
  std::uint64_t generation_=0;
  std::uint64_t submittedValue_=0;
- bool everLeased_=false;
+ const ldgf_asteria_v2::CallbackLease* presenterReceipt_=nullptr;
+ VkFence lastUseFence_{};
  static bool valid(const Source& s,VkFormat format) noexcept {
   return s.image&&s.format==format&&
     s.layout==VK_IMAGE_LAYOUT_GENERAL&&
@@ -227,15 +230,28 @@ public:
   if(stage_!=Stage::Ready||
      receipt.retained.load(std::memory_order_acquire)!=1u||
      receipt.released.load(std::memory_order_acquire)>1u)return false;
-  stage_=Stage::Leased;everLeased_=true;return true;
+  stage_=Stage::Leased;presenterReceipt_=&receipt;return true;
+ }
+ // The presenter owns a dedicated fence covering its final GPU read of these
+ // exact images. Keep that fence alive and unreset until retirement succeeds.
+ bool bindLastUse(const ldgf_asteria_v2::CallbackLease& receipt,
+                  VkDevice device,VkFence fence) noexcept{
+  if(stage_!=Stage::Leased||presenterReceipt_!=&receipt||device!=device_||
+     !fence||lastUseFence_)return false;
+  lastUseFence_=fence;return true;
  }
  bool releasedByPresenter(const ldgf_asteria_v2::CallbackLease& receipt) noexcept {
-  if(stage_!=Stage::Leased||!receipt.complete())return false;
+  if(stage_!=Stage::Leased||presenterReceipt_!=&receipt||!receipt.complete()||
+     !lastUseFence_)return false;
+  const auto result=f_.fenceStatus(device_,lastUseFence_);
+  if(result==VK_NOT_READY)return false;
+  if(result!=VK_SUCCESS){quarantine();return false;}
   stage_=Stage::Retired;return true;
  }
  bool retire() noexcept{
   if(stage_!=Stage::Ready&&stage_!=Stage::Retired)return false;
   releaseResources();
+  presenterReceipt_=nullptr;lastUseFence_=VK_NULL_HANDLE;
   stage_=Stage::Empty;
   return true;
  }

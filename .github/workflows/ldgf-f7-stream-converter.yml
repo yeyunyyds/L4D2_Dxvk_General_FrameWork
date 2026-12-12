@@ -9,6 +9,8 @@ on:
       - 'tools/host_extension/fsr_gpu_snapshot.h'
       - 'tools/host_extension/fsr_f7_async_gpu_capture.h'
       - 'tools/host_extension/fsr_c01_ticket_observer.h'
+      - 'tools/host_extension/fsr_asteria_source_copy.h'
+      - 'tools/fsr_asteria_source_copy_vulkan_smoke.cpp'
       - 'tools/host_extension/fsr_f7_gpu_pair_contract.h'
       - 'tests/semantic_fsr_f7_gpu_pair_contract_cases.cpp'
       - 'tools/fsr_f7_async_dual_vulkan_smoke.cpp'
@@ -65,6 +67,9 @@ jobs:
           timeout 90s build/f7-async-native/native-smoke | tee build/f7-async-native/results.log
           grep -q 'LDGF_F7_ASYNC_DUAL_VULKAN_PASS frames=9 slots=3 resident_reuses=6' build/f7-async-native/results.log
           grep -q 'validation_errors=0 generated_present=0' build/f7-async-native/results.log
+          g++ -std=c++17 -O2 -Itools tools/fsr_asteria_source_copy_vulkan_smoke.cpp -lvulkan -o build/f7-async-native/clone-last-use
+          timeout 90s build/f7-async-native/clone-last-use | tee build/f7-async-native/clone-last-use.log
+          grep -q 'final_gpu_read_fenced=1 wrong_lease_rejected=1 validation_errors=0 generated_present=0' build/f7-async-native/clone-last-use.log
           glslangValidator -V shaders/fsr_camera_inputs.comp -o build/f7-async-native/f7-camera.spv
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Itools tools/fsr_f7_stream_converter_vulkan_smoke.cpp -lvulkan -o build/f7-async-native/stream-converter
           timeout 90s build/f7-async-native/stream-converter build/f7-async-native/f7-camera.spv | tee build/f7-async-native/stream.log
