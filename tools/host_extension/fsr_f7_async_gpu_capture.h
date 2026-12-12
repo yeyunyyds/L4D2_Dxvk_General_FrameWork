@@ -10,6 +10,7 @@
 #include "fsr_f7_gpu_pair_contract.h"
 #include "fsr_f7_early_fence_contract.h"
 #include "fsr_c03_exact_ticket_contract.h"
+#include "fsr_c03_private_convert_contract.h"
 #include <cstring>
 #include <array>
 #include <cmath>
@@ -66,6 +67,9 @@ struct Pair {
  // consumer fence and subsequent matching retirement callback.
  bool worldVerified=false,preHudVerified=false,dynamicMotionVerified=false;
  bool sdkDispatched=false,nativePresent=false;
+ // True ONLY for an offscreen converter pair whose current source has
+ // not yet returned from the owning Host BeforePresent callback.
+ bool currentPrePresentQualified=false,privateEarlyConversion=false;
 };
 class Capture {
  struct Item {
@@ -307,6 +311,106 @@ public:
    break;
   }
   return out;
+ }
+ // Full private, same-device source pair while the CURRENT Host
+ // Present is still pending. Preserve its false presentConfirmed bit;
+ // neither this receipt nor a converter output is an FFX submission.
+ bool pairBeforePresent(const EarlyProbe& probe,Pair& out)const noexcept{
+  out={};
+  if(disabled_||!probe.adjacentPairCandidate||!probe.ticketPairCandidate||
+     waitingSlot_>=Slots||waitingSlot_!=probe.slot||
+     waitingUid_!=probe.presentUid)return false;
+  const auto& current=entries_[waitingSlot_];
+  if(current.stage!=Stage::AwaitPresent||!current.owner||
+     current.receipt.serial!=probe.serial||
+     current.receipt.presentConfirmed||
+     !current.receipt.gpuFenced||!current.receipt.sourceReturnFenced)
+   return false;
+  const auto gpu=current.owner->resources();
+  for(uint32_t i=0;i<Slots;++i){
+   const auto& prior=entries_[i];
+   if(i==waitingSlot_||prior.stage!=Stage::Ready||!prior.owner||
+      prior.receipt.serial!=probe.previousSerial)continue;
+   const auto old=prior.owner->resources();
+   const bool same=old.device&&old.device==gpu.device&&
+      old.physical==gpu.physical&&old.queue==gpu.queue&&
+      old.family==gpu.family&&old.width==gpu.width&&
+      old.height==gpu.height&&old.depthFormat==gpu.depthFormat&&
+      old.colorFormat==gpu.colorFormat;
+   const bool readyOld=old.complete&&old.color&&old.depth&&
+      old.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+      old.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   const bool readyCurrent=gpu.complete&&gpu.color&&gpu.depth&&
+      gpu.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+      gpu.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   const bool distinct=old.color!=old.depth&&
+      gpu.color!=gpu.depth&&old.color!=gpu.color&&
+      old.depth!=gpu.depth&&old.color!=gpu.depth&&
+      old.depth!=gpu.color;
+   const auto toFenced=[](const Receipt& x){
+    ldgf_f7_early_fence::Source z{};
+    z.generation=x.generation;z.epoch=x.sourceEpoch;
+    z.stageUid=x.stageUid;z.presentUid=x.presentUid;
+    z.width=x.width;z.height=x.height;z.serial=x.serial;
+    z.copyFenced=x.gpuFenced;z.returnFenced=x.sourceReturnFenced;
+    z.presentConfirmed=x.presentConfirmed;return z;
+   };
+   const auto toTicket=[](const Receipt& x){
+    ldgf_c03_exact_ticket::Source z{};
+    z.generation=x.generation;z.epoch=x.sourceEpoch;
+    z.stageUid=x.stageUid;z.presentUid=x.presentUid;
+    z.serial=x.serial;z.sourcePresentConfirmed=x.presentConfirmed;
+    z.exactlyRequeried=x.exactTicketRequeried;
+    z.ticket=x.observedTicket;return z;
+   };
+   if(ldgf_c03_private_convert::assess(
+      toFenced(prior.receipt),toFenced(current.receipt),
+      toTicket(prior.receipt),toTicket(current.receipt),
+      probe.presentUid,readyOld,readyCurrent,same,distinct)!=
+       ldgf_c03_private_convert::Decision::PrivateOnly)continue;
+   out.previous=prior.receipt;out.current=current.receipt;
+   out.previousGpu=old;out.currentGpu=gpu;
+   out.currentPrePresentQualified=true;
+   out.privateEarlyConversion=true;
+   // The ordinary after-Present GPU-pair decision remains Missing.
+   return true;
+  }
+  return false;
+ }
+ // Pin both actual image owners for a new private native VkQueueSubmit.
+ // The current slot is still AwaitPresent; ordinary retainPair() must
+ // continue refusing it. The Host must release this pin on immediate
+ // submission refusal or after the accepted conversion fence retires.
+ bool retainEarlyPair(const Pair& p)noexcept{
+  if(disabled_||!p.privateEarlyConversion||
+     !p.currentPrePresentQualified||
+     p.previous.slot>=Slots||p.current.slot>=Slots||
+     p.previous.slot==p.current.slot||
+     waitingSlot_!=p.current.slot||
+     waitingUid_<=p.current.stageUid)return false;
+  auto& a=entries_[p.previous.slot];
+  auto& c=entries_[p.current.slot];
+  if(a.stage!=Stage::Ready||c.stage!=Stage::AwaitPresent||
+     !a.owner||!c.owner||c.gpuConsumers||
+     a.receipt.serial!=p.previous.serial||
+     c.receipt.serial!=p.current.serial||
+     a.receipt.generation!=p.previous.generation||
+     c.receipt.generation!=p.current.generation||
+     !a.receipt.gpuFenced||!c.receipt.gpuFenced||
+     !a.receipt.sourceReturnFenced||!c.receipt.sourceReturnFenced||
+     a.gpuConsumers==UINT32_MAX)return false;
+  ++a.gpuConsumers;++c.gpuConsumers;return true;
+ }
+ bool releaseEarlyPair(const Pair& p)noexcept{
+  if(!p.privateEarlyConversion||p.previous.slot>=Slots||
+     p.current.slot>=Slots||p.previous.slot==p.current.slot)return false;
+  auto& a=entries_[p.previous.slot];
+  auto& c=entries_[p.current.slot];
+  if(a.stage!=Stage::Ready||c.stage!=Stage::AwaitPresent||
+     !a.gpuConsumers||!c.gpuConsumers||
+     a.receipt.serial!=p.previous.serial||
+     c.receipt.serial!=p.current.serial)return false;
+  --a.gpuConsumers;--c.gpuConsumers;return true;
  }
  bool afterPresent(std::uint32_t gen,std::uint32_t uid,
                    bool successful)noexcept{

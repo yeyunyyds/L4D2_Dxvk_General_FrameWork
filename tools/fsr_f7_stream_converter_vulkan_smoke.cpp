@@ -102,6 +102,7 @@ int main(int argc,char** argv){
   const size_t motionBytes=size_t(W)*H*8u;
   Buffer depthRead(d,depthBytes*3),motionRead(d,motionBytes*3);
   uint32_t accepted=0,retired=0,zeroMotion=0,depthOk=0;
+  uint32_t earlyPrivatePairs=0;
   for(uint32_t batch=0;batch<2;++batch){
    std::array<uint32_t,3> slots{};
    for(uint32_t i=0;i<3;++i){
@@ -109,6 +110,20 @@ int main(int argc,char** argv){
     sample.oldDepth=sources[frame].image;
     sample.newDepth=sources[frame+1u].image;
     sample.oldSerial=frame+1u;sample.newSerial=frame+2u;
+    // One actual Vulkan GPU conversion while the current source is
+    // pre-Present; no native Layer, FFX, or game Present is synthesized.
+    const bool earlyPrivate=frame==0;
+    sample.currentPresented=!earlyPrivate;
+    sample.currentPrePresentQualified=earlyPrivate;
+    if(earlyPrivate){
+     if(!sample.valid())throw std::runtime_error("early private source refused");
+     Source invalid=sample;
+     invalid.currentPrePresentQualified=false;
+     if(invalid.valid())throw std::runtime_error("unqualified early source accepted");
+     invalid=sample;invalid.currentPresented=true;
+     if(invalid.valid())throw std::runtime_error("ambiguous double present-state");
+     ++earlyPrivatePairs;
+    }
     // Identity reprojection: depth buffers differ on some frames but
     // no fabricated object flow is produced; motion remains zero.
     Push push{};
@@ -206,11 +221,14 @@ int main(int argc,char** argv){
    vkDestroyImage(d.device,x.image,nullptr);
    vkFreeMemory(d.device,x.memory,nullptr);
   }
+  if(earlyPrivatePairs!=1)
+   throw std::runtime_error("missing early private GPU conversion");
   if(validationErrors.load())
    throw std::runtime_error("F7 stream Vulkan synchronization validation");
   std::cout<<"LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6"
            <<" resident_slots=3 reused=3 depth_readback=6"
-           <<" motion_checked=6 no_present=1 validation_errors=0\n";
+           <<" motion_checked=6 early_private_pairs="<<earlyPrivatePairs
+           <<" no_present=1 validation_errors=0\n";
   return 0;
  }catch(const std::exception& e){
   std::cerr<<e.what()<<'\n';return 1;

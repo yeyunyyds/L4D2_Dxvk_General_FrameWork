@@ -1,0 +1,120 @@
+name: LDGF C03 before-Present private converter Windows Host
+on:
+  push:
+    branches: [research/ldgf-c03-early-converter-s]
+    paths:
+      - 'tools/host_extension/host.cpp'
+      - 'tools/host_extension/fsr_f7_async_gpu_capture.h'
+      - 'tools/host_extension/fsr_c03_private_convert_contract.h'
+      - 'tools/host_extension/fsr_f7_stream_converter.h'
+      - 'tools/host_extension/hostplugin.ini'
+      - 'tools/host_extension/fsr_f7_early_fence_contract.h'
+      - 'tools/host_extension/fsr_c03_exact_ticket_contract.h'
+      - 'tools/host_extension/fsr_c01_ticket_observer.h'
+      - 'tools/host_extension/fsr_f7_camera_push_contract.h'
+      - 'tools/host_extension/fsr_f7_stream_converter_host.h'
+      - 'tools/host_extension/CMakeLists.txt'
+      - 'tests/semantic_fsr_f7_early_fence_cases.cpp'
+      - 'tests/semantic_fsr_c03_exact_ticket_cases.cpp'
+      - 'tests/semantic_fsr_c03_private_convert_cases.cpp'
+      - 'tests/semantic_fsr_f7_camera_push_cases.cpp'
+      - '.github/workflows/ldgf-c03-early-converter.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  portable-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run both strict source/identity gates
+        run: |
+          set -euo pipefail
+          for name in early_fence camera_push; do
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+              "tests/semantic_fsr_f7_${name}_cases.cpp" -o "/tmp/ldgf-${name}"
+            "/tmp/ldgf-${name}"
+          done
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_exact_ticket_cases.cpp \
+            -o /tmp/ldgf-c03-exact-ticket
+          /tmp/ldgf-c03-exact-ticket
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_private_convert_cases.cpp \
+            -o /tmp/ldgf-c03-private
+          /tmp/ldgf-c03-private
+          python3 tools/offline/c03/test_eligibility.py -v
+  host-native-windows-x64:
+    needs: portable-gates
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+      - name: Reuse pinned Host depth/shader build inputs
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned private scene compositor SPIR-V header
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48922176308
+          name: f7-private-compositor-shader-header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Generate native Host includes using pinned shader inputs
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - name: Compile real x64 Host plus C03 camera and early-fence unit targets
+        shell: pwsh
+        run: |
+          cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON
+          if($LASTEXITCODE -ne 0){throw 'C03 Host configure failed'}
+          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension host_extension_test f7_camera_push_test f7_early_fence_test f7_exact_ticket_test f7_private_early_test --parallel
+          if($LASTEXITCODE -ne 0){throw 'C03 real x64 Host compile failed'}
+          & build/c03-integrated-x64/Release/f7_camera_push_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 rigid camera test failed'}
+          & build/c03-integrated-x64/Release/f7_early_fence_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 early fence test failed'}
+          & build/c03-integrated-x64/Release/f7_exact_ticket_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 exact Layer ticket test failed'}
+          & build/c03-integrated-x64/Release/f7_private_early_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 private pre-Present converter admission test failed'}
+          Copy-Item tools/host_extension/hostplugin.ini build/c03-integrated-x64/Release/hostplugin.ini
+          Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7ContinuousWire=1'
+          Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7AsyncGpu=1'
+          Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7StreamConvert=1'
+          Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7AsteriaObserveTicket=1'
+          $ini='build/c03-integrated-x64/Release/hostplugin.ini'
+          $settings=Get-Content $ini -Raw
+          if(-not $settings.Contains('F7EarlyConvert=0')){throw 'Missing default-off early converter key'}
+          $settings=$settings.Replace('F7EarlyConvert=0','F7EarlyConvert=1')
+          Set-Content $ini $settings -Encoding ascii
+          & build/c03-integrated-x64/Release/host_extension_test.exe (Resolve-Path build/c03-integrated-x64/Release/LDBHostExtension.dll).Path
+          if($LASTEXITCODE -ne 0){throw 'C03 x64 Host load/callback test failed'}
+          $log='build/c03-integrated-x64/Release/LDGFHost.log'
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_C03_PRIVATE_CONVERT_CONFIG schema=1 enabled=1' -Quiet)){
+            throw 'C03 early private converter opt-in not acknowledged by real Host'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C03-EarlyPrivate-Host64-COMPILE-PROOF-NOT-GAME
+          path: |
+            build/c03-integrated-x64/Release/LDBHostExtension.dll
+            build/c03-integrated-x64/Release/LDGFHost.log
+          if-no-files-found: error

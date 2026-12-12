@@ -14,13 +14,15 @@ struct Frame {
  std::array<float,16> worldToScreen{},worldToView{};
 };
 inline bool prepare(const Frame& previous,const Frame& current,
-                    float (&outRows)[16])noexcept {
+                    float (&outRows)[16],
+                    bool currentPrePresentQualified=false)noexcept {
  std::memset(outRows,0,sizeof(float)*16);
  if(!previous.generation||previous.generation!=current.generation||
     !previous.epoch||previous.epoch!=current.epoch||
     !previous.serial||current.serial<=previous.serial||
     current.serial-previous.serial!=1u||
-    !previous.presented||!current.presented||
+    !previous.presented||
+    !(current.presented||currentPrePresentQualified)||
     !previous.cameraCandidate||!current.cameraCandidate)return false;
  float delta=0.f;
  if(!ldgf_depth::projectionCompatible(
