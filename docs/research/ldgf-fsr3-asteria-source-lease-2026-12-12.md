@@ -98,3 +98,31 @@ the native GPU copy has already been validated. Only the consolidated
 continuous producer plus Asteria Presenter integration merits the next
 game test. Native generated Present and performance improvement are
 still unverified.
+
+## Coordinated source-copy -> Presenter callback safety (subsequent commit)
+
+The Vulkan image owner now requires the original source's
+`TRANSFER_SRC` usage contract; this prevents the exact missing usage
+error that affected the earlier seven-frame SDK smoke. It is a
+producer-asserted creation contract (Vulkan does not expose an opaque
+image's original usage flags for arbitrary introspection).
+
+`fsr_asteria_source_handoff.h` is the single coordinator linking:
+(1) F7 layout-isolated GPU clone with verified producer completion,
+(2) Asteria native V2 input contract with strict SourceProof,
+(3) actual Layer Query/Submit, retain callback, and
+(4) Layer release callback before destruction. It compares the submitted
+VkImage handles to the precise privately owned image handles; forged
+or aliased image handles cannot pass. If native Submit fails after
+retaining a lease, the copied image owner is **quarantined** rather
+than freed.
+
+The native Vulkan validation executable now exercises GPU copies and
+then a synthetic Asteria V2 Query/Submit/release callback table in one
+continuous test. This combined test proves our adapter's owner state
+transitions and pixels, but the substitute ticket and HUD resource
+handles are **mock-only**. Real game HUD semantic evidence and an
+actual Layer-issued Acquire are still required; the production
+Provider defaults to refusing unless all twelve source claims are
+independently supplied. The Provider also re-queries Acquire just before
+Submit to reject a stale image index or acquire sequence.
