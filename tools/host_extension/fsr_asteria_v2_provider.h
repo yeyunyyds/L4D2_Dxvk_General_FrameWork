@@ -43,7 +43,7 @@ struct SourceProof {
  bool nativeAcquireAuthenticated=false;
  bool realLeaseLifetime=false;
  bool explicitUserOptIn=false;
- bool qualified()const noexcept {
+ constexpr bool qualified()const noexcept {
   return trueWorldPhase&&gameCorrectToneMap&&verifiedPreHudBoundary&&
    uiOverlayFromSameFrame&&dynamicMotionCertified&&
    sceneDepthMatchesFrame&&nativeCameraCalibrated&&
