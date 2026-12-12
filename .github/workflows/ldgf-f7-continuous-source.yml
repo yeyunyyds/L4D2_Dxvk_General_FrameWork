@@ -7,6 +7,7 @@ on:
       - 'integration/host_extension/f7_stage_witness.h'
       - 'tools/host_extension/fsr_f7_continuous_source.h'
       - 'tools/host_extension/host.cpp'
+      - 'tools/host_extension/CMakeLists.txt'
       - 'tests/semantic_fsr_f7_continuous_source_cases.cpp'
       - '.github/workflows/ldgf-f7-continuous-source.yml'
       - 'docs/research/ldgf-f7-continuous-source-2026-12-12.md'
