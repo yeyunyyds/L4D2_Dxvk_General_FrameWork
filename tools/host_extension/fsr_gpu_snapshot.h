@@ -41,7 +41,7 @@ class Snapshot {
  uint32_t family=0;
  VkCommandPool pool{};
  VkCommandBuffer cmd{};
- VkFence fence{};
+ VkFence fence{},asyncReturnFence{};
  struct Private {
   VkImage image{};
   VkDeviceMemory memory{};
@@ -52,6 +52,7 @@ class Snapshot {
  VkDeviceMemory tinyDepthMemory{};
  bool tinyDepthRequested=false,tinyDepthQueued=false;
  bool pending=false, completed=false, colorOnly=false;
+ bool asyncStarted=false,asyncReturnSubmitted=false,asyncFaulted=false;
  uint32_t snapshotWidth=0,snapshotHeight=0;
 #define SNAP_FN(n) PFN_##n n=nullptr
  SNAP_FN(vkCreateCommandPool);SNAP_FN(vkDestroyCommandPool);
@@ -379,6 +380,8 @@ public:
   if(tinyDepthMemory&&vkFreeMemory)
    vkFreeMemory(device,tinyDepthMemory,nullptr);
   free(privateDepth);free(privateColor);
+  if(asyncReturnFence&&vkDestroyFence)
+   vkDestroyFence(device,asyncReturnFence,nullptr);
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
   if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
   depthPin.release();colorPin.release();
