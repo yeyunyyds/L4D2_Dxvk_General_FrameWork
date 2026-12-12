@@ -33,6 +33,7 @@
 #include "fsr_gpu_convert.h"
 #include "fsr_gpu_consumer.h"
 #include "fsr_scene_sdk_probe.h"
+#include "fsr_integrated_gate.h"
 #include "fsr_trial_stage.h"
 #include "fsr_sdk_context_probe.h"
 #include "fsr_empty_queue_probe.h"
@@ -1691,7 +1692,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
          trial.dispatched==2u&&trial.fenced==2u&&trial.privateOutput&&
          trial.sampleSubmitted&&trial.sampleFenced&&trial.sampleReadback&&
          trial.sampleBytes==ldgf_f7_pixels::Bytes&&
-         trial.samplePixels==ldgf_f7_pixels::Samples,
+         trial.samplePixels==ldgf_f7_pixels::Samples&&
+         trial.compared.count==ldgf_fsr_quality::Pixels,
          "F7 SDK private output sparse GPU readback incomplete");
         std::fprintf(logFile,
          "LDGF_F7_SDK_OUTPUT_SAMPLE schema=1 device=%u generation=%u present_uid=%u serial=%llu source=official_ffx_interpolation_private_output format=rgba8_unorm count=%u bytes=%u tiles=25 tile_size=8 nonblack=%u alpha_nonzero=%u distinct_tiles=%u fnv64=%016llx gpu_submitted=1 gpu_fence=1 cpu_readback=1 full_image_verified=0 hdr_tonemap_verified=0 hud_verified=0 generated_present=0\n",
@@ -1700,6 +1702,35 @@ void WINAPI onEvent(const ldb_host::Event* e){
          trial.samplePixels,trial.sampleBytes,trial.sampleNonblack,
          trial.sampleAlpha,trial.sampleDistinctTiles,
          static_cast<unsigned long long>(trial.sampleHash));
+        std::fprintf(logFile,
+         "LDGF_F7_SDK_QUALITY schema=1 device=%u generation=%u present_uid=%u serial=%llu samples=%u alpha_zero=%u alpha_opaque=%u alpha_partial=%u channel_r_min=%u channel_r_max=%u channel_g_min=%u channel_g_max=%u channel_b_min=%u channel_b_max=%u source_motion_pixels=%u output_vs_prev_rgb_abs=%llu output_vs_current_rgb_abs=%llu prev_vs_current_rgb_abs=%llu compared_source_frames=2 gpu_fence=1 hdr_tonemap_verified=0 hud_verified=0 visual_quality_certified=0 generated_present=0\n",
+         s->id,s->generation,e->uid,
+         static_cast<unsigned long long>(receipt.producerSerial),
+         trial.compared.count,trial.compared.alphaZero,
+         trial.compared.alphaOpaque,trial.compared.alphaPartial,
+         unsigned(trial.compared.channelMin[0]),unsigned(trial.compared.channelMax[0]),
+         unsigned(trial.compared.channelMin[1]),unsigned(trial.compared.channelMax[1]),
+         unsigned(trial.compared.channelMin[2]),unsigned(trial.compared.channelMax[2]),
+         trial.compared.sourceMotionPixels,
+         static_cast<unsigned long long>(trial.compared.sumGeneratedVsPrev),
+         static_cast<unsigned long long>(trial.compared.sumGeneratedVsCurrent),
+         static_cast<unsigned long long>(trial.compared.sumPrevVsCurrent));
+        std::fprintf(logFile,
+         "LDGF_F7_SDK_TIMING schema=1 device=%u generation=%u present_uid=%u sdk_frame2_host_wait_us=%u sdk_frame3_host_wait_us=%u gpu_readback_host_wait_us=%u sdk_and_readback_host_wall_us=%u gpu_timestamp_verified=0 frame_interval_verified=0 generated_present=0\n",
+         s->id,s->generation,e->uid,trial.sdkFrame2WallUs,
+         trial.sdkFrame3WallUs,trial.sampleWallUs,trial.contextWallUs);
+        ldgf_fsr_gate::Evidence readiness{};
+        // Sparse generated pixels are not native world/HUD boundaries,
+        // calibrated motion, correct color, queue lease or display consent.
+        readiness.generatedPixels=trial.sampleReadback&&
+          trial.sampleFenced&&trial.sampleNonblack>0&&
+          trial.sampleDistinctTiles>0;
+        const auto missing=ldgf_fsr_gate::missing(readiness);
+        std::fprintf(logFile,
+         "LDGF_FSR_INTEGRATED_GATE schema=1 device=%u generation=%u present_uid=%u generated_pixels=%u missing_mask=%08x required_mask=%08x display_authorized=%u display_attempted=0 game_present_unmodified=1 sdk_output_private=1\n",
+         s->id,s->generation,e->uid,unsigned(readiness.generatedPixels),
+         missing,ldgf_fsr_gate::All,
+         unsigned(ldgf_fsr_gate::authorized(readiness)));
         std::fprintf(logFile,
          "LDGF_F7_SDK_OFFSCREEN schema=1 device=%u generation=%u present_uid=%u serial=%llu official_fsr3=1 private_input_frames=2 sdk_dispatches=%u gpu_fences=%u private_output=1 source_snapshots_retired=1 hdr_clamped_color=1 camera_only_motion=1 hud_verified=0 tone_map_verified=0 generated_present=0\n",
          s->id,s->generation,e->uid,
