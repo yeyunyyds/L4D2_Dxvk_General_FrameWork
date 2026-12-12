@@ -16,6 +16,7 @@
 #include "fsr_phase_surface_probe.h"
 #include "fsr_live_binding_probe.h"
 #include "fsr_f7_stage_probe.h"
+#include "fsr_f7_continuous_source.h"
 #include "../../integration/host_extension/f7_camera_witness.h"
 #include "fsr_f7_metadata_gate.h"
 #include "fsr_f7_camera_audit.h"
@@ -96,6 +97,7 @@ struct State {
  uint64_t phaseLastFrame=0;
  ldgf_live_binding::Gate liveBinding;
  ldgf_f7_stage::Gate f7Stage;
+ ldgf_f7_continuous::Gate f7Continuous;
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  // One standalone F7 depth+HDR-color owner, independent of prior Camera pilots.
  ldgf_fsr_snapshot::Snapshot* f7PrivateSnapshot=nullptr;
@@ -192,7 +194,7 @@ bool requestedWorldPhaseAudit() noexcept {
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 bool phaseSurfacePilot=false;
 bool liveBindingPilot=false;
-bool f7StagePilot=false;
+bool f7StagePilot=false,f7ContinuousWire=false;
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 bool f7GpuSnapshotPilot=false,f7DepthTemporalPilot=false;
 bool f7CameraAuditPilot=false;
@@ -253,6 +255,15 @@ bool requestedF7GpuSnapshotPilot() noexcept {
  return GetPrivateProfileIntW(L"LDGF",L"F7GpuSnapshot",0,path)==1;
 }
 #endif
+bool requestedF7ContinuousWire() noexcept {
+ wchar_t path[32768]{};
+ const DWORD n=GetModuleFileNameW(module,path,32768);
+ if(!n||n>=32768)return false;
+ wchar_t* slash=wcsrchr(path,L'\\');
+ if(!slash||wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
+                     L"hostplugin.ini")!=0)return false;
+ return GetPrivateProfileIntW(L"LDGF",L"F7ContinuousWire",0,path)==1;
+}
 bool requestedF7StagePilot() noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -1397,6 +1408,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("created",*s,e->uid);break;
  case ldb_host::DeviceDestroy:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(f7ContinuousWire){
+   const auto c=s->f7Continuous.counts();
+   std::fprintf(logFile,
+    "LDGF_F7_CONTINUOUS_STOP schema=1 device=%u generation=%u offered=%u accepted=%u invalid=%u duplicate=%u interrupted=%u gap_resets=%u backpressure=%u released=%u failed_present=%u live_slots=%u world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\\n",
+    s->id,s->generation,c.offered,c.accepted,c.invalid,c.duplicates,
+    c.interrupted,c.gapResets,c.backpressure,c.released,
+    c.failedPresent,s->f7Continuous.liveSlots());
+   s->f7Continuous.stop();
+  }
   if(f7StagePilot)std::fprintf(logFile,
    "LDGF_F7_STAGE_STOP schema=1 device=%u generation=%u offered=%u paired=%u complete=%u invalid=%u gpu_lease=0 sdk_dispatch=0\n",
    s->id,s->generation,s->f7Stage.offered(),s->f7Stage.paired(),
@@ -1464,6 +1484,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   if(f7SceneGpuConvertPilot)retireF7SceneResources(*s,true,true);
   else retireF7PrivateSnapshot(*s,true); // Active generation.
+  if(f7ContinuousWire)s->f7Continuous.stop();
   s->f7HasPrevious=false; // Never compare depth summaries across Reset.
   s->f7HasPreviousCamera=false;
   s->f7HasPreviousEngine=false;
@@ -1500,7 +1521,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(wirePresentPilot)reportWireStop(*s);
   s->wireSeen=s->wireLogged=s->wireUnpaired=0;
 #endif
-  report("before_reset",*s,e->uid);++s->generation;s->view=0;s->before=false;s->cameraSince=s->poseSince=0;s->observedViews.reset();s->studioDraw.reset();clearHistory(*s);
+  report("before_reset",*s,e->uid);++s->generation;
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(f7ContinuousWire){
+   const bool rearmed=s->f7Continuous.reset(s->generation);
+   std::fprintf(logFile,
+    "LDGF_F7_CONTINUOUS_RESET schema=1 device=%u generation=%u rearmed=%u gpu_source_reused=0 native_present=0\\n",
+    s->id,s->generation,unsigned(rearmed));
+  }
+#endif
+  s->view=0;s->before=false;s->cameraSince=s->poseSince=0;s->observedViews.reset();s->studioDraw.reset();clearHistory(*s);
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
   s->trialSource.reset(s->generation);
   s->trialSurfaces.clear();
@@ -1543,6 +1573,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(s->before){++s->orphan;clearHistory(*s);}
   s->before=true;s->lastBefore=e->uid;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(f7ContinuousWire&&s->phaseDevice==e->device)
+   s->f7Continuous.before(s->generation,e->uid);
   if(f7StagePilot&&s->phaseDevice==e->device){
    BoundReadDiagnostic d{};
    // Only read the real bound state for a pending post-scene message.
@@ -1607,6 +1639,35 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
   const bool ordered=s->before&&s->lastBefore==e->uid;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(f7ContinuousWire){
+   using Continuous=ldgf_f7_continuous::Result;
+   using Clock=std::chrono::steady_clock;
+   const auto nanos=static_cast<std::uint64_t>(
+    std::chrono::duration_cast<std::chrono::nanoseconds>(
+      Clock::now().time_since_epoch()).count());
+   const auto entry=s->f7Continuous.after(
+    s->generation,e->uid,e->result==S_OK&&ordered,nanos);
+   if(entry.slot!=UINT32_MAX){
+    ldgf_f7_continuous::Receipt owned{};
+    const bool acquired=s->f7Continuous.acquire(entry.slot,owned);
+    const bool retired=acquired&&s->f7Continuous.retire(
+      entry.slot,entry.hostGeneration,entry.serial);
+    if(entry.serial<=8u||entry.serial%128u==0u||!retired||entry.resetHistory){
+     std::fprintf(logFile,
+      "LDGF_F7_CONTINUOUS_PAIR schema=1 device=%u host_generation=%u present_uid=%u stage_uid=%u source_epoch=%u source_serial=%llu size=%u,%u slot=%u state=%u history_reset=%u present_interval_ms=%.4f metadata_acquired=%u metadata_released=%u gpu_lease=0 world_verified=0 prehud_verified=0 dynamic_motion_verified=0 native_acquire=0 generated_present=0\\n",
+      s->id,entry.hostGeneration,e->uid,entry.stageUid,
+      entry.producerEpoch,static_cast<unsigned long long>(entry.serial),
+      entry.sourceWidth,entry.sourceHeight,entry.slot,
+      unsigned(entry.result),unsigned(entry.resetHistory),
+      double(entry.presentIntervalMs),unsigned(acquired),unsigned(retired));
+    }
+   }else if(entry.result!=Continuous::Ignored){
+    std::fprintf(logFile,
+     "LDGF_F7_CONTINUOUS_REFUSED schema=1 device=%u generation=%u present_uid=%u source_serial=%llu reason=%u gpu_lease=0 generated_present=0\\n",
+     s->id,s->generation,e->uid,
+     static_cast<unsigned long long>(entry.serial),unsigned(entry.result));
+   }
+  }
   if(f7StagePilot){
    auto receipt=s->f7Stage.after(
     s->generation,e->uid,e->result==S_OK&&ordered);
@@ -2225,6 +2286,7 @@ bool openLog(){
     requestedPhaseSurfacePilot();
  liveBindingPilot=requestedLiveBindingPilot()&&!syncDepthPilot;
  f7StagePilot=requestedF7StagePilot()&&!syncDepthPilot;
+ f7ContinuousWire=f7StagePilot&&requestedF7ContinuousWire();
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  f7GpuSnapshotPilot=f7StagePilot&&requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
  f7DepthTemporalPilot=f7GpuSnapshotPilot&&requestedF7DepthTemporalPilot();
@@ -2249,6 +2311,9 @@ bool openLog(){
    "LDGF_F7_CAMERA_CONFIG schema=1 compiled=1 enabled=%u max=3 camera_source=d3d9_fixed_function_candidate shader_camera_verified=0 sdk_dispatch=0\n",
    unsigned(f7CameraAuditPilot));
 #endif
+ std::fprintf(logFile,
+  "LDGF_F7_CONTINUOUS_CONFIG schema=1 compiled=1 enabled=%u max_source_observations=%u metadata_slots=3 gpu_copies_still_max=3 world_verified=0 prehud_verified=0 native_present=0 sdk_dispatch=0\\n",
+  unsigned(f7ContinuousWire),ldgf_f7_continuous::MaxReports);
  std::fprintf(logFile,
   "LDGF_F7_STAGE_CONFIG schema=1 compiled=1 enabled=%u cap=24 postscene_claim_only=1 gpu_lease=0 sdk_dispatch=0\n",
   unsigned(f7StagePilot));
@@ -2381,7 +2446,18 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   if(!ldgf_bridge::f7Stage(m->data,m->bytes,f)){
    ++s->rejected;return;
   }
-  if(!f7StagePilot||m->device!=s->phaseDevice||!s->f7Stage.wants())return;
+  if(!f7StagePilot||m->device!=s->phaseDevice)return;
+  if(f7ContinuousWire){
+   const auto result=s->f7Continuous.offer(s->generation,m->uid,f);
+   if(result!=ldgf_f7_continuous::Result::Accepted&&
+      result!=ldgf_f7_continuous::Result::Duplicate&&
+      s->f7Continuous.counts().invalid<=4u)
+    std::fprintf(logFile,
+     "LDGF_F7_CONTINUOUS_OFFER_REFUSED schema=1 device=%u generation=%u stage_uid=%u serial=%llu reason=%u world_verified=0 hud_verified=0 gpu_lease=0 generated_present=0\\n",
+     s->id,s->generation,m->uid,
+     static_cast<unsigned long long>(f.serial),unsigned(result));
+  }
+  if(!s->f7Stage.wants())return;
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   // Multiple F7 callbacks in one Present must never invalidate the
   // first captured stage or trigger a second GPU copy in that frame.
