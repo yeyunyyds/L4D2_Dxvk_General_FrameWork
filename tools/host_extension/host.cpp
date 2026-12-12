@@ -32,6 +32,7 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_async_gpu_capture.h"
 #include "fsr_f7_stream_converter_host.h"
+#include "fsr_c01_ticket_observer.h"
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
 #include "fsr_gpu_consumer.h"
@@ -115,6 +116,7 @@ struct State {
  std::array<F7StreamPending,ldgf_f7_stream_convert::Slots> f7StreamPending{};
  uint64_t f7StreamLastSubmittedSerial=0;
  bool f7StreamDisabled=false;
+ ldgf_c01::TicketObserver ticketObserver{};
  ldgf_fsr_snapshot::Snapshot* f7PreviousGpuSnapshot=nullptr;
  ldgf_fsr_convert::Converter* f7SceneConverter=nullptr;
  // Two independent GPU output owners; no consumer lease granted.
@@ -214,7 +216,7 @@ bool f7GpuSnapshotPilot=false,f7DepthTemporalPilot=false;
 bool f7CameraAuditPilot=false;
 bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
-bool f7ClonePilot=false;
+bool f7ClonePilot=false,f7TicketPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -1444,6 +1446,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
  case ldb_host::DeviceDestroy:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  s->ticketObserver.close();
   if(s->f7StreamConverter){
    const auto* converter=s->f7StreamConverter;
    std::fprintf(logFile,
@@ -1536,6 +1539,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   dropAsyncPresent(*s,true,e->device);
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  s->ticketObserver.close();
   if(s->f7StreamConverter){
    const auto live=ldgf_f7_stream_host::native(e->device);
    const bool same=s->f7StreamConverter->matchesNative(
@@ -1660,6 +1664,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
      !s->f7AsyncGpu->beforePresent(s->generation,e->uid))
    std::fprintf(logFile,
     "LDGF_F7_ASYNC_GPU_REFUSED schema=1 stage=before_present device=%u uid=%u reason=missing_matching_stage sdk_dispatch=0\n",s->id,e->uid);
+  if(f7TicketPilot&&!s->f7StreamDisabled&&s->f7AsyncGpu){
+   const auto live=ldgf_f7_stream_host::native(e->device);
+   ldgf_asteria_v2::Ticket ticket{};
+   s->ticketObserver.query(reinterpret_cast<uintptr_t>(live.device),0,ticket);
+   s->f7AsyncGpu->attachObservedTicket(s->generation,e->uid,ticket,s->ticketObserver.reason);
+  }
 #endif
   if(f7StagePilot&&s->phaseDevice==e->device){
    BoundReadDiagnostic d{};
@@ -1787,6 +1797,23 @@ void WINAPI onEvent(const ldb_host::Event* e){
        }
        // No authenticated scene/UI or ticket binding exists at this callback.
        // Drop the unused fenced clone without granting a Layer lease.
+       if(f7TicketPilot){
+        const auto& before=item.sources.current.observedTicket;
+        ldgf_asteria_v2::Ticket now{};
+        const bool queried=before.acquireId&&s->ticketObserver.query(
+            reinterpret_cast<uintptr_t>(live.device),before.swapchain,now);
+        const bool same=queried&&before.registration==now.registration&&
+            before.generation==now.generation&&before.frame==now.frame&&
+            before.imageIndex==now.imageIndex&&before.acquireId==now.acquireId&&
+            before.width==now.width&&before.height==now.height;
+        std::fprintf(logFile,
+         "LDGF_C01_TICKET schema=1 device=%u epoch=%u generation=%u serial=%llu present_uid=%u swapchain=%llu ticket_generation=%llu native_frame=%llu image_index=%u before_acquire=%llu requery_acquire=%llu same_ticket=%u display_attempted=0 before_status=%s requery_status=%s\n",
+         s->id,output.epoch,output.generation,
+         static_cast<unsigned long long>(output.currentSerial),item.sources.current.presentUid,
+         before.swapchain,before.generation,before.frame,before.imageIndex,
+         before.acquireId,now.acquireId,unsigned(same),item.sources.current.ticketStatus,
+         before.acquireId?s->ticketObserver.reason:"not_attempted");
+       }
        const bool dropped=clone->retire();
        delete clone;
        std::fprintf(logFile,
@@ -2551,9 +2578,12 @@ bool openLog(){
     !gpuSnapshotPilot;
  f7StreamConvertPilot=f7AsyncGpuPilot&&requestedF7StreamConvertPilot();
  f7ClonePilot=f7StreamConvertPilot&&requestedF7StreamConvertPilot(L"F7AsteriaClone");
+ f7TicketPilot=f7ClonePilot&&requestedF7StreamConvertPilot(L"F7AsteriaObserveTicket");
  std::fprintf(logFile,
   "LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=%u source_slots=3 output_slots=3 camera_motion_certified=0 world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
   unsigned(f7StreamConvertPilot));
+ std::fprintf(logFile,"LDGF_C01_CONFIG schema=1 clone=%u ticket_observer=%u\n",
+     unsigned(f7ClonePilot),unsigned(f7TicketPilot));
  f7GpuSnapshotPilot=f7StagePilot&&!f7AsyncGpuPilot&&
     requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
  std::fprintf(logFile,

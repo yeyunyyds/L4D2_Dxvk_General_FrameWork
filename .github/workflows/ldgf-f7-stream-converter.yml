@@ -8,6 +8,7 @@ on:
       - 'tools/host_extension/fsr_f7_continuous_source.h'
       - 'tools/host_extension/fsr_gpu_snapshot.h'
       - 'tools/host_extension/fsr_f7_async_gpu_capture.h'
+      - 'tools/host_extension/fsr_c01_ticket_observer.h'
       - 'tools/host_extension/fsr_f7_gpu_pair_contract.h'
       - 'tests/semantic_fsr_f7_gpu_pair_contract_cases.cpp'
       - 'tools/fsr_f7_async_dual_vulkan_smoke.cpp'
@@ -130,9 +131,14 @@ jobs:
           Add-Content build/f7-cont-x64/Release/hostplugin.ini 'F7ContinuousWire=1'
           Add-Content build/f7-cont-x64/Release/hostplugin.ini 'F7AsyncGpu=1'
           Add-Content build/f7-cont-x64/Release/hostplugin.ini 'F7StreamConvert=1'
+          Add-Content build/f7-cont-x64/Release/hostplugin.ini 'F7AsteriaClone=1'
+          Add-Content build/f7-cont-x64/Release/hostplugin.ini 'F7AsteriaObserveTicket=1'
           & build/f7-cont-x64/Release/host_extension_test.exe (Resolve-Path build/f7-cont-x64/Release/LDBHostExtension.dll).Path
           if($LASTEXITCODE -ne 0){throw 'F7 x64 Host callback test failed'}
           $log='build/f7-cont-x64/Release/LDGFHost.log'
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_C01_CONFIG schema=1 clone=1 ticket_observer=1' -Quiet)){
+            throw 'C01 research Host opt-ins did not reach the module'
+          }
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_CONTINUOUS_CONFIG schema=1 compiled=1 enabled=1' -Quiet)){
             throw 'F7 continuous Host INI not enabled'
           }

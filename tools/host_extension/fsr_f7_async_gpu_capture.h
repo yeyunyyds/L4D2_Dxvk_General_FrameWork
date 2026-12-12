@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "fsr_asteria_v2_ticket.h"
 // REAL native DXVK F7 post-scene color+depth asynchronous GPU captures.
 // Single Host callback owner, three non-overwriting private GPU source slots.
 // Stage receipts do NOT establish actual world/HUD semantics or an
@@ -26,6 +27,8 @@ struct Receipt {
  bool gpuFenced=false,sourceReturnFenced=false,presentConfirmed=false;
  bool authenticWorld=false,preHud=false,dynamicMotion=false;
  bool nativeAcquire=false,generatedPresent=false;
+ ldgf_asteria_v2::Ticket observedTicket{};
+ const char* ticketStatus="not_observed";
 };
 struct Counters {
  std::uint32_t attempts=0,submitted=0,dropped=0,refused=0;
@@ -154,6 +157,19 @@ public:
    disabled_=true;quarantine(s);return false;
   }
   waitingUid_=uid;return true;
+ }
+ bool attachObservedTicket(uint32_t gen,uint32_t uid,const ldgf_asteria_v2::Ticket& ticket,const char* status)noexcept{
+  if(waitingSlot_==UINT32_MAX||waitingUid_!=uid)return false;
+  auto& item=entries_[waitingSlot_];
+  if(item.stage!=Stage::AwaitPresent||item.receipt.generation!=gen)return false;
+  item.receipt.ticketStatus=status;
+  if(item.receipt.width!=ticket.width||item.receipt.height!=ticket.height||
+     !ticket.acquireId||item.receipt.observedTicket.acquireId){
+   if(ticket.acquireId)item.receipt.ticketStatus="ticket_extent_or_duplicate";
+   return false;
+  }
+  item.receipt.observedTicket=ticket;
+  return true;
  }
  bool afterPresent(std::uint32_t gen,std::uint32_t uid,
                    bool successful)noexcept{
