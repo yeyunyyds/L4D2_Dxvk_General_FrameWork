@@ -1,0 +1,45 @@
+name: LDGF F7 continuous camera provenance (x86 producer)
+on:
+  push:
+    branches: [research/ldgf-f7-long-camera-s]
+    paths:
+      - 'tools/f7_stage/**'
+      - 'integration/host_extension/f7_camera_witness.h'
+      - 'integration/host_extension/f7_stage_witness.h'
+      - 'tests/semantic_fsr_f7_camera_claim_cases.cpp'
+      - '.github/workflows/ldgf-f7-long-camera.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  camera-envelope-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify entire continuous source-serial envelope and fallback
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+             tests/semantic_fsr_f7_camera_claim_cases.cpp \
+             -o /tmp/ldgf-f7-camera-claims
+          /tmp/ldgf-f7-camera-claims
+  x86-producer-windows:
+    runs-on: windows-2022
+    needs: camera-envelope-regression
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build actual x86 F7 producer with the continuous camera fix
+        shell: pwsh
+        run: |
+          cmake -S tools/f7_stage -B build/f7-long-camera-x86 -A Win32
+          if ($LASTEXITCODE -ne 0) {throw 'F7 x86 configure failed'}
+          cmake --build build/f7-long-camera-x86 --config Release --target LDGFF7Stage --parallel
+          if ($LASTEXITCODE -ne 0) {throw 'F7 x86 producer build failed'}
+          python -c "from pathlib import Path; import struct; p=Path('build/f7-long-camera-x86/Release/LDGFF7Stage.dll'); d=p.read_bytes(); o=struct.unpack_from('<I',d,0x3c)[0]; m=struct.unpack_from('<H',d,o+4)[0]; assert d[o:o+4]==b'PE\\0\\0' and m==0x14c, hex(m); print('LDGF_F7_CAMERA_X86_PASS:', p, len(d),'bytes')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-F7-Continuous-Camera-x86-COMPILE-PROOF-NOT-GAME
+          path: build/f7-long-camera-x86/Release/LDGFF7Stage.dll
+          if-no-files-found: error
