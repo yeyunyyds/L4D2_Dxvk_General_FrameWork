@@ -1,0 +1,33 @@
+name: LDGF continuous F7 serial-camera input
+on:
+  push:
+    branches: [research/ldgf-f7-serial-camera-motion-s]
+    paths:
+      - 'tools/host_extension/fsr_f7_camera_push_contract.h'
+      - 'tools/host_extension/fsr_f7_async_gpu_capture.h'
+      - 'tools/host_extension/fsr_f7_stream_converter_host.h'
+      - 'tools/host_extension/depth_math.h'
+      - 'tools/host_extension/host.cpp'
+      - 'tests/semantic_fsr_f7_camera_push_cases.cpp'
+      - '.github/workflows/ldgf-f7-serial-camera.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  serial-camera-math:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile source-serial camera push regression
+        run: |
+          set -euo pipefail
+          c++ -std=c++17 -O2 -Wall -Wextra -Werror \
+            tests/semantic_fsr_f7_camera_push_cases.cpp \
+            -o /tmp/ldgf-f7-camera-push-test
+          /tmp/ldgf-f7-camera-push-test
+      - name: Keep earlier short-path engine witness regressions
+        run: |
+          set -euo pipefail
+          c++ -std=c++17 -O2 tests/semantic_fsr_f7_camera_witness_cases.cpp -o /tmp/ldgf-f7-camera-witness
+          /tmp/ldgf-f7-camera-witness
