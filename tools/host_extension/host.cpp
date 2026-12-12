@@ -1835,14 +1835,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
         e->uid,item.outputSlot,unsigned(item.sources.current.presentConfirmed));
        const bool dropped=clone->retire();
        delete clone;
+       ldgf_f7_stream_convert::Push observedCamera{};
+       const bool rigidCandidate=
+         ldgf_f7_stream_host::cameraPush(item.sources,observedCamera);
        std::fprintf(logFile,
-        "LDGF_C01_CLONE schema=1 device=%u epoch=%u generation=%u old_serial=%llu current_serial=%llu old_stage_uid=%u stage_uid=%u old_present_uid=%u present_uid=%u old_slot=%u current_slot=%u output_slot=%u copy_fence=1 clone_unused_retired=%u motion=zero_fallback native_acquire=0 display_attempted=0 generated_present=0 reason=unbound_native_ticket_and_scene_inputs\n",
+        "LDGF_C01_CLONE schema=1 device=%u epoch=%u generation=%u old_serial=%llu current_serial=%llu old_stage_uid=%u stage_uid=%u old_present_uid=%u present_uid=%u old_slot=%u current_slot=%u output_slot=%u copy_fence=1 clone_unused_retired=%u motion=%s native_acquire=0 display_attempted=0 generated_present=0 reason=unbound_native_ticket_and_scene_inputs\n",
         s->id,output.epoch,output.generation,
         static_cast<unsigned long long>(output.previousSerial),
         static_cast<unsigned long long>(output.currentSerial),
         item.sources.previous.stageUid,item.sources.current.stageUid,
         item.sources.previous.presentUid,item.sources.current.presentUid,
-        item.sources.previous.slot,item.sources.current.slot,item.outputSlot,unsigned(dropped));
+        item.sources.previous.slot,item.sources.current.slot,item.outputSlot,
+        unsigned(dropped),rigidCandidate?"rigid_camera_candidate":"zero_fallback");
        if(!dropped){s->f7StreamDisabled=true;break;}
       }
       const bool outputRetired=converted&&
@@ -1914,15 +1918,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
       s->f7AsyncGpu->retire(pair.previous.slot,
          pair.previous.generation,pair.previous.serial);
      }
+     ldgf_f7_stream_convert::Push observedCamera{};
+     const bool rigidCandidate=
+       ldgf_f7_stream_host::cameraPush(pair,observedCamera);
      if(f7ClonePilot||pair.current.serial<=8u||pair.current.serial%128u==0u||
         !submitted||s->f7StreamDisabled)
       std::fprintf(logFile,
-       "LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=%u generation=%u old_serial=%llu current_serial=%llu pair_reason=%u pinned_pair=%u output_slot=%u submit_result=%u submitted=%u live_source_slots=%u world_verified=0 hud_verified=0 camera_motion_certified=0 generated_present=0\n",
+       "LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=%u generation=%u old_serial=%llu current_serial=%llu pair_reason=%u pinned_pair=%u output_slot=%u submit_result=%u submitted=%u live_source_slots=%u world_verified=0 hud_verified=0 rigid_camera_candidate=%u dynamic_motion_verified=0 camera_motion_certified=0 generated_present=0\n",
        s->id,pair.current.generation,
        static_cast<unsigned long long>(pair.previous.serial),
        static_cast<unsigned long long>(pair.current.serial),
        unsigned(pair.decision),unsigned(pinned),slot,status,
-       unsigned(submitted),s->f7AsyncGpu->occupied());
+       unsigned(submitted),s->f7AsyncGpu->occupied(),unsigned(rigidCandidate));
     }
    }else{
     for(uint32_t n=0;n<ldgf_f7_async_gpu::Slots&&
