@@ -1,10 +1,12 @@
 name: LDGF FSR3 continuous present handoff contract
 on:
   push:
-    branches: [research/ldgf-fsr3-live-handoff]
+    branches: [research/ldgf-fsr3-live-handoff, research/ldgf-fsr3-stream-abi]
     paths:
       - 'tools/host_extension/fsr_live_handoff.h'
       - 'tools/host_extension/fsr_integrated_gate.h'
+      - 'tools/host_extension/fsr_presenter_ticket_bridge.h'
+      - 'tests/semantic_fsr_presenter_ticket_bridge_cases.cpp'
       - 'tests/semantic_fsr_live_handoff_cases.cpp'
       - 'tests/semantic_fsr_integrated_gate_cases.cpp'
       - 'tests/semantic_fsr_quality_stats_cases.cpp'
@@ -27,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/live-handoff
-          for test in live_handoff integrated_gate quality_stats; do
+          for test in live_handoff integrated_gate quality_stats presenter_ticket_bridge; do
             g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 "tests/semantic_fsr_${test}_cases.cpp" -o "build/live-handoff/${test}"
             "build/live-handoff/${test}"
           done
