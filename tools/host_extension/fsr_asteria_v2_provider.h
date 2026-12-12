@@ -27,21 +27,30 @@ struct Functions {
 };
 struct CallbackLease {
  std::atomic<uint32_t> retained{0},released{0};
+ std::atomic<uint32_t>* outstanding=nullptr;
  static void
 #if defined(_WIN32)
  __stdcall
 #endif
  retain(void* owner)noexcept{
-  if(owner)static_cast<CallbackLease*>(owner)->retained.fetch_add(
-    1u,std::memory_order_release);
+  if(owner){
+   auto* lease=static_cast<CallbackLease*>(owner);
+   lease->retained.fetch_add(1u,std::memory_order_release);
+   if(lease->outstanding)
+    lease->outstanding->fetch_add(1u,std::memory_order_acq_rel);
+  }
  }
  static void
 #if defined(_WIN32)
  __stdcall
 #endif
  release(void* owner)noexcept{
-  if(owner)static_cast<CallbackLease*>(owner)->released.fetch_add(
-    1u,std::memory_order_release);
+  if(owner){
+   auto* lease=static_cast<CallbackLease*>(owner);
+   lease->released.fetch_add(1u,std::memory_order_release);
+   if(lease->outstanding)
+    lease->outstanding->fetch_sub(1u,std::memory_order_acq_rel);
+  }
  }
  bool complete()const noexcept {
   return retained.load(std::memory_order_acquire)==1u &&
@@ -55,12 +64,16 @@ struct CallbackLease {
 class Provider {
  Functions api_{};
  uint64_t registration_=0,device_=0,swapchain_=0;
+ std::atomic<uint32_t> outstanding_{0};
  bool poisoned_=false;
 public:
  explicit Provider(Functions api):api_(api){}
  Provider(const Provider&)=delete;
  Provider& operator=(const Provider&)=delete;
  uint64_t registration()const noexcept{return registration_;}
+ uint32_t outstandingLeases()const noexcept {
+  return outstanding_.load(std::memory_order_acquire);
+ }
  bool poisoned()const noexcept{return poisoned_;}
  bool registerProvider(uint64_t device,uint64_t swapchain)noexcept {
   if(!api_.complete()||registration_||poisoned_||!device||!swapchain)
@@ -98,11 +111,16 @@ public:
                      submission.ticket.generation,submission.ticket.frame,
                      submission.ticket.width,submission.ticket.height,valid))
    return false;
+  owner.outstanding=&outstanding_;
   submission.leaseContext=&owner;
   submission.retain=&CallbackLease::retain;
   submission.release=&CallbackLease::release;
   if(!validateSubmission(submission))return false;
   const int32_t result=api_.submitFrameInputsV2(&submission);
+  if(result==Ok&&owner.retained.load(std::memory_order_acquire)!=1u){
+   // The pinned Layer must retain the source owner before acceptance.
+   poisoned_=true;return false;
+  }
   if(result!=Ok){
    // A failure after a retain callback is ambiguous: quarantine
    // the owner rather than assuming the layer has released images.
@@ -113,8 +131,8 @@ public:
  }
  // No destructor/unregister here: the Host must explicitly ensure ALL
  // callback owners have been released or quarantine the Layer module.
- bool unregisterWhenSafe(bool allOwnersReleased)noexcept{
-  if(!registration_||poisoned_||!allOwnersReleased)return false;
+ bool unregisterWhenSafe()noexcept{
+  if(!registration_||poisoned_||outstandingLeases()!=0)return false;
   if(api_.unregisterProvider(registration_)!=Ok){
    poisoned_=true;return false;
   }
