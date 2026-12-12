@@ -62,11 +62,13 @@ int main(){
  assert(provider.submit(make(t),lease));
  assert(lease.retained.load()==1&&lease.released.load()==0);
  assert(lease.pending());
+ assert(provider.outstandingLeases()==1);
  assert(!provider.submit(make(t),lease));  // no owner reuse
- assert(!provider.unregisterWhenSafe(false));
+ assert(!provider.unregisterWhenSafe());
  accepted.release(accepted.leaseContext); // authentic layer release callback
  assert(lease.complete());
- assert(provider.unregisterWhenSafe(true));
+ assert(provider.outstandingLeases()==0);
+ assert(provider.unregisterWhenSafe());
  assert(registered==1&&unregistered==1&&submitted==1);
  // In a failed submit after retain, ownership becomes ambiguous and
  // the provider must be quarantined, never auto freed.
@@ -77,9 +79,11 @@ int main(){
  failAfterRetain=true;
  assert(!unsafe.submit(make(t),orphan));
  assert(unsafe.poisoned()&&orphan.pending());
- assert(!unsafe.unregisterWhenSafe(true));
+ assert(unsafe.outstandingLeases()==1);
+ assert(!unsafe.unregisterWhenSafe());
  accepted.release(accepted.leaseContext); // runtime may finish later
  assert(orphan.complete()); // but quarantine is irreversible
+ assert(unsafe.outstandingLeases()==0);
  assert(unsafe.poisoned());
  std::puts("LDGF_ASTERIA_V2_PROVIDER_PASS real_acquire_required=1 callbacks=1 async_release=1 ambiguous_submit_quarantine=1 no_generated_present=1");
  return 0;
