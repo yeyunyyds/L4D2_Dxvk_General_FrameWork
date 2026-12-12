@@ -1,0 +1,8 @@
+session	build	first_line	device	generation	previous	current	slot	identity	depth	motion	hud	camera	model	source_pair	converter	copy	layer	present	last
+fixture	0eb58958bf34d61eb6ec9a81e11fb7c965a52112	7	1	4	1	2	0	adjacent	synthetic	zero-fallback	pass	pass	conflict	held-to-release	retired	unobserved	unobserved	unattempted	converter-retired
+fixture	0eb58958bf34d61eb6ec9a81e11fb7c965a52112	9	1	4	2	3	1	adjacent	synthetic	unobserved	fail	fail	fail	held	early-reuse	unobserved	unobserved	unobserved	submitted
+fixture	0eb58958bf34d61eb6ec9a81e11fb7c965a52112	10	1	4	3	4	1	adjacent	synthetic	unobserved	unobserved	unobserved	unobserved	held	early-reuse	unobserved	unobserved	unobserved	submitted
+fixture	0eb58958bf34d61eb6ec9a81e11fb7c965a52112	11	1	4	4	4	2	duplicate	synthetic	unobserved	unobserved	unobserved	unobserved	held-to-release	retired	unobserved	unobserved	unobserved	converter-retired
+fixture	0eb58958bf34d61eb6ec9a81e11fb7c965a52112	12	1	4	4	6	0	wrong-frame	synthetic	unobserved	unobserved	unobserved	unobserved	held	submitted	unobserved	unobserved	unobserved	submitted
+fixture	0eb58958bf34d61eb6ec9a81e11fb7c965a52112	13	1	5	5	6	0	generation-mismatch	unobserved	unobserved	unobserved	unobserved	unobserved	held	submitted	unobserved	unobserved	unobserved	submitted
+fixture	0eb58958bf34d61eb6ec9a81e11fb7c965a52112	17	1	4	5	6	2	adjacent	synthetic	unobserved	pass	pass	pass	held	submitted	unobserved	unobserved	unobserved	submitted
