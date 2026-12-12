@@ -16,6 +16,7 @@
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/f7_stage_witness.h"
 #include "../../integration/host_extension/f7_camera_witness.h"
+#include "f7_camera_claim.h"
 
 #pragma comment(lib,"bcrypt.lib")
 namespace {
@@ -250,7 +251,8 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   const auto active=stream->Activate(ldb_extension::Version);
   // Emit camera candidate before Type 8, on the exact same producer
   // thread and serial, so the Host never correlates stale observer frames.
-  if(active==S_OK&&attempt<24u){
+  if(ldgf_f7_camera_claim::emit(attempt,
+      g_reportCap.load(std::memory_order_relaxed),active==S_OK)){
    const auto cam=cameraAtF7(epoch,serial,width,height,now);
    // Camera failure is not permitted to suppress the core Stage witness.
    stream->Submit(ldgf_bridge::Channel,ldgf_bridge::F7EngineCameraType,
@@ -284,11 +286,11 @@ DWORD WINAPI worker(void*) {
  const DWORD flagLength=GetEnvironmentVariableW(
    L"LDGF_F7_CONTINUOUS",continuousFlag,4);
  const bool continuous=flagLength==1&&continuousFlag[0]==L'1';
- g_reportCap.store(continuous?ldgf_bridge::F7ContinuousCap:24u,
+ g_reportCap.store(ldgf_f7_camera_claim::cap(continuous),
                    std::memory_order_release);
  std::fprintf(g_log,
-  "LDGF_F7_CONTINUOUS_PRODUCER schema=1 enabled=%u cap=%u camera_claim_cap=24 source_claim_only=1 gpu_copy=0 generated_present=0\n",
-  unsigned(continuous),g_reportCap.load());
+  "LDGF_F7_CONTINUOUS_PRODUCER schema=2 enabled=%u cap=%u camera_claim_cap=%u camera_matches_source_budget=1 source_claim_only=1 gpu_copy=0 generated_present=0\n",
+  unsigned(continuous),g_reportCap.load(),g_reportCap.load());
  std::fprintf(g_log,"LDGF_F7_INTERNAL schema=1 mode=postcall x86=1 "
   "dango_dependency=0 world_certified=0 gpu_copy_submitted=0\n");
  HMODULE client=nullptr;
