@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Vulkan-only, nonblocking OFFSCREEN F7 depth/motion converter.
+// Reuses the existing shaders/fsr_camera_inputs.comp ABI. No native
+// Present, no SDK dispatch, no world/HUD/motion semantic certification.
+// Lifetime: caller holds both fully fenced private source Snapshots until
+// this converter's output VkFence signals. All images remain private.
+// CPU and Vulkan commands are owned by a single Host dispatcher thread.
+#include <vulkan/vulkan.h>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+
+namespace ldgf_f7_stream_convert {
+constexpr uint32_t Slots=3;
+struct Push {
+ float rows[16]{};
+ uint32_t flags[4]{};
+};
+static_assert(sizeof(Push)==80,"FSR camera shader push ABI drift");
+struct Source {
+ VkDevice device{};
+ VkPhysicalDevice physical{};
+ VkQueue queue{};
+ VkImage oldDepth{},newDepth{};
+ VkFormat format=VK_FORMAT_UNDEFINED;
+ VkImageLayout oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+ VkImageLayout newLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+ uint32_t family=UINT32_MAX,width=0,height=0;
+ uint32_t generation=0,epoch=0;
+ uint64_t oldSerial=0,newSerial=0;
+ bool priorCopyFenced=false,currentCopyFenced=false;
+ bool priorReturnFenced=false,currentReturnFenced=false;
+ bool priorPresented=false,currentPresented=false;
+ bool privateSourceOwnership=true;
+ bool valid()const noexcept {
+  return device&&physical&&queue&&oldDepth&&newDepth&&
+   oldDepth!=newDepth&&(format==VK_FORMAT_D24_UNORM_S8_UINT||
+   format==VK_FORMAT_D32_SFLOAT||format==VK_FORMAT_D32_SFLOAT_S8_UINT)&&
+   oldLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+   newLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+   family!=UINT32_MAX&&width>=64&&height>=64&&width<=2560&&height<=1440&&
+   generation&&epoch&&oldSerial&&newSerial==oldSerial+1&&
+   priorCopyFenced&&currentCopyFenced&&priorReturnFenced&&
+   currentReturnFenced&&priorPresented&&currentPresented&&
+   privateSourceOwnership;
+ }
+};
+struct Outputs {
+ VkImage previousDepth{},currentDepth{},motion{};
+ VkFormat depthFormat=VK_FORMAT_R32_SFLOAT,motionFormat=VK_FORMAT_R32G32_SFLOAT;
+ VkImageLayout layout=VK_IMAGE_LAYOUT_UNDEFINED;
+ uint32_t width=0,height=0,slot=UINT32_MAX;
+ uint64_t previousSerial=0,currentSerial=0;
+ uint32_t generation=0,epoch=0;
+ bool fenceComplete=false,sourceOwnersStillHeld=false;
+ bool cameraOnlyMotion=false,hudCertified=false,worldCertified=false;
+ bool generatedPresent=false;
+};
+enum class Result:uint8_t { Submitted,Backpressure,Invalid,Poisoned };
+struct Ops {
+#define F(n) PFN_vk##n n=nullptr
+ F(CreateCommandPool);F(DestroyCommandPool);F(AllocateCommandBuffers);
+ F(BeginCommandBuffer);F(EndCommandBuffer);F(ResetCommandBuffer);
+ F(CreateFence);F(DestroyFence);F(ResetFences);F(GetFenceStatus);
+ F(QueueSubmit);
+ F(CreateImage);F(DestroyImage);F(GetImageMemoryRequirements);
+ F(AllocateMemory);F(FreeMemory);F(BindImageMemory);
+ F(CreateImageView);F(DestroyImageView);
+ F(CreateSampler);F(DestroySampler);F(CreateShaderModule);F(DestroyShaderModule);
+ F(CreateDescriptorSetLayout);F(DestroyDescriptorSetLayout);
+ F(CreatePipelineLayout);F(DestroyPipelineLayout);
+ F(CreateComputePipelines);F(DestroyPipeline);
+ F(CreateDescriptorPool);F(DestroyDescriptorPool);
+ F(AllocateDescriptorSets);F(UpdateDescriptorSets);
+ F(CmdPipelineBarrier);F(CmdBindPipeline);F(CmdBindDescriptorSets);
+ F(CmdPushConstants);F(CmdDispatch);
+#undef F
+ static Ops load(VkDevice device,PFN_vkGetDeviceProcAddr proc){
+  if(!device||!proc)throw std::runtime_error("missing Vulkan device dispatch");
+  Ops o{};
+#define LOAD(n) o.n=reinterpret_cast<PFN_vk##n>(proc(device,"vk"#n));if(!o.n)throw std::runtime_error("missing vk"#n)
+  LOAD(CreateCommandPool);LOAD(DestroyCommandPool);LOAD(AllocateCommandBuffers);
+  LOAD(BeginCommandBuffer);LOAD(EndCommandBuffer);LOAD(ResetCommandBuffer);
+  LOAD(CreateFence);LOAD(DestroyFence);LOAD(ResetFences);LOAD(GetFenceStatus);
+  LOAD(QueueSubmit);LOAD(CreateImage);LOAD(DestroyImage);
+  LOAD(GetImageMemoryRequirements);LOAD(AllocateMemory);LOAD(FreeMemory);
+  LOAD(BindImageMemory);LOAD(CreateImageView);LOAD(DestroyImageView);
+  LOAD(CreateSampler);LOAD(DestroySampler);LOAD(CreateShaderModule);
+  LOAD(DestroyShaderModule);LOAD(CreateDescriptorSetLayout);
+  LOAD(DestroyDescriptorSetLayout);LOAD(CreatePipelineLayout);
+  LOAD(DestroyPipelineLayout);LOAD(CreateComputePipelines);LOAD(DestroyPipeline);
+  LOAD(CreateDescriptorPool);LOAD(DestroyDescriptorPool);
+  LOAD(AllocateDescriptorSets);LOAD(UpdateDescriptorSets);
+  LOAD(CmdPipelineBarrier);LOAD(CmdBindPipeline);LOAD(CmdBindDescriptorSets);
+  LOAD(CmdPushConstants);LOAD(CmdDispatch);
+#undef LOAD
+  return o;
+ }
+};
+inline void checked(VkResult result,const char* reason){
+ if(result!=VK_SUCCESS)throw std::runtime_error(reason);
+}
+class Converter {
+ struct Image{
+  VkImage image{};VkDeviceMemory memory{};VkImageView view{};
+ };
+ struct Slot {
+  Image previous{},current{},motion{};
+  VkImageView oldSource{},newSource{};
+  VkCommandBuffer command{};
+  VkFence fence{};
+  VkDescriptorSet descriptors[2]{};
+  Source source{};
+  bool used=false,pending=false,ready=false,leased=false,poisoned=false;
+ };
+ VkDevice device_{};
+ VkPhysicalDevice physical_{};
+ VkQueue queue_{};
+ uint32_t family_=UINT32_MAX,width_=0,height_=0;
+ VkFormat sourceFormat_=VK_FORMAT_UNDEFINED;
+ VkPhysicalDeviceMemoryProperties memory_{};
+ Ops v_{};
+ VkCommandPool commandPool_{};
+ VkDescriptorSetLayout descriptorLayout_{};
+ VkDescriptorPool descriptorPool_{};
+ VkPipelineLayout pipelineLayout_{};
+ VkPipeline pipeline_{};
+ VkShaderModule shader_{};
+ VkSampler sampler_{};
+ std::array<Slot,Slots> slots_{};
+ bool poisoned_=false;
+ uint64_t lastSerial_=0;
+ uint32_t lastGeneration_=0,lastEpoch_=0;
+ uint32_t submitted_=0,retired_=0,backpressure_=0,reused_=0;
+ static bool alive(const Slot& slot)noexcept{
+  return slot.pending||slot.leased||slot.poisoned;
+ }
+ uint32_t memoryType(uint32_t mask)const{
+  for(uint32_t i=0;i<memory_.memoryTypeCount;++i)
+   if((mask&(1u<<i))&&
+      (memory_.memoryTypes[i].propertyFlags&VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
+    return i;
+  throw std::runtime_error("no device-local memory for stream converter");
+ }
+ VkImageView view(VkImage image,VkFormat format,VkImageAspectFlags aspect){
+  VkImageViewCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  ci.image=image;ci.viewType=VK_IMAGE_VIEW_TYPE_2D;ci.format=format;
+  ci.subresourceRange={aspect,0,1,0,1};
+  VkImageView output{};
+  checked(v_.CreateImageView(device_,&ci,nullptr,&output),
+          "stream image view");
+  return output;
+ }
+ Image create(VkFormat format){
+  Image out{};
+  VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  info.imageType=VK_IMAGE_TYPE_2D;info.format=format;
+  info.extent={width_,height_,1};info.mipLevels=1;info.arrayLayers=1;
+  info.samples=VK_SAMPLE_COUNT_1_BIT;
+  info.tiling=VK_IMAGE_TILING_OPTIMAL;
+  info.usage=VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|
+             VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  checked(v_.CreateImage(device_,&info,nullptr,&out.image),
+          "stream image");
+  VkMemoryRequirements req{};
+  v_.GetImageMemoryRequirements(device_,out.image,&req);
+  VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  alloc.allocationSize=req.size;
+  alloc.memoryTypeIndex=memoryType(req.memoryTypeBits);
+  checked(v_.AllocateMemory(device_,&alloc,nullptr,&out.memory),
+          "stream image memory");
+  checked(v_.BindImageMemory(device_,out.image,out.memory,0),
+          "stream image bind");
+  out.view=view(out.image,format,VK_IMAGE_ASPECT_COLOR_BIT);
+  return out;
+ }
+ void destroy(Image& x)noexcept{
+  if(x.view)v_.DestroyImageView(device_,x.view,nullptr);
+  if(x.image)v_.DestroyImage(device_,x.image,nullptr);
+  if(x.memory)v_.FreeMemory(device_,x.memory,nullptr);
+  x={};
+ }
+ void releaseSources(Slot& slot)noexcept{
+  if(slot.oldSource)v_.DestroyImageView(device_,slot.oldSource,nullptr);
+  if(slot.newSource)v_.DestroyImageView(device_,slot.newSource,nullptr);
+  slot.oldSource=slot.newSource=VK_NULL_HANDLE;
+ }
+ void transition(VkCommandBuffer command,VkImage image,
+                 VkImageLayout before,VkAccessFlags src,
+                 VkAccessFlags dst,VkPipelineStageFlags srcStage) {
+  VkImageMemoryBarrier bar{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  bar.image=image;bar.oldLayout=before;
+  bar.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+  bar.srcAccessMask=src;bar.dstAccessMask=dst;
+  bar.srcQueueFamilyIndex=bar.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+  bar.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+  v_.CmdPipelineBarrier(command,srcStage,
+     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&bar);
+ }
+ void visibility(VkCommandBuffer command,VkImage image,
+                 VkAccessFlags oldAccess,VkAccessFlags nextAccess) {
+  transition(command,image,VK_IMAGE_LAYOUT_GENERAL,
+             oldAccess,nextAccess,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+ }
+ void descriptors(Slot& slot){
+  const VkDescriptorType types[]={
+   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+   VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+   VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+   VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+  };
+  const uint32_t bindings[]={0,1,2,4};
+  for(uint32_t pass=0;pass<2;++pass){
+   const VkDescriptorImageInfo images[]={
+    {sampler_,pass?slot.newSource:slot.oldSource,
+       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {VK_NULL_HANDLE,pass?slot.current.view:slot.previous.view,
+       VK_IMAGE_LAYOUT_GENERAL},
+    {VK_NULL_HANDLE,slot.motion.view,VK_IMAGE_LAYOUT_GENERAL},
+    {VK_NULL_HANDLE,pass?slot.previous.view:slot.current.view,
+       VK_IMAGE_LAYOUT_GENERAL}
+   };
+   VkWriteDescriptorSet writes[4]{};
+   for(uint32_t i=0;i<4;++i){
+    writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[i].dstSet=slot.descriptors[pass];
+    writes[i].dstBinding=bindings[i];
+    writes[i].descriptorCount=1;writes[i].descriptorType=types[i];
+    writes[i].pImageInfo=&images[i];
+   }
+   v_.UpdateDescriptorSets(device_,4,writes,0,nullptr);
+  }
+ }
+ void record(Slot& slot,const Push& camera){
+  auto cmd=slot.command;
+  checked(v_.ResetCommandBuffer(cmd,0),"stream cmd reset");
+  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  checked(v_.BeginCommandBuffer(cmd,&begin),"stream cmd begin");
+  // Discard previous output contents only when the external lease and
+  // previous GPU fence have retired. VkImages remain persistent.
+  for(VkImage image:{slot.previous.image,slot.current.image,slot.motion.image})
+   transition(cmd,image,VK_IMAGE_LAYOUT_UNDEFINED,0,
+      VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+  v_.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_);
+  v_.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,
+      pipelineLayout_,0,1,&slot.descriptors[0],0,nullptr);
+  const Push first{}; // Flags disabled: previous depth initializes history.
+  v_.CmdPushConstants(cmd,pipelineLayout_,VK_SHADER_STAGE_COMPUTE_BIT,
+      0,sizeof(first),&first);
+  v_.CmdDispatch(cmd,(width_+7)/8,(height_+7)/8,1);
+  visibility(cmd,slot.previous.image,VK_ACCESS_SHADER_WRITE_BIT,
+             VK_ACCESS_SHADER_READ_BIT);
+  visibility(cmd,slot.motion.image,VK_ACCESS_SHADER_WRITE_BIT,
+             VK_ACCESS_SHADER_WRITE_BIT);
+  v_.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,
+      pipelineLayout_,0,1,&slot.descriptors[1],0,nullptr);
+  v_.CmdPushConstants(cmd,pipelineLayout_,VK_SHADER_STAGE_COMPUTE_BIT,
+      0,sizeof(camera),&camera);
+  v_.CmdDispatch(cmd,(width_+7)/8,(height_+7)/8,1);
+  for(VkImage image:{slot.previous.image,slot.current.image,slot.motion.image})
+   visibility(cmd,image,VK_ACCESS_SHADER_WRITE_BIT,
+      VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT);
+  checked(v_.EndCommandBuffer(cmd),"stream cmd end");
+ }
+public:
+ Converter()=default;
+ Converter(const Converter&)=delete;
+ Converter& operator=(const Converter&)=delete;
+ ~Converter(){
+  // Never query/destroy VkDevice from object destructor after native
+  // Reset. The Host must call closeOnLiveDevice after every consumer
+  // and producer fence; unknown owners remain intentionally quarantined.
+ }
+ bool initialized()const noexcept{return device_!=VK_NULL_HANDLE;}
+ bool poisoned()const noexcept{return poisoned_;}
+ uint32_t submitted()const noexcept{return submitted_;}
+ uint32_t retired()const noexcept{return retired_;}
+ uint32_t reused()const noexcept{return reused_;}
+ uint32_t backpressure()const noexcept{return backpressure_;}
+ uint32_t occupied()const noexcept{
+  uint32_t n=0;for(const auto& s:slots_)
+   n+=unsigned(s.pending||s.ready||s.leased||s.poisoned);
+  return n;
+ }
+ void init(const Source& templateSource,const Ops& ops,
+           const VkPhysicalDeviceMemoryProperties& properties,
+           const uint32_t* words,size_t wordCount){
+  if(device_||!templateSource.valid()||!words||wordCount<5||
+      words[0]!=0x07230203||!ops.CreateImage||!ops.CmdDispatch)
+    throw std::runtime_error("stream converter invalid init");
+  device_=templateSource.device;physical_=templateSource.physical;
+  queue_=templateSource.queue;family_=templateSource.family;
+  width_=templateSource.width;height_=templateSource.height;
+  sourceFormat_=templateSource.format;
+  memory_=properties;v_=ops;
+  VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pool.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+  pool.queueFamilyIndex=family_;
+  checked(v_.CreateCommandPool(device_,&pool,nullptr,&commandPool_),
+          "stream command pool");
+  VkCommandBufferAllocateInfo cmds{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  cmds.commandPool=commandPool_;cmds.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  cmds.commandBufferCount=Slots;
+  VkCommandBuffer out[Slots]{};
+  checked(v_.AllocateCommandBuffers(device_,&cmds,out),
+          "stream command allocation");
+  VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  for(uint32_t i=0;i<Slots;++i){
+   auto& s=slots_[i];s.command=out[i];
+   checked(v_.CreateFence(device_,&fenceInfo,nullptr,&s.fence),
+           "stream output fence");
+   s.previous=create(VK_FORMAT_R32_SFLOAT);
+   s.current=create(VK_FORMAT_R32_SFLOAT);
+   s.motion=create(VK_FORMAT_R32G32_SFLOAT);
+  }
+  VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  sampler.magFilter=sampler.minFilter=VK_FILTER_NEAREST;
+  sampler.mipmapMode=VK_SAMPLER_MIPMAP_MODE_NEAREST;
+  sampler.addressModeU=sampler.addressModeV=sampler.addressModeW=
+      VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+  checked(v_.CreateSampler(device_,&sampler,nullptr,&sampler_),
+          "stream sampler");
+  VkShaderModuleCreateInfo shader{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+  shader.codeSize=wordCount*sizeof(uint32_t);shader.pCode=words;
+  checked(v_.CreateShaderModule(device_,&shader,nullptr,&shader_),
+          "stream camera shader");
+  const VkDescriptorSetLayoutBinding binds[]={
+   {0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
+   {1,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
+   {2,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
+   {4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}
+  };
+  VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  li.bindingCount=4;li.pBindings=binds;
+  checked(v_.CreateDescriptorSetLayout(device_,&li,nullptr,&descriptorLayout_),
+          "stream descriptor layout");
+  VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(Push)};
+  VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  pl.setLayoutCount=1;pl.pSetLayouts=&descriptorLayout_;
+  pl.pushConstantRangeCount=1;pl.pPushConstantRanges=&range;
+  checked(v_.CreatePipelineLayout(device_,&pl,nullptr,&pipelineLayout_),
+          "stream pipeline layout");
+  VkComputePipelineCreateInfo cp{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+  cp.layout=pipelineLayout_;
+  cp.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+  cp.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;
+  cp.stage.module=shader_;cp.stage.pName="main";
+  checked(v_.CreateComputePipelines(device_,VK_NULL_HANDLE,1,&cp,nullptr,
+      &pipeline_),"stream camera conversion pipeline");
+  const VkDescriptorPoolSize sizes[]={
+   {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,Slots*2},
+   {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,Slots*6}};
+  VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  dpi.maxSets=Slots*2;dpi.poolSizeCount=2;dpi.pPoolSizes=sizes;
+  checked(v_.CreateDescriptorPool(device_,&dpi,nullptr,&descriptorPool_),
+          "stream descriptor pool");
+  VkDescriptorSetLayout layouts[Slots*2]{};
+  for(auto& l:layouts)l=descriptorLayout_;
+  VkDescriptorSetAllocateInfo da{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  da.descriptorPool=descriptorPool_;da.descriptorSetCount=Slots*2;
+  da.pSetLayouts=layouts;
+  VkDescriptorSet sets[Slots*2]{};
+  checked(v_.AllocateDescriptorSets(device_,&da,sets),
+          "stream descriptor sets");
+  for(uint32_t i=0;i<Slots;++i){
+   slots_[i].descriptors[0]=sets[i*2];
+   slots_[i].descriptors[1]=sets[i*2+1];
+  }
+ }
+ bool sameNative(const Source& s)const noexcept{
+  return device_==s.device&&physical_==s.physical&&queue_==s.queue&&
+         family_==s.family&&width_==s.width&&height_==s.height&&
+         sourceFormat_==s.format;
+ }
+ // Caller must hold DXVK's native queue lock around the callback.
+ // Actual callback issues vkQueueSubmit(queue_,...) without waiting.
+ // No source-owner may be retired until poll() returns completion.
+ Result submit(const Source& src,const Push& camera,
+               void (*lock)(void*),void (*unlock)(void*),
+               void* queueOwner,std::uint32_t& outputSlot)noexcept{
+  outputSlot=UINT32_MAX;
+  if(poisoned_)return Result::Poisoned;
+  if(!initialized()||!src.valid()||!sameNative(src)||
+     (lastSerial_&&
+       (src.generation!=lastGeneration_||src.epoch!=lastEpoch_||
+        src.oldSerial!=lastSerial_)))
+    return Result::Invalid;
+  uint32_t index=UINT32_MAX;
+  for(uint32_t i=0;i<Slots;++i){
+   const auto& s=slots_[i];
+   if(!s.pending&&!s.ready&&!s.leased&&!s.poisoned){
+    index=i;break;
+   }
+  }
+  if(index==UINT32_MAX){++backpressure_;return Result::Backpressure;}
+  auto& s=slots_[index];
+  try{
+   if(s.used){
+    checked(v_.ResetFences(device_,1,&s.fence),"stream reset retired fence");
+    ++reused_;
+   }
+   releaseSources(s);
+   s.oldSource=view(src.oldDepth,src.format,VK_IMAGE_ASPECT_DEPTH_BIT);
+   s.newSource=view(src.newDepth,src.format,VK_IMAGE_ASPECT_DEPTH_BIT);
+   descriptors(s);
+   record(s,camera);
+   const VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO,
+         nullptr,0,0,nullptr,nullptr,1,&s.command,0,nullptr};
+   // If a native QueueSubmit fails after touching the queue, ownership
+   // is ambiguous; a corrupted frame must be quarantined.
+   if(lock)lock(queueOwner);
+   s.pending=true;
+   const VkResult result=v_.QueueSubmit(queue_,1,&submit,s.fence);
+   if(unlock)unlock(queueOwner);
+   checked(result,"stream VkQueueSubmit failed");
+   s.used=true;s.source=src;
+   lastSerial_=src.newSerial;
+   lastGeneration_=src.generation;lastEpoch_=src.epoch;
+   ++submitted_;outputSlot=index;
+   return Result::Submitted;
+  }catch(...){
+   s.poisoned=true;poisoned_=true;return Result::Poisoned;
+  }
+ }
+ bool poll(uint32_t slot,const Source& sameLiveDevice)noexcept{
+  if(slot>=Slots||!slots_[slot].pending||poisoned_||
+     !sameNative(sameLiveDevice))return false;
+  auto& s=slots_[slot];
+  const VkResult r=v_.GetFenceStatus(device_,s.fence);
+  if(r==VK_NOT_READY)return false;
+  if(r!=VK_SUCCESS){poisoned_=s.poisoned=true;return false;}
+  s.pending=false;s.ready=true;
+  // Conversion fence guarantees input source VkImageViews are no
+  // longer used; release them before source Snapshot can be recycled.
+  releaseSources(s);
+  return true;
+ }
+ bool inspect(uint32_t index,Outputs& out)const noexcept{
+  out={};
+  if(index>=Slots||!slots_[index].ready||slots_[index].poisoned)
+   return false;
+  const auto& s=slots_[index];
+  out.previousDepth=s.previous.image;out.currentDepth=s.current.image;
+  out.motion=s.motion.image;out.layout=VK_IMAGE_LAYOUT_GENERAL;
+  out.width=width_;out.height=height_;out.slot=index;
+  out.previousSerial=s.source.oldSerial;out.currentSerial=s.source.newSerial;
+  out.generation=s.source.generation;out.epoch=s.source.epoch;
+  out.fenceComplete=true;
+  out.sourceOwnersStillHeld=false;
+  out.cameraOnlyMotion=true;
+  return true;
+ }
+ bool retire(uint32_t index,uint64_t serial)noexcept{
+  if(index>=Slots||!slots_[index].ready||slots_[index].leased||
+     slots_[index].source.newSerial!=serial)return false;
+  slots_[index].ready=false;++retired_;return true;
+ }
+ bool closeOnLiveDevice(bool nativeDeviceStillLive)noexcept{
+  if(!nativeDeviceStillLive||!initialized()||poisoned_||occupied())
+   return false;
+  for(auto& s:slots_){
+   releaseSources(s);destroy(s.motion);destroy(s.current);destroy(s.previous);
+   if(s.fence)v_.DestroyFence(device_,s.fence,nullptr);
+   s={};
+  }
+  if(descriptorPool_)v_.DestroyDescriptorPool(device_,descriptorPool_,nullptr);
+  if(pipeline_)v_.DestroyPipeline(device_,pipeline_,nullptr);
+  if(pipelineLayout_)v_.DestroyPipelineLayout(device_,pipelineLayout_,nullptr);
+  if(descriptorLayout_)v_.DestroyDescriptorSetLayout(device_,descriptorLayout_,nullptr);
+  if(shader_)v_.DestroyShaderModule(device_,shader_,nullptr);
+  if(sampler_)v_.DestroySampler(device_,sampler_,nullptr);
+  if(commandPool_)v_.DestroyCommandPool(device_,commandPool_,nullptr);
+  device_=VK_NULL_HANDLE;return true;
+ }
+};
+} // namespace ldgf_f7_stream_convert
