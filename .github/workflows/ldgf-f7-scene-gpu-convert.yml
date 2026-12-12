@@ -1,12 +1,16 @@
-name: LDGF F7 real SDK output sparse GPU readback pilot
+name: LDGF FSR3 multi-gate integrated quality and display readiness pilot
 on:
   push:
-    branches: [research/ldgf-f7-sdk-output-readback]
+    branches: [research/ldgf-fsr3-integrated-gates]
     paths:
       - 'tools/host_extension/host.cpp'
       - 'tools/host_extension/fsr_gpu_convert.h'
       - 'tools/host_extension/fsr_gpu_consumer.h'
       - 'tools/host_extension/fsr_scene_sdk_probe.h'
+      - 'tools/host_extension/fsr_quality_stats.h'
+      - 'tools/host_extension/fsr_integrated_gate.h'
+      - 'tests/semantic_fsr_integrated_gate_cases.cpp'
+      - 'tests/semantic_fsr_quality_stats_cases.cpp'
       - 'tools/ldgf_fsr_scene_api.h'
       - 'tools/fsr_backend.cpp'
       - 'tools/fsr_component_backend.h'
@@ -36,12 +40,13 @@ on:
       - 'docs/research/ldgf-f7-private-sdk-dispatch-2026-12-12.md'
       - 'docs/research/ldgf-f7-sdk-create-audit-2026-12-12.md'
       - 'docs/research/ldgf-f7-sdk-output-readback-2026-12-12.md'
+      - 'docs/research/ldgf-fsr3-integrated-gates-2026-12-12.md'
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: ldgf-f7-sdk-output-readback-${{ github.ref }}
+  group: ldgf-fsr3-integrated-gates-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   sdk-trial-windows:
@@ -114,12 +119,16 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/f7-gpu -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON
           if($LASTEXITCODE -ne 0){throw 'Host GPU configure failed'}
-          cmake --build build/f7-gpu --config Release --target LDBHostExtension host_extension_test f7_sparse_reproject_test f7_adjacent_capture_test --parallel
+          cmake --build build/f7-gpu --config Release --target LDBHostExtension host_extension_test f7_sparse_reproject_test f7_adjacent_capture_test f7_integrated_gate_test f7_quality_stats_test --parallel
           if($LASTEXITCODE -ne 0){throw 'Host GPU compile failed'}
           & build/f7-gpu/Release/f7_sparse_reproject_test.exe
           if($LASTEXITCODE -ne 0){throw 'F7 sparse reprojection test failed'}
           & build/f7-gpu/Release/f7_adjacent_capture_test.exe
           if($LASTEXITCODE -ne 0){throw 'F7 adjacent Present gate test failed'}
+          & build/f7-gpu/Release/f7_integrated_gate_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Integrated Present gate negative tests failed'}
+          & build/f7-gpu/Release/f7_quality_stats_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Integrated output-vs-source quality tests failed'}
           Copy-Item tools/host_extension/hostplugin.ini build/f7-gpu/Release/hostplugin.ini
           & build/f7-gpu/Release/host_extension_test.exe (Resolve-Path build/f7-gpu/Release/LDBHostExtension.dll).Path
           if($LASTEXITCODE -ne 0){throw 'Host callback ABI fixture failed'}
@@ -138,10 +147,10 @@ jobs:
       - name: Assemble independent LDGF scene-only GPU research ZIP
         shell: pwsh
         run: |
-          python scripts/f7-scene-gpu-convert/package.py --plugin build/f7-x86/Release/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --sdk build/sdk-input/LDGFFsrTrial64.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/f7-x86/_deps/minhook-src/LICENSE.txt --out build/LDGF-F7-SDK-Output-Readback-ONE-ZIP.zip
+          python scripts/f7-scene-gpu-convert/package.py --plugin build/f7-x86/Release/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --sdk build/sdk-input/LDGFFsrTrial64.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/f7-x86/_deps/minhook-src/LICENSE.txt --out build/LDGF-FSR3-Integrated-Gates-ONE-ZIP.zip
           if($LASTEXITCODE -ne 0){throw 'F7 GPU archive validation failed'}
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-F7-SDK-Output-Readback-ONE-ZIP
-          path: build/LDGF-F7-SDK-Output-Readback-ONE-ZIP.zip
+          name: LDGF-FSR3-Integrated-Gates-ONE-ZIP
+          path: build/LDGF-FSR3-Integrated-Gates-ONE-ZIP.zip
           if-no-files-found: error
