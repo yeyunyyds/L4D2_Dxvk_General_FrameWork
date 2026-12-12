@@ -7,6 +7,7 @@
 #include "fsr_gpu_convert.h"
 #include "../fsr_backend_api.h"
 #include "../ldgf_fsr_scene_api.h"
+#include "../../integration/ldb/fsr_camera.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstring>
@@ -28,7 +29,8 @@ struct DeviceAudit {
  char gpuName[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE]{};
  uint32_t apiVersion=0,vendor=0,deviceId=0,driverVersion=0;
  uint32_t memoryHeaps=0,memoryTypes=0,shaderInt64=0,shaderInt16=0;
- uint32_t storageFormatMask=0;
+ uint32_t storageFormatMask=0,cameraCompatibleMask=0;
+ float cameraNear[2]{},cameraFar[2]{},cameraFov[2]{};
 };
 class Probe {
  ldgf_depth::Ref<ID3D9VkInteropDevice> interop;
@@ -125,6 +127,18 @@ class Probe {
        audit_.storageFormatMask|=1u<<i;
      }
     }
+   }
+  }
+  audit_.stage="camera-projection-preflight";
+  const Outputs candidate[2]{a,b};
+  for(unsigned i=0;i<2u;++i){
+   ldb_fsr::Camera computed{};
+   if(ldb_fsr::cameraFromViewProjection(
+     candidate[i].sceneViewProjection,0.0254f,computed)){
+    audit_.cameraCompatibleMask|=1u<<i;
+    audit_.cameraNear[i]=computed.nearPlane;
+    audit_.cameraFar[i]=computed.farPlane;
+    audit_.cameraFov[i]=computed.verticalFov;
    }
   }
   audit_.stage="dll-path";
@@ -257,12 +271,15 @@ public:
                uint32_t presentUid) const noexcept {
   if(!out)return;
   std::fprintf(out,
-   "LDGF_F7_SDK_CREATE_AUDIT schema=1 device=%u generation=%u present_uid=%u stage=%s create_status=%d vulkan_api=%u.%u.%u vendor=%08x gpu_device=%08x driver_version=%u memory_heaps=%u memory_types=%u shader_int16=%u shader_int64=%u storage_formats_mask=%02x gpu_name=[%s] create_detail=[%s] generated_present=0\n",
+   "LDGF_F7_SDK_CREATE_AUDIT schema=1 device=%u generation=%u present_uid=%u stage=%s create_status=%d vulkan_api=%u.%u.%u vendor=%08x gpu_device=%08x driver_version=%u memory_heaps=%u memory_types=%u shader_int16=%u shader_int64=%u storage_formats_mask=%02x camera_compatible_mask=%02x camera0_near=%.5g camera0_far=%.5g camera0_fov=%.5g camera1_near=%.5g camera1_far=%.5g camera1_fov=%.5g gpu_name=[%s] create_detail=[%s] generated_present=0\n",
    hostDevice,generation,presentUid,audit_.stage,audit_.createStatus,
    VK_VERSION_MAJOR(audit_.apiVersion),VK_VERSION_MINOR(audit_.apiVersion),
    VK_VERSION_PATCH(audit_.apiVersion),audit_.vendor,audit_.deviceId,
    audit_.driverVersion,audit_.memoryHeaps,audit_.memoryTypes,
    audit_.shaderInt16,audit_.shaderInt64,audit_.storageFormatMask,
+   audit_.cameraCompatibleMask,
+   double(audit_.cameraNear[0]),double(audit_.cameraFar[0]),double(audit_.cameraFov[0]),
+   double(audit_.cameraNear[1]),double(audit_.cameraFar[1]),double(audit_.cameraFov[1]),
    audit_.gpuName[0]?audit_.gpuName:"unknown",audit_.createMessage);
  }
  bool gpuPending() const noexcept{return pending;}
