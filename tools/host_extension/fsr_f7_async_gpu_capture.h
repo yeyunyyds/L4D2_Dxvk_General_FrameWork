@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// REAL native DXVK F7 post-scene color+depth asynchronous GPU captures.
+// Single Host callback owner, three non-overwriting private GPU source slots.
+// Stage receipts do NOT establish actual world/HUD semantics or an
+// Asteria native Acquire; no generated frame is displayed.
+#include "fsr_gpu_snapshot.h"
+#include "fsr_f7_continuous_source.h"
+#include <array>
+#include <cstdint>
+namespace ldgf_f7_async_gpu {
+inline constexpr std::uint32_t Slots=3;
+enum class Stage:std::uint8_t {
+ Free,AwaitPresent,CopyPending,Ready,Quarantined
+};
+enum class Result:std::uint8_t {
+ Captured,Dropped,Refused,AlreadyPending,NotReady,Ready,Quarantined
+};
+struct Receipt {
+ std::uint32_t slot=UINT32_MAX,generation=0,stageUid=0,presentUid=0;
+ std::uint64_t serial=0;
+ std::uint32_t width=0,height=0;
+ bool gpuFenced=false,sourceReturnFenced=false,presentConfirmed=false;
+ bool authenticWorld=false,preHud=false,dynamicMotion=false;
+ bool nativeAcquire=false,generatedPresent=false;
+};
+struct Counters {
+ std::uint32_t attempts=0,submitted=0,dropped=0,refused=0;
+ std::uint32_t completed=0,retired=0,quarantined=0,failedPresents=0;
+};
+class Capture {
+ struct Item {
+  ldgf_fsr_snapshot::Snapshot* owner=nullptr;
+  Stage stage=Stage::Free;
+  Receipt receipt{};
+ };
+ std::array<Item,Slots> entries_{};
+ std::uint32_t waitingSlot_=UINT32_MAX,waitingUid_=0;
+ std::uint32_t currentGeneration_=0;
+ bool disabled_=false;
+ Counters counts_{};
+ // A lost or replaced VkDevice may still have outstanding GPU owners.
+ // Do not destruct those objects (including their COM pins) on failure.
+ void quarantine(Item& s)noexcept{
+  if(s.stage==Stage::Quarantined)return;
+  s.stage=Stage::Quarantined; ++counts_.quarantined;
+ }
+public:
+ Capture()=default;
+ Capture(const Capture&)=delete;
+ Capture& operator=(const Capture&)=delete;
+ ~Capture(){
+  for(auto& item:entries_){
+   if(item.owner){
+    if(item.stage==Stage::Free||item.stage==Stage::Ready){
+     delete item.owner;
+    }else{
+     // Intentional quarantine until native device retirement; do not
+     // issue Vulkan fences or release pinned COM from an unknown device.
+     (void)item.owner;
+    }
+    item.owner=nullptr;
+   }
+  }
+ }
+ Counters counters()const noexcept{return counts_;}
+ bool disabled()const noexcept{return disabled_;}
+ std::uint32_t occupied()const noexcept{
+  std::uint32_t n=0;for(const auto& s:entries_)
+   n+=unsigned(s.stage!=Stage::Free);
+  return n;
+ }
+ Result capture(IDirect3DDevice9* d,std::uint32_t gen,
+                std::uint32_t stageUid,std::uint64_t serial,
+                std::uint32_t width,std::uint32_t height)noexcept {
+  if(disabled_)return Result::Refused;
+  if(waitingSlot_!=UINT32_MAX)return Result::AlreadyPending;
+  if(!d||!gen||!stageUid||!serial||width<64||height<64||
+     width>2560||height>1440){
+   ++counts_.refused;return Result::Refused;
+  }
+  if(currentGeneration_&&currentGeneration_!=gen){
+   disabled_=true;++counts_.refused;return Result::Refused;
+  }
+  currentGeneration_=gen;
+  ++counts_.attempts;
+  std::uint32_t index=UINT32_MAX;
+  for(std::uint32_t i=0;i<Slots;++i)
+   if(entries_[i].stage==Stage::Free){index=i;break;}
+  if(index==UINT32_MAX){++counts_.dropped;return Result::Dropped;}
+  auto& s=entries_[index];
+  s.owner=new(std::nothrow) ldgf_fsr_snapshot::Snapshot;
+  if(!s.owner){++counts_.refused;return Result::Refused;}
+  // The owner MUST be registered before any DXVK transition; failure
+  // after a submit attempt can leave an external Vulkan owner alive.
+  s.stage=Stage::CopyPending;
+  s.receipt={index,gen,stageUid,0,serial,width,height};
+  ldgf_depth::Ref<IDirect3DSurface9> color,depth;
+  try{
+   ldgf_depth::require(
+     SUCCEEDED(d->GetRenderTarget(0,color.put()))&&color.p&&
+     SUCCEEDED(d->GetDepthStencilSurface(depth.put()))&&depth.p&&
+     color.p!=depth.p,"F7 async no distinct bound RT/DS");
+   D3DSURFACE_DESC cd{},dd{};
+   ldgf_depth::require(SUCCEEDED(color.p->GetDesc(&cd))&&
+     SUCCEEDED(depth.p->GetDesc(&dd))&&
+     cd.Width==width&&cd.Height==height&&
+     dd.Width==width&&dd.Height==height&&
+     cd.MultiSampleType==D3DMULTISAMPLE_NONE&&
+     dd.MultiSampleType==D3DMULTISAMPLE_NONE,
+     "F7 async D3D dimensions/multisampling refused");
+   s.owner->beginAsync(d,color.p,depth.p,width,height);
+   s.stage=Stage::AwaitPresent;
+   waitingSlot_=index;
+   ++counts_.submitted;
+   return Result::Captured;
+  }catch(...){
+   ++counts_.refused;disabled_=true;
+   if(s.owner->gpuPending()||s.owner->asyncPoisoned()){
+    quarantine(s);
+   }else{
+    delete s.owner;s.owner=nullptr;
+    s.stage=Stage::Free;s.receipt={};
+   }
+   return Result::Refused;
+  }
+ }
+ bool beforePresent(std::uint32_t gen,std::uint32_t uid)noexcept{
+  if(waitingSlot_==UINT32_MAX)return true;
+  auto& s=entries_[waitingSlot_];
+  if(s.stage!=Stage::AwaitPresent||gen!=s.receipt.generation||
+     uid<=s.receipt.stageUid){
+   disabled_=true;quarantine(s);return false;
+  }
+  waitingUid_=uid;return true;
+ }
+ bool afterPresent(std::uint32_t gen,std::uint32_t uid,
+                   bool successful)noexcept{
+  if(waitingSlot_==UINT32_MAX)return true;
+  auto& s=entries_[waitingSlot_];
+  const bool ok=s.stage==Stage::AwaitPresent&&
+     gen==s.receipt.generation&&uid==waitingUid_&&
+     waitingUid_>s.receipt.stageUid&&successful;
+  waitingSlot_=UINT32_MAX;waitingUid_=0;
+  if(!ok){
+   disabled_=true;++counts_.failedPresents;quarantine(s);return false;
+  }
+  s.receipt.presentUid=uid;s.receipt.presentConfirmed=true;
+  s.stage=Stage::CopyPending;return true;
+ }
+ // Poll only while the native D3D device and queue have been independently
+ // verified inside Snapshot::pollAsync. Never fabricate VkFence completion.
+ std::uint32_t poll(IDirect3DDevice9* d)noexcept{
+  std::uint32_t ready=0;
+  if(disabled_||!d)return ready;
+  for(auto& item:entries_){
+   if(item.stage!=Stage::CopyPending||!item.receipt.presentConfirmed)
+    continue;
+   if(item.owner&&item.owner->pollAsync(d)&&item.owner->asyncReady()){
+    item.stage=Stage::Ready;
+    item.receipt.gpuFenced=item.receipt.sourceReturnFenced=true;
+    ++counts_.completed;++ready;
+   }else if(item.owner&&item.owner->asyncPoisoned()){
+    disabled_=true;quarantine(item);
+   }
+  }
+  return ready;
+ }
+ bool inspect(std::uint32_t slot,Receipt& data,
+              ldgf_fsr_snapshot::Snapshot::Resources& gpu)const noexcept{
+  data={};gpu={};
+  if(slot>=Slots||entries_[slot].stage!=Stage::Ready||
+     !entries_[slot].owner)return false;
+  data=entries_[slot].receipt;
+  gpu=entries_[slot].owner->resources();
+  return gpu.complete&&gpu.color&&gpu.depth&&
+         data.gpuFenced&&data.sourceReturnFenced&&data.presentConfirmed;
+ }
+ bool retire(std::uint32_t slot,std::uint32_t gen,
+             std::uint64_t serial)noexcept {
+  if(slot>=Slots)return false;
+  auto& s=entries_[slot];
+  if(s.stage!=Stage::Ready||!s.owner||
+     s.receipt.generation!=gen||s.receipt.serial!=serial||
+     !s.owner->asyncReady())return false;
+  delete s.owner;s={};++counts_.retired;
+  return true;
+ }
+ // Device Reset/Destroy: DO NOT query stale VkFence or destroy any owner
+ // that is potentially still submitted. Only idle, completed owners
+ // can be retired on a known-live native device.
+ void reset()noexcept{
+  disabled_=true;waitingSlot_=UINT32_MAX;waitingUid_=0;
+  for(auto& s:entries_)
+   if(s.stage!=Stage::Free&&s.stage!=Stage::Ready)
+    quarantine(s);
+ }
+};
+} // namespace ldgf_f7_async_gpu
