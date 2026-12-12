@@ -36,7 +36,10 @@ Expected LDGFHost.log evidence:
  LDGF_F7_SCENE_COMPLETE ... paired=3 conversions=2
  LDGF_F7_OUTPUT_WINDOW_READY ... pinned_outputs=2
  LDGF_F7_SCENE_COLOR_PIN ... seq=2,3 private_rgba8_pair=1\n LDGF_F7_GPU_CONSUME ... serial=4,5 gpu_reads=8 bytes=64000\n LDGF_F7_GPU_CONSUME ... serial=5 color_stable=4\n LDGF_F7_OUTPUT_WINDOW ... serial=4,5 remaining=1,0
- LDGF_F7_SDK_CONFIG ... enabled=1 offscreen_only=1\n LDGF_F7_SDK_CREATE_AUDIT ... stage=ready-for-dispatch create_status=0\n LDGF_F7_SDK_OFFSCREEN ... official_fsr3=1 sdk_dispatches=2 gpu_fences=2 private_output=1 generated_present=0\n LDGF_F7_SDK_OUTPUT_SAMPLE ... count=1600 bytes=6400 nonblack>0 distinct_tiles>0 gpu_fence=1\n LDGF_F7_OUTPUT_RETIRE ... owners_before=2 owners_after=0
+ LDGF_F7_SDK_CONFIG ... enabled=1 offscreen_only=1\n LDGF_F7_SDK_CREATE_AUDIT ... stage=ready-for-dispatch create_status=0
+ LDGF_F7_SDK_OFFSCREEN ... official_fsr3=1 sdk_dispatches=2 gpu_fences=2 private_output=1 generated_present=0
+ LDGF_F7_SDK_OUTPUT_SAMPLE ... count=1600 bytes=6400 nonblack>0 distinct_tiles>0 gpu_fence=1
+ LDGF_F7_OUTPUT_RETIRE ... owners_before=2 owners_after=0
 
 On failure:
  LDGF_F7_SCENE_REFUSED ... no_retry=1
