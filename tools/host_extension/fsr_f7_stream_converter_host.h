@@ -6,6 +6,7 @@
 // The Host preserves all world/HUD/Presenter SourceProof fields as FALSE.
 #include "fsr_f7_stream_converter.h"
 #include "fsr_f7_async_gpu_capture.h"
+#include "fsr_f7_camera_push_contract.h"
 #include "host_fsr_inputs_spirv.h"
 #include <windows.h>
 #include <new>
@@ -104,23 +105,18 @@ inline bool init(ldgf_f7_stream_convert::Converter& converter,
 inline bool cameraPush(const Pair& pair,
                       ldgf_f7_stream_convert::Push& out)noexcept{
  out={};
- if(pair.decision!=ldgf_f7_gpu_pair::Decision::Accepted||
-    !pair.previous.cameraCandidate||!pair.current.cameraCandidate||
-    !pair.previous.presentConfirmed||!pair.current.presentConfirmed||
-    pair.previous.serial+1u!=pair.current.serial||
-    pair.previous.sourceEpoch!=pair.current.sourceEpoch||
-    pair.previous.generation!=pair.current.generation)return false;
- float projectionDelta=0;
- const auto& prior=pair.previous;
- const auto& current=pair.current;
- if(!ldgf_depth::projectionCompatible(
-      current.worldToScreen.data(),current.worldToView.data(),
-      prior.worldToScreen.data(),prior.worldToView.data(),
-      projectionDelta)||
-    !ldgf_depth::transform(current.worldToScreen.data(),
-      prior.worldToScreen.data(),out.rows)){
-  out={};return false;
- }
+ if(pair.decision!=ldgf_f7_gpu_pair::Decision::Accepted)return false;
+ const auto toFrame=[](const ldgf_f7_async_gpu::Receipt& receipt){
+  ldgf_f7_camera_push::Frame f{};
+  f.generation=receipt.generation;f.epoch=receipt.sourceEpoch;
+  f.serial=receipt.serial;f.presented=receipt.presentConfirmed;
+  f.cameraCandidate=receipt.cameraCandidate;
+  f.worldToScreen=receipt.worldToScreen;
+  f.worldToView=receipt.worldToView;
+  return f;
+ };
+ if(!ldgf_f7_camera_push::prepare(
+      toFrame(pair.previous),toFrame(pair.current),out.rows))return false;
  out.flags[0]=1u;
  return true;
 }
