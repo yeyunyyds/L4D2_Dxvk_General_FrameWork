@@ -100,10 +100,12 @@ void test(const char* path){
    d.submit();
    if(!scene->outputImage(ctx))
     throw std::runtime_error("scene FFX private GPU output missing");
-   if(validationErrors.load())
-    throw std::runtime_error("scene FFX Vulkan validation errors");
   }
+  // Retire the owned FFX context before inspecting validation results; a
+  // reported GPU layout error must not be inflated by false device leaks.
   api->destroy(ctx);ctx=nullptr;
+  if(validationErrors.load())
+   throw std::runtime_error("scene FFX Vulkan validation errors");
  }
  if(dlclose(lib)!=0)throw std::runtime_error("native SDK DLL close");
  std::cout<<"FSR3_SCENE_PRIVATE_DISPATCH_PASS frames=2 sdk_submitted=2 output_private=1 validation_errors=0 generated_present=0\n";
