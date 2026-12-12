@@ -16,7 +16,7 @@ def main():
  check(prod,0x14c,b'LDGF_F7_ENGINE_CAMERA_BIND schema=1')
  check(host,0x8664,b'LDGF_F7_SCENE_GPU_CONFIG schema=1')
  check(sdk,0x8664,b'LdgfFsrGetSceneInterface')
- if b'LDGF_F7_SDK_CONFIG schema=1' not in host or b'LDGF_F7_SDK_OFFSCREEN schema=1' not in host or b'LDGF_F7_SDK_CREATE_AUDIT schema=1' not in host or b'LDGF_F7_SDK_OUTPUT_SAMPLE schema=1' not in host:
+ if b'LDGF_F7_SDK_CONFIG schema=1' not in host or b'LDGF_F7_SDK_OFFSCREEN schema=1' not in host or b'LDGF_F7_SDK_CREATE_AUDIT schema=1' not in host or b'LDGF_F7_SDK_OUTPUT_SAMPLE schema=1' not in host or b'LDGF_F7_PRIVATE_COMPOSE schema=1' not in host or b'LDGF_F7_SDK_QUALITY schema=1' not in host or b'LDGF_F7_SDK_TIMING schema=1' not in host or b'LDGF_FSR_INTEGRATED_GATE schema=1' not in host:
   raise ValueError('Host lacks real private SDK offscreen path')
  if b'LDGF_F7_GPU_COPY schema=2' not in host or b'LDGF_F7_SCENE_GPU_CONVERT schema=2' not in host or b'LDGF_F7_SCENE_REFUSED schema=2' not in host or b'LDGF_F7_GPU_CONSUME schema=2' not in host or b'LDGF_F7_SCENE_COLOR_PIN schema=1' not in host or b'LDGF_F7_GPU_CONSUMER_REFUSED schema=1' not in host:
   raise ValueError('Host does not include GPU fail-closed path')
@@ -27,7 +27,7 @@ def main():
   'bin/.l4d2bridge/HostPlugins/LDBHostExtension.dll':host,
   'bin/.l4d2bridge/HostPlugins/LDGFFsrTrial64.dll':sdk,
   'bin/.l4d2bridge/HostPlugins/hostplugin.ini':ini,
-  'README-F7-SDK-OUTPUT-READBACK.txt':(ROOT/'scripts/f7-scene-gpu-convert/README.txt').read_bytes(),
+  'README-FSR3-INTEGRATED-GATES.txt':(ROOT/'scripts/f7-scene-gpu-convert/README.txt').read_bytes(),
   'Analyze-F7-One-Run.py':(ROOT/'scripts/f7-scene-gpu-convert/analyze_one_run.py').read_bytes(),
   'Licenses/LDGF-LICENSE':(ROOT/'LICENSE').read_bytes(),
   'Licenses/MinHook-LICENSE':a.minhook_license.read_bytes()
@@ -39,5 +39,5 @@ def main():
  with zipfile.ZipFile(a.out) as z:
   assert all(z.read(n)==b for n,b in files.items())
   assert not any('Dango' in n for n in z.namelist())
- print('F7 official FSR3 generated-output bounded Vulkan readback pilot:',a.out,a.out.stat().st_size)
+ print('F7 official FSR3 unified output, quality, private composition and Present gate pilot:',a.out,a.out.stat().st_size)
 if __name__=='__main__':main()
