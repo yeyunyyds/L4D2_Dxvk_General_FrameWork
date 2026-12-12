@@ -260,9 +260,9 @@ class Probe {
   }
   ldgf_depth::require(index<props.memoryTypeCount,
                       "F7 SDK output coherent staging unsupported");
-  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-  ai.allocationSize=req.size;ai.memoryTypeIndex=index;
-  ldgf_depth::check(vkAllocateMemory(device,&ai,nullptr,&sampleMemory),
+  VkMemoryAllocateInfo sampleAlloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  sampleAlloc.allocationSize=req.size;sampleAlloc.memoryTypeIndex=index;
+  ldgf_depth::check(vkAllocateMemory(device,&sampleAlloc,nullptr,&sampleMemory),
                     "F7 SDK output sample memory");
   ldgf_depth::check(vkBindBufferMemory(device,sampleBuffer,sampleMemory,0),
                     "F7 SDK output sample memory binding");
@@ -284,8 +284,11 @@ class Probe {
   f.frameTimeMs=16.6667f;
   char error[512]{};
   const int outcome=scene->dispatch(backend,cmd,&f,error,sizeof(error));
-  ldgf_depth::require(outcome>0,error[0]?error:
-                      "F7 SDK private scene record refused");
+  if(outcome<=0) {
+   const std::string reason=error[0]?error:
+    "F7 SDK private scene record refused without detailed error";
+   throw std::runtime_error(reason);
+  }
   ldgf_depth::check(vkEndCommandBuffer(cmd),"F7 SDK end recording");
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
