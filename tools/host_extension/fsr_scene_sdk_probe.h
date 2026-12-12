@@ -439,6 +439,7 @@ public:
   r.contextCreated=true;
   one(a,2,r);
   one(b,3,r);
+  sampleOutput(r); // An independent third GPU fence; still offscreen.
   return r;
  }
 };
