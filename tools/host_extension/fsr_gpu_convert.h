@@ -24,6 +24,9 @@ class Converter {
  VkPipeline pipeline{};VkDescriptorPool descriptorPool{};VkDescriptorSet descriptor{};
  struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};VkFormat format=VK_FORMAT_UNDEFINED;};
  Image depthPrevious,depthCurrent,motion,output,overlayMask,neutralNearBefore,neutralNearAfter;
+ // Native F7 HDR16F -> bounded, private RGBA8 scene-color candidates.
+ Image sceneColorPrevious,sceneColorCurrent;
+ bool sceneColorsConverted=false;
  VkImageView sourcePrevious{},sourceCurrent{},sourceCameraColor{},sourcePresentColor{};
  VkDescriptorSetLayout overlaySetLayout{};
  VkPipelineLayout overlayLayout{};
@@ -43,6 +46,7 @@ class Converter {
  CVT_FN(vkCreateBuffer);CVT_FN(vkDestroyBuffer);
  CVT_FN(vkGetBufferMemoryRequirements);CVT_FN(vkBindBufferMemory);
  CVT_FN(vkMapMemory);CVT_FN(vkUnmapMemory);CVT_FN(vkCmdCopyImageToBuffer);
+ CVT_FN(vkCmdBlitImage);
  CVT_FN(vkCreateImageView);CVT_FN(vkDestroyImageView);
  CVT_FN(vkCreateSampler);CVT_FN(vkDestroySampler);
  CVT_FN(vkCreateShaderModule);CVT_FN(vkDestroyShaderModule);
@@ -145,6 +149,7 @@ class Converter {
   CVT_LOAD(vkCreateBuffer);CVT_LOAD(vkDestroyBuffer);
   CVT_LOAD(vkGetBufferMemoryRequirements);CVT_LOAD(vkBindBufferMemory);
   CVT_LOAD(vkMapMemory);CVT_LOAD(vkUnmapMemory);CVT_LOAD(vkCmdCopyImageToBuffer);
+  CVT_LOAD(vkCmdBlitImage);
   CVT_LOAD(vkCreateImageView);CVT_LOAD(vkDestroyImageView);
   CVT_LOAD(vkCreateSampler);CVT_LOAD(vkDestroySampler);
   CVT_LOAD(vkCreateShaderModule);CVT_LOAD(vkDestroyShaderModule);
@@ -177,6 +182,21 @@ class Converter {
   ldgf_depth::require(
     (depthProps.optimalTilingFeatures&VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)!=0,
     "FSR input raw depth cannot be sampled");
+  if(sceneOnly){
+   // Clamped floating-point -> UNORM format adaptation, not the original
+   // game's tone mapper, and not an authenticated pre-HUD display color.
+   ldgf_depth::require(old.colorFormat==VK_FORMAT_R16G16B16A16_SFLOAT&&
+    now.colorFormat==VK_FORMAT_R16G16B16A16_SFLOAT&&
+    old.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+    now.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    "F7 scene color requires fenced private HDR16F images");
+   VkFormatProperties src{},dst{};
+   getFormats(physical,old.colorFormat,&src);
+   getFormats(physical,VK_FORMAT_R8G8B8A8_UNORM,&dst);
+   ldgf_depth::require((src.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_SRC_BIT)!=0&&
+    (dst.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_DST_BIT)!=0,
+    "F7 HDR16F to RGBA8 native blit unsupported");
+  }
   getMemory(physical,&memory);
   for(VkFormat format:{VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,
                        VK_FORMAT_R8G8B8A8_UNORM}){
@@ -205,6 +225,10 @@ class Converter {
   make(depthPrevious,VK_FORMAT_R32_SFLOAT);
   make(depthCurrent,VK_FORMAT_R32_SFLOAT);
   make(motion,VK_FORMAT_R32G32_SFLOAT);
+  if(sceneOnly){
+   make(sceneColorPrevious,VK_FORMAT_R8G8B8A8_UNORM);
+   make(sceneColorCurrent,VK_FORMAT_R8G8B8A8_UNORM);
+  }
   if(!sceneOnly){
    make(output,VK_FORMAT_R8G8B8A8_UNORM);
    make(overlayMask,VK_FORMAT_R8G8B8A8_UNORM);
@@ -615,6 +639,7 @@ public:
   if(sourcePresentColor&&vkDestroyImageView)vkDestroyImageView(device,sourcePresentColor,nullptr);
   drop(neutralNearAfter);drop(neutralNearBefore);
   drop(overlayMask);drop(output);drop(motion);drop(depthCurrent);drop(depthPrevious);
+  drop(sceneColorCurrent);drop(sceneColorPrevious);
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
   if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
  }
@@ -641,6 +666,10 @@ public:
   uint32_t width=0,height=0;
   bool fenceComplete=false,historyUsed=false;
   uint64_t sampledFingerprint=0;
+  VkImage previousColor{},currentColor{};
+  VkImageLayout sceneColorLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+  VkFormat sceneColorFormat=VK_FORMAT_UNDEFINED;
+  bool sceneColorsConverted=false;
  };
  PrivateOutputs outputs() const noexcept {
   return {device,queue,depthPrevious.image,depthCurrent.image,
@@ -652,7 +681,12 @@ public:
           completed?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
           completed?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
           completed?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
-          width,height,completed,usedHistory,sample.sampledFingerprint};
+          width,height,completed,usedHistory,sample.sampledFingerprint,
+           sceneColorPrevious.image,sceneColorCurrent.image,
+           sceneColorsConverted?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+             VK_IMAGE_LAYOUT_UNDEFINED,
+           sceneColorsConverted?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_UNDEFINED,
+           sceneColorsConverted};
  }
  Result run(IDirect3DDevice9* d,const Resources& previous,
             const Resources& current,const Resources& present,
@@ -688,6 +722,9 @@ public:
   ldgf_depth::Push first{};
   record(true,sourcePrevious,depthPrevious,depthCurrent,first);
   record(false,sourceCurrent,depthCurrent,depthPrevious,next);
+  blitSceneColor(previous.color,sceneColorPrevious);
+  blitSceneColor(current.color,sceneColorCurrent);
+  sceneColorsConverted=true;
   sampleSceneOutputs(expectedD24);
   completed=true;usedHistory=true;
   return {width,height,true,true,
