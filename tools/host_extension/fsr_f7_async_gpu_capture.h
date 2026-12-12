@@ -282,6 +282,22 @@ public:
      b.receipt.serial!=p.current.serial)return false;
   --a.gpuConsumers;--b.gpuConsumers;return true;
  }
+ // A later converter may finish BEFORE an earlier queued converter.
+ // Free only sources strictly older than the newest submitted input
+ // serial and with ZERO outstanding downstream GPU readers. A frame
+ // that remains the newest source is kept for the next adjacent pair.
+ uint32_t retireUnreferencedBefore(uint64_t newestSerial)noexcept{
+  uint32_t total=0;
+  for(auto& item:entries_){
+   if(item.stage==Stage::Ready&&item.owner&&
+      item.receipt.serial<newestSerial&&!item.gpuConsumers&&
+      item.owner->asyncReady()){
+    item.stage=Stage::Free;item.receipt={};
+    ++counts_.retired;++total;
+   }
+  }
+  return total;
+ }
  bool nativeMatches(IDirect3DDevice9* d)const noexcept{
   if(!d)return false;
   for(const auto& e:entries_)
