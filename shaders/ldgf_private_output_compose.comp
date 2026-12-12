@@ -1,0 +1,16 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// FULL-RESOLUTION research-only private output normalization.
+// Both images are PRIVATE. Never bind the game Present or HUD here.
+// The SDK does not promise display alpha; take RGB, explicitly emit A=1.
+// This is NOT game tone-mapping or a correct UI/viewmodel compositor.
+layout(local_size_x=8,local_size_y=8,local_size_z=1) in;
+layout(binding=0,rgba8) readonly uniform image2D sdkGenerated;
+layout(binding=1,rgba8) writeonly uniform image2D privateCandidate;
+layout(push_constant) uniform Params { uvec2 extent; } p;
+void main(){
+ uvec2 xy=gl_GlobalInvocationID.xy;
+ if(any(greaterThanEqual(xy,p.extent)))return;
+ vec4 c=imageLoad(sdkGenerated,ivec2(xy));
+ imageStore(privateCandidate,ivec2(xy),vec4(c.rgb,1.0));
+}
