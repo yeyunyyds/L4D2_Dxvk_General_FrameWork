@@ -15,6 +15,7 @@ using Outputs=ldgf_fsr_convert::Converter::PrivateOutputs;
 struct Receipt {
  uint32_t depthMid=0,motionNonzero=0,motionInvalid=0,bytes=0;
  uint32_t matchedFingerprints=0;
+ uint32_t colorSamples=0,colorNonzero=0,colorStable=0;
  uint64_t fingerprint[2]{};
  bool recorded=false,submitted=false,fenced=false;
 };
@@ -25,6 +26,8 @@ class Consumer {
  VkCommandPool pool{};VkCommandBuffer cmd{};VkFence fence{};
  VkBuffer stage{};VkDeviceMemory memory{};
  bool pending=false,initialized=false;
+ std::array<uint64_t,4> colorHashBaseline{};
+ bool colorBaselineRecorded=false;
 #define CO_FN(n) PFN_##n n=nullptr
  CO_FN(vkCreateCommandPool);CO_FN(vkDestroyCommandPool);
  CO_FN(vkResetCommandPool);CO_FN(vkAllocateCommandBuffers);
@@ -38,12 +41,18 @@ class Consumer {
  CO_FN(vkCmdPipelineBarrier);CO_FN(vkCmdCopyImageToBuffer);
 #undef CO_FN
  static constexpr VkDeviceSize DepthBytes=ldgf_f7_pixels::Samples*sizeof(float);
- static constexpr VkDeviceSize OneOutputBytes=3u*DepthBytes;
+ static constexpr VkDeviceSize DepthMotionBytes=3u*DepthBytes;
+ static constexpr VkDeviceSize ColorBytes=ldgf_f7_pixels::Samples*4u;
+ static constexpr VkDeviceSize OneOutputBytes=DepthMotionBytes+2u*ColorBytes;
  static constexpr VkDeviceSize TotalBytes=2u*OneOutputBytes;
  static bool eligible(const Outputs& o) noexcept {
   return o.device&&o.queue&&o.width>=64&&o.height>=64&&
    o.previousDepth&&o.currentDepth&&o.motion&&o.fenceComplete&&
    o.historyUsed&&o.sampledFingerprint&&
+   o.sceneColorsConverted&&o.previousColor&&o.currentColor&&
+   o.previousColor!=o.currentColor&&
+   o.sceneColorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+   o.sceneColorFormat==VK_FORMAT_R8G8B8A8_UNORM&&
    o.convertedDepthLayout==VK_IMAGE_LAYOUT_GENERAL&&
    o.motionLayout==VK_IMAGE_LAYOUT_GENERAL;
  }
@@ -52,7 +61,9 @@ class Consumer {
    a.device==b.device&&a.queue==b.queue&&
    a.width==b.width&&a.height==b.height&&
    a.currentDepth!=b.currentDepth&&a.motion!=b.motion&&
-   a.currentDepth!=b.motion&&b.currentDepth!=a.motion,
+   a.currentDepth!=b.motion&&b.currentDepth!=a.motion&&
+   a.previousColor!=b.previousColor&&a.currentColor!=b.currentColor&&
+   a.currentColor!=b.previousColor&&b.currentColor!=a.previousColor,
    "F7 GPU consumer missing independently owned paired outputs");
   ldgf_depth::require(SUCCEEDED(d->QueryInterface(
    __uuidof(ID3D9VkInteropDevice),reinterpret_cast<void**>(interop.put())))
@@ -133,11 +144,17 @@ class Consumer {
   begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   ldgf_depth::check(vkBeginCommandBuffer(cmd,&begin),
                     "F7 consumer command begin");
-  const VkImage images[4]{a.currentDepth,a.motion,b.currentDepth,b.motion};
-  VkImageMemoryBarrier barriers[4]{};
-  for(unsigned i=0;i<4;++i){
-   auto& x=barriers[i];x.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-   x.image=images[i];x.oldLayout=VK_IMAGE_LAYOUT_GENERAL;
+  // Retain two depth-motion pairs AND their four source-only RGBA8 colors.
+  // These eight images belong to two Converter owners, not the game's RTs.
+  const VkImage images[8]{
+   a.currentDepth,a.motion,a.previousColor,a.currentColor,
+   b.currentDepth,b.motion,b.previousColor,b.currentColor};
+  VkImageMemoryBarrier barriers[8]{};
+  for(unsigned n=0;n<8;++n){
+   auto& x=barriers[n];x.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+   x.image=images[n];
+   x.oldLayout=(n%4u)>=2u?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+                           VK_IMAGE_LAYOUT_GENERAL;
    x.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
    x.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_MEMORY_READ_BIT;
    x.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
@@ -145,33 +162,36 @@ class Consumer {
    x.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
   }
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-   VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,4,barriers);
-  for(uint32_t image=0;image<4u;++image){
-   const auto owner=image/2u,aspect=image%2u;
-   VkBufferImageCopy regions[ldgf_f7_pixels::Tiles]{};
+   VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,8,barriers);
+  for(uint32_t n=0;n<8u;++n){
+   const uint32_t owner=n/4u,role=n%4u;
    const VkDeviceSize offset=owner*OneOutputBytes+
-    (aspect?DepthBytes:0u);
-   const VkDeviceSize pixelSize=aspect?2u*sizeof(float):sizeof(float);
+    (role==0u?0u:role==1u?DepthBytes:
+     role==2u?DepthMotionBytes:DepthMotionBytes+ColorBytes);
+   const VkDeviceSize pixelSize=role==1u?8u:4u;
+   VkBufferImageCopy regions[ldgf_f7_pixels::Tiles]{};
    for(uint32_t t=0;t<ldgf_f7_pixels::Tiles;++t){
     auto& x=regions[t];
     x.bufferOffset=offset+VkDeviceSize(t)*
      ldgf_f7_pixels::PixelsPerTile*pixelSize;
     x.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
     x.imageOffset={int32_t(ldgf_f7_pixels::offset(width,t%ldgf_f7_pixels::Grid)),
-     int32_t(ldgf_f7_pixels::offset(height,t/ldgf_f7_pixels::Grid)),0};
+      int32_t(ldgf_f7_pixels::offset(height,t/ldgf_f7_pixels::Grid)),0};
     x.imageExtent={ldgf_f7_pixels::Tile,ldgf_f7_pixels::Tile,1};
    }
-   vkCmdCopyImageToBuffer(cmd,images[image],VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+   vkCmdCopyImageToBuffer(cmd,images[n],VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                           stage,ldgf_f7_pixels::Tiles,regions);
   }
-  for(auto& x:barriers){
+  for(unsigned n=0;n<8;++n){
+   auto& x=barriers[n];
    x.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-   x.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+   x.newLayout=(n%4u)>=2u?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+                           VK_IMAGE_LAYOUT_GENERAL;
    x.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
    x.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
   }
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
-   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,4,barriers);
+   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,8,barriers);
   ldgf_depth::check(vkEndCommandBuffer(cmd),"F7 consumer command end");
  }
 public:
@@ -224,7 +244,7 @@ public:
   for(unsigned slot=0;slot<2;++slot){
    const uint8_t* slice=bytes+slot*OneOutputBytes;
    uint64_t hash=14695981039346656037ull;
-   for(VkDeviceSize i=0;i<OneOutputBytes;++i){
+   for(VkDeviceSize i=0;i<DepthMotionBytes;++i){
     hash^=slice[i];hash*=1099511628211ull;
    }
    r.fingerprint[slot]=hash;
@@ -241,12 +261,28 @@ public:
      ++r.motionInvalid;
     else if(std::hypot(dx,dy)>0.01f)++r.motionNonzero;
    }
+   for(unsigned role=0;role<2;++role){
+    const auto index=slot*2u+role;
+    const auto* color=slice+DepthMotionBytes+role*ColorBytes;
+    uint64_t hash=14695981039346656037ull;
+    for(VkDeviceSize k=0;k<ColorBytes;++k){
+     hash^=color[k];hash*=1099511628211ull;
+    }
+    if(colorBaselineRecorded&&colorHashBaseline[index]==hash)
+     ++r.colorStable;
+    colorHashBaseline[index]=hash;
+    r.colorSamples+=ldgf_f7_pixels::Samples;
+    for(uint32_t k=0;k<ldgf_f7_pixels::Samples;++k)
+     if(color[4u*k]||color[4u*k+1u]||color[4u*k+2u])
+      ++r.colorNonzero;
+   }
   }
+  colorBaselineRecorded=true;
   vkUnmapMemory(device,memory);
   ldgf_depth::check(vkResetFences(device,1,&fence),
                     "F7 consumer reset fence");
   ldgf_depth::require(r.matchedFingerprints==2u&&r.motionInvalid==0&&
-                      r.depthMid>0,"F7 consumer output contents mismatch");
+                      r.depthMid>0&&r.colorSamples==6400u&&r.colorNonzero>0,"F7 consumer output contents mismatch");
   return r;
  }
 };
