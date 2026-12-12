@@ -1505,11 +1505,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   if(f7AsyncGpuPilot&&s->f7AsyncGpu){
+   // BeforeReset still has a live native device; free only already
+   // fenced idle slots whose Vulkan/queue identity still matches.
+   // Submitted, mismatched and unknown owners remain quarantined.
+   const uint32_t freed=s->f7AsyncGpu->closeLive(e->device);
    const auto c=s->f7AsyncGpu->counters();
    std::fprintf(logFile,
-    "LDGF_F7_ASYNC_GPU_RESET schema=1 device=%u generation=%u submitted=%u completed=%u retired=%u pending=%u quarantine_without_native_poll=1 sdk_dispatch=0\n",
+    "LDGF_F7_ASYNC_GPU_RESET schema=1 device=%u generation=%u submitted=%u completed=%u retired=%u reused=%u live_native_freed=%u pending=%u quarantine_without_native_poll=1 sdk_dispatch=0\n",
     s->id,s->generation,c.submitted,c.completed,c.retired,
-    s->f7AsyncGpu->occupied());
+    c.reused,freed,s->f7AsyncGpu->occupied());
    s->f7AsyncGpu->reset();delete s->f7AsyncGpu;s->f7AsyncGpu=nullptr;
    f7AsyncGpuPilot=false; // no new GPU submission after Reset
   }
