@@ -222,18 +222,102 @@ def analyze_c02(lines, session, build, origin):
         yield row
 
 
+C05_FIELDS = "session build origin case link sample candidate independent_ui".split()
+
+
+def analyze_c05(lines, session, build, origin):
+    """Offline normalized examples only, pending the producer's field mapping."""
+    if origin != "synthetic":
+        raise ValueError("C05 currently supports synthetic observations only")
+    for line in lines:
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        frame = record.get("frame")
+        row = dict(session=session, build=build, origin=origin, case=record["case"],
+                   link=U, sample=U, candidate=U, independent_ui=U)
+        yield classify_c05(record, frame, row)
+
+
+def classify_c05(record, frame, row):
+    # frame = device, epoch, Host generation, serial, slot, stage UID, Present UID
+    def integers(value, count):
+        return isinstance(value, list) and len(value) == count and all(
+            type(x) is int and x >= 0 for x in value)
+
+    if record.get("scope") and record["scope"] != [row["session"], row["build"]]:
+        row["link"] = "wrong-link"
+        return row
+    if not integers(frame, 7) or not record.get("scope"):
+        return row
+    if record.get("skip"):
+        row["sample"] = "skipped-" + record["skip"]
+        return row
+    before, after = record.get("before"), record.get("after")
+    if not before and not after:
+        return row
+    row["sample"] = "missing-sample"
+    if not before or not after:
+        return row
+    for item in (before, after):
+        if not integers(item.get("frame"), 7):
+            return row
+        if item["frame"] != frame:
+            row.update(link="wrong-link", sample="unattributed")
+            return row
+    for field in ("draw", "rt", "format", "coords"):
+        a, b = before.get(field), after.get(field)
+        if a is None or b is None:
+            return row
+        if a != b:
+            row.update(link="wrong-link", sample="unattributed")
+            return row
+    xy = before["coords"]
+    if (not integers(before["rt"], 2) or type(before["draw"]) is not int
+            or before["format"] != "RGBA8" or not integers(xy, 4)
+            or (abs(xy[0]-xy[2]) < 4 and abs(xy[1]-xy[3]) < 4)):
+        return row
+    row["link"] = "matched"
+    if not all(p.get("copy_complete") is True for p in (before,after)):
+        row["sample"] = "read-unobserved"
+        return row
+    for p in (before,after):
+        if not all(isinstance(p.get(k), str) and re.fullmatch(r"[0-9a-f]{128}", p[k])
+                   for k in ("roi", "control")):
+            return row
+    row["sample"] = "observed"
+    roi = before["roi"] != after["roi"]
+    control = before["control"] != after["control"]
+    row["candidate"] = ("both-changed" if roi and control else "local-change" if roi
+                        else "control-only" if control else "unchanged")
+    ui = record.get("ui", {})
+    resource = ui.get("resource")
+    write, read = ui.get("write", {}), ui.get("read", {})
+    if (integers(resource, 2) and resource[0] != before["rt"][0]
+            and all(p.get("frame") == frame and p.get("resource") == resource for p in (write, read))
+            and write.get("source") == "independent-ui-draw"
+            and type(write.get("draw")) is int and write["draw"] == before["draw"]
+            and type(write.get("completion")) is int and write["completion"] > 0
+            and read.get("after_completion") == write["completion"]
+            and read.get("copy_complete") is True):
+        row["independent_ui"] = "confirmed-synthetic"
+    return row
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", help="one session file, or - for stdin")
     parser.add_argument("--session", required=True)
     parser.add_argument("--build", required=True)
     parser.add_argument("--origin", choices=["game", "synthetic", "unknown"], default="unknown")
-    parser.add_argument("--c02", action="store_true", help="join C01 clone and ticket evidence")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--c05", action="store_true", help="evaluate normalized synthetic ROI evidence")
+    mode.add_argument("--c02", action="store_true", help="join C01 clone and ticket evidence")
     args = parser.parse_args()
     lines = sys.stdin if args.log == "-" else Path(args.log).open(encoding="utf-8-sig")
-    writer = csv.DictWriter(sys.stdout, C02_FIELDS if args.c02 else FIELDS, delimiter="\t", extrasaction="ignore", lineterminator="\n")
+    writer = csv.DictWriter(sys.stdout, C05_FIELDS if args.c05 else C02_FIELDS if args.c02 else FIELDS, delimiter="\t", extrasaction="ignore", lineterminator="\n")
     writer.writeheader()
-    reader = analyze_c02 if args.c02 else analyze
+    reader = analyze_c05 if args.c05 else analyze_c02 if args.c02 else analyze
     for row in reader(lines, args.session, args.build, args.origin):
         writer.writerow(row)
 
