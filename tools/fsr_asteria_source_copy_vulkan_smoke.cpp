@@ -51,9 +51,9 @@ int main(){
   VkPhysicalDeviceMemoryProperties props{};
   vkGetPhysicalDeviceMemoryProperties(d.physical,&props);
   const Source sd{depth.image,VK_FORMAT_R32_SFLOAT,VK_IMAGE_LAYOUT_GENERAL,
-                  W,H,d.family,1,9001,true};
+                  W,H,d.family,1,9001,true,usage};
   const Source sm{motion.image,VK_FORMAT_R32G32_SFLOAT,VK_IMAGE_LAYOUT_GENERAL,
-                  W,H,d.family,1,9001,true};
+                  W,H,d.family,1,9001,true,usage};
   const auto funcs=Dispatch::fromDevice(d.device,vkGetDeviceProcAddr);
   Lease owner;
   owner.init(d.device,funcs,props,sd,sm);
@@ -100,9 +100,17 @@ int main(){
   if(std::memcmp(depthRead.mapped,depthUpload.mapped,count*4u)!=0||
      std::memcmp(motionRead.mapped,motionUpload.mapped,count*8u)!=0)
     throw std::runtime_error("Asteria native Vulkan R32F/RG32F pixel mismatch");
-  if(!owner.leaseToPresenter()||owner.retire()||
-     owner.releasedByPresenter(false)||!owner.releasedByPresenter(true)||
-     !owner.retire()||owner.depthImage()||owner.motionImage())
+  ldgf_asteria_v2::CallbackLease callback{};
+  callback.outstanding=std::make_shared<std::atomic<uint32_t>>(0);
+  if(owner.leaseToPresenter(callback))
+   throw std::runtime_error("Asteria image was leased before native retain");
+  ldgf_asteria_v2::CallbackLease::retain(&callback);
+  if(!owner.leaseToPresenter(callback)||owner.retire()||
+     owner.releasedByPresenter(callback))
+   throw std::runtime_error("Asteria image retired before native release");
+  ldgf_asteria_v2::CallbackLease::release(&callback);
+  if(!owner.releasedByPresenter(callback)||!owner.retire()||
+     owner.depthImage()||owner.motionImage())
     throw std::runtime_error("Asteria source lease presenter ownership invalid");
   // Sources may share one converter owner; mismatched generations/queues,
   // false producer completion and image aliasing must be refused.
@@ -121,6 +129,8 @@ int main(){
   if(!negative(sd,bad))throw std::runtime_error("accepted changed queue family");
   bad=sm;bad.image=sd.image;
   if(!negative(sd,bad))throw std::runtime_error("accepted source-image alias");
+  bad=sm;bad.originalUsage&=~VkImageUsageFlags(VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+  if(!negative(sd,bad))throw std::runtime_error("accepted source missing transfer-src usage");
   if(validationErrors.load())
    throw std::runtime_error("Asteria source copy Vulkan validation errors");
   std::cout<<"LDGF_ASTERIA_LAYOUT_COPY_PASS depth_pixels="<<count
