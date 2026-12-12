@@ -12,7 +12,7 @@ static Frame frame(uint64_t serial,uint64_t gen=1){
  x.sceneColor=0x100+serial;
  x.depth=0x200+serial;
  x.motion=0x300+serial;
- x.gpuInputsReady=true;x.exactFrameProven=true;
+ x.gpuInputsReady=true;
  return x;
 }
 static ldgf_fsr_gate::Evidence proof(){
