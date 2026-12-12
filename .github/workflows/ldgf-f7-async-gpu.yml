@@ -8,6 +8,8 @@ on:
       - 'tools/host_extension/fsr_f7_continuous_source.h'
       - 'tools/host_extension/fsr_gpu_snapshot.h'
       - 'tools/host_extension/fsr_f7_async_gpu_capture.h'
+      - 'tools/host_extension/fsr_f7_gpu_pair_contract.h'
+      - 'tests/semantic_fsr_f7_gpu_pair_contract_cases.cpp'
       - 'tools/fsr_f7_async_dual_vulkan_smoke.cpp'
       - 'tools/host_extension/host.cpp'
       - 'tools/host_extension/CMakeLists.txt'
@@ -34,6 +36,9 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
             tests/semantic_fsr_f7_continuous_source_cases.cpp -o /tmp/ldgf-f7-continuous
           /tmp/ldgf-f7-continuous
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_f7_gpu_pair_contract_cases.cpp -o /tmp/ldgf-f7-gpu-pair
+          /tmp/ldgf-f7-gpu-pair
   native-vulkan-dual-fence:
     runs-on: ubuntu-latest
     timeout-minutes: 10
