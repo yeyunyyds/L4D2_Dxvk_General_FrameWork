@@ -22,7 +22,7 @@ struct Receipt {
  std::uint32_t sourceThread=0,sourceWidth=0,sourceHeight=0;
  std::uint32_t stageUid=0,presentUid=0;
  std::uint64_t serial=0;
- float sourceIntervalMs=0.f;
+ float presentIntervalMs=0.f;
  bool resetHistory=true;
  // These cannot be established by transport metadata alone.
  bool worldVerified=false,preHudVerified=false,gpuLease=false,
@@ -137,7 +137,7 @@ public:
   if(hasPrev){
    const double ms=double(monotonicNowNs-lastNowNs_)/1000000.0;
    if(ms>=1.0&&ms<=250.0){
-    r.sourceIntervalMs=static_cast<float>(ms);
+    r.presentIntervalMs=static_cast<float>(ms);
     r.resetHistory=false;r.result=Result::Accepted;
    }else{
     r.result=Result::GapReset;++counters_.gapResets;
