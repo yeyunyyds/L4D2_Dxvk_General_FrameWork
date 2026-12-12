@@ -31,6 +31,7 @@
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_async_gpu_capture.h"
+#include "fsr_f7_stream_converter_host.h"
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
 #include "fsr_gpu_consumer.h"
@@ -103,6 +104,16 @@ struct State {
  // One standalone F7 depth+HDR-color owner, independent of prior Camera pilots.
  ldgf_fsr_snapshot::Snapshot* f7PrivateSnapshot=nullptr;
  ldgf_f7_async_gpu::Capture* f7AsyncGpu=nullptr;
+ ldgf_f7_stream_convert::Converter* f7StreamConverter=nullptr;
+ struct F7StreamPending {
+  bool active=false;
+  uint32_t outputSlot=UINT32_MAX;
+  ldgf_f7_async_gpu::Pair sources{};
+  ldgf_f7_stream_convert::Source native{};
+ };
+ std::array<F7StreamPending,ldgf_f7_stream_convert::Slots> f7StreamPending{};
+ uint64_t f7StreamLastSubmittedSerial=0;
+ bool f7StreamDisabled=false;
  ldgf_fsr_snapshot::Snapshot* f7PreviousGpuSnapshot=nullptr;
  ldgf_fsr_convert::Converter* f7SceneConverter=nullptr;
  // Two independent GPU output owners; no consumer lease granted.
@@ -201,7 +212,17 @@ bool f7StagePilot=false,f7ContinuousWire=false;
 bool f7GpuSnapshotPilot=false,f7DepthTemporalPilot=false;
 bool f7CameraAuditPilot=false;
 bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
-bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false;
+bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
+bool requestedF7StreamConvertPilot() noexcept {
+ wchar_t path[32768]{};
+ const DWORD n=GetModuleFileNameW(module,path,32768);
+ if(!n||n>=32768)return false;
+ wchar_t* slash=wcsrchr(path,L'\\');
+ if(!slash||wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
+                     L"hostplugin.ini")!=0)return false;
+ return GetPrivateProfileIntW(L"LDGF",L"F7StreamConvert",0,path)==1;
+}
+
 bool requestedF7AsyncGpuPilot() noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -2379,6 +2400,10 @@ bool openLog(){
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  f7AsyncGpuPilot=f7ContinuousWire&&requestedF7AsyncGpuPilot()&&
     !gpuSnapshotPilot;
+ f7StreamConvertPilot=f7AsyncGpuPilot&&requestedF7StreamConvertPilot();
+ std::fprintf(logFile,
+  "LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=%u source_slots=3 output_slots=3 camera_motion_certified=0 world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
+  unsigned(f7StreamConvertPilot));
  f7GpuSnapshotPilot=f7StagePilot&&!f7AsyncGpuPilot&&
     requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
  std::fprintf(logFile,
