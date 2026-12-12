@@ -833,7 +833,11 @@ void finishF7SceneAfterPresent(State& s,IDirect3DDevice9* d,
    const auto retained=s.f7SceneConverter->outputs();
    ldgf_depth::require(s.f7PinnedOutputCount<2u&&retained.fenceComplete&&
     retained.historyUsed&&retained.previousDepth&&retained.currentDepth&&
-    retained.motion&&retained.width==converted.width&&
+    retained.motion&&retained.sceneColorsConverted&&
+     retained.previousColor&&retained.currentColor&&
+     retained.sceneColorFormat==VK_FORMAT_R8G8B8A8_UNORM&&
+     retained.sceneColorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+     retained.width==converted.width&&
     retained.height==converted.height&&
     retained.convertedDepthLayout==VK_IMAGE_LAYOUT_GENERAL&&
     retained.motionLayout==VK_IMAGE_LAYOUT_GENERAL,
@@ -857,6 +861,9 @@ void finishF7SceneAfterPresent(State& s,IDirect3DDevice9* d,
    std::fprintf(logFile,
     "LDGF_F7_OUTPUT_PIN schema=1 device=%u generation=%u present_uid=%u seq=%u slot=%u owners=%u source_views_detached=1 depth_r32f=1 motion_rg32f=1 gpu_fence=1 consumer_attached=0 sdk_lease=0 sdk_dispatch=0\n",
     s.id,s.generation,presentUid,seq,outputSlot,s.f7PinnedOutputCount);
+   std::fprintf(logFile,
+    "LDGF_F7_SCENE_COLOR_PIN schema=1 device=%u generation=%u present_uid=%u seq=%u owners=%u hdr16f_source=1 private_rgba8_pair=1 clamped_not_tonemapped=1 gpu_fenced=1 source_retired_later=1 hud_verified=0 sdk_dispatch=0\n",
+    s.id,s.generation,presentUid,seq,s.f7PinnedOutputCount);
    delete s.f7PreviousGpuSnapshot;s.f7PreviousGpuSnapshot=nullptr;
   }
   s.f7PreviousGpuSnapshot=s.f7PrivateSnapshot;
@@ -1619,6 +1626,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
       first.device==second.device&&first.queue==second.queue&&
       first.width==second.width&&first.height==second.height&&
       first.currentDepth&&first.motion&&second.currentDepth&&second.motion&&
+      first.sceneColorsConverted&&second.sceneColorsConverted&&
+      first.previousColor&&first.currentColor&&
+      second.previousColor&&second.currentColor&&
+      first.sceneColorFormat==VK_FORMAT_R8G8B8A8_UNORM&&
+      second.sceneColorFormat==VK_FORMAT_R8G8B8A8_UNORM&&
       s->f7PinnedOutput[0]->sceneSourcesDetached()&&
       s->f7PinnedOutput[1]->sceneSourcesDetached();
     if(!identity){
@@ -1637,15 +1649,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
        s->f7OutputConsumer=new ldgf_f7_consumer::Consumer;
       const auto sampled=s->f7OutputConsumer->sample(e->device,first,second);
       ldgf_depth::require(sampled.recorded&&sampled.submitted&&
-       sampled.fenced&&sampled.bytes==38400u&&
-       sampled.matchedFingerprints==2u&&sampled.motionInvalid==0u,
+       sampled.fenced&&sampled.bytes==64000u&&
+       sampled.matchedFingerprints==2u&&sampled.motionInvalid==0u&&
+       sampled.colorSamples==6400u&&sampled.colorNonzero>0&&
+       (s->f7OutputTailRemaining==2u||sampled.colorStable==4u),
        "F7 downstream GPU consumer receipt incomplete");
       std::fprintf(logFile,
-       "LDGF_F7_GPU_CONSUME schema=1 device=%u generation=%u present_uid=%u serial=%llu outputs=2 gpu_reads=4 bytes=%u depth_mid=%u motion_nonzero=%u motion_invalid=%u fingerprints_matched=%u gpu_submitted=1 gpu_fence=1 sources_retired=1 sdk_lease=0 sdk_dispatch=0\n",
+       "LDGF_F7_GPU_CONSUME schema=2 device=%u generation=%u present_uid=%u serial=%llu outputs=2 gpu_reads=8 bytes=%u depth_mid=%u motion_nonzero=%u motion_invalid=%u fingerprints_matched=%u color_samples=%u color_nonzero=%u color_stable=%u gpu_submitted=1 gpu_fence=1 sources_retired=1 scene_rgba8_only=1 tonemap_verified=0 sdk_lease=0 sdk_dispatch=0\n",
        s->id,s->generation,e->uid,
        static_cast<unsigned long long>(receipt.producerSerial),
        sampled.bytes,sampled.depthMid,sampled.motionNonzero,
-       sampled.motionInvalid,sampled.matchedFingerprints);
+       sampled.motionInvalid,sampled.matchedFingerprints,
+       sampled.colorSamples,sampled.colorNonzero,sampled.colorStable);
       --s->f7OutputTailRemaining;
       std::fprintf(logFile,
        "LDGF_F7_OUTPUT_WINDOW schema=1 device=%u generation=%u present_uid=%u serial=%llu pinned_outputs=%u remaining=%u gpu_fence=1 sdk_lease=0 sdk_dispatch=0\n",
