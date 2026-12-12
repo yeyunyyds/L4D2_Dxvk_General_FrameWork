@@ -1,4 +1,4 @@
-LDGF F7 OFFICIAL FSR3 PRIVATE OUTPUT GPU READBACK PILOT
+LDGF FSR3 INTEGRATED QUALITY + FULL-RES PRIVATE COMPOSE + PRESENT-GATE PILOT
 =================================================================
 
 This is an EXPERIMENTAL independent LDGF F7 x86 + x64 Host package.
@@ -94,3 +94,40 @@ Passing nontrivial tile content DOES NOT establish visually correct
 interpolation, HUD separation, full-scene color accuracy, or FPS uplift.
 The requested game test stays identical: offline -insecure, enter map,
 no need to press F7, send LDGFHost.log. Do not manually start scripts.
+
+COMBINED DIAGNOSTICS (one -insecure game test, no hotkeys/scripts):
+- Existing real F7 source, GPU copies, depth/motion, clamped RGBA8 colors,
+  independent 8-image consumer and two FFX SDK dispatches are retained.
+- One THIRD GPU submit now copies matching 25x8x8 RGBA8 tiles from three
+  independent images: FFX generated output + real F7 input frame 2 +
+  real F7 input frame 3. This is quality DATA, not full-image certification.
+- An independent FULL-RESOLUTION compute shader in the SAME third submit
+  emits a PRIVATE RGBA8 image with RGB copied from FFX and alpha=1. The
+  same 25 tiles are sampled from this image (fourth sampled image).
+  Its RGB/alpha correspondence to the raw SDK output is checked.
+- New log groups:
+  LDGF_F7_SDK_QUALITY ... output_vs_prev/current_rgb_abs, alpha_zero,
+     alpha_opaque, alpha_partial, source_motion_pixels
+  LDGF_F7_PRIVATE_COMPOSE ... full_resolution_compute=1,
+     sampled_rgba_matches_generated=1600, sampled_alpha_opaque=1600
+  LDGF_F7_SDK_TIMING ... *_host_wait_us (CPU wall wait, NOT GPU timer)
+  LDGF_FSR_INTEGRATED_GATE ... missing_mask, display_authorized=0
+- The Present admission contract requires twelve independent claims:
+  native world phase, game-correct final color, verified pre-HUD boundary,
+  dynamic model motion, calibrated camera, generated pixel validity,
+  native swapchain ticket, queue lease, frame pacing, explicit display
+  opt-in, Reset lifetime ownership and a full-image UI compositor.
+  Passing SDK output readback alone can NEVER authorize game Present.
+- CI compiles the PRIVATE GLSL composer with glslang, validates SPIR-V,
+  embeds it for the exact Windows Host build, runs independent portable
+  color/alpha and Present admission tests, and builds/packs all plugins.
+  The game Present and old Bridge remain untouched; generated_present=0.
+
+WHY THE GAME TEST IS NOT REPEATED PER FEATURE:
+One field log already exercises SDK output quality, raw alpha,
+source-to-generated differences, private full-frame alpha normalization,
+GPU ownership/fences and measured Host elapsed times. If an independent
+branch fails, the gate reports that stage without claiming a displayed
+frame. Do not assume these metrics prove visually faithful scene motion,
+tone mapping, viewmodel/HUD separation, or FPS improvement. All of those
+still require real native semantic input and eventual explicit Present.
