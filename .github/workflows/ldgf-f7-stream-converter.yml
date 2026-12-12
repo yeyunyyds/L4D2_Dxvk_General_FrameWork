@@ -1,7 +1,7 @@
 name: LDGF F7 nonblocking camera input GPU converter (research)
 on:
   push:
-    branches: [research/ldgf-f7-stream-converter]
+    branches: [research/ldgf-f7-stream-converter, research/ldgf-c01-runtime]
     paths:
       - 'tools/f7_stage/**'
       - 'integration/host_extension/f7_stage_witness.h'

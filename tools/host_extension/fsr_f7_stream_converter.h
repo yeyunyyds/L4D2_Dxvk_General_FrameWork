@@ -7,6 +7,7 @@
 // this converter's output VkFence signals. All images remain private.
 // CPU and Vulkan commands are owned by a single Host dispatcher thread.
 #include <vulkan/vulkan.h>
+#include "fsr_asteria_source_copy.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -61,6 +62,7 @@ struct Outputs {
 };
 enum class Result:uint8_t { Submitted,Backpressure,Invalid,Poisoned };
 struct Ops {
+ ldgf_asteria_copy::Dispatch copy{};
 #define F(n) PFN_vk##n n=nullptr
  F(CreateCommandPool);F(DestroyCommandPool);F(AllocateCommandBuffers);
  F(BeginCommandBuffer);F(EndCommandBuffer);F(ResetCommandBuffer);
@@ -81,6 +83,7 @@ struct Ops {
  static Ops load(VkDevice device,PFN_vkGetDeviceProcAddr proc){
   if(!device||!proc)throw std::runtime_error("missing Vulkan device dispatch");
   Ops o{};
+  o.copy=ldgf_asteria_copy::Dispatch::fromDevice(device,proc);
 #define LOAD(n) o.n=reinterpret_cast<PFN_vk##n>(proc(device,"vk"#n));if(!o.n)throw std::runtime_error("missing vk"#n)
   LOAD(CreateCommandPool);LOAD(DestroyCommandPool);LOAD(AllocateCommandBuffers);
   LOAD(BeginCommandBuffer);LOAD(EndCommandBuffer);LOAD(ResetCommandBuffer);
@@ -114,6 +117,7 @@ class Converter {
   VkFence fence{};
   VkDescriptorSet descriptors[2]{};
   Source source{};
+  ldgf_asteria_copy::Lease* clone=nullptr; // explicitly retired only on the owning live device
   bool used=false,pending=false,ready=false,leased=false,poisoned=false;
  };
  VkDevice device_{};
@@ -461,6 +465,63 @@ public:
   out.sourceOwnersStillHeld=false;
   out.cameraOnlyMotion=true;
   return true;
+ }
+ // The slot command and fence are available after the converter fence signaled.
+ // Keep the source leased until this second submission has completed.
+ bool startClone(const Outputs& expected,void (*lock)(void*),
+                 void (*unlock)(void*),void* queueOwner)noexcept{
+  Outputs out{};
+  if(!inspect(expected.slot,out)||out.generation!=expected.generation||
+     out.epoch!=expected.epoch||out.previousSerial!=expected.previousSerial||
+     out.currentSerial!=expected.currentSerial||bool(lock)!=bool(unlock))
+   return false;
+  auto& slot=slots_[out.slot];
+  if(slot.leased||slot.clone)return false;
+  try{
+   slot.clone=new ldgf_asteria_copy::Lease;
+   const auto input=[&](VkImage image,VkFormat format){
+    return ldgf_asteria_copy::Source{image,format,out.layout,width_,height_,
+      family_,out.generation,out.currentSerial,true,VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+   };
+   slot.clone->init(device_,v_.copy,memory_,input(out.currentDepth,out.depthFormat),
+                    input(out.motion,out.motionFormat));
+   checked(v_.ResetCommandBuffer(slot.command,0),"reset clone command");
+   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+   checked(v_.BeginCommandBuffer(slot.command,&begin),"begin clone command");
+   slot.clone->record(slot.command);
+   checked(v_.EndCommandBuffer(slot.command),"end clone command");
+   checked(v_.ResetFences(device_,1,&slot.fence),"reset clone fence");
+   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   submit.commandBufferCount=1;submit.pCommandBuffers=&slot.command;
+   slot.leased=true;
+   if(lock)lock(queueOwner);
+   const auto result=v_.QueueSubmit(queue_,1,&submit,slot.fence);
+   if(unlock)unlock(queueOwner);
+   checked(result,"submit clone command");
+   slot.clone->submitted(out.currentSerial);
+   return true;
+  }catch(...){
+   if(slot.clone){
+    if(slot.leased)slot.clone->quarantine();
+    else {delete slot.clone;slot.clone=nullptr;}
+   }
+   slot.poisoned=poisoned_=true;return false;
+  }
+ }
+ // Transfer the independent image owner to the caller only after its exact fence.
+ ldgf_asteria_copy::Lease* takeClone(uint32_t index,const Source& source)noexcept{
+  if(index>=Slots||poisoned_||!sameNative(source))return nullptr;
+  auto& slot=slots_[index];
+  if(!slot.leased||!slot.clone||slot.source.generation!=source.generation||
+     slot.source.epoch!=source.epoch||slot.source.oldSerial!=source.oldSerial||
+     slot.source.newSerial!=source.newSerial)return nullptr;
+  const auto result=v_.GetFenceStatus(device_,slot.fence);
+  if(result==VK_NOT_READY)return nullptr;
+  if(result!=VK_SUCCESS||!slot.clone->completed(source.newSerial)){
+   slot.clone->quarantine();slot.poisoned=poisoned_=true;return nullptr;
+  }
+  auto* owner=slot.clone;slot.clone=nullptr;slot.leased=false;
+  return owner;
  }
  bool retire(uint32_t index,uint64_t serial)noexcept{
   if(index>=Slots||!slots_[index].ready||slots_[index].leased||

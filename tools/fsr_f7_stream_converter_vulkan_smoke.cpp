@@ -170,6 +170,28 @@ int main(int argc,char** argv){
     if(std::fabs(depth[W*H/2]-expected)<.001f)++depthOk;
     if(std::fabs(motion[W*H]-0.f)<.0001f&&
        std::fabs(motion[W*H+1]-0.f)<.0001f)++zeroMotion;
+    Outputs expectedOutput{};
+    if(!stream.inspect(slots[i],expectedOutput))
+     throw std::runtime_error("missing converter output");
+    Outputs stale=expectedOutput;
+    ++stale.epoch;
+    if(stream.startClone(stale,nullptr,nullptr,nullptr)||
+       !stream.startClone(expectedOutput,nullptr,nullptr,nullptr)||
+       stream.retire(slots[i],frame+2u))
+     throw std::runtime_error("invalid clone source lease transition");
+    Source expectedSource=sample;
+    expectedSource.oldSerial=frame+1u;expectedSource.newSerial=frame+2u;
+    Source wrong=expectedSource;
+    ++wrong.generation;
+    if(stream.takeClone(slots[i],wrong))
+     throw std::runtime_error("clone escaped generation");
+    vkcheck(vkQueueWaitIdle(d.queue),"fixture clone fence wait only");
+    auto* clone=stream.takeClone(slots[i],expectedSource);
+    if(!clone||!clone->depthImage()||!clone->motionImage()||
+       clone->depthImage()==expectedOutput.currentDepth||
+       clone->motionImage()==expectedOutput.motion||!clone->retire())
+     throw std::runtime_error("fenced independent clone missing");
+    delete clone;
     if(!stream.retire(slots[i],frame+2u))
      throw std::runtime_error("converter image retired too early");
     ++retired;
