@@ -17,7 +17,7 @@ def _events(raw: str) -> dict[str, list[dict]]:
         if not match:
             continue
         label = match.group(1)
-        fields = dict(re.findall(r"([a-z_]+)=([^\s]+)", line[match.end():]))
+        fields = dict(re.findall(r"([a-z][a-z0-9_]*)=([^\s]+)", line[match.end():]))
         events.setdefault(label, []).append(fields)
     return events
 
