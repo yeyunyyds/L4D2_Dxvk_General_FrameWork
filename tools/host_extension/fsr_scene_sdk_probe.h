@@ -253,6 +253,18 @@ public:
   if(dll)FreeLibrary(dll);
  }
  const DeviceAudit& audit() const noexcept{return audit_;}
+ void logAudit(FILE* out,uint32_t hostDevice,uint32_t generation,
+               uint32_t presentUid) const noexcept {
+  if(!out)return;
+  std::fprintf(out,
+   "LDGF_F7_SDK_CREATE_AUDIT schema=1 device=%u generation=%u present_uid=%u stage=%s create_status=%d vulkan_api=%u.%u.%u vendor=%08x gpu_device=%08x driver_version=%u memory_heaps=%u memory_types=%u shader_int16=%u shader_int64=%u storage_formats_mask=%02x gpu_name=[%s] create_detail=[%s] generated_present=0\\n",
+   hostDevice,generation,presentUid,audit_.stage,audit_.createStatus,
+   VK_VERSION_MAJOR(audit_.apiVersion),VK_VERSION_MINOR(audit_.apiVersion),
+   VK_VERSION_PATCH(audit_.apiVersion),audit_.vendor,audit_.deviceId,
+   audit_.driverVersion,audit_.memoryHeaps,audit_.memoryTypes,
+   audit_.shaderInt16,audit_.shaderInt64,audit_.storageFormatMask,
+   audit_.gpuName[0]?audit_.gpuName:"unknown",audit_.createMessage);
+ }
  bool gpuPending() const noexcept{return pending;}
  bool pollRetiredFence() noexcept {
   if(!pending)return true;
