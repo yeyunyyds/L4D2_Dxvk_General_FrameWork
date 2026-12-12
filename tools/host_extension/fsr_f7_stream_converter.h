@@ -276,6 +276,9 @@ public:
   // and producer fence; unknown owners remain intentionally quarantined.
  }
  bool initialized()const noexcept{return device_!=VK_NULL_HANDLE;}
+ bool matchesNative(VkDevice device,VkQueue queue)const noexcept{
+  return initialized()&&device_==device&&queue_==queue;
+ }
  bool poisoned()const noexcept{return poisoned_;}
  uint32_t submitted()const noexcept{return submitted_;}
  uint32_t retired()const noexcept{return retired_;}
