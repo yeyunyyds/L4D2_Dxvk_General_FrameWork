@@ -135,3 +135,14 @@ add_executable(f7_adjacent_capture_test
 target_compile_features(f7_adjacent_capture_test PRIVATE cxx_std_17)
 target_compile_definitions(f7_adjacent_capture_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 set_property(TARGET f7_adjacent_capture_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# Combined FSR3/Present plan: portable, fail-closed admission and sparse
+# output-quality checks. These do NOT create or substitute game Presents.
+foreach(case IN ITEMS integrated_gate quality_stats)
+  add_executable(f7_${case}_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_${case}_cases.cpp")
+  target_compile_features(f7_${case}_test PRIVATE cxx_std_17)
+  target_compile_definitions(f7_${case}_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  set_property(TARGET f7_${case}_test PROPERTY MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endforeach()
