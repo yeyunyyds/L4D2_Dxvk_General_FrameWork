@@ -1411,7 +1411,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(f7ContinuousWire){
    const auto c=s->f7Continuous.counts();
    std::fprintf(logFile,
-    "LDGF_F7_CONTINUOUS_STOP schema=1 device=%u generation=%u offered=%u accepted=%u invalid=%u duplicate=%u interrupted=%u gap_resets=%u backpressure=%u released=%u failed_present=%u live_slots=%u world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\\n",
+    "LDGF_F7_CONTINUOUS_STOP schema=1 device=%u generation=%u offered=%u accepted=%u invalid=%u duplicate=%u interrupted=%u gap_resets=%u backpressure=%u released=%u failed_present=%u live_slots=%u world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
     s->id,s->generation,c.offered,c.accepted,c.invalid,c.duplicates,
     c.interrupted,c.gapResets,c.backpressure,c.released,
     c.failedPresent,s->f7Continuous.liveSlots());
@@ -1526,7 +1526,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(f7ContinuousWire){
    const bool rearmed=s->f7Continuous.reset(s->generation);
    std::fprintf(logFile,
-    "LDGF_F7_CONTINUOUS_RESET schema=1 device=%u generation=%u rearmed=%u gpu_source_reused=0 native_present=0\\n",
+    "LDGF_F7_CONTINUOUS_RESET schema=1 device=%u generation=%u rearmed=%u gpu_source_reused=0 native_present=0\n",
     s->id,s->generation,unsigned(rearmed));
   }
 #endif
@@ -1654,7 +1654,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
       entry.slot,entry.hostGeneration,entry.serial);
     if(entry.serial<=8u||entry.serial%128u==0u||!retired||entry.resetHistory){
      std::fprintf(logFile,
-      "LDGF_F7_CONTINUOUS_PAIR schema=1 device=%u host_generation=%u present_uid=%u stage_uid=%u source_epoch=%u source_serial=%llu size=%u,%u slot=%u state=%u history_reset=%u present_interval_ms=%.4f metadata_acquired=%u metadata_released=%u gpu_lease=0 world_verified=0 prehud_verified=0 dynamic_motion_verified=0 native_acquire=0 generated_present=0\\n",
+      "LDGF_F7_CONTINUOUS_PAIR schema=1 device=%u host_generation=%u present_uid=%u stage_uid=%u source_epoch=%u source_serial=%llu size=%u,%u slot=%u state=%u history_reset=%u present_interval_ms=%.4f metadata_acquired=%u metadata_released=%u gpu_lease=0 world_verified=0 prehud_verified=0 dynamic_motion_verified=0 native_acquire=0 generated_present=0\n",
       s->id,entry.hostGeneration,e->uid,entry.stageUid,
       entry.producerEpoch,static_cast<unsigned long long>(entry.serial),
       entry.sourceWidth,entry.sourceHeight,entry.slot,
@@ -1663,7 +1663,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
     }
    }else if(entry.result!=Continuous::Ignored){
     std::fprintf(logFile,
-     "LDGF_F7_CONTINUOUS_REFUSED schema=1 device=%u generation=%u present_uid=%u source_serial=%llu reason=%u gpu_lease=0 generated_present=0\\n",
+     "LDGF_F7_CONTINUOUS_REFUSED schema=1 device=%u generation=%u present_uid=%u source_serial=%llu reason=%u gpu_lease=0 generated_present=0\n",
      s->id,s->generation,e->uid,
      static_cast<unsigned long long>(entry.serial),unsigned(entry.result));
    }
@@ -2312,7 +2312,7 @@ bool openLog(){
    unsigned(f7CameraAuditPilot));
 #endif
  std::fprintf(logFile,
-  "LDGF_F7_CONTINUOUS_CONFIG schema=1 compiled=1 enabled=%u max_source_observations=%u metadata_slots=3 gpu_copies_still_max=3 world_verified=0 prehud_verified=0 native_present=0 sdk_dispatch=0\\n",
+  "LDGF_F7_CONTINUOUS_CONFIG schema=1 compiled=1 enabled=%u max_source_observations=%u metadata_slots=3 gpu_copies_still_max=3 world_verified=0 prehud_verified=0 native_present=0 sdk_dispatch=0\n",
   unsigned(f7ContinuousWire),ldgf_f7_continuous::MaxReports);
  std::fprintf(logFile,
   "LDGF_F7_STAGE_CONFIG schema=1 compiled=1 enabled=%u cap=24 postscene_claim_only=1 gpu_lease=0 sdk_dispatch=0\n",
@@ -2453,7 +2453,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
       result!=ldgf_f7_continuous::Result::Duplicate&&
       s->f7Continuous.counts().invalid<=4u)
     std::fprintf(logFile,
-     "LDGF_F7_CONTINUOUS_OFFER_REFUSED schema=1 device=%u generation=%u stage_uid=%u serial=%llu reason=%u world_verified=0 hud_verified=0 gpu_lease=0 generated_present=0\\n",
+     "LDGF_F7_CONTINUOUS_OFFER_REFUSED schema=1 device=%u generation=%u stage_uid=%u serial=%llu reason=%u world_verified=0 hud_verified=0 gpu_lease=0 generated_present=0\n",
      s->id,s->generation,m->uid,
      static_cast<unsigned long long>(f.serial),unsigned(result));
   }
