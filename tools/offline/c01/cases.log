@@ -1,0 +1,18 @@
+LDGF_F7_ASYNC_GPU_READY schema=1 device=1 generation=4 serial=1 stage_uid=11 present_uid=21 slot=1 format_depth=129 copy_fenced=1 dxvk_return_fenced=1 original_present_ok=1
+LDGF_F7_ASYNC_GPU_READY schema=1 device=1 generation=4 serial=2 stage_uid=12 present_uid=22 slot=2 format_depth=129 copy_fenced=1 dxvk_return_fenced=1 original_present_ok=1
+LDGF_F7_ASYNC_GPU_READY schema=1 device=1 generation=4 serial=3 stage_uid=13 present_uid=23 slot=0 format_depth=129 copy_fenced=1 dxvk_return_fenced=1 original_present_ok=1
+LDGF_F7_ASYNC_GPU_READY schema=1 device=1 generation=4 serial=4 stage_uid=14 present_uid=24 slot=1 format_depth=129 copy_fenced=1 dxvk_return_fenced=1 original_present_ok=1
+LDGF_F7_ASYNC_GPU_READY schema=1 device=1 generation=4 serial=5 stage_uid=15 present_uid=25 slot=2 format_depth=129 copy_fenced=1 dxvk_return_fenced=1 original_present_ok=1
+LDGF_F7_ASYNC_GPU_READY schema=1 device=1 generation=4 serial=6 stage_uid=16 present_uid=26 slot=0 format_depth=129 copy_fenced=1 dxvk_return_fenced=1 original_present_ok=1
+LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=1 generation=4 old_serial=1 current_serial=2 output_slot=0 submitted=1 pinned_pair=1
+LDGF_F7_STREAM_CONVERTER_READY schema=1 device=1 generation=4 old_serial=1 current_serial=2 output_slot=0 gpu_fence=1 source_pair_released=1 output_retired=1 rg32_motion=1 sdk_dispatch=0 generated_present=0
+LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=1 generation=4 old_serial=2 current_serial=3 output_slot=1 submitted=1 pinned_pair=1
+LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=1 generation=4 old_serial=3 current_serial=4 output_slot=1 submitted=1 pinned_pair=1
+LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=1 generation=4 old_serial=4 current_serial=4 output_slot=2 submitted=1 pinned_pair=1
+LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=1 generation=4 old_serial=4 current_serial=6 output_slot=0 submitted=1 pinned_pair=1
+LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=1 generation=5 old_serial=5 current_serial=6 output_slot=0 submitted=1 pinned_pair=1
+S_PROBE {"session":"fixture","build":"0eb58958bf34d61eb6ec9a81e11fb7c965a52112","device":"1","generation":"4","previous":"1","current":"2","receipts":[["1","1","11","21"],["2","2","12","22"]],"hud":{"pre":false,"post":true},"camera":{"measured":[0,0],"reference":[0,0]},"model":{"measured":[2,0],"reference":[2,0]}}
+S_PROBE {"session":"fixture","build":"0eb58958bf34d61eb6ec9a81e11fb7c965a52112","device":"1","generation":"4","previous":"2","current":"3","receipts":[["2","2","12","22"],["3","0","13","23"]],"hud":{"pre":true,"post":true},"camera":{"measured":[0,0],"reference":[3,0]},"model":{"measured":[0,0],"reference":[2,0]}}
+LDGF_F7_STREAM_CONVERTER_READY schema=1 device=1 generation=4 old_serial=4 current_serial=4 output_slot=2 gpu_fence=1 output_retired=1 source_pair_released=1
+LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=1 generation=4 old_serial=5 current_serial=6 output_slot=2 submitted=1 pinned_pair=1
+S_PROBE {"session":"fixture","build":"0eb58958bf34d61eb6ec9a81e11fb7c965a52112","device":"1","generation":"4","previous":"5","current":"6","receipts":[["5","2","15","25"],["6","0","16","26"]],"hud":{"pre":false,"post":true},"camera":{"measured":[0,0],"reference":[0,0]},"model":{"measured":[2,0],"reference":[2,0]}}
