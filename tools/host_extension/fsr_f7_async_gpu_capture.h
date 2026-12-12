@@ -9,6 +9,7 @@
 #include "fsr_f7_continuous_source.h"
 #include "fsr_f7_gpu_pair_contract.h"
 #include "fsr_f7_early_fence_contract.h"
+#include "fsr_c03_exact_ticket_contract.h"
 #include <cstring>
 #include <array>
 #include <cmath>
@@ -30,6 +31,10 @@ struct EarlyProbe {
  std::uint32_t generation=0,epoch=0,stageUid=0,presentUid=0,slot=UINT32_MAX;
  std::uint64_t serial=0,previousSerial=0;
  bool previousFenced=false,adjacentPairCandidate=false;
+ bool ticketPairCandidate=false;
+ ldgf_c03_exact_ticket::Decision ticketReason=ldgf_c03_exact_ticket::Decision::Missing;
+ std::uint64_t nativePreviousFrame=0,nativeCurrentFrame=0;
+ std::uint64_t nativeCurrentAcquire=0,nativeSwapchain=0;
  // This is never an authorization for native FFX Submit.
  bool submitAuthorized=false;
 };
@@ -45,6 +50,7 @@ struct Receipt {
  std::array<float,16> worldToScreen{},worldToView{};
  bool cameraCandidate=false;
  ldgf_asteria_v2::Ticket observedTicket{};
+ bool exactTicketRequeried=false;
  const char* ticketStatus="not_observed";
 };
 struct Counters {
@@ -202,17 +208,21 @@ public:
   }
   waitingUid_=uid;return true;
  }
- bool attachObservedTicket(uint32_t gen,uint32_t uid,const ldgf_asteria_v2::Ticket& ticket,const char* status)noexcept{
+ bool attachObservedTicket(uint32_t gen,uint32_t uid,
+                            const ldgf_asteria_v2::Ticket& ticket,
+                            const char* status,bool exactRequeried)noexcept{
   if(waitingSlot_==UINT32_MAX||waitingUid_!=uid)return false;
   auto& item=entries_[waitingSlot_];
   if(item.stage!=Stage::AwaitPresent||item.receipt.generation!=gen)return false;
   item.receipt.ticketStatus=status;
-  if(item.receipt.width!=ticket.width||item.receipt.height!=ticket.height||
-     !ticket.acquireId||item.receipt.observedTicket.acquireId){
+  if(!exactRequeried||item.receipt.width!=ticket.width||
+     item.receipt.height!=ticket.height||!ticket.acquireId||
+     item.receipt.observedTicket.acquireId){
    if(ticket.acquireId)item.receipt.ticketStatus="ticket_extent_or_duplicate";
    return false;
   }
   item.receipt.observedTicket=ticket;
+  item.receipt.exactTicketRequeried=true;
   return true;
  }
  // One nonblocking GPU-fence observation while the source Present has
@@ -276,6 +286,24 @@ public:
       gpu.color==old.depth||gpu.depth==old.color)continue;
    out.previousSerial=previous.receipt.serial;
    out.previousFenced=true;out.adjacentPairCandidate=true;
+   const auto ticketSource=[](const Receipt& v){
+    ldgf_c03_exact_ticket::Source s{};
+    s.generation=v.generation;s.epoch=v.sourceEpoch;
+    s.stageUid=v.stageUid;s.presentUid=v.presentUid;
+    s.serial=v.serial;s.sourcePresentConfirmed=v.presentConfirmed;
+    s.exactlyRequeried=v.exactTicketRequeried;
+    s.ticket=v.observedTicket;return s;
+   };
+   out.ticketReason=ldgf_c03_exact_ticket::assess(
+     ticketSource(previous.receipt),ticketSource(current.receipt),uid);
+   out.ticketPairCandidate=
+     out.ticketReason==ldgf_c03_exact_ticket::Decision::EvidenceOnly;
+   if(out.ticketPairCandidate){
+    out.nativePreviousFrame=previous.receipt.observedTicket.frame;
+    out.nativeCurrentFrame=current.receipt.observedTicket.frame;
+    out.nativeCurrentAcquire=current.receipt.observedTicket.acquireId;
+    out.nativeSwapchain=current.receipt.observedTicket.swapchain;
+   }
    break;
   }
   return out;
