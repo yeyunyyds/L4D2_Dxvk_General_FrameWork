@@ -8,6 +8,7 @@
 // its GPU completion fence and the destination lease until the real Asteria
 // release callback. No implicit cross-queue ownership transfer.
 #include <vulkan/vulkan.h>
+#include "fsr_asteria_v2_provider.h"
 #include <cstdint>
 #include <initializer_list>
 #include <stdexcept>
@@ -51,6 +52,9 @@ struct Source {
  std::uint32_t width=0,height=0,queueFamily=UINT32_MAX;
  std::uint64_t generation=0,owner=0;
  bool producerFenceCompleted=false;
+ // Must originate from the source image create contract. Vulkan cannot
+ // query creation usage flags from an arbitrary external VkImage.
+ VkImageUsageFlags originalUsage=0;
 };
 enum class Stage : std::uint8_t {
  Empty,Allocated,Recorded,Submitted,Ready,Leased,Retired,Quarantined
@@ -72,7 +76,8 @@ class Lease {
     s.layout==VK_IMAGE_LAYOUT_GENERAL&&
     s.width>=64&&s.height>=64&&s.width<=4096&&s.height<=4096&&
     s.queueFamily!=UINT32_MAX&&s.generation&&s.owner&&
-    s.producerFenceCompleted;
+    s.producerFenceCompleted&&
+    (s.originalUsage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0;
  }
  void releaseResources()noexcept {
   for(auto* image:{&motionCopy_,&depthCopy_}){
@@ -218,12 +223,14 @@ public:
      actualCompletedValue<submittedValue_)return false;
   stage_=Stage::Ready;return true;
  }
- bool leaseToPresenter() noexcept {
-  if(stage_!=Stage::Ready)return false;
+ bool leaseToPresenter(const ldgf_asteria_v2::CallbackLease& receipt) noexcept {
+  if(stage_!=Stage::Ready||
+     receipt.retained.load(std::memory_order_acquire)!=1u||
+     receipt.released.load(std::memory_order_acquire)>1u)return false;
   stage_=Stage::Leased;everLeased_=true;return true;
  }
- bool releasedByPresenter(bool realCallbackComplete) noexcept {
-  if(stage_!=Stage::Leased||!realCallbackComplete)return false;
+ bool releasedByPresenter(const ldgf_asteria_v2::CallbackLease& receipt) noexcept {
+  if(stage_!=Stage::Leased||!receipt.complete())return false;
   stage_=Stage::Retired;return true;
  }
  bool retire() noexcept{
