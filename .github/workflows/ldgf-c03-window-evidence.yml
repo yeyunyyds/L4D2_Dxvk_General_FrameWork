@@ -1,0 +1,19 @@
+name: LDGF C03 early-window evidence gate (offline)
+on:
+  push:
+    branches:
+      - research/ldgf-c01-runtime
+    paths:
+      - 'tools/offline/c03/**'
+      - '.github/workflows/ldgf-c03-window-evidence.yml'
+  workflow_dispatch:
+jobs:
+  offline-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject unauthenticated or late source claims
+        run: |
+          python3 tools/offline/c03/test_eligibility.py -v
+          python3 tools/offline/c03/eligibility.py tools/offline/c03/current-paths.jsonl
