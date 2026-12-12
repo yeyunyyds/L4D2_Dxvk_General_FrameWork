@@ -8,6 +8,7 @@ on:
       - 'tools/host_extension/fsr_f7_continuous_source.h'
       - 'tools/host_extension/fsr_gpu_snapshot.h'
       - 'tools/host_extension/fsr_f7_async_gpu_capture.h'
+      - 'tools/fsr_f7_async_dual_vulkan_smoke.cpp'
       - 'tools/host_extension/host.cpp'
       - 'tools/host_extension/CMakeLists.txt'
       - 'tests/semantic_fsr_f7_continuous_source_cases.cpp'
@@ -33,10 +34,30 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
             tests/semantic_fsr_f7_continuous_source_cases.cpp -o /tmp/ldgf-f7-continuous
           /tmp/ldgf-f7-continuous
+  native-vulkan-dual-fence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install native Vulkan validation and software ICD
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers vulkan-tools
+      - name: Submit nine real Vulkan dual-image frames with three reusable GPU slots
+        run: |
+          set -euo pipefail
+          mkdir -p build/f7-async-native
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Itools tools/fsr_f7_async_dual_vulkan_smoke.cpp -lvulkan -o build/f7-async-native/native-smoke
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          timeout 90s build/f7-async-native/native-smoke | tee build/f7-async-native/results.log
+          grep -q 'LDGF_F7_ASYNC_DUAL_VULKAN_PASS frames=9 slots=3 resident_reuses=6' build/f7-async-native/results.log
+          grep -q 'validation_errors=0 generated_present=0' build/f7-async-native/results.log
   producer-and-host:
     runs-on: windows-2022
     timeout-minutes: 25
-    needs: gate
+    needs: [gate, native-vulkan-dual-fence]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
