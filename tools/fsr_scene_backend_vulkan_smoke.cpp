@@ -4,6 +4,7 @@
 #include "semantic_vulkan_fixture.h"
 #include "fsr_backend_api.h"
 #include "ldgf_fsr_scene_api.h"
+#include "host_extension/fsr_f7_depth_pixels.h"
 #include <dlfcn.h>
 #include <cstring>
 #include <cmath>
@@ -101,6 +102,80 @@ void test(const char* path){
    if(!scene->outputImage(ctx))
     throw std::runtime_error("scene FFX private GPU output missing");
   }
+  // The *generated* private RGBA8 image must be transferable to a
+  // separate Vulkan consumer, not merely a non-null VkImage handle.
+  // This Vulkan-validation smoke uses the same fixed 25 x 8x8 tiles
+  // as the real Host's follow-on private output sampler.
+  VkBuffer sample{};
+  VkDeviceMemory sampleMemory{};
+  VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bi.size=ldgf_f7_pixels::Bytes;
+  bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  bi.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  vkcheck(vkCreateBuffer(d.device,&bi,nullptr,&sample),
+          "scene SDK generated output staging buffer");
+  VkMemoryRequirements requirements{};
+  vkGetBufferMemoryRequirements(d.device,sample,&requirements);
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.allocationSize=requirements.size;
+  ai.memoryTypeIndex=d.memory(requirements.memoryTypeBits,
+    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  vkcheck(vkAllocateMemory(d.device,&ai,nullptr,&sampleMemory),
+          "scene SDK generated output staging memory");
+  vkcheck(vkBindBufferMemory(d.device,sample,sampleMemory,0),
+          "scene SDK generated output staging bind");
+  const VkImage generated=scene->outputImage(ctx);
+  d.begin();
+  VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  barrier.image=generated;
+  barrier.oldLayout=VK_IMAGE_LAYOUT_GENERAL;
+  barrier.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT;
+  barrier.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+  barrier.srcQueueFamilyIndex=barrier.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+  barrier.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+  vkCmdPipelineBarrier(d.cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+     VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+  VkBufferImageCopy regions[ldgf_f7_pixels::Tiles]{};
+  for(uint32_t t=0;t<ldgf_f7_pixels::Tiles;++t){
+   auto& x=regions[t];
+   x.bufferOffset=VkDeviceSize(t)*ldgf_f7_pixels::PixelsPerTile*4u;
+   x.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+   x.imageOffset={int32_t(ldgf_f7_pixels::offset(W,t%ldgf_f7_pixels::Grid)),
+    int32_t(ldgf_f7_pixels::offset(H,t/ldgf_f7_pixels::Grid)),0};
+   x.imageExtent={ldgf_f7_pixels::Tile,ldgf_f7_pixels::Tile,1};
+  }
+  vkCmdCopyImageToBuffer(d.cmd,generated,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         sample,ldgf_f7_pixels::Tiles,regions);
+  barrier.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+  barrier.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+  barrier.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+  barrier.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
+  vkCmdPipelineBarrier(d.cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&barrier);
+  d.submit();
+  void* mapped=nullptr;
+  vkcheck(vkMapMemory(d.device,sampleMemory,0,ldgf_f7_pixels::Bytes,0,&mapped),
+          "scene SDK generated output sample map");
+  if(!mapped)throw std::runtime_error("scene SDK output sample null mapping");
+  // The native synthetic test primarily asserts VALID GPU layout and
+  // ownership. It does not assert brightness: SDK may intentionally
+  // clear an initial/reset interpolation history frame.
+  const auto* bytes=static_cast<const uint8_t*>(mapped);
+  uint64_t fingerprint=14695981039346656037ull;
+  for(uint32_t i=0;i<ldgf_f7_pixels::Bytes;++i){
+   fingerprint^=bytes[i];fingerprint*=1099511628211ull;
+  }
+  vkUnmapMemory(d.device,sampleMemory);
+  vkDestroyBuffer(d.device,sample,nullptr);
+  vkFreeMemory(d.device,sampleMemory,nullptr);
+  std::cout<<"FSR3_SCENE_PRIVATE_READBACK_PASS count="
+           <<ldgf_f7_pixels::Samples<<" bytes="<<ldgf_f7_pixels::Bytes
+           <<" hash="<<fingerprint
+           <<" validation_errors="<<validationErrors.load()
+           <<" generated_present=0\\n";
+  if(validationErrors.load())
+   throw std::runtime_error("scene SDK generated output Vulkan layout errors");
   // Retire the owned FFX context before inspecting validation results; a
   // reported GPU layout error must not be inflated by false device leaks.
   api->destroy(ctx);ctx=nullptr;
