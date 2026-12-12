@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <limits>
 namespace ldgf_f7_continuous {
-inline constexpr std::uint32_t Slots=3,MaxReports=16384;
+inline constexpr std::uint32_t Slots=3,MaxReports=ldgf_bridge::F7ContinuousCap;
 enum class Result : std::uint8_t {
  Ignored,Accepted,Warmup,GapReset,Duplicate,OutOfOrder,Invalid,
  BadPresent,Backpressure,Stopped
