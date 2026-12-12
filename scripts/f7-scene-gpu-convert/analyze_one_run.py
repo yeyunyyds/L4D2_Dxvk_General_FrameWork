@@ -13,7 +13,7 @@ from pathlib import Path
 def _events(raw: str) -> dict[str, list[dict]]:
     events: dict[str, list[dict]] = {}
     for line in raw.splitlines():
-        match = re.search(r"\b(LDGF_F7_[A-Z_]+)\b", line)
+        match = re.search(r"\b(LDGF_(?:F7|FSR)_[A-Z_]+)\b", line)
         if not match:
             continue
         label = match.group(1)
@@ -157,6 +157,35 @@ def assess(raw: str) -> dict:
         for x in sdk_output)
     result("sdk_generated_output_nontrivial",sdk_nontrivial,
            "Sampled generated pixels are non-black and spatially nonuniform; not proof of visual correctness")
+    quality = ev.get("LDGF_F7_SDK_QUALITY", [])
+    result("paired_generated_source_color",len(quality)==1 and all(
+        _int(x,k)>=0 for x in quality for k in
+        ("output_vs_prev_rgb_abs","output_vs_current_rgb_abs",
+         "prev_vs_current_rgb_abs","source_motion_pixels","alpha_zero",
+         "alpha_opaque","alpha_partial")) and
+        _int(quality[0],"samples")==1600 and
+        _int(quality[0],"compared_source_frames")==2 and
+        sum(_int(quality[0],k) for k in
+            ("alpha_zero","alpha_opaque","alpha_partial"))==1600 and
+        _int(quality[0],"gpu_fence")==1 and
+        _int(quality[0],"generated_present")==0,
+        "Generated frame vs both actual source GPU frames, with a complete alpha histogram")
+    timing=ev.get("LDGF_F7_SDK_TIMING", [])
+    result("sdk_bounded_wall_timing",len(timing)==1 and all(
+        _int(timing[0],k)>=0 for k in
+        ("sdk_frame2_host_wait_us","sdk_frame3_host_wait_us",
+         "gpu_readback_host_wait_us","sdk_and_readback_host_wall_us")) and
+        _int(timing[0],"gpu_timestamp_verified")==0 and
+        _int(timing[0],"generated_present")==0,
+        "Host wall times are measured, not mislabeled as GPU-only timestamps")
+    admission=ev.get("LDGF_FSR_INTEGRATED_GATE", [])
+    result("present_admission_fail_closed",len(admission)==1 and
+        _int(admission[0],"display_authorized")==0 and
+        _int(admission[0],"display_attempted")==0 and
+        _int(admission[0],"game_present_unmodified")==1 and
+        _int(admission[0],"sdk_output_private")==1 and
+        admission[0].get("missing_mask") not in (None,"00000000"),
+        "Generated frames remain private until HUD/world/motion and queue/ticket ownership are certified")
     sdk_dispatch = ev.get("LDGF_F7_SDK_OFFSCREEN", [])
     result("actual_sdk_offscreen_dispatch",len(sdk_dispatch)==1 and any(
            _int(x,"official_fsr3")==1 and _int(x,"private_input_frames")==2 and
@@ -219,12 +248,14 @@ def assess(raw: str) -> dict:
       "two_later_primary_presents","private_scene_color_inputs",
       "private_sdk_opt_in","sdk_context_created","actual_sdk_offscreen_dispatch",
       "sdk_generated_output_gpu_sample","sdk_generated_output_nontrivial",
+      "paired_generated_source_color","sdk_bounded_wall_timing",
+      "present_admission_fail_closed",
       "independent_gpu_color_readback","separate_gpu_consumer_reads",
       "pinned_outputs_retired",
       "no_fatal_faults")
     passed = all(nodes[x]["status"]=="pass" for x in essential)
     return {"single_run_accepted":passed,"nodes":nodes,
-            "warning":"Offline research only: official SDK offscreen only; no HUD separation, dynamic motion, accurate tone mapping, or generated Present."}
+            "warning":"Offline integrated research: SDK output compared against two real sources; HUD/world, dynamic motion, tone mapping, native Present remain unverified and disabled."}
 
 
 def self_test():
@@ -252,6 +283,9 @@ def self_test():
         prefix += f"LDGF_F7_OUTPUT_WINDOW present_uid={100+serial} serial={serial} pinned_outputs=2 remaining={remaining} gpu_fence=1\n"
     prefix += "LDGF_F7_SDK_CREATE_AUDIT stage=ready-for-dispatch create_status=0 vulkan_api=1.3.0 storage_formats_mask=3f\n"
     prefix += "LDGF_F7_SDK_OUTPUT_SAMPLE serial=5 count=1600 bytes=6400 tiles=25 nonblack=1280 alpha_nonzero=1600 distinct_tiles=24 gpu_submitted=1 gpu_fence=1 cpu_readback=1 generated_present=0\n"
+    prefix += "LDGF_F7_SDK_QUALITY serial=5 samples=1600 alpha_zero=1600 alpha_opaque=0 alpha_partial=0 compared_source_frames=2 source_motion_pixels=100 output_vs_prev_rgb_abs=10000 output_vs_current_rgb_abs=11000 prev_vs_current_rgb_abs=12000 gpu_fence=1 generated_present=0\n"
+    prefix += "LDGF_F7_SDK_TIMING sdk_frame2_host_wait_us=3200 sdk_frame3_host_wait_us=3300 gpu_readback_host_wait_us=1500 sdk_and_readback_host_wall_us=8000 gpu_timestamp_verified=0 generated_present=0\n"
+    prefix += "LDGF_FSR_INTEGRATED_GATE generated_pixels=1 missing_mask=00000fdf required_mask=00000fff display_authorized=0 display_attempted=0 game_present_unmodified=1 sdk_output_private=1\n"
     prefix += "LDGF_F7_SDK_OFFSCREEN official_fsr3=1 private_input_frames=2 sdk_dispatches=2 gpu_fences=2 private_output=1 source_snapshots_retired=1 generated_present=0\n"
     prefix += "LDGF_F7_OUTPUT_RETIRE owners_before=2 owners_after=0 gpu_fence=1\n"
     assert assess(prefix)["single_run_accepted"]
@@ -260,6 +294,10 @@ def self_test():
     assert not assess(prefix.replace("color_stable=4", "color_stable=1", 1))["single_run_accepted"]
     assert not assess(prefix.replace("sdk_dispatches=2 gpu_fences=2", "sdk_dispatches=1 gpu_fences=2", 1))["single_run_accepted"]
     assert not assess(prefix.replace("create_status=0", "create_status=-1", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("display_authorized=0", "display_authorized=1", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("alpha_zero=1600", "alpha_zero=100", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("compared_source_frames=2", "compared_source_frames=1", 1))["single_run_accepted"]
+    assert not assess(prefix.replace("gpu_timestamp_verified=0", "gpu_timestamp_verified=1", 1))["single_run_accepted"]
     assert not assess(prefix.replace("nonblack=1280", "nonblack=0", 1))["single_run_accepted"]
     assert not assess(prefix.replace("distinct_tiles=24", "distinct_tiles=0", 1))["single_run_accepted"]
     assert not assess(prefix.replace("bytes=6400 tiles=25", "bytes=0 tiles=25", 1))["single_run_accepted"]
