@@ -4,6 +4,7 @@ on:
     branches: [research/ldgf-fsr3-asteria-source-lease]
     paths:
       - 'tools/host_extension/fsr_asteria_source_copy.h'
+      - 'tools/host_extension/fsr_asteria_source_handoff.h'
       - 'tools/fsr_asteria_source_copy_vulkan_smoke.cpp'
       - 'tools/semantic_vulkan_fixture.h'
       - 'tools/host_extension/fsr_asteria_v2_provider.h'
