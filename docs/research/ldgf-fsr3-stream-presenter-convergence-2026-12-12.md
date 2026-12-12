@@ -109,3 +109,39 @@ Do not re-run the old one-shot 2-frame FFX probe or do separate
 alpha-only, quality-only, or SDK-context-creation game tests. CI must
 handle synthetic stream, reset, image owners, forged tickets, buffer
 barriers and exception paths first.
+
+## CI status update (native Vulkan and ABI)
+
+- [Official FFX stream SDK CI run 48939986340](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48939986340) **success**:
+  `FSR3_NATIVE_STREAM_PASS input_frames=7 distinct_outputs=7
+  history_reset_after_gap=1 retained_until_last_dispatch=1
+  gpu_submission_fences=7 bytes_readback=1792
+  validation_errors=0 generated_present=0`. Legacy two-frame
+  SDK scene smoke also passes. The Windows x64 DLL exposes both old
+  scene/trial ABI exports and the new stream ABI.
+- [Asteria/stream handoff CI run 48940203815](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/48940203815) **success**:
+  actual pinned Asteria 72-byte ticket and 256-byte V2 submission
+  ABI, mock Layer Query/Submit, asynchronous retain/release callbacks,
+  real callback-driven outstanding owner count, independently fenced
+  output lease, reset quarantine and all twelve display gate regressions.
+  The counter is shared-owned so a delayed Layer callback cannot
+  dereference a destroyed Provider counter.
+
+### Specific compatibility work required next
+
+The verified real-game F7 private depth and camera-motion input images
+currently use Vulkan `GENERAL` layout. The pinned Asteria V2
+submission requires `ASTERIA_FG_LAYOUT_SHADER_READ_ONLY`; it does NOT
+accept these raw F7 output layouts unchanged. The direct FFX stream
+accepts `GENERAL` depth/motion instead. The provider route must own
+and validate a layout transition for **leased private images** after
+all prior GPU readers retire, then submit only with a real Layer Acquire
+ticket and proper queue ordering. It must preserve the source owner
+until the Asteria release callback. Asteria's `NO_UI_RESOURCES`
+option does not by itself prove that HUD is separated or that generated
+frames will be visually correct.
+
+None of these offline tests claims a live Asteria module is present in
+L4D2 or that generated Presents already occur. No new field build is
+issued until the upstream Vulkan Layer/Host source and HUD phase
+integration are jointly tested in CI.
