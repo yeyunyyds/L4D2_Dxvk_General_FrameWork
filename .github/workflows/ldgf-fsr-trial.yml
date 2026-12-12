@@ -116,7 +116,7 @@ jobs:
           export VK_DRIVER_FILES="$icd"
           c++ -std=c++17 -O2 -Wno-missing-field-initializers -Itools -I.research/sources/vulkan_headers/include tools/fsr_stream_backend_vulkan_smoke.cpp -lvulkan -ldl -o .research/fsr-backend/native-ldgf-trial/fsr_stream_backend_vulkan_smoke
           timeout 120s .research/fsr-backend/native-ldgf-trial/fsr_stream_backend_vulkan_smoke "$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)" | tee .research/fsr-backend/native-ldgf-trial/stream-smoke.log
-          grep -q 'FSR3_NATIVE_STREAM_PASS input_frames=6 distinct_outputs=6' .research/fsr-backend/native-ldgf-trial/stream-smoke.log
+          grep -q 'FSR3_NATIVE_STREAM_PASS input_frames=7 distinct_outputs=7 history_reset_after_gap=1' .research/fsr-backend/native-ldgf-trial/stream-smoke.log
           grep -q 'validation_errors=0 generated_present=0' .research/fsr-backend/native-ldgf-trial/stream-smoke.log
       - name: Cross-build isolated official LDGF trial DLL
         run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
