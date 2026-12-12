@@ -1,4 +1,4 @@
-LDGF F7 INDEPENDENT GPU OUTPUT CONSUMER, OFFLINE RESEARCH
+LDGF F7 HDR16F-TO-RGBA8 + DEPTH/MOTION GPU INPUT PILOT
 =================================================================
 
 This is an EXPERIMENTAL independent LDGF F7 x86 + x64 Host package.
@@ -21,7 +21,7 @@ be HDR16F, and NO overlay/HUD/near-protection work is performed.
 After the GPU fence AND readback, the converter destroys both borrowed
 SOURCE-image views, leaving R32F and RG32F output allocations alive.
 Two independent GPU output owners remain pinned across the NEXT TWO
-valid primary Presents (source serials 4 and 5). An INDEPENDENT\nVulkan command pool/queue submission reads both pinned depth-motion\npairs on each later Present, fences its 38,400-byte bounded staging\ncopy, and compares the original byte fingerprints. The consumer must\nretire before its source output images. This is NOT FSR SDK dispatch.
+valid primary Presents (source serials 4 and 5). An INDEPENDENT\nVulkan command pool/queue submission reads both pinned depth-motion\npairs PLUS four GPU-derived RGBA8 scene-color images, and fences a\n64,000-byte bounded tile sample. The two initial depth/motion signatures\nmust still match; serial 5 must repeat four color sample fingerprints. The consumer must\nretire before its source output images. This is NOT FSR SDK dispatch.
 This is bounded private ownership only; NOT an SDK consumer lease.
 Reset, lost continuity, or fence timeout fails closed and quarantines
 any potentially in-flight resources. No SDK dispatch or Present injection.
@@ -35,7 +35,7 @@ Expected LDGFHost.log evidence:
  LDGF_F7_OUTPUT_PIN ... seq=2,3 source_views_detached=1
  LDGF_F7_SCENE_COMPLETE ... paired=3 conversions=2
  LDGF_F7_OUTPUT_WINDOW_READY ... pinned_outputs=2
- LDGF_F7_GPU_CONSUME ... serial=4,5 outputs=2 fingerprints_matched=2\n LDGF_F7_OUTPUT_WINDOW ... serial=4,5 remaining=1,0
+ LDGF_F7_SCENE_COLOR_PIN ... seq=2,3 private_rgba8_pair=1\n LDGF_F7_GPU_CONSUME ... serial=4,5 gpu_reads=8 bytes=64000\n LDGF_F7_GPU_CONSUME ... serial=5 color_stable=4\n LDGF_F7_OUTPUT_WINDOW ... serial=4,5 remaining=1,0
  LDGF_F7_OUTPUT_RETIRE ... owners_before=2 owners_after=0
 
 On failure:
@@ -60,3 +60,4 @@ After the experiment, from the extracted research ZIP directory run:
  python Analyze-F7-One-Run.py "path/to/LDGFHost.log" --out F7-One-Run-Report.json
 Share both the JSON and original LDGFHost.log for interpretation.
 No nonzero motion on a stationary scene is not automatically a defect.
+\nIMPORTANT COLOR LIMITATION: F7 scene is HDR16F. This pilot uses Vulkan\nformat-conversion blits into RGBA8, which SATURATE HDR values. It does\nnot reproduce the game's tone mapping, match BGRA8 final Present, or\nprove any HUD/viewmodel separation. It provides actual private native\nSDK-format color IMAGE OWNERSHIP only; SDK dispatch remains DISABLED.\n
