@@ -2,6 +2,7 @@
 #if defined(LDGF_FSR_TRIAL_ENABLED)
 #include "ldgf_fsr_trial_api.h"
 #include "ldgf_fsr_trial_resources.h"
+#include "ldgf_fsr_scene_api.h"
 #endif
 #include "fsr_component_backend.h"
 #include "fsr_compose_spirv.h"
@@ -61,6 +62,9 @@ struct Backend {
 #if defined(LDGF_FSR_TRIAL_ENABLED)
   ldgf_fsr_trial::Gate trialGate;
   bool trialFaulted = false;
+  bool sceneFaulted = false;
+  uint64_t sceneLastFrame = 0;
+  uint32_t sceneDispatches = 0;
   void resetTrial() noexcept {
     // This API only invalidates history for the same living generation.
     // A dispatch failure may leave partially recorded GPU commands; the
@@ -299,6 +303,64 @@ struct Backend {
                          VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
                          nullptr, 1, &x);
   }
+  int sceneDispatch(VkCommandBuffer cmd,const ldgf_fsr_scene::Frame& f) {
+    if(sceneFaulted)
+      throw std::runtime_error("LDGF private SDK scene context poisoned");
+    if(!cmd||f.size!=sizeof(f)||f.version!=ldgf_fsr_scene::Version||
+       f.flags!=ldgf_fsr_scene::Required||f.reserved||
+       !f.frame||f.width!=width||f.height!=height||
+       !f.color||!f.depth||!f.motion||
+       f.color==f.depth||f.color==f.motion||f.depth==f.motion||
+       !std::isfinite(f.frameTimeMs)||f.frameTimeMs<=0.f||
+       f.frameTimeMs>250.f||sceneDispatches>=2||
+       (sceneDispatches>0&&f.frame!=sceneLastFrame+1))
+      throw std::runtime_error("LDGF scene offscreen Vulkan input shape/serial invalid");
+    ldb_camera::Matrix vp{};
+    std::copy(std::begin(f.viewProjection),std::end(f.viewProjection),vp.begin());
+    ldb_fsr::Camera camera{};
+    if(!ldb_fsr::cameraFromViewProjection(vp,.0254f,camera))
+      throw std::runtime_error("LDGF scene camera projection not SDK-compatible");
+    auto external=[&](VkImage img,FfxSurfaceFormat fmt,FfxResourceStates state,
+                       const wchar_t* name) -> FfxResource {
+      FfxResourceDescription description{
+         FFX_RESOURCE_TYPE_TEXTURE2D,fmt,width,height,1,1,
+         FFX_RESOURCE_FLAGS_NONE,FFX_RESOURCE_USAGE_UAV};
+      return ffxGetResourceVK(reinterpret_cast<void*>(img),description,name,state);
+    };
+    // Current F7 RGBA8 comes from a clamping HDR blit; do not claim a
+    // tone-mapped scene, HUD-less image or visibility-certified motion.
+    const auto color=external(f.color,FFX_SURFACE_FORMAT_R8G8B8A8_UNORM,
+                              FFX_RESOURCE_STATE_COMPUTE_READ,
+                              L"LDGF private scene RGBA8 candidate");
+    const auto depth=external(f.depth,FFX_SURFACE_FORMAT_R32_FLOAT,
+                              FFX_RESOURCE_STATE_UNORDERED_ACCESS,
+                              L"LDGF private converted depth");
+    const auto motion=external(f.motion,FFX_SURFACE_FORMAT_R32G32_FLOAT,
+                               FFX_RESOURCE_STATE_UNORDERED_ACCESS,
+                               L"LDGF private camera-only motion");
+    try{
+      // Official FidelityFX optical flow + frame-interpolation dispatch.
+      // This records to a CALLER-owned command buffer, never a Present
+      // and never the L4D2 game backbuffer.
+      sdk->dispatch(cmd,color,depth,motion,images[4].resource,
+                    images[5].resource,images[6].resource,
+                    images[7].resource,images[8].resource,
+                    images[9].resource,f.frame,sceneDispatches==0,
+                    f.frameTimeMs,camera);
+      sceneLastFrame=f.frame;
+      ++sceneDispatches;
+      return int(sceneDispatches);
+    }catch(...){
+      // Failure could leave a partially recorded command buffer.
+      // Caller MUST NOT submit and must quarantine any uncertain GPU work.
+      sceneFaulted=true;
+      throw;
+    }
+  }
+  VkImage sceneOutput()const noexcept {
+    return sceneDispatches&& !sceneFaulted &&images.size()>4?
+      images[4].image:VK_NULL_HANDLE;
+  }
   int dispatch(VkCommandBuffer cmd, const LdbFsrFrame &f) {
     if (f.size != sizeof(f) || f.width != width || f.height != height || !cmd)
       throw std::runtime_error("FSR ABI/extent changed");
@@ -476,6 +538,26 @@ void trialReset(void *context) {
 const ldgf_fsr_trial::Api trialApi{ldgf_fsr_trial::Version,
                                  sizeof(ldgf_fsr_trial::Api),
                                  trialDispatch, trialReset};
+int sceneDispatch(void* context,VkCommandBuffer cmd,
+                  const ldgf_fsr_scene::Frame* frame,
+                  char* message,size_t size) {
+  try {
+    if(!context||!cmd||!frame)
+      throw std::runtime_error("LDGF offscreen SDK dispatch context/frame missing");
+    return static_cast<Backend*>(context)->sceneDispatch(cmd,*frame);
+  }catch(const std::exception& e) {
+    error(message,size,e.what());return -1;
+  }catch(...) {
+    error(message,size,"LDGF offscreen SDK unexpected failure");return -1;
+  }
+}
+VkImage sceneOutput(void* context) {
+  return context?static_cast<Backend*>(context)->sceneOutput():
+    VK_NULL_HANDLE;
+}
+const ldgf_fsr_scene::Api sceneApi{
+  ldgf_fsr_scene::Version,sizeof(ldgf_fsr_scene::Api),
+  sceneDispatch,sceneOutput};
 #endif
 void destroy(void *context) { delete static_cast<Backend *>(context); }
 const LdbFsrApi api{LDB_FSR_API_VERSION, sizeof(LdbFsrApi), create, dispatch,
@@ -494,5 +576,9 @@ extern "C" FSR_EXPORT const LdbFsrApi *LdbFsrGetInterface(uint32_t version) {
 extern "C" FSR_EXPORT const ldgf_fsr_trial::Api *
 LdgfFsrGetTrialInterface(uint32_t version) {
   return version == ldgf_fsr_trial::Version ? &trialApi : nullptr;
+}
+extern "C" FSR_EXPORT const ldgf_fsr_scene::Api *
+LdgfFsrGetSceneInterface(uint32_t version) {
+  return version==ldgf_fsr_scene::Version?&sceneApi:nullptr;
 }
 #endif
