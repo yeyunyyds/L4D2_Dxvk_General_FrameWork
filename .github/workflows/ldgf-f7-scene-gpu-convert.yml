@@ -1,11 +1,18 @@
-name: LDGF F7 HDR scene color and GPU consumer pilot
+name: LDGF F7 private official SDK output pilot
 on:
   push:
-    branches: [research/ldgf-f7-sdk-color]
+    branches: [research/ldgf-f7-private-sdk-dispatch]
     paths:
       - 'tools/host_extension/host.cpp'
       - 'tools/host_extension/fsr_gpu_convert.h'
       - 'tools/host_extension/fsr_gpu_consumer.h'
+      - 'tools/host_extension/fsr_scene_sdk_probe.h'
+      - 'tools/ldgf_fsr_scene_api.h'
+      - 'tools/fsr_backend.cpp'
+      - 'tools/fsr_component_backend.h'
+      - 'scripts/build_fsr_backend.py'
+      - 'scripts/build_fsr_vulkan.py'
+      - 'research/sources.lock.json'
       - 'tools/host_extension/fsr_f7_depth_pixels.h'
       - 'tools/host_extension/fsr_f7_camera_audit.h'
       - 'tools/host_extension/fsr_f7_adjacent_capture.h'
@@ -26,12 +33,47 @@ on:
       - 'docs/research/ldgf-f7-output-lease-2026-12-11.md'
       - 'docs/research/ldgf-f7-gpu-consumer-2026-12-11.md'
       - 'docs/research/ldgf-f7-sdk-color-2026-12-11.md'
+      - 'docs/research/ldgf-f7-private-sdk-dispatch-2026-12-12.md'
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 jobs:
+  sdk-trial-windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install official FidelityFX cross build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libvulkan-dev git python3 glslang-tools spirv-tools mesa-vulkan-drivers vulkan-validationlayers vulkan-tools g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+      - name: Prepare pinned SDK/toolchain and shader tools
+        run: |
+          set -euo pipefail
+          mkdir -p .research/tools/root/usr/bin .research/windows-tools/root/usr/bin
+          for exe in glslangValidator spirv-val; do
+            ln -s "$(command -v "$exe")" ".research/tools/root/usr/bin/$exe"
+          done
+          for exe in x86_64-w64-mingw32-g++-posix x86_64-w64-mingw32-dlltool x86_64-w64-mingw32-as x86_64-w64-mingw32-objdump; do
+            ln -s "$(command -v "$exe")" ".research/windows-tools/root/usr/bin/$exe"
+          done
+      - name: Fetch locked FidelityFX SDK and Vulkan headers
+        run: python3 scripts/prepare_research.py --only fidelityfx vulkan_headers
+      - name: Build pinned official FidelityFX components
+        run: python3 scripts/build_fsr_vulkan.py
+      - name: Compile isolated official FSR3 Windows x64 DLL with direct scene ABI
+        run: |
+          python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
+          file .research/fsr-backend/windows-ldgf-trial/LDGFFsrTrial64.dll
+          .research/windows-tools/root/usr/bin/x86_64-w64-mingw32-objdump -p .research/fsr-backend/windows-ldgf-trial/LDGFFsrTrial64.dll | grep -q LdgfFsrGetSceneInterface
+      - uses: actions/upload-artifact@v4
+        with:
+          name: f7-private-official-fsr3-sdk64
+          path: .research/fsr-backend/windows-ldgf-trial/LDGFFsrTrial64.dll
+          if-no-files-found: error
   f7-host-once:
+    needs: sdk-trial-windows
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -81,15 +123,19 @@ jobs:
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_CAMERA_CONFIG schema=1 compiled=1 enabled=1' -Quiet)){throw 'F7 camera INI not enabled'}
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_ADJACENT_CONFIG schema=1 enabled=1' -Quiet)){throw 'F7 adjacent motion INI not enabled'}
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_F7_SCENE_GPU_CONFIG schema=1 enabled=1' -Quiet)){throw 'F7 scene-only GPU convert INI not enabled'}
+      - uses: actions/download-artifact@v4
+        with:
+          name: f7-private-official-fsr3-sdk64
+          path: build/sdk-input
       - name: Verify one-run multi-gate log report parser
         run: python scripts/f7-scene-gpu-convert/analyze_one_run.py --self-test
       - name: Assemble independent LDGF scene-only GPU research ZIP
         shell: pwsh
         run: |
-          python scripts/f7-scene-gpu-convert/package.py --plugin build/f7-x86/Release/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/f7-x86/_deps/minhook-src/LICENSE.txt --out build/LDGF-F7-SDK-Color-ONE-ZIP.zip
+          python scripts/f7-scene-gpu-convert/package.py --plugin build/f7-x86/Release/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --sdk build/sdk-input/LDGFFsrTrial64.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/f7-x86/_deps/minhook-src/LICENSE.txt --out build/LDGF-F7-Private-SDK-ONE-ZIP.zip
           if($LASTEXITCODE -ne 0){throw 'F7 GPU archive validation failed'}
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-F7-SDK-Color-ONE-ZIP
-          path: build/LDGF-F7-SDK-Color-ONE-ZIP.zip
+          name: LDGF-F7-Private-SDK-ONE-ZIP
+          path: build/LDGF-F7-Private-SDK-ONE-ZIP.zip
           if-no-files-found: error
