@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           mkdir -p build/live-handoff
           for test in live_handoff integrated_gate quality_stats presenter_ticket_bridge; do
-            g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 "tests/semantic_fsr_${test}_cases.cpp" -o "build/live-handoff/${test}"
+            g++ -std=c++17 -D__stdcall= -Wall -Wextra -Werror -pedantic -O2 "tests/semantic_fsr_${test}_cases.cpp" -o "build/live-handoff/${test}"
             "build/live-handoff/${test}"
           done
       - name: Run previous comprehensive field-log acceptance contract
