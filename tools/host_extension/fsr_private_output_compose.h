@@ -216,7 +216,7 @@ public:
    auto& x=tiles[t];
    x.bufferOffset=offset+VkDeviceSize(t)*64u*4u;
    x.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-   const auto ofs=[](uint32_t extent,uint32_t cell) -> int32_t {
+   const auto ofs=[=](uint32_t extent,uint32_t cell) -> int32_t {
     const uint32_t center=extent*(cell+1u)/(Grid+1u);
     const uint32_t start=center>Tile/2u?center-Tile/2u:0u;
     return static_cast<int32_t>(start+Tile<=extent?start:extent-Tile);
