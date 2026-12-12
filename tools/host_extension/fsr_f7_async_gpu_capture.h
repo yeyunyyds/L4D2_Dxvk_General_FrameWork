@@ -347,21 +347,29 @@ public:
  // Full private, same-device source pair while the CURRENT Host
  // Present is still pending. Preserve its false presentConfirmed bit;
  // neither this receipt nor a converter output is an FFX submission.
- bool pairBeforePresent(const EarlyProbe& probe,Pair& out)const noexcept{
+ bool pairBeforePresent(const EarlyProbe& probe,IDirect3DDevice9* d,
+                        Pair& out)const noexcept{
   out={};
-  if(disabled_||!probe.adjacentPairCandidate||!probe.ticketPairCandidate||
+  const bool queued=probe.status==EarlyStatus::Queued&&
+     probe.gpuOrderedPairCandidate;
+  const bool fenced=probe.status==EarlyStatus::Fenced&&
+     probe.adjacentPairCandidate;
+  if(disabled_||(!queued&&!fenced)||!probe.ticketPairCandidate||
      waitingSlot_>=Slots||waitingSlot_!=probe.slot||
-     waitingUid_!=probe.presentUid)return false;
+     waitingUid_!=probe.presentUid||!d)return false;
   const auto& current=entries_[waitingSlot_];
   if(current.stage!=Stage::AwaitPresent||!current.owner||
      current.receipt.serial!=probe.serial||
      current.receipt.presentConfirmed||
-     !current.receipt.gpuFenced||!current.receipt.sourceReturnFenced)
-   return false;
-  const auto gpu=current.owner->resources();
+     (queued&&!current.owner->asyncQueued(d))||
+     (fenced&&(!current.receipt.gpuFenced||
+               !current.receipt.sourceReturnFenced)))return false;
+  const auto gpu=queued?current.owner->orderedResources(d):
+                          current.owner->resources();
   for(uint32_t i=0;i<Slots;++i){
    const auto& prior=entries_[i];
    if(i==waitingSlot_||prior.stage!=Stage::Ready||!prior.owner||
+      !prior.owner->nativeMatches(d)||
       prior.receipt.serial!=probe.previousSerial)continue;
    const auto old=prior.owner->resources();
    const bool same=old.device&&old.device==gpu.device&&
@@ -372,9 +380,10 @@ public:
    const bool readyOld=old.complete&&old.color&&old.depth&&
       old.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
       old.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-   const bool readyCurrent=gpu.complete&&gpu.color&&gpu.depth&&
+   const bool readyCurrent=gpu.color&&gpu.depth&&
       gpu.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
-      gpu.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+      gpu.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+      (queued?!gpu.complete:gpu.complete);
    const bool distinct=old.color!=old.depth&&
       gpu.color!=gpu.depth&&old.color!=gpu.color&&
       old.depth!=gpu.depth&&old.color!=gpu.depth&&
@@ -395,16 +404,32 @@ public:
     z.exactlyRequeried=x.exactTicketRequeried;
     z.ticket=x.observedTicket;return z;
    };
-   if(ldgf_c03_private_convert::assess(
-      toFenced(prior.receipt),toFenced(current.receipt),
-      toTicket(prior.receipt),toTicket(current.receipt),
-      probe.presentUid,readyOld,readyCurrent,same,distinct)!=
-       ldgf_c03_private_convert::Decision::PrivateOnly)continue;
+   const auto toClaim=[](const Receipt& x){
+    ldgf_c03_gpu_ordered::Claim z{};
+    z.generation=x.generation;z.epoch=x.sourceEpoch;
+    z.stageUid=x.stageUid;z.presentUid=x.presentUid;
+    z.serial=x.serial;z.presented=x.presentConfirmed;
+    z.copyFenced=x.gpuFenced;z.returnFenced=x.sourceReturnFenced;
+    z.copySubmitted=x.gpuCopyQueued;
+    z.returnMarkerSubmitted=x.sourceReturnMarkerQueued;return z;
+   };
+   const bool evidence=queued?
+      ldgf_c03_gpu_ordered::assess(
+       toClaim(prior.receipt),toClaim(current.receipt),
+       toTicket(prior.receipt),toTicket(current.receipt),
+       probe.presentUid,same,distinct,readyOld&&readyCurrent)==
+        ldgf_c03_gpu_ordered::Decision::PrivateQueueOnly:
+      ldgf_c03_private_convert::assess(
+       toFenced(prior.receipt),toFenced(current.receipt),
+       toTicket(prior.receipt),toTicket(current.receipt),
+       probe.presentUid,readyOld,readyCurrent,same,distinct)==
+        ldgf_c03_private_convert::Decision::PrivateOnly;
+   if(!evidence)continue;
    out.previous=prior.receipt;out.current=current.receipt;
    out.previousGpu=old;out.currentGpu=gpu;
    out.currentPrePresentQualified=true;
    out.privateEarlyConversion=true;
-   // The ordinary after-Present GPU-pair decision remains Missing.
+   out.currentGpuOrderedQueued=queued;
    return true;
   }
   return false;
@@ -428,8 +453,11 @@ public:
      c.receipt.serial!=p.current.serial||
      a.receipt.generation!=p.previous.generation||
      c.receipt.generation!=p.current.generation||
-     !a.receipt.gpuFenced||!c.receipt.gpuFenced||
-     !a.receipt.sourceReturnFenced||!c.receipt.sourceReturnFenced||
+     !a.receipt.gpuFenced||!a.receipt.sourceReturnFenced||
+     !(p.currentGpuOrderedQueued?
+       (c.receipt.gpuCopyQueued&&c.receipt.sourceReturnMarkerQueued&&
+        !c.receipt.gpuFenced&&!c.receipt.sourceReturnFenced):
+       (c.receipt.gpuFenced&&c.receipt.sourceReturnFenced))||
      a.gpuConsumers==UINT32_MAX)return false;
   ++a.gpuConsumers;++c.gpuConsumers;return true;
  }
