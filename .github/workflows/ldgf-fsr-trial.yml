@@ -1,7 +1,7 @@
 name: LDGF isolated official FSR3 trial build
 on:
   push:
-    branches: [research/source-semantic-fg, research/ldgf-f7-private-sdk-dispatch]
+    branches: [research/source-semantic-fg, research/ldgf-f7-private-sdk-dispatch, research/ldgf-f7-sdk-output-readback]
     paths:
       - 'tools/ldgf_fsr_trial_*.h'
       - 'tools/ldgf_fsr_scene_api.h'
@@ -102,6 +102,7 @@ jobs:
           c++ -std=c++17 -O2 -Wno-missing-field-initializers -Itools -I.research/sources/vulkan_headers/include tools/fsr_scene_backend_vulkan_smoke.cpp -lvulkan -ldl -o .research/fsr-backend/native-ldgf-trial/fsr_scene_backend_vulkan_smoke
           timeout 120s .research/fsr-backend/native-ldgf-trial/fsr_scene_backend_vulkan_smoke "$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)" | tee .research/fsr-backend/native-ldgf-trial/scene-smoke.log
           grep -q 'FSR3_SCENE_PRIVATE_DISPATCH_PASS' .research/fsr-backend/native-ldgf-trial/scene-smoke.log
+          grep -q 'FSR3_SCENE_PRIVATE_READBACK_PASS' .research/fsr-backend/native-ldgf-trial/scene-smoke.log
       - name: Cross-build isolated official LDGF trial DLL
         run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
       - name: Verify PE64 DLL and distinct experimental exports
