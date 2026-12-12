@@ -1747,23 +1747,22 @@ void WINAPI onEvent(const ldb_host::Event* e){
         s->f7StreamConverter->retire(item.outputSlot,output.currentSerial);
       const bool sourceReleased=outputRetired&&
         s->f7AsyncGpu->releasePair(item.sources);
-      const bool olderRetired=sourceReleased&&
-        s->f7AsyncGpu->retire(item.sources.previous.slot,
-                             item.sources.previous.generation,
-                             item.sources.previous.serial);
-      if(!sourceReleased||!olderRetired)s->f7StreamDisabled=true;
+      const uint32_t oldOwnersRetired=sourceReleased?
+        s->f7AsyncGpu->retireUnreferencedBefore(
+           s->f7StreamLastSubmittedSerial):0u;
+      if(!sourceReleased)s->f7StreamDisabled=true;
       if(item.sources.current.serial<=8u||
           item.sources.current.serial%128u==0u||
           s->f7StreamDisabled)
        std::fprintf(logFile,
-        "LDGF_F7_STREAM_CONVERTER_READY schema=1 device=%u generation=%u old_serial=%llu current_serial=%llu output_slot=%u r32_depth=%u rg32_motion=%u gpu_fence=%u output_retired=%u source_pair_released=%u old_snapshot_retired=%u projection_verified=0 dynamic_motion_verified=0 world_verified=0 hud_verified=0 sdk_dispatch=0 generated_present=0\n",
+        "LDGF_F7_STREAM_CONVERTER_READY schema=1 device=%u generation=%u old_serial=%llu current_serial=%llu output_slot=%u r32_depth=%u rg32_motion=%u gpu_fence=%u output_retired=%u source_pair_released=%u old_snapshots_retired=%u projection_verified=0 dynamic_motion_verified=0 world_verified=0 hud_verified=0 sdk_dispatch=0 generated_present=0\n",
         s->id,item.sources.current.generation,
         static_cast<unsigned long long>(item.sources.previous.serial),
         static_cast<unsigned long long>(item.sources.current.serial),
         item.outputSlot,unsigned(output.currentDepth!=VK_NULL_HANDLE),
         unsigned(output.motion!=VK_NULL_HANDLE),
         unsigned(output.fenceComplete),unsigned(outputRetired),
-        unsigned(sourceReleased),unsigned(olderRetired));
+        unsigned(sourceReleased),unsigned(oldOwnersRetired));
       if(!s->f7StreamDisabled)item={};
      }
     }
