@@ -1,0 +1,35 @@
+name: LDGF FSR3 continuous present handoff contract
+on:
+  push:
+    branches: [research/ldgf-fsr3-live-handoff]
+    paths:
+      - 'tools/host_extension/fsr_live_handoff.h'
+      - 'tools/host_extension/fsr_integrated_gate.h'
+      - 'tests/semantic_fsr_live_handoff_cases.cpp'
+      - 'tests/semantic_fsr_integrated_gate_cases.cpp'
+      - 'tests/semantic_fsr_quality_stats_cases.cpp'
+      - 'tools/host_extension/fsr_quality_stats.h'
+      - 'docs/research/ldgf-fsr3-live-handoff-2026-12-12.md'
+      - '.github/workflows/ldgf-fsr3-live-handoff-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ldgf-fsr3-live-handoff-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ownership-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify continuous source serial, three-slot GPU and presenter ownership
+        run: |
+          set -euo pipefail
+          mkdir -p build/live-handoff
+          for test in live_handoff integrated_gate quality_stats; do
+            g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 "tests/semantic_fsr_${test}_cases.cpp" -o "build/live-handoff/${test}"
+            "build/live-handoff/${test}"
+          done
+      - name: Run previous comprehensive field-log acceptance contract
+        run: python3 scripts/f7-scene-gpu-convert/analyze_one_run.py --self-test
