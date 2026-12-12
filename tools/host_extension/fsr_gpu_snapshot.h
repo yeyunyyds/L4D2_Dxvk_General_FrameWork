@@ -344,7 +344,7 @@ public:
   return d&&asyncStarted&&asyncReturnSubmitted&&pending&&!completed&&
     !asyncFaulted&&fence&&asyncReturnFence&&device&&queue&&
     privateColor.image&&privateDepth.image&&
-    colorPin.valid()&&depthPin.valid()&&nativeMatches(d);
+    colorPin.retained()&&depthPin.retained()&&nativeMatches(d);
  }
  Resources orderedResources(IDirect3DDevice9* d)const noexcept{
   if(!asyncQueued(d))return {};
