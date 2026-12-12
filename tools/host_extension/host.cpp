@@ -1703,6 +1703,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
          trial.sampleAlpha,trial.sampleDistinctTiles,
          static_cast<unsigned long long>(trial.sampleHash));
         std::fprintf(logFile,
+         "LDGF_F7_PRIVATE_COMPOSE schema=1 device=%u generation=%u present_uid=%u serial=%llu full_resolution_compute=%u private_rgba8=1 sampled_pixels=%u sampled_rgba_matches_generated=%u sampled_alpha_opaque=%u sampled_hash=%016llx gpu_fence=1 source_sdk_output_preserved=1 display_tonemap_verified=0 hud_verified=0 game_present_modified=0\n",
+         s->id,s->generation,e->uid,
+         static_cast<unsigned long long>(receipt.producerSerial),
+         unsigned(trial.fullResPrivateCompositor),
+         trial.composedSamplePixels,trial.composedRgbMatches,
+         trial.composedAlphaOpaque,
+         static_cast<unsigned long long>(trial.composedHash));
+        std::fprintf(logFile,
          "LDGF_F7_SDK_QUALITY schema=1 device=%u generation=%u present_uid=%u serial=%llu samples=%u alpha_zero=%u alpha_opaque=%u alpha_partial=%u channel_r_min=%u channel_r_max=%u channel_g_min=%u channel_g_max=%u channel_b_min=%u channel_b_max=%u source_motion_pixels=%u output_vs_prev_rgb_abs=%llu output_vs_current_rgb_abs=%llu prev_vs_current_rgb_abs=%llu compared_source_frames=2 gpu_fence=1 hdr_tonemap_verified=0 hud_verified=0 visual_quality_certified=0 generated_present=0\n",
          s->id,s->generation,e->uid,
          static_cast<unsigned long long>(receipt.producerSerial),
