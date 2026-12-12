@@ -6,6 +6,7 @@
 // Output: private SDK-owned VkImage, never shared with the game's swapchain.
 #include "fsr_gpu_convert.h"
 #include "fsr_quality_stats.h"
+#include "fsr_private_output_compose.h"
 #include "../fsr_backend_api.h"
 #include "../ldgf_fsr_scene_api.h"
 #include "../../integration/ldb/fsr_camera.h"
@@ -28,6 +29,10 @@ struct Receipt {
  uint64_t sampleHash=0;
  bool sampleSubmitted=false,sampleFenced=false,sampleReadback=false;
  ldgf_fsr_quality::Stats compared{};
+ uint32_t composedSamplePixels=0,composedAlphaOpaque=0,
+          composedRgbMatches=0;
+ uint64_t composedHash=14695981039346656037ull;
+ bool fullResPrivateCompositor=false;
  uint32_t sdkFrame2WallUs=0,sdkFrame3WallUs=0,sampleWallUs=0,contextWallUs=0;
 };
 struct DeviceAudit {
@@ -43,6 +48,8 @@ struct DeviceAudit {
 class Probe {
  ldgf_depth::Ref<ID3D9VkInteropDevice> interop;
  VkDevice device{};VkPhysicalDevice physical{};VkQueue queue{};
+ VkInstance nativeInstance{};
+ ldgf_fsr_private_compose::Candidate* composed=nullptr;
  uint32_t family=0;
  HMODULE dll{};
  const LdbFsrApi* legacy{};
@@ -95,6 +102,7 @@ class Probe {
   audit_.stage="dxvk-interop-handles";
   VkInstance instance{};
   interop->GetVulkanHandles(&instance,&physical,&device);
+  nativeInstance=instance;
   interop->GetSubmissionQueue(&queue,nullptr,&family);
   ldgf_depth::require(instance&&physical&&device==a.device&&queue==a.queue,
                       "F7 SDK Vulkan device/queue mismatch");
@@ -237,10 +245,12 @@ class Probe {
   VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   ldgf_depth::check(vkCreateFence(device,&fi,nullptr,&fence),
                     "F7 SDK create fence");
+  // Four matching 25 x 8x8 RGBA8 samples: generated, sources 2/3
+  // and full-resolution privately normalized output.
   // Three matching 25 x 8x8 RGBA8 samples: generated and both scene
   // source colors. No full-frame CPU export or game Present access.
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=3u*ldgf_f7_pixels::Bytes;
+  bi.size=4u*ldgf_f7_pixels::Bytes;
   bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
   bi.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
   ldgf_depth::check(vkCreateBuffer(device,&bi,nullptr,&sampleBuffer),
@@ -327,6 +337,11 @@ class Probe {
    previous.currentColor!=current.currentColor&&
    previous.device==device&&current.device==device,
    "F7 SDK output sampler requires fenced private SDK image");
+  ldgf_depth::require(!composed,
+                      "F7 private compositor must be single-shot");
+  composed=new ldgf_fsr_private_compose::Candidate;
+  composed->init(nativeInstance,physical,device,output,
+                 auditWidth,auditHeight);
   ldgf_depth::check(vkResetCommandPool(device,pool,0),
                     "F7 SDK output sampler reset pool");
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -394,6 +409,9 @@ class Probe {
   }
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,2,sources);
+  // Full-frame RGBA output with alpha normalized to opaque, still
+  // PRIVATE. Read the same 25 pixels after the compute shader writes.
+  composed->recordAndCopy(cmd,sampleBuffer,3u*ldgf_f7_pixels::Bytes);
   ldgf_depth::check(vkEndCommandBuffer(cmd),
                     "F7 SDK output sampler command end");
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -409,7 +427,7 @@ class Probe {
   pending=false;r.sampleFenced=true;
   void* raw=nullptr;
   ldgf_depth::check(vkMapMemory(device,sampleMemory,0,
-                    3u*ldgf_f7_pixels::Bytes,0,&raw),
+                    4u*ldgf_f7_pixels::Bytes,0,&raw),
                     "F7 SDK output sample map");
   ldgf_depth::require(raw!=nullptr,
                       "F7 SDK output sample map returned null");
@@ -436,6 +454,20 @@ class Probe {
   r.compared=ldgf_fsr_quality::analyze(pixels,
    pixels+ldgf_f7_pixels::Bytes,
    pixels+2u*ldgf_f7_pixels::Bytes,ldgf_f7_pixels::Bytes);
+  const auto* opaque=pixels+3u*ldgf_f7_pixels::Bytes;
+  for(uint32_t i=0;i<ldgf_f7_pixels::Samples;++i){
+   const uint32_t off=i*4u;
+   if(opaque[off]==pixels[off]&&
+      opaque[off+1]==pixels[off+1]&&
+      opaque[off+2]==pixels[off+2])++r.composedRgbMatches;
+   if(opaque[off+3]==255u)++r.composedAlphaOpaque;
+   for(unsigned c=0;c<4;++c){
+    r.composedHash^=opaque[off+c];
+    r.composedHash*=1099511628211ull;
+   }
+  }
+  r.composedSamplePixels=ldgf_f7_pixels::Samples;
+  r.fullResPrivateCompositor=(composed->image()!=VK_NULL_HANDLE);
   vkUnmapMemory(device,sampleMemory);
   ldgf_depth::check(vkResetFences(device,1,&fence),
                     "F7 SDK output sampler reset fence");
@@ -446,6 +478,7 @@ public:
  Probe& operator=(const Probe&)=delete;
  ~Probe(){
   if(pending)return; // Quarantine owner & dependent DLL on uncertain GPU work.
+  delete composed;composed=nullptr; // GPU child before SDK image owner
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
   if(sampleBuffer&&vkDestroyBuffer)
    vkDestroyBuffer(device,sampleBuffer,nullptr);
