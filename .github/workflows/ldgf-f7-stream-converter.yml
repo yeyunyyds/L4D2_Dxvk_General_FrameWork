@@ -69,6 +69,11 @@ jobs:
           timeout 90s build/f7-async-native/stream-converter build/f7-async-native/f7-camera.spv | tee build/f7-async-native/stream.log
           grep -q 'LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6 resident_slots=3 reused=3' build/f7-async-native/stream.log
           grep -q 'validation_errors=0' build/f7-async-native/stream.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldgf-f7-camera-current-source-spv
+          path: build/f7-async-native/f7-camera.spv
+          if-no-files-found: error
   producer-and-host:
     runs-on: windows-2022
     timeout-minutes: 25
@@ -106,8 +111,12 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'F7 producer configure failed'}
           cmake --build build/f7-cont-x86 --config Release --target LDGFF7Stage --parallel
           if($LASTEXITCODE -ne 0){throw 'F7 producer compile failed'}
-      - name: Prepare exact pinned Host GPU headers and compute shader
-        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - uses: actions/download-artifact@v4
+        with:
+          name: ldgf-f7-camera-current-source-spv
+          path: build/host-deps
+      - name: Embed EXACT current camera shader verified in native Vulkan fixture
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/f7-camera.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
       - name: Build actual x64 Host callback consumer plus new long-stream fixture
         shell: pwsh
         run: |
