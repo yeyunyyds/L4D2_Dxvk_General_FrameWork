@@ -1688,8 +1688,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
         const auto trial=s->f7SdkProbe->run(e->device,module,first,second);
         s->f7SdkProbe->logAudit(logFile,s->id,s->generation,e->uid);
         ldgf_depth::require(trial.contextCreated&&trial.hadOutput&&
-         trial.dispatched==2u&&trial.fenced==2u&&trial.privateOutput,
-         "F7 SDK private output/fence incomplete");
+         trial.dispatched==2u&&trial.fenced==2u&&trial.privateOutput&&
+         trial.sampleSubmitted&&trial.sampleFenced&&trial.sampleReadback&&
+         trial.sampleBytes==ldgf_f7_pixels::Bytes&&
+         trial.samplePixels==ldgf_f7_pixels::Samples,
+         "F7 SDK private output sparse GPU readback incomplete");
+        std::fprintf(logFile,
+         "LDGF_F7_SDK_OUTPUT_SAMPLE schema=1 device=%u generation=%u present_uid=%u serial=%llu source=official_ffx_interpolation_private_output format=rgba8_unorm count=%u bytes=%u tiles=25 tile_size=8 nonblack=%u alpha_nonzero=%u distinct_tiles=%u fnv64=%016llx gpu_submitted=1 gpu_fence=1 cpu_readback=1 full_image_verified=0 hdr_tonemap_verified=0 hud_verified=0 generated_present=0\n",
+         s->id,s->generation,e->uid,
+         static_cast<unsigned long long>(receipt.producerSerial),
+         trial.samplePixels,trial.sampleBytes,trial.sampleNonblack,
+         trial.sampleAlpha,trial.sampleDistinctTiles,
+         static_cast<unsigned long long>(trial.sampleHash));
         std::fprintf(logFile,
          "LDGF_F7_SDK_OFFSCREEN schema=1 device=%u generation=%u present_uid=%u serial=%llu official_fsr3=1 private_input_frames=2 sdk_dispatches=%u gpu_fences=%u private_output=1 source_snapshots_retired=1 hdr_clamped_color=1 camera_only_motion=1 hud_verified=0 tone_map_verified=0 generated_present=0\n",
          s->id,s->generation,e->uid,
