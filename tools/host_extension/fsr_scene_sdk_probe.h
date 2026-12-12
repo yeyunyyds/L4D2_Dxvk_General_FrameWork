@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// One-shot *offline* real FidelityFX SDK GPU recording/submission pilot.
+// No game swapchain Present, HUD injection, UI mask, or visual truth claim.
+// Input: two private, source-detached F7 RGBA8/R32F/RG32F GPU image owners.
+// Output: private SDK-owned VkImage, never shared with the game's swapchain.
+#include "fsr_gpu_convert.h"
+#include "../fsr_backend_api.h"
+#include "../ldgf_fsr_scene_api.h"
+#include <windows.h>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <stdexcept>
+
+namespace ldgf_f7_sdk {
+using Outputs=ldgf_fsr_convert::Converter::PrivateOutputs;
+struct Receipt {
+ uint32_t dispatched=0,fenced=0;
+ VkImage privateOutput{};
+ bool contextCreated=false,hadOutput=false;
+};
+class Probe {
+ ldgf_depth::Ref<ID3D9VkInteropDevice> interop;
+ VkDevice device{};VkPhysicalDevice physical{};VkQueue queue{};
+ uint32_t family=0;
+ HMODULE dll{};
+ const LdbFsrApi* legacy{};
+ const ldgf_fsr_scene::Api* scene{};
+ void* backend{};
+ VkCommandPool pool{};
+ VkCommandBuffer cmd{};
+ VkFence fence{};
+ bool pending=false;
+#define F7SDK_FN(name) PFN_##name name=nullptr
+ F7SDK_FN(vkCreateCommandPool);F7SDK_FN(vkDestroyCommandPool);
+ F7SDK_FN(vkAllocateCommandBuffers);F7SDK_FN(vkResetCommandPool);
+ F7SDK_FN(vkBeginCommandBuffer);F7SDK_FN(vkEndCommandBuffer);
+ F7SDK_FN(vkCreateFence);F7SDK_FN(vkDestroyFence);
+ F7SDK_FN(vkResetFences);F7SDK_FN(vkWaitForFences);
+ F7SDK_FN(vkGetFenceStatus);F7SDK_FN(vkQueueSubmit);
+#undef F7SDK_FN
+ static bool eligible(const Outputs& x) noexcept {
+  return x.device&&x.queue&&x.width>=64&&x.height>=64&&
+   x.fenceComplete&&x.historyUsed&&x.sceneColorsConverted&&
+   x.currentColor&&x.currentDepth&&x.motion&&
+   x.sceneColorFormat==VK_FORMAT_R8G8B8A8_UNORM&&
+   x.sceneColorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+   x.convertedDepthLayout==VK_IMAGE_LAYOUT_GENERAL&&
+   x.motionLayout==VK_IMAGE_LAYOUT_GENERAL&&
+   x.currentColor!=x.currentDepth&&x.currentColor!=x.motion&&
+   x.currentDepth!=x.motion;
+ }
+ void start(IDirect3DDevice9* d,HMODULE hostModule,
+            const Outputs& a,const Outputs& b) {
+  ldgf_depth::require(d&&hostModule&&eligible(a)&&eligible(b)&&
+   a.device==b.device&&a.queue==b.queue&&
+   a.width==b.width&&a.height==b.height&&
+   a.currentDepth!=b.currentDepth&&a.motion!=b.motion&&
+   a.currentColor!=b.currentColor,
+   "F7 SDK trial missing two valid native private GPU frames");
+  ldgf_depth::require(SUCCEEDED(d->QueryInterface(
+   __uuidof(ID3D9VkInteropDevice),reinterpret_cast<void**>(interop.put())))
+   &&interop.p,"F7 SDK DXVK interop missing");
+  VkInstance instance{};
+  interop->GetVulkanHandles(&instance,&physical,&device);
+  interop->GetSubmissionQueue(&queue,nullptr,&family);
+  ldgf_depth::require(instance&&physical&&device==a.device&&queue==a.queue,
+                      "F7 SDK Vulkan device/queue mismatch");
+  wchar_t path[32768]{};
+  const DWORD n=GetModuleFileNameW(hostModule,path,32768);
+  ldgf_depth::require(n&&n<32768,"F7 SDK Host module path missing");
+  wchar_t* slash=wcsrchr(path,L'\\');
+  ldgf_depth::require(slash!=nullptr,"F7 SDK Host directory unavailable");
+  ldgf_depth::require(wcscpy_s(slash+1,32768-static_cast<size_t>(
+   slash+1-path),L"LDGFFsrTrial64.dll")==0,
+   "F7 SDK DLL name too long");
+  dll=LoadLibraryExW(path,nullptr,
+                     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|
+                     LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+  ldgf_depth::require(dll!=nullptr,"F7 SDK trial DLL load failed");
+  auto getLegacy=reinterpret_cast<LdbFsrGetApi>(
+   GetProcAddress(dll,"LdbFsrGetInterface"));
+  auto getScene=reinterpret_cast<ldgf_fsr_scene::GetApi>(
+   GetProcAddress(dll,"LdgfFsrGetSceneInterface"));
+  ldgf_depth::require(getLegacy&&getScene,"F7 SDK private scene ABI missing");
+  legacy=getLegacy(LDB_FSR_API_VERSION);
+  scene=getScene(ldgf_fsr_scene::Version);
+  ldgf_depth::require(legacy&&legacy->size==sizeof(LdbFsrApi)&&
+   legacy->version==LDB_FSR_API_VERSION&&legacy->create&&legacy->destroy&&
+   scene&&scene->size==sizeof(ldgf_fsr_scene::Api)&&
+   scene->version==ldgf_fsr_scene::Version&&scene->dispatch&&
+   scene->outputImage,"F7 SDK private scene ABI mismatch");
+  char error[512]{};
+  ldgf_depth::require(legacy->create(device,physical,a.width,a.height,
+                                     &backend,error,sizeof(error))==0&&backend,
+                      error[0]?error:"F7 SDK create context failed");
+  auto vulkan=GetModuleHandleW(L"vulkan-1.dll");
+  ldgf_depth::require(vulkan!=nullptr,"F7 SDK Vulkan loader missing");
+  const auto gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+   GetProcAddress(vulkan,"vkGetInstanceProcAddr"));
+  ldgf_depth::require(gipa!=nullptr,"F7 SDK Vulkan instance dispatch missing");
+  const auto gdpa=reinterpret_cast<PFN_vkGetDeviceProcAddr>(
+   gipa(instance,"vkGetDeviceProcAddr"));
+  ldgf_depth::require(gdpa!=nullptr,"F7 SDK Vulkan device dispatch missing");
+#define F7SDK_LOAD(name) name=reinterpret_cast<PFN_##name>(gdpa(device,#name));ldgf_depth::require(name!=nullptr,"F7 SDK missing "#name)
+  F7SDK_LOAD(vkCreateCommandPool);F7SDK_LOAD(vkDestroyCommandPool);
+  F7SDK_LOAD(vkAllocateCommandBuffers);F7SDK_LOAD(vkResetCommandPool);
+  F7SDK_LOAD(vkBeginCommandBuffer);F7SDK_LOAD(vkEndCommandBuffer);
+  F7SDK_LOAD(vkCreateFence);F7SDK_LOAD(vkDestroyFence);
+  F7SDK_LOAD(vkResetFences);F7SDK_LOAD(vkWaitForFences);
+  F7SDK_LOAD(vkGetFenceStatus);F7SDK_LOAD(vkQueueSubmit);
+#undef F7SDK_LOAD
+  VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  poolInfo.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+  poolInfo.queueFamilyIndex=family;
+  ldgf_depth::check(vkCreateCommandPool(device,&poolInfo,nullptr,&pool),
+                    "F7 SDK create command pool");
+  VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  ai.commandPool=pool;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  ai.commandBufferCount=1;
+  ldgf_depth::check(vkAllocateCommandBuffers(device,&ai,&cmd),
+                    "F7 SDK command buffer");
+  VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  ldgf_depth::check(vkCreateFence(device,&fi,nullptr,&fence),
+                    "F7 SDK create fence");
+ }
+ void one(const Outputs& x,uint64_t serial,Receipt& result) {
+  ldgf_depth::check(vkResetCommandPool(device,pool,0),
+                    "F7 SDK reset command pool");
+  VkCommandBufferBeginInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  ci.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  ldgf_depth::check(vkBeginCommandBuffer(cmd,&ci),"F7 SDK begin recording");
+  ldgf_fsr_scene::Frame f{};
+  f.width=x.width;f.height=x.height;f.frame=serial;
+  f.flags=ldgf_fsr_scene::Required;
+  f.color=x.currentColor;f.depth=x.currentDepth;f.motion=x.motion;
+  std::memcpy(f.viewProjection,x.sceneViewProjection.data(),
+              sizeof(f.viewProjection));
+  // A diagnostic fixed interval, not authenticated game frame timing.
+  f.frameTimeMs=16.6667f;
+  char error[512]{};
+  const int outcome=scene->dispatch(backend,cmd,&f,error,sizeof(error));
+  ldgf_depth::require(outcome>0,error[0]?error:
+                      "F7 SDK private scene record refused");
+  ldgf_depth::check(vkEndCommandBuffer(cmd),"F7 SDK end recording");
+  VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  submit.commandBufferCount=1;submit.pCommandBuffers=&cmd;
+  interop->LockSubmissionQueue();
+  pending=true; // Unknown submit outcome is quarantined.
+  const VkResult status=vkQueueSubmit(queue,1,&submit,fence);
+  interop->ReleaseSubmissionQueue();
+  ldgf_depth::check(status,"F7 SDK queue submission failed");
+  ldgf_depth::check(vkWaitForFences(device,1,&fence,VK_TRUE,500000000ull),
+                    "F7 SDK queue submission fence timeout");
+  pending=false;
+  ++result.dispatched;++result.fenced;
+  result.privateOutput=scene->outputImage(backend);
+  ldgf_depth::require(result.privateOutput!=VK_NULL_HANDLE,
+                      "F7 SDK private output resource missing");
+  result.hadOutput=true;
+  ldgf_depth::check(vkResetFences(device,1,&fence),
+                    "F7 SDK reset submission fence");
+ }
+public:
+ Probe()=default;
+ Probe(const Probe&)=delete;
+ Probe& operator=(const Probe&)=delete;
+ ~Probe(){
+  if(pending)return; // Quarantine owner & dependent DLL on uncertain GPU work.
+  if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
+  if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
+  if(backend&&legacy&&legacy->destroy)legacy->destroy(backend);
+  if(dll)FreeLibrary(dll);
+ }
+ bool gpuPending() const noexcept{return pending;}
+ bool pollRetiredFence() noexcept {
+  if(!pending)return true;
+  if(!device||!vkGetFenceStatus||!fence||
+     vkGetFenceStatus(device,fence)!=VK_SUCCESS)return false;
+  pending=false;return true;
+ }
+ Receipt run(IDirect3DDevice9* d,HMODULE hostModule,
+             const Outputs& a,const Outputs& b) {
+  ldgf_depth::require(!device,"F7 SDK pilot is single-shot");
+  Receipt r{};
+  start(d,hostModule,a,b);
+  r.contextCreated=true;
+  one(a,2,r);
+  one(b,3,r);
+  return r;
+ }
+};
+} // namespace ldgf_f7_sdk
