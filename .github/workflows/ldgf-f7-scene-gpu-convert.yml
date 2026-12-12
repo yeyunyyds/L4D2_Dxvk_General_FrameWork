@@ -1,7 +1,7 @@
-name: LDGF F7 official SDK create failure audit pilot
+name: LDGF F7 real SDK output sparse GPU readback pilot
 on:
   push:
-    branches: [research/ldgf-f7-sdk-create-audit]
+    branches: [research/ldgf-f7-sdk-output-readback]
     paths:
       - 'tools/host_extension/host.cpp'
       - 'tools/host_extension/fsr_gpu_convert.h'
@@ -35,12 +35,13 @@ on:
       - 'docs/research/ldgf-f7-sdk-color-2026-12-11.md'
       - 'docs/research/ldgf-f7-private-sdk-dispatch-2026-12-12.md'
       - 'docs/research/ldgf-f7-sdk-create-audit-2026-12-12.md'
+      - 'docs/research/ldgf-f7-sdk-output-readback-2026-12-12.md'
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: ldgf-f7-sdk-create-audit-${{ github.ref }}
+  group: ldgf-f7-sdk-output-readback-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   sdk-trial-windows:
@@ -137,10 +138,10 @@ jobs:
       - name: Assemble independent LDGF scene-only GPU research ZIP
         shell: pwsh
         run: |
-          python scripts/f7-scene-gpu-convert/package.py --plugin build/f7-x86/Release/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --sdk build/sdk-input/LDGFFsrTrial64.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/f7-x86/_deps/minhook-src/LICENSE.txt --out build/LDGF-F7-SDK-Create-Audit-ONE-ZIP.zip
+          python scripts/f7-scene-gpu-convert/package.py --plugin build/f7-x86/Release/LDGFF7Stage.dll --host build/f7-gpu/Release/LDBHostExtension.dll --sdk build/sdk-input/LDGFFsrTrial64.dll --ini tools/host_extension/hostplugin.ini --minhook-license build/f7-x86/_deps/minhook-src/LICENSE.txt --out build/LDGF-F7-SDK-Output-Readback-ONE-ZIP.zip
           if($LASTEXITCODE -ne 0){throw 'F7 GPU archive validation failed'}
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-F7-SDK-Create-Audit-ONE-ZIP
-          path: build/LDGF-F7-SDK-Create-Audit-ONE-ZIP.zip
+          name: LDGF-F7-SDK-Output-Readback-ONE-ZIP
+          path: build/LDGF-F7-SDK-Output-Readback-ONE-ZIP.zip
           if-no-files-found: error
