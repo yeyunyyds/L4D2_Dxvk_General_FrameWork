@@ -25,7 +25,7 @@ int main(){
   assert(!g.retire(0,3,99)&&g.retire(0,3,1));
   r=paired(g,2,1016667000ull);
   assert(r.result==Result::Accepted&&!r.resetHistory&&
-         std::fabs(r.sourceIntervalMs-16.667f)<.001f);
+         std::fabs(r.presentIntervalMs-16.667f)<.001f);
   assert(g.acquire(r.slot,acquired)&&g.retire(r.slot,3,2));
   r=paired(g,4,1049999000ull);
   assert(r.result==Result::Warmup&&r.resetHistory);
