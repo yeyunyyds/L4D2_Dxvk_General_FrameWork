@@ -1692,18 +1692,39 @@ void WINAPI onEvent(const ldb_host::Event* e){
      ldgf_f7_async_gpu::Receipt receipt{};
      ldgf_fsr_snapshot::Snapshot::Resources native{};
      if(!s->f7AsyncGpu->inspect(slot,receipt,native))continue;
-     const bool retired=s->f7AsyncGpu->retire(
-       slot,receipt.generation,receipt.serial);
-     if(receipt.serial<=8u||receipt.serial%128u==0u||!retired)
+     if(receipt.serial<=8u||receipt.serial%128u==0u)
       std::fprintf(logFile,
-       "LDGF_F7_ASYNC_GPU_READY schema=1 device=%u generation=%u stage_uid=%u present_uid=%u serial=%llu slot=%u size=%u,%u format_color=%u format_depth=%u copy_fenced=%u dxvk_return_fenced=%u original_present_ok=%u retired=%u sdk_dispatch=0 world_verified=0 hud_verified=0 generated_present=0\n",
+       "LDGF_F7_ASYNC_GPU_READY schema=1 device=%u generation=%u stage_uid=%u present_uid=%u serial=%llu slot=%u size=%u,%u format_color=%u format_depth=%u copy_fenced=%u dxvk_return_fenced=%u original_present_ok=%u retained_for_pair=1 sdk_dispatch=0 world_verified=0 hud_verified=0 generated_present=0\n",
        s->id,receipt.generation,receipt.stageUid,receipt.presentUid,
        static_cast<unsigned long long>(receipt.serial),slot,
        native.width,native.height,unsigned(native.colorFormat),
        unsigned(native.depthFormat),unsigned(receipt.gpuFenced),
        unsigned(receipt.sourceReturnFenced),
-       unsigned(receipt.presentConfirmed),unsigned(retired));
+       unsigned(receipt.presentConfirmed));
     }
+   }
+   // The two oldest READY private images remain alive until their
+   // frame pairing contract has been assessed. This does NOT grant
+   // a native FSR3/Presenter lease or world/HUD certification.
+   ldgf_f7_async_gpu::Pair pair{};
+   for(uint32_t n=0;n<ldgf_f7_async_gpu::Slots&&
+       s->f7AsyncGpu->pairReady(pair);++n){
+    const bool adjacent=pair.decision==
+      ldgf_f7_gpu_pair::Decision::Accepted;
+    const bool retired=s->f7AsyncGpu->retire(
+      pair.previous.slot,pair.previous.generation,pair.previous.serial);
+    if(pair.current.serial<=8u||pair.current.serial%128u==0u||
+       !adjacent||!retired)
+     std::fprintf(logFile,
+      "LDGF_F7_ASYNC_GPU_PAIR schema=1 device=%u generation=%u previous_serial=%llu current_serial=%llu previous_slot=%u current_slot=%u reason=%u fenced_pair=%u same_native_device=%u private_images_ready=%u previous_retired=%u current_retained=1 scene_color_verified=0 world_verified=0 hud_verified=0 dynamic_motion_verified=0 sdk_dispatch=0 generated_present=0\n",
+      s->id,pair.current.generation,
+      static_cast<unsigned long long>(pair.previous.serial),
+      static_cast<unsigned long long>(pair.current.serial),
+      pair.previous.slot,pair.current.slot,unsigned(pair.decision),
+      unsigned(adjacent),
+      unsigned(pair.previousGpu.device==pair.currentGpu.device),
+      unsigned(pair.previousGpu.complete&&pair.currentGpu.complete),
+      unsigned(retired));
    }
   }
   #endif
@@ -2528,7 +2549,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
     if(!s->f7AsyncGpu)s->f7AsyncGpu=new(std::nothrow) ldgf_f7_async_gpu::Capture;
     if(s->f7AsyncGpu){
      const auto status=s->f7AsyncGpu->capture(
-        m->device,s->generation,m->uid,f.serial,f.width,f.height);
+        m->device,s->generation,m->uid,f.epoch,f.serial,f.width,f.height);
      if(status!=ldgf_f7_async_gpu::Result::Captured&&
         (f.serial<=8u||f.serial%128u==0u))
       std::fprintf(logFile,
