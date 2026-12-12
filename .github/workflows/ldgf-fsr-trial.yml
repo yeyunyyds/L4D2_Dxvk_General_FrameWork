@@ -91,6 +91,17 @@ jobs:
             timeout 45s gdb --batch -ex run -ex bt -ex 'frame 0' -ex 'info locals' --args "$testbin" "$library" || true
             exit 1
           fi
+      - name: Exercise direct RGBA8-R32F-RG32F official SDK dispatch for two synthetic frames
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          c++ -std=c++17 -O2 -Wno-missing-field-initializers -Itools -I.research/sources/vulkan_headers/include tools/fsr_scene_backend_vulkan_smoke.cpp -lvulkan -ldl -o .research/fsr-backend/native-ldgf-trial/fsr_scene_backend_vulkan_smoke
+          timeout 120s .research/fsr-backend/native-ldgf-trial/fsr_scene_backend_vulkan_smoke "$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)" | tee .research/fsr-backend/native-ldgf-trial/scene-smoke.log
+          grep -q 'FSR3_SCENE_PRIVATE_DISPATCH_PASS' .research/fsr-backend/native-ldgf-trial/scene-smoke.log
       - name: Cross-build isolated official LDGF trial DLL
         run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
       - name: Verify PE64 DLL and distinct experimental exports
