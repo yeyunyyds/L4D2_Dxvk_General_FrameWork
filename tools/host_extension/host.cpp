@@ -2774,6 +2774,28 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
     if(s->f7AsyncGpu){
      const auto status=s->f7AsyncGpu->capture(
         m->device,s->generation,m->uid,f.epoch,f.serial,f.width,f.height);
+     // The by-value producer Type 9 must immediately precede this Type 8
+     // on the SAME producer thread, epoch, serial, and extent. Never borrow
+     // a previous-frame camera or claim shader projection calibration.
+     const auto& cameraStamp=s->f7PendingEngineCamera;
+     const bool sameSourceCamera=s->f7PendingEngine&&
+        s->f7PendingEngineUid<m->uid&&
+        m->uid-s->f7PendingEngineUid<=4u&&
+        cameraStamp.status==ldgf_bridge::F7EngineCameraReady&&
+        cameraStamp.epoch==f.epoch&&cameraStamp.serial==f.serial&&
+        cameraStamp.thread==f.thread&&
+        cameraStamp.width==f.width&&cameraStamp.height==f.height;
+     const bool cameraStored=
+        status==ldgf_f7_async_gpu::Result::Captured&&sameSourceCamera&&
+        s->f7AsyncGpu->attachStageCamera(
+          s->generation,m->uid,f.epoch,f.serial,
+          cameraStamp.worldToScreen,cameraStamp.worldToView);
+     if(f.serial<=8u||f.serial%128u==0u)
+      std::fprintf(logFile,
+       "LDGF_F7_STREAM_CAMERA_STAMP schema=1 device=%u generation=%u stage_uid=%u epoch=%u serial=%llu exact_stage_match=%u camera_candidate_stored=%u shader_projection_verified=0 dynamic_motion_verified=0 native_present=0\n",
+       s->id,s->generation,m->uid,f.epoch,
+       static_cast<unsigned long long>(f.serial),
+       unsigned(sameSourceCamera),unsigned(cameraStored));
      if(status!=ldgf_f7_async_gpu::Result::Captured&&
         (f.serial<=8u||f.serial%128u==0u))
       std::fprintf(logFile,
