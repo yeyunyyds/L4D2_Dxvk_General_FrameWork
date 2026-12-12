@@ -34,6 +34,15 @@ int32_t submitMock(const Submission* s){
  if(failAfterRetain)return -4; // ambiguous native lifetime
  return Ok;
 }
+SourceProof approved(){
+ SourceProof p{};
+ p.trueWorldPhase=p.gameCorrectToneMap=p.verifiedPreHudBoundary=true;
+ p.uiOverlayFromSameFrame=p.dynamicMotionCertified=true;
+ p.sceneDepthMatchesFrame=p.nativeCameraCalibrated=true;
+ p.producerGpuFenceCompleted=p.queueOwnershipResolved=true;
+ p.nativeAcquireAuthenticated=p.realLeaseLifetime=p.explicitUserOptIn=true;
+ assert(p.qualified());return p;
+}
 Submission make(Ticket t){
  Submission x{};x.ticket=t;
  x.depthImage=101;x.motionImage=102;
@@ -59,11 +68,27 @@ int main(){
  assert(!provider.query(1,2,1280,720,t));  // wrong viewport
  assert(provider.query(1,2,1920,1200,t));
  CallbackLease lease{};
- assert(provider.submit(make(t),lease));
+ assert(!provider.submit(make(t),lease,SourceProof{}));
+ const bool SourceProof::*required[]{
+  &SourceProof::trueWorldPhase,&SourceProof::gameCorrectToneMap,
+  &SourceProof::verifiedPreHudBoundary,&SourceProof::uiOverlayFromSameFrame,
+  &SourceProof::dynamicMotionCertified,&SourceProof::sceneDepthMatchesFrame,
+  &SourceProof::nativeCameraCalibrated,&SourceProof::producerGpuFenceCompleted,
+  &SourceProof::queueOwnershipResolved,&SourceProof::nativeAcquireAuthenticated,
+  &SourceProof::realLeaseLifetime,&SourceProof::explicitUserOptIn};
+ for(auto member:required){
+  auto missing=approved();missing.*member=false;
+  assert(!missing.qualified());
+  assert(!provider.submit(make(t),lease,missing));
+ }
+ auto stale=make(t);stale.ticket.acquireId++;
+ assert(!provider.submit(stale,lease,approved()));
+ assert(provider.outstandingLeases()==0);
+ assert(provider.submit(make(t),lease,approved()));
  assert(lease.retained.load()==1&&lease.released.load()==0);
  assert(lease.pending());
  assert(provider.outstandingLeases()==1);
- assert(!provider.submit(make(t),lease));  // no owner reuse
+ assert(!provider.submit(make(t),lease,approved()));  // no owner reuse
  assert(!provider.unregisterWhenSafe());
  accepted.release(accepted.leaseContext); // authentic layer release callback
  assert(lease.complete());
@@ -77,7 +102,7 @@ int main(){
  assert(unsafe.query(1,2,1920,1200,t));
  CallbackLease orphan{};
  failAfterRetain=true;
- assert(!unsafe.submit(make(t),orphan));
+ assert(!unsafe.submit(make(t),orphan,approved()));
  assert(unsafe.poisoned()&&orphan.pending());
  assert(unsafe.outstandingLeases()==1);
  assert(!unsafe.unregisterWhenSafe());
@@ -85,6 +110,6 @@ int main(){
  assert(orphan.complete()); // but quarantine is irreversible
  assert(unsafe.outstandingLeases()==0);
  assert(unsafe.poisoned());
- std::puts("LDGF_ASTERIA_V2_PROVIDER_PASS real_acquire_required=1 callbacks=1 async_release=1 ambiguous_submit_quarantine=1 no_generated_present=1");
+ std::puts("LDGF_ASTERIA_V2_PROVIDER_PASS real_acquire_required=1 stale_acquire_requery=1 denied_missing_proof=12 callbacks=1 async_release=1 ambiguous_submit_quarantine=1 no_generated_present=1");
  return 0;
 }
