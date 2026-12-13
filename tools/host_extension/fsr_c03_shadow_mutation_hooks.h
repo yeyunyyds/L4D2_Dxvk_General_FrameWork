@@ -32,44 +32,63 @@ struct MutatorHooks {
  static MutatorHooks& get()noexcept{
   static MutatorHooks hooks{};return hooks;
  }
- void record(IDirect3DDevice9* d,Reason reason)noexcept{
+ template<class Fn>
+ HRESULT forward(IDirect3DDevice9* d,Reason reason,Fn&& original)noexcept{
+  // Gate held through the actual native COM call, not merely while
+  // inspecting the shadow candidate. Private nested callbacks share
+  // the recursively acquired lock and cannot deadlock on themselves.
+  auto gate=(installed&&capture&&device==d)?
+      capture->originalGate():ldgf_c03_query::Tracker::Operation{};
   if(installed&&capture&&device==d&&
       !ldgf_c03_host_shadow::g_shadowReentrant)
    capture->originalMutation(reason);
+  return original();
  }
  static HRESULT STDMETHODCALLTYPE onClear(IDirect3DDevice9* d,
    DWORD count,const D3DRECT* rect,DWORD flags,D3DCOLOR color,
    float z,DWORD stencil)noexcept{
-  auto& self=get();self.record(d,Reason::Clear);
-  return self.clear?self.clear(d,count,rect,flags,color,z,stencil):
-    D3DERR_INVALIDCALL;
+  auto& self=get();
+  return self.forward(d,Reason::Clear,[&]()noexcept{
+   return self.clear?self.clear(d,count,rect,flags,color,z,stencil):
+      D3DERR_INVALIDCALL;
+  });
  }
  static HRESULT STDMETHODCALLTYPE onStretch(IDirect3DDevice9* d,
    IDirect3DSurface9* from,const RECT* a,IDirect3DSurface9* into,
    const RECT* b,D3DTEXTUREFILTERTYPE filter)noexcept{
-  auto& self=get();self.record(d,Reason::StretchRect);
-  return self.stretch?self.stretch(d,from,a,into,b,filter):
-     D3DERR_INVALIDCALL;
+  auto& self=get();
+  return self.forward(d,Reason::StretchRect,[&]()noexcept{
+   return self.stretch?self.stretch(d,from,a,into,b,filter):
+      D3DERR_INVALIDCALL;
+  });
  }
  static HRESULT STDMETHODCALLTYPE onFill(IDirect3DDevice9* d,
    IDirect3DSurface9* target,const RECT* rect,D3DCOLOR color)noexcept{
-  auto& self=get();self.record(d,Reason::ColorFill);
-  return self.fill?self.fill(d,target,rect,color):D3DERR_INVALIDCALL;
+  auto& self=get();
+  return self.forward(d,Reason::ColorFill,[&]()noexcept{
+   return self.fill?self.fill(d,target,rect,color):D3DERR_INVALIDCALL;
+  });
  }
  static HRESULT STDMETHODCALLTYPE onTarget(IDirect3DDevice9* d,
    DWORD index,IDirect3DSurface9* rt)noexcept{
-  auto& self=get();self.record(d,Reason::SetRenderTarget);
-  return self.target?self.target(d,index,rt):D3DERR_INVALIDCALL;
+  auto& self=get();
+  return self.forward(d,Reason::SetRenderTarget,[&]()noexcept{
+   return self.target?self.target(d,index,rt):D3DERR_INVALIDCALL;
+  });
  }
  static HRESULT STDMETHODCALLTYPE onViewport(IDirect3DDevice9* d,
    const D3DVIEWPORT9* v)noexcept{
-  auto& self=get();self.record(d,Reason::SetViewport);
-  return self.viewport?self.viewport(d,v):D3DERR_INVALIDCALL;
+  auto& self=get();
+  return self.forward(d,Reason::SetViewport,[&]()noexcept{
+   return self.viewport?self.viewport(d,v):D3DERR_INVALIDCALL;
+  });
  }
  static HRESULT STDMETHODCALLTYPE onDepth(IDirect3DDevice9* d,
    IDirect3DSurface9* depth)noexcept{
-  auto& self=get();self.record(d,Reason::SetDepthStencil);
-  return self.depth?self.depth(d,depth):D3DERR_INVALIDCALL;
+  auto& self=get();
+  return self.forward(d,Reason::SetDepthStencil,[&]()noexcept{
+   return self.depth?self.depth(d,depth):D3DERR_INVALIDCALL;
+  });
  }
  bool install(IDirect3DDevice9* d,
               ldgf_c03_host_shadow::Capture* owner)noexcept{
