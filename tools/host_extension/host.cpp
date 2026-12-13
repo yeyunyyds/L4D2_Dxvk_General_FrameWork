@@ -35,6 +35,7 @@
 #include "fsr_c03_prehud_color.h"
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
 #include "fsr_c03_host_shadow_draw.h"
+#include "fsr_c03_shadow_mutation_hooks.h"
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
 #include "fsr_c03_shadow_alpha_host.h"
 #endif
@@ -1931,13 +1932,19 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(f7ShadowPilot){
    s->f7Shadow=new(std::nothrow) ldgf_c03_host_shadow::Capture;
-   const bool installed=s->f7Shadow&&
+   const bool drew=s->f7Shadow&&
       ldgf_c03_host_shadow::Hook::get().install(e->device,s->f7Shadow);
+   const bool guarded=drew&&
+      ldgf_c03_shadow_mutation::MutatorHooks::get().install(
+          e->device,s->f7Shadow);
+   const bool installed=drew&&guarded;
+   if(drew&&!guarded)
+    ldgf_c03_host_shadow::Hook::get().detach(e->device);
    s->f7ShadowDisabled=!installed;
    if(!installed){delete s->f7Shadow;s->f7Shadow=nullptr;}
    std::fprintf(logFile,
-     "LDGF_C03_SHADOW_HOOK schema=1 device=%u installed=%u four_real_d3d9_methods=1 original_draw_once=1 shadow_offscreen_only=1 ui_alpha_certified=0 native_present=0\n",
-     s->id,unsigned(installed));
+     "LDGF_C03_SHADOW_HOOK schema=2 device=%u installed=%u four_real_d3d9_methods=1 six_non_draw_mutators_guarded=%u original_draw_once=1 shadow_offscreen_only=1 observed_query_inactivity_certified=0 ui_alpha_certified=0 native_present=0\n",
+     s->id,unsigned(installed),unsigned(guarded));
   }
 #endif
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
@@ -1959,6 +1966,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(s->f7Shadow){
+   ldgf_c03_shadow_mutation::MutatorHooks::get().detach(e->device);
    ldgf_c03_host_shadow::Hook::get().detach(e->device);
    c03CloseShadowNative(*s,e->device,false);
    // DeviceDestroy has no trustworthy pending VkFence; preserve any
@@ -2071,6 +2079,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(s->f7Shadow){
+   ldgf_c03_shadow_mutation::MutatorHooks::get().detach(e->device);
    ldgf_c03_host_shadow::Hook::get().detach(e->device);
    c03CloseShadowNative(*s,e->device,true);
    s->f7Shadow->stop(true);
