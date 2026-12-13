@@ -27,7 +27,14 @@ struct Source {
  ldgf_c03_blackwhite::Trace witness{};
  bool blackFenced=false,whiteFenced=false,generatedFenced=false;
  bool privateOwnersHeld=false;
- bool valid()const noexcept{
+ // The present Host owns actual black/white shadow D3D9 Draw copies,
+ // but cannot yet prove that queries/target reads/non-Draw UI are safe.
+ // The third image is the original PRE-HUD scene candidate, NOT an
+ // independently generated frame. Such sources are COMPUTE-TEST only.
+ bool researchOnlyUnproven=false;
+ bool thirdIsOriginalPreHud=false;
+ bool nativeShadowDrawsIssued=false;
+ bool privateInputsValid()const noexcept{
   const bool display=format==VK_FORMAT_B8G8R8A8_UNORM||
     format==VK_FORMAT_R8G8B8A8_UNORM||
     format==VK_FORMAT_A2B10G10R10_UNORM_PACK32||
@@ -39,12 +46,35 @@ struct Source {
     generatedLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
     display&&family!=UINT32_MAX&&width>=8&&height>=8&&
     width<=4096&&height<=4096&&generation&&epoch&&serial&&
-    blackFenced&&whiteFenced&&generatedFenced&&privateOwnersHeld&&
+    blackFenced&&whiteFenced&&generatedFenced&&privateOwnersHeld;
+ }
+ bool valid()const noexcept{
+  return !researchOnlyUnproven&&privateInputsValid()&&
     ldgf_c03_blackwhite::assess(witness)==
         ldgf_c03_blackwhite::Decision::PrivateAlphaCandidateOnly&&
     ldgf_c03_blackwhite::matchesSource(witness,generation,epoch,
        serial,witness.presentUid)&&
     witness.width==width&&witness.height==height;
+ }
+ bool privateResearchValid()const noexcept{
+  // NOT an independent UI alpha proof and NEVER FFX/Layer admission.
+  // A field-trial source cannot set the shader's replayProven=1 flag.
+  return researchOnlyUnproven&&thirdIsOriginalPreHud&&
+    nativeShadowDrawsIssued&&privateInputsValid()&&
+    witness.generation==generation&&witness.epoch==epoch&&
+    witness.serial==serial&&witness.stageUid&&
+    witness.stageUid<witness.firstAlphaUid&&
+    witness.firstAlphaUid<=witness.lastDrawUid&&
+    witness.lastDrawUid<witness.presentUid&&
+    witness.width==width&&witness.height==height&&
+    witness.originalPresentSucceeded&&
+    witness.drawCount&&witness.drawCount<=512&&
+    witness.drawCount==witness.blackDraws&&
+    witness.drawCount==witness.whiteDraws&&
+    witness.originalDrawHash!=0&&
+    witness.originalDrawHash==witness.blackDrawHash&&
+    witness.originalDrawHash==witness.whiteDrawHash&&
+    witness.feedbackRead; // explicitly UNKNOWN / unverified
  }
 };
 struct Output{
@@ -58,6 +88,8 @@ struct Output{
  bool fenceComplete=false,privateAlphaCandidateOnly=true;
  bool gameDrawsVerified=false,nativeLayerSubmitted=false;
  bool generatedPresent=false;
+ bool researchPreviewOnly=false,thirdInputIsOriginalPreHud=false;
+ bool alphaAuthorized=false;
 };
 enum class Result:std::uint8_t {Submitted,Backpressure,Invalid,Poisoned};
 inline void checked(VkResult r,const char* why){
@@ -171,7 +203,8 @@ class Converter {
   }
   v_.UpdateDescriptorSets(device_,6,writes,0,nullptr);
  }
- void record(Slot& s,float spread,float tolerance){
+ void record(Slot& s,float spread,float tolerance,
+             bool verifiedReplay){
   checked(v_.ResetCommandBuffer(s.command,0),"C03 cmd reset");
   VkCommandBufferBeginInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   ci.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -182,7 +215,8 @@ class Converter {
   v_.CmdBindDescriptorSets(s.command,VK_PIPELINE_BIND_POINT_COMPUTE,
      pipelineLayout_,0,1,&s.set,0,nullptr);
   struct Push{float spread,tolerance;std::uint32_t replayProven,reserved;};
-  const Push constants{spread,tolerance,1u,0u};
+  const Push constants{spread,tolerance,
+      verifiedReplay?1u:0u,0u};
   v_.CmdPushConstants(s.command,pipelineLayout_,VK_SHADER_STAGE_COMPUTE_BIT,
      0,sizeof(constants),&constants);
   v_.CmdDispatch(s.command,(width_+7u)/8u,(height_+7u)/8u,1u);
@@ -228,7 +262,8 @@ public:
  void init(const Source& src,const Ops& ops,
            const VkPhysicalDeviceMemoryProperties& memory,
            const std::uint32_t* words,std::size_t count){
-  if(initialized()||!src.valid()||!words||count<5||
+  if(initialized()||!(src.valid()||src.privateResearchValid())||
+     !words||count<5||
      words[0]!=0x07230203||!ops.CreateImage||!ops.QueueSubmit)
    throw std::runtime_error("C03 init source/shader invalid");
   device_=src.device;physical_=src.physical;queue_=src.queue;
@@ -313,7 +348,8 @@ public:
                void* context,std::uint32_t& outputSlot)noexcept{
   outputSlot=UINT32_MAX;
   if(poisoned_)return Result::Poisoned;
-  if(!src.valid()||!same(src)||spread<0.f||spread>.1f||
+  if(!(src.valid()||src.privateResearchValid())||
+     !same(src)||spread<0.f||spread>.1f||
      tolerance<0.f||tolerance>.1f||
      (lastSerial_&&(src.generation!=lastGeneration_||
                     src.epoch!=lastEpoch_||src.serial<=lastSerial_)))
@@ -333,7 +369,7 @@ public:
    s.blackView=view(src.black,src.format);
    s.whiteView=view(src.white,src.format);
    s.generatedView=view(src.generated,src.format);
-   configure(s);record(s,spread,tolerance);
+   configure(s);record(s,spread,tolerance,src.valid());
    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    si.commandBufferCount=1;si.pCommandBuffers=&s.command;
    if(lock){lock(context);locked=true;}
@@ -371,6 +407,11 @@ public:
   out.slot=index;out.width=width_;out.height=height_;
   out.generation=s.source.generation;out.epoch=s.source.epoch;
   out.serial=s.source.serial;out.fenceComplete=true;
+  out.researchPreviewOnly=s.source.researchOnlyUnproven;
+  out.thirdInputIsOriginalPreHud=s.source.thirdIsOriginalPreHud;
+  out.privateAlphaCandidateOnly=!s.source.researchOnlyUnproven;
+  // Even the "verified" path has no Layer authentication here.
+  out.alphaAuthorized=false;
   return true;
  }
  bool retire(std::uint32_t index,const Source& source)noexcept{
