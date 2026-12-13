@@ -7,7 +7,7 @@
 #include <cstdint>
 namespace ldgf_c03_dual_color {
 enum class Decision:std::uint8_t{
- Missing,IncompleteCopies,BadOriginalPresent,WrongHostPhaseOrder,
+ Missing,IncompleteCopies,BadOriginalPresent,IncompleteGpuCopies,WrongHostPhaseOrder,
  SourceMismatch,NonAdjacent,PrivatePairedColorsOnly
 };
 struct Source{
@@ -15,6 +15,7 @@ struct Source{
  std::uint32_t stageUid=0,alphaUid=0,beforeUid=0,presentUid=0;
  std::uint64_t serial=0;
  bool preAlphaCopied=false,finalCopied=false,presentConfirmed=false;
+ bool gpuCopiesComplete=false; // D3D9 EVENT query, not StretchRect's HRESULT
 };
 inline Decision assess(const Source& old,const Source& now)noexcept{
  if(!old.generation||!now.generation||!old.epoch||!now.epoch||
@@ -27,6 +28,8 @@ inline Decision assess(const Source& old,const Source& now)noexcept{
    return Decision::IncompleteCopies;
  if(!old.presentConfirmed||!now.presentConfirmed)
    return Decision::BadOriginalPresent;
+ if(!old.gpuCopiesComplete||!now.gpuCopiesComplete)
+   return Decision::IncompleteGpuCopies;
  if(!(old.stageUid<old.alphaUid&&old.alphaUid<old.beforeUid&&
       old.beforeUid==old.presentUid&&
       now.stageUid<now.alphaUid&&now.alphaUid<now.beforeUid&&
