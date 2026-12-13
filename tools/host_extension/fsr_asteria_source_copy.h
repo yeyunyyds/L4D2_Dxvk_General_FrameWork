@@ -76,6 +76,10 @@ class Lease {
  std::uint32_t width_=0,height_=0;
  std::uint64_t generation_=0;
  std::uint64_t submittedValue_=0;
+ // Borrowed producer fence: MUST be the actual vkQueueSubmit fence for
+ // THIS copy command buffer, never reset/destroyed until Lease retires.
+ VkFence copyCompletionFence_{};
+ bool copyFenceObserved_=false;
  const ldgf_asteria_v2::CallbackLease* presenterReceipt_=nullptr;
  VkFence lastUseFence_{};
  static bool valid(const Source& s,VkFormat format) noexcept {
@@ -189,6 +193,10 @@ public:
  bool nativeQueueTopologyBound()const noexcept{
   return queuePlan_.valid()&&stage_!=Stage::Empty&&stage_!=Stage::Quarantined;
  }
+ bool gpuCopyFenceVerified()const noexcept {
+  return copyFenceObserved_&&(stage_==Stage::Ready||stage_==Stage::Leased||
+                              stage_==Stage::Retired);
+ }
  const ldgf_c03_queue_sharing::Plan& queuePlan()const noexcept{
   return queuePlan_;
  }
@@ -240,19 +248,34 @@ public:
   barriers(cmd,false);
   stage_=Stage::Recorded;
  }
- void submitted(std::uint64_t completionValue) {
-  require(stage_==Stage::Recorded&&completionValue,
-          "Asteria source copy missing submit/fence owner");
+ // Call immediately BEFORE vkQueueSubmit(cmd, fence). An uncertain or
+ // failed queue submission MUST quarantine this owner; never assign a
+ // guessed sequence or already signaled unrelated fence as GPU proof.
+ void submitted(VkDevice device,VkFence copyFence,
+                std::uint64_t completionValue) {
+  require(stage_==Stage::Recorded&&completionValue&&copyFence&&
+          device==device_&&!copyCompletionFence_&&f_.fenceStatus&&
+          f_.fenceStatus(device_,copyFence)==VK_NOT_READY,
+          "Asteria source copy needs real unsignaled VkQueueSubmit fence");
+  copyCompletionFence_=copyFence;
   submittedValue_=completionValue;
   stage_=Stage::Submitted;
  }
+ // Numeric sequence alone is NEVER a source completion proof. A
+ // successfully signaled REAL Vulkan fence is mandatory even if a
+ // separate owner's monotonically increasing serial appears complete.
  bool completed(std::uint64_t actualCompletedValue) noexcept{
   if(stage_!=Stage::Submitted||!submittedValue_||
-     actualCompletedValue<submittedValue_)return false;
+     actualCompletedValue<submittedValue_||!copyCompletionFence_||
+     !f_.fenceStatus)return false;
+  const VkResult result=f_.fenceStatus(device_,copyCompletionFence_);
+  if(result==VK_NOT_READY)return false;
+  if(result!=VK_SUCCESS){quarantine();return false;}
+  copyFenceObserved_=true;
   stage_=Stage::Ready;return true;
  }
  bool leaseToPresenter(const ldgf_asteria_v2::CallbackLease& receipt) noexcept {
-  if(stage_!=Stage::Ready||
+  if(stage_!=Stage::Ready||!gpuCopyFenceVerified()||
      receipt.retained.load(std::memory_order_acquire)!=1u||
      receipt.released.load(std::memory_order_acquire)>1u)return false;
   stage_=Stage::Leased;presenterReceipt_=&receipt;return true;
@@ -277,7 +300,8 @@ public:
   if(stage_!=Stage::Ready&&stage_!=Stage::Retired)return false;
   releaseResources();
   presenterReceipt_=nullptr;lastUseFence_=VK_NULL_HANDLE;
-  queuePlan_={};
+  copyCompletionFence_=VK_NULL_HANDLE;submittedValue_=0;
+  copyFenceObserved_=false;queuePlan_={};
   stage_=Stage::Empty;
   return true;
  }
