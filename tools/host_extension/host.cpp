@@ -1665,7 +1665,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   }
 #endif
   report("after_reset",*s,e->uid,e->result);break;
- case ldb_host::BeforePresent:
+ case ldb_host::BeforePresent:{
   if(!primary(*e))break;
   if(s->before){++s->orphan;clearHistory(*s);}
   s->before=true;s->lastBefore=e->uid;
@@ -1834,6 +1834,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   captureAsyncPresent(*s,e->device,e->uid);
 #endif
   break;
+ }
  case ldb_host::AfterPresent:{
   if(!primary(*e))break;
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
