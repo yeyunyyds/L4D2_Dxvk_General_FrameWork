@@ -168,6 +168,15 @@ public:
  bool querySafe()const noexcept{
   return queryTracker_&&queryTracker_->safeForShadow();
  }
+ // Borrow the same gate held across an ORIGINAL Query::Issue.
+ ldgf_c03_query::Tracker::Operation tryShadowGate()const{
+  return queryTracker_?queryTracker_->tryShadowOperation():
+    ldgf_c03_query::Tracker::Operation{};
+ }
+ ldgf_c03_query::Tracker::Operation originalGate()const{
+  return queryTracker_?queryTracker_->originalOperation():
+    ldgf_c03_query::Tracker::Operation{};
+ }
  std::uint64_t mutationRefusals()const noexcept{return mutationRefusals_;}
  ldgf_c03_shadow_mutation::Status mutationStatus()const noexcept{
   return mutations_.status();
@@ -177,7 +186,8 @@ public:
  bool originalMutation(ldgf_c03_shadow_mutation::Reason reason)noexcept{
   if(active_>=Slots||disabled_)return false;
   const auto& frame=entries_[active_];
-  if(frame.thread!=GetCurrentThreadId())return false;
+  // Foreign-thread observed native mutations must invalidate this
+  // source, never silently leave it eligible.
   if(mutations_.observe(reason)){
    ++mutationRefusals_;
    reject(entries_[active_]); // frees only unowned native shadow RTs
@@ -203,6 +213,8 @@ public:
  bool arm(IDirect3DDevice9* d,std::uint32_t generation,
           std::uint32_t stageUid,std::uint32_t candidateUid,
           const ldgf_bridge::F7PreHudWitness& witness)noexcept{
+  auto gate=tryShadowGate();
+  if(!gate.owns_lock())return false;
   if(!d||disabled_||!querySafe()||active_<Slots||
      !generation||!stageUid||
      !candidateUid||candidateUid<=stageUid||!witness.serial||
@@ -248,6 +260,8 @@ public:
   }
   IDirect3DSurface9* rt=nullptr;
   D3DVIEWPORT9 viewport{};
+  const auto previousQuery=queryTracker_?
+      queryTracker_->report():ldgf_c03_query::Report{};
   const bool acceptable=safeState(d,f.receipt,rt,viewport);
   if(!acceptable){
    if(rt)rt->Release();
@@ -287,6 +301,16 @@ public:
   if(!execution.bothShadows()||FAILED(gameResult)){
    reject(f);return gameResult;
   }
+  // A synchronous same-thread COM callback can recursively enter the
+  // query hook while our own recursive gate is held. Such a shadow
+  // cannot be regarded as query-safe even after BEGIN+END closes.
+  const auto newQuery=queryTracker_?
+      queryTracker_->report():ldgf_c03_query::Report{};
+  if(!querySafe()||
+     newQuery.issued!=previousQuery.issued||
+     newQuery.created!=previousQuery.created){
+   reject(f);return gameResult;
+  }
   f.needsClear=false;f.stage=Stage::Recording;
   const auto h=fnv(fnv(1469598103934665603ull,
       kind),parameters);
@@ -301,6 +325,8 @@ public:
  bool beforePresent(IDirect3DDevice9* d,std::uint32_t generation,
                     std::uint32_t uid,
                     bool sourceBeforePresentAccepted)noexcept{
+  auto gate=tryShadowGate();
+  if(!gate.owns_lock())return false;
   if(active_>=Slots||d!=device_)return false;
   Frame& f=entries_[active_];
   const Receipt& r=f.receipt;
