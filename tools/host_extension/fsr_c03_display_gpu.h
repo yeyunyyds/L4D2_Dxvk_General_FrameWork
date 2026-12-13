@@ -26,7 +26,8 @@ struct Source{
  bool valid()const noexcept{
   const bool display=format==VK_FORMAT_B8G8R8A8_UNORM||
     format==VK_FORMAT_R8G8B8A8_UNORM||
-    format==VK_FORMAT_A2B10G10R10_UNORM_PACK32;
+    format==VK_FORMAT_A2B10G10R10_UNORM_PACK32||
+    format==VK_FORMAT_A2R10G10B10_UNORM_PACK32;
   return device&&physical&&queue&&before&&final&&before!=final&&
     beforeLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
     finalLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
