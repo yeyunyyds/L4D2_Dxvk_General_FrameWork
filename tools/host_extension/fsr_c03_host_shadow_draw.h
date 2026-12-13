@@ -400,19 +400,36 @@ struct Hook {
     reinterpret_cast<void*>(&indexedHook),
     reinterpret_cast<void*>(&upHook),
     reinterpret_cast<void*>(&indexedUpHook)};
-  auto table=*reinterpret_cast<void***>(d);
-  if(!table)return false;
+  // Host test uses a deliberately non-null INVALID fake device
+  // pointer. No native COM or vtable dereference is ever permitted
+  // before ReadProcessMemory + executable-page validation succeeds.
+  void** table=nullptr;
+  SIZE_T read=0;
+  if(!ReadProcessMemory(GetCurrentProcess(),d,&table,sizeof(table),&read)||
+     read!=sizeof(table)||!table)return false;
+  for(unsigned i=0;i<4;++i){
+   void* entry=nullptr;read=0;
+   const auto member=table+indexes[i];
+   if(!ReadProcessMemory(GetCurrentProcess(),member,&entry,
+         sizeof(entry),&read)||read!=sizeof(entry)||!entry)return false;
+   MEMORY_BASIC_INFORMATION mbi{};
+   if(!VirtualQuery(entry,&mbi,sizeof(mbi))||
+      mbi.State!=MEM_COMMIT||
+      (mbi.Protect&(PAGE_GUARD|PAGE_NOACCESS)))return false;
+   const auto protect=mbi.Protect&0xffu;
+   if(protect!=PAGE_EXECUTE&&protect!=PAGE_EXECUTE_READ&&
+      protect!=PAGE_EXECUTE_READWRITE&&
+      protect!=PAGE_EXECUTE_WRITECOPY)return false;
+   target[i]=entry;
+   for(unsigned j=0;j<i;++j)
+    if(target[i]==target[j])return false;
+  }
   const auto init=MH_Initialize();
   if(init!=MH_OK&&init!=MH_ERROR_ALREADY_INITIALIZED)return false;
   void* trampoline[4]{};
   std::uint32_t created=0,enabled=0;
   for(;created<4;++created){
-   target[created]=table[indexes[created]];
-   if(!target[created])break;
-   bool unique=true;
-   for(unsigned j=0;j<created;++j)
-    if(target[j]==target[created])unique=false;
-   if(!unique||MH_CreateHook(target[created],detours[created],
+   if(MH_CreateHook(target[created],detours[created],
                        &trampoline[created])!=MH_OK)break;
   }
   if(created==4){
