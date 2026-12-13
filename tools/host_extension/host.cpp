@@ -215,6 +215,8 @@ struct State {
 #endif
 };
 std::array<State,8> states{};
+// Used by private shadow GPU ownership helpers declared below.
+bool f7ShadowAlphaJoinPilot=false;
 // C03 display source pixels are copied by D3D9 on the owning Host thread.
 // Two follow-up Vulkan phases run without blocking Present: first a
 // borrowed-color native copy into fenced private VkImages, then a compute
@@ -703,7 +705,6 @@ bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool f7GpuOrderedPilot=false,f7PreHudPilot=false,f7ShadowPilot=false;
-bool f7ShadowAlphaJoinPilot=false;
 bool f7DisplayResidualPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
