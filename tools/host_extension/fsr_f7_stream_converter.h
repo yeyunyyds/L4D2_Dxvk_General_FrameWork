@@ -527,15 +527,16 @@ public:
    checked(v_.BeginCommandBuffer(slot.command,&begin),"begin clone command");
    slot.clone->record(slot.command);
    checked(v_.EndCommandBuffer(slot.command),"end clone command");
-   checked(v_.ResetFences(device_,1,&slot.fence),"reset clone fence");
    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    submit.commandBufferCount=1;submit.pCommandBuffers=&slot.command;
-   // Bind THIS actual vkQueueSubmit fence while it is still unsignaled.
-   // Source serial alone cannot mark an Asteria private clone ready.
-   slot.clone->submitted(device_,slot.fence,out.currentSerial);
+   // The converter slot's OWN fence may be reset when that slot is
+   // reused. The exported Asteria clone must NOT borrow that fence:
+   // give the PRIVATE copy an independently owned, exact-queue fence.
+   slot.clone->armOwnedCopyFence(out.currentSerial);
    slot.leased=true;
    if(lock)lock(queueOwner);
-   const auto result=v_.QueueSubmit(queue_,1,&submit,slot.fence);
+   const auto result=v_.QueueSubmit(queue_,1,&submit,
+                                    slot.clone->nativeCopyFence());
    if(unlock)unlock(queueOwner);
    checked(result,"submit clone command");
    return true;
@@ -554,10 +555,12 @@ public:
   if(!slot.leased||!slot.clone||slot.source.generation!=source.generation||
      slot.source.epoch!=source.epoch||slot.source.oldSerial!=source.oldSerial||
      slot.source.newSerial!=source.newSerial)return nullptr;
-  const auto result=v_.GetFenceStatus(device_,slot.fence);
-  if(result==VK_NOT_READY)return nullptr;
-  if(result!=VK_SUCCESS||!slot.clone->completed(source.newSerial)){
-   slot.clone->quarantine();slot.poisoned=poisoned_=true;return nullptr;
+  // Poll the CLONE's own real fence, never the reusable converter-slot
+  // fence. A normal unsignaled result is bounded backpressure, not poison.
+  if(!slot.clone->completed(source.newSerial)){
+   if(slot.clone->stage()==ldgf_asteria_copy::Stage::Quarantined)
+    slot.poisoned=poisoned_=true;
+   return nullptr;
   }
   auto* owner=slot.clone;slot.clone=nullptr;slot.leased=false;
   return owner;
