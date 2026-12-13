@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: MIT
+// Effective over-alpha from independent BLACK/WHITE background renders.
+// Only valid when the exact same ordered UI draws are replayed on both
+// backgrounds, using SRC_ALPHA / INV_SRC_ALPHA (or ONE / INV_SRC_ALPHA
+// with premultiplied source), display-encoded UNORM, and no read-feedback.
+// A before/after color difference is NOT a proof of either input.
+#version 450
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D overBlack;
+layout(binding=1) uniform sampler2D overWhite;
+layout(binding=2) uniform sampler2D generatedScene;
+layout(rgba16f,binding=3) uniform writeonly image2D premulUiOut;
+layout(rgba8,binding=4) uniform writeonly image2D compositeOut;
+layout(r8,binding=5) uniform writeonly image2D validMaskOut;
+layout(push_constant) uniform Params{
+ float maxChannelSpread;
+ float invalidTransmissionTolerance;
+ uint replayProven;
+ uint reserved;
+} p;
+void main(){
+ ivec2 q=ivec2(gl_GlobalInvocationID.xy);
+ ivec2 dimensions=imageSize(compositeOut);
+ if(any(greaterThanEqual(q,dimensions)))return;
+ vec3 black=texelFetch(overBlack,q,0).rgb;
+ vec3 white=texelFetch(overWhite,q,0).rgb;
+ vec4 generated=texelFetch(generatedScene,q,0);
+ vec3 transmission=white-black;
+ float t=(transmission.r+transmission.g+transmission.b)/3.0;
+ float spread=max(transmission.r,max(transmission.g,transmission.b))-
+              min(transmission.r,min(transmission.g,transmission.b));
+ bool finiteInputs=!any(isnan(black))&&!any(isinf(black))&&
+     !any(isnan(white))&&!any(isinf(white))&&
+     !any(isnan(generated))&&!any(isinf(generated));
+ bool valid=p.replayProven!=0u&&finiteInputs&&
+     all(greaterThanEqual(black,vec3(0.0)))&&
+     all(lessThanEqual(black,vec3(1.0)))&&
+     all(greaterThanEqual(white,vec3(0.0)))&&
+     all(lessThanEqual(white,vec3(1.0)))&&
+     all(greaterThanEqual(generated.rgb,vec3(0.0)))&&
+     all(lessThanEqual(generated.rgb,vec3(1.0)))&&
+     t>=-p.invalidTransmissionTolerance&&
+     t<=1.0+p.invalidTransmissionTolerance&&
+     spread<=p.maxChannelSpread;
+ float alpha=valid?1.0-clamp(t,0.0,1.0):0.0;
+ vec3 premul=valid?black:vec3(0.0);
+ vec3 composited=valid?
+     clamp(premul+generated.rgb*(1.0-alpha),0.0,1.0):
+     generated.rgb;
+ imageStore(premulUiOut,q,vec4(premul,alpha));
+ imageStore(compositeOut,q,vec4(composited,generated.a));
+ imageStore(validMaskOut,q,vec4(float(valid),0.0,0.0,1.0));
+}
