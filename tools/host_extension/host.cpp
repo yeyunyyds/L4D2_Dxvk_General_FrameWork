@@ -1718,6 +1718,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
  auto* s=find(e->deviceId,e->kind==ldb_host::DeviceCreated);if(!s)return;
  switch(e->kind){
  case ldb_host::DeviceCreated:
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+  if(f7ShadowPilot){
+   s->f7Shadow=new(std::nothrow) ldgf_c03_host_shadow::Capture;
+   const bool installed=s->f7Shadow&&
+      ldgf_c03_host_shadow::Hook::get().install(e->device,s->f7Shadow);
+   s->f7ShadowDisabled=!installed;
+   if(!installed){delete s->f7Shadow;s->f7Shadow=nullptr;}
+   std::fprintf(logFile,
+     "LDGF_C03_SHADOW_HOOK schema=1 device=%u installed=%u four_real_d3d9_methods=1 original_draw_once=1 shadow_offscreen_only=1 ui_alpha_certified=0 native_present=0\n",
+     s->id,unsigned(installed));
+  }
+#endif
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
   s->phaseDevice=e->device;
 #endif
@@ -1731,6 +1743,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+  if(s->f7Shadow){
+   ldgf_c03_host_shadow::Hook::get().detach(e->device);
+   c03CloseShadowNative(*s,e->device,false);
+   // DeviceDestroy has no trustworthy pending VkFence; preserve any
+   // unresolved native owners, do not destroy a live COM device.
+   s->f7Shadow->stop(false);
+   s->f7Shadow=nullptr; // intentionally process-lifetime quarantine
+  }
+#endif
   c03AbandonResidual(*s);
   if(s->f7PreHud){
    s->f7PreHud->clear();
@@ -1829,6 +1851,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+  if(s->f7Shadow){
+   ldgf_c03_host_shadow::Hook::get().detach(e->device);
+   c03CloseShadowNative(*s,e->device,true);
+   s->f7Shadow->stop(true);
+   if(s->f7Shadow->idle())delete s->f7Shadow;
+   s->f7Shadow=nullptr;
+   s->f7ShadowDisabled=true;
+  }
+#endif
   c03CloseResidual(*s,e->device);
   if(s->f7PreHud){
    s->f7PreHud->clear();
