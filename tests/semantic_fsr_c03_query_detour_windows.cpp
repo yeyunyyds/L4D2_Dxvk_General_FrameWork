@@ -124,6 +124,25 @@ int main(){
  assert(make(fake,D3DQUERYTYPE_OCCLUSION,&q)==S_OK);
  assert(creates==noHooks+1&&q==occlusion.ptr());
  assert(issue(occlusion,IssueEnd)==S_OK);
+ // A second native COM query implementation with a DIFFERENT Issue
+ // function is not silently permitted. The first CreateQuery already
+ // bound the one known native implementation; new ones fail closed.
+ assert(hooks.install(fake.ptr(),&capture));
+ capture.bindQueryTracker(&hooks.tracker());
+ q=nullptr;
+ assert(make(fake,D3DQUERYTYPE_OCCLUSION,&q)==S_OK);
+ assert(q==occlusion.ptr()&&hooks.issueInstalled());
+ IDirect3DQuery9* variant=nullptr;
+ assert(make(fake,D3DQUERYTYPE_EVENT,&variant)==S_OK);
+ assert(variant==different.ptr());
+ assert(hooks.tracker().report().poisoned);
+ assert(hooks.tracker().report().refusal==
+    Refusal::ImplementationMismatch);
+ assert(!capture.querySafe());
+ const auto otherBefore=otherIssues;
+ assert(issue(different,IssueEnd)==S_OK);
+ assert(otherIssues==otherBefore+1);
+ hooks.detach(fake.ptr());
  capture.stop(true);
  assert(capture.idle());
  return 0;
