@@ -36,6 +36,17 @@ struct Consumer {
  uint32_t flags=0,reserved=0;
 };
 using QueryConsumerFn=int32_t(LDGF_AST_CALL*)(Consumer*);
+// V2 Layer ABI returns a single exact acquired-swapchain consumer. Unlike
+// the legacy device-scoped V1 family query this includes the live ticket.
+struct ConsumerExact {
+ uint32_t size=sizeof(ConsumerExact),version=2;
+ Ticket ticket{};
+ uint32_t graphicsFamily=UINT32_MAX,asyncComputeFamily=UINT32_MAX;
+ uint32_t flags=0,reserved=0;
+};
+static_assert(sizeof(ConsumerExact)==96,
+              "Asteria pinned exact native consumer ABI diverged");
+using QueryConsumerExactFn=int32_t(LDGF_AST_CALL*)(ConsumerExact*);
 using LeaseCallback=void(LDGF_AST_CALL*)(void*);
 struct Submission {
  uint32_t size=sizeof(Submission),version=SubmissionVersion;
