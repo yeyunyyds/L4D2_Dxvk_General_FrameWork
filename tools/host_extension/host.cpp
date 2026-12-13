@@ -33,11 +33,11 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_async_gpu_capture.h"
 #include "fsr_c03_prehud_color.h"
+#include "fsr_c03_deferred_handoff.h"
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
 #include "fsr_c03_host_shadow_draw.h"
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
 #include "fsr_c03_shadow_alpha_host.h"
-#include "fsr_c03_deferred_handoff.h"
 #endif
 #endif
 #include "fsr_c03_display_gpu_host.h"
