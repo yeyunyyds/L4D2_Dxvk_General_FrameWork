@@ -15,6 +15,7 @@
 #include "fsr_c03_shadow_mutation_gate.h"
 #include "fsr_c03_query_lifecycle_gate.h"
 #include "fsr_c03_texture_feedback.h"
+#include "fsr_c03_deferred_handoff.h"
 #include <cstddef>
 #include <windows.h>
 #include <d3d9.h>
@@ -64,7 +65,7 @@ class Capture {
  IDirect3DDevice9* device_=nullptr; // borrowed identity; no AddRef
  std::array<Frame,Slots> entries_{};
  std::uint32_t active_=UINT32_MAX;
- std::uint64_t lastSerial_=0;
+ ldgf_c03_deferred::SourceWatermark lastSource_{};
  ldgf_c03_shadow_mutation::Guard mutations_{};
  std::uint64_t mutationRefusals_=0;
  ldgf_c03_query::Tracker* queryTracker_=nullptr; // borrowed only until detach
@@ -218,7 +219,8 @@ public:
   if(!d||disabled_||!querySafe()||active_<Slots||
      !generation||!stageUid||
      !candidateUid||candidateUid<=stageUid||!witness.serial||
-     witness.serial<=lastSerial_||!witness.epoch||
+     !lastSource_.canClaim(generation,witness.epoch,witness.serial,
+         generation,witness.epoch)||
      !ldgf_bridge::f7DisplayColor(witness.format))return false;
   if(device_&&device_!=d)return false;
   std::uint32_t free=UINT32_MAX;
@@ -228,7 +230,12 @@ public:
    for(std::uint32_t i=0;i<Slots;++i)
     if(entries_[i].stage==Stage::Ready&&!entries_[i].gpuReaders&&
        (free==UINT32_MAX||
-        entries_[i].receipt.serial<entries_[free].receipt.serial))
+        ldgf_c03_deferred::preferReusable(
+         generation,witness.epoch,
+         entries_[i].receipt.generation,entries_[i].receipt.epoch,
+         entries_[i].receipt.serial,
+         entries_[free].receipt.generation,entries_[free].receipt.epoch,
+         entries_[free].receipt.serial)))
      free=i;
   if(free==UINT32_MAX)return false;
   release(entries_[free]);Frame& f=entries_[free];
@@ -241,7 +248,9 @@ public:
   f.receipt.format=witness.format;
   f.receipt.originalHash=f.receipt.blackHash=
     f.receipt.whiteHash=1469598103934665603ull;
-  lastSerial_=witness.serial;active_=free;device_=d;
+  if(!lastSource_.claim(generation,witness.epoch,witness.serial,
+        generation,witness.epoch)){reject(f);return false;}
+  active_=free;device_=d;
   mutations_.arm(generation,witness.serial);
   return true;
  }
