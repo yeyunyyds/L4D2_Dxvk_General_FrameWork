@@ -414,6 +414,11 @@ void c03PollShadowNative(State& s,IDirect3DDevice9* device)noexcept{
  if(!device||!s.f7Shadow)return;
  for(auto& item:s.f7ShadowGpuCopies){
   if(!item.snapshot||item.quarantined)continue;
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+  // Three-image research path owns BOTH native copies and the COM
+  // leases until the downstream alpha compute fence completes.
+  if(f7ShadowAlphaJoinPilot&&item.sceneSnapshot)continue;
+#endif
   if(!item.snapshot->pollAsync(device)){
    if(item.snapshot->asyncPoisoned()){
     item.quarantined=true;s.f7ShadowDisabled=true;
@@ -464,6 +469,190 @@ void c03CloseShadowNative(State& s,IDirect3DDevice9* device,
   item={}; // quarantined owners are intentionally NOT vkDestroyed
  }
 }
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+// Join the ACTUAL same-serial x64 Host black/white Draw images with a
+// third ORIGINAL PRE-HUD scene candidate, copied by its own TWO fences.
+// That third image is NOT generated FSR3 content, so the compute shader
+// must force replayProven=0 and its independent Alpha mask to ZERO.
+void c03AttachShadowScene(State& s,IDirect3DDevice9* d,
+                          const ldgf_c03_prehud::Receipt& scene)noexcept{
+ if(!f7ShadowAlphaJoinPilot||s.f7ShadowAlphaDisabled||
+    !s.f7Shadow||!s.f7PreHud||!d||
+    !scene.originalPresentSucceeded||!scene.d3d9CopyIssued||
+    !scene.finalDisplayColorCopied)return;
+ State::F7ShadowGpuCopy* item=nullptr;
+ for(auto& candidate:s.f7ShadowGpuCopies)
+  if(candidate.snapshot&&!candidate.quarantined&&!candidate.sceneSnapshot&&
+     candidate.receipt.serial==scene.serial&&
+     candidate.receipt.epoch==scene.epoch&&
+     candidate.receipt.generation==scene.generation&&
+     candidate.receipt.stageUid==scene.stageUid&&
+     candidate.receipt.candidateUid==scene.candidateUid&&
+     candidate.receipt.presentUid==scene.presentUid){
+   item=&candidate;break;
+  }
+ if(!item)return;
+ IDirect3DSurface9* pre=nullptr;
+ IDirect3DSurface9* final=nullptr;
+ if(!s.f7PreHud->acquireColors(scene.slot,scene.generation,
+        scene.serial,&pre,&final))return;
+ auto* capture=new(std::nothrow) ldgf_fsr_snapshot::Snapshot;
+ if(!capture){
+  s.f7PreHud->releaseColors(scene.slot,scene.generation,
+       scene.serial,true); // no GPU copy was submitted
+  if(pre)pre->Release();
+  if(final)final->Release();
+  return;
+ }
+ item->sceneSnapshot=capture;
+ item->sceneReceipt=scene;
+ try{
+  capture->beginColorPairAsync(d,pre,final,scene.width,scene.height);
+  if(scene.serial<=8u||scene.serial%128u==0u)
+   std::fprintf(logFile,
+     "LDGF_C03_ALPHA_JOIN_SOURCE schema=1 generation=%u epoch=%u serial=%llu shadow_draws=%u original_prehud_source=1 scene_is_generated=0 native_copy_submitted=1 alpha_allowed=0 sdk_dispatch=0 native_present=0\n",
+     scene.generation,scene.epoch,
+     static_cast<unsigned long long>(scene.serial),
+     item->receipt.originalDraws);
+ }catch(...){
+  item->quarantined=true;s.f7ShadowAlphaDisabled=true;
+  std::fprintf(logFile,
+     "LDGF_C03_ALPHA_JOIN_QUARANTINE stage=third_gpu_source generation=%u serial=%llu native_fences_unknown=1\n",
+     scene.generation,static_cast<unsigned long long>(scene.serial));
+ }
+ if(pre)pre->Release();
+ if(final)final->Release();
+}
+void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
+ if(!f7ShadowAlphaJoinPilot||!d||!s.f7Shadow||
+    !s.f7PreHud)return;
+ for(auto& item:s.f7ShadowGpuCopies){
+  if(!item.snapshot||!item.sceneSnapshot||item.quarantined)continue;
+  if(!item.alphaSubmitted){
+   if(!item.snapshot->pollAsync(d)||
+      !item.sceneSnapshot->pollAsync(d)){
+    if(item.snapshot->asyncPoisoned()||
+       item.sceneSnapshot->asyncPoisoned()){
+     item.quarantined=true;s.f7ShadowAlphaDisabled=true;
+    }
+    continue;
+   }
+   if(!item.snapshot->asyncReady()||
+      !item.sceneSnapshot->asyncReady()){
+    item.quarantined=true;s.f7ShadowAlphaDisabled=true;
+    continue;
+   }
+   const auto s0=item.snapshot->colorPairResources();
+   const auto s1=item.sceneSnapshot->colorPairResources();
+   const auto source=ldgf_c03_shadow_alpha_host::source(
+      item.receipt,item.sceneReceipt,s0,s1);
+   if(!source.privateResearchValid()){
+    // No VkQueueSubmit has happened at this stage, but the mismatch
+    // is a structural error: keep native source owners quarantined.
+    item.quarantined=true;s.f7ShadowAlphaDisabled=true;
+    continue;
+   }
+   if(!s.f7ShadowAlphaGpu)
+    s.f7ShadowAlphaGpu=new(std::nothrow)
+      ldgf_c03_blackwhite_gpu::Converter;
+   if(!s.f7ShadowAlphaGpu){
+    item.quarantined=true;s.f7ShadowAlphaDisabled=true;
+    continue;
+   }
+   std::uint32_t slot=UINT32_MAX;
+   const auto result=ldgf_c03_shadow_alpha_host::submit(
+      *s.f7ShadowAlphaGpu,d,source,slot);
+   if(result==ldgf_c03_blackwhite_gpu::Result::Backpressure)
+    continue;
+   if(result!=ldgf_c03_blackwhite_gpu::Result::Submitted){
+    item.quarantined=true;s.f7ShadowAlphaDisabled=true;
+    std::fprintf(logFile,
+      "LDGF_C03_ALPHA_JOIN_QUARANTINE stage=compute_submit generation=%u serial=%llu result=%u\n",
+      source.generation,
+      static_cast<unsigned long long>(source.serial),unsigned(result));
+    continue;
+   }
+   item.alphaSource=source;item.alphaSlot=slot;
+   item.alphaSubmitted=true;
+   if(source.serial<=8u||source.serial%128u==0u)
+    std::fprintf(logFile,
+      "LDGF_C03_ALPHA_JOIN_GPU_SUBMITTED schema=1 generation=%u epoch=%u serial=%llu source_three_images_fenced=1 third_is_original_prehud=1 gpu_alpha_push_replay_proven=0 offscreen_only=1\n",
+      source.generation,source.epoch,
+      static_cast<unsigned long long>(source.serial));
+   continue;
+  }
+  if(!s.f7ShadowAlphaGpu||
+     !s.f7ShadowAlphaGpu->poll(item.alphaSlot,item.alphaSource))
+   continue;
+  ldgf_c03_blackwhite_gpu::Output out{};
+  const bool checked=s.f7ShadowAlphaGpu->inspect(item.alphaSlot,out)&&
+      out.fenceComplete&&out.researchPreviewOnly&&
+      out.thirdInputIsOriginalPreHud&&!out.alphaAuthorized&&
+      !out.gameDrawsVerified&&!out.nativeLayerSubmitted&&
+      !out.generatedPresent&&out.validMask&&out.premultipliedUi&&
+      out.composite;
+  const bool retired=checked&&
+      s.f7ShadowAlphaGpu->retire(item.alphaSlot,item.alphaSource);
+  const bool released=retired&&
+      s.f7Shadow->releaseGpu(item.receipt,true)&&
+      s.f7PreHud->releaseColors(item.sceneReceipt.slot,
+         item.sceneReceipt.generation,item.sceneReceipt.serial,true);
+  if(!released){
+   item.quarantined=true;s.f7ShadowAlphaDisabled=true;
+   continue;
+  }
+  const auto serial=item.receipt.serial;
+  const auto generation=item.receipt.generation;
+  // Both producer return fences AND independent compute consumer
+  // fence are retired. Now—and only now—drop private VkImage owners.
+  delete item.sceneSnapshot;
+  delete item.snapshot;
+  item={};
+  if(serial<=8u||serial%128u==0u)
+   std::fprintf(logFile,
+      "LDGF_C03_ALPHA_JOIN_GPU_RETIRED schema=1 generation=%u serial=%llu real_shadow_gpu_copy=1 independent_prehud_gpu_copy=1 compute_fence=1 source_leases_released=1 alpha_proven_zero=1 original_scene_only=1 sdk_dispatch=0 generated_present=0\n",
+      generation,static_cast<unsigned long long>(serial));
+ }
+ // If no matching pre-HUD scene was captured, fall back to the proven
+ // shadow-only fenced retirement instead of clogging the 3-slot ring.
+ c03PollShadowNative(s,d);
+}
+void c03CloseShadowAlpha(State& s,IDirect3DDevice9* d,
+                         bool live)noexcept{
+ if(!live||!d){
+  // Never VkDestroy or query fence after Host DeviceDestroy.
+  s.f7ShadowAlphaGpu=nullptr;
+  for(auto& item:s.f7ShadowGpuCopies)
+   if(item.sceneSnapshot)item.quarantined=true;
+  s.f7ShadowAlphaDisabled=true;return;
+ }
+ c03ServiceShadowAlpha(s,d);
+ if(s.f7ShadowAlphaGpu){
+  const auto liveGpu=ldgf_f7_stream_host::native(d);
+  const bool same=s.f7ShadowAlphaGpu->matchesNative(
+      liveGpu.device,liveGpu.queue);
+  if(s.f7ShadowAlphaGpu->closeOnLiveDevice(same))
+   delete s.f7ShadowAlphaGpu;
+  s.f7ShadowAlphaGpu=nullptr; // outstanding GPU owners quarantined
+ }
+ for(auto& item:s.f7ShadowGpuCopies){
+  if(!item.sceneSnapshot)continue;
+  const bool safe=!item.quarantined&&
+       !item.alphaSubmitted&&item.snapshot&&
+       item.snapshot->asyncReady()&&
+       item.sceneSnapshot->asyncReady()&&
+       item.sceneSnapshot->nativeMatches(d);
+  if(safe){
+   s.f7PreHud->releaseColors(item.sceneReceipt.slot,
+      item.sceneReceipt.generation,item.sceneReceipt.serial,true);
+   delete item.sceneSnapshot;
+   item.sceneSnapshot=nullptr;
+  }else item.quarantined=true;
+ }
+ s.f7ShadowAlphaDisabled=true;
+}
+#endif
+
 #endif
 
 
