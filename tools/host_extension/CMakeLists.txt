@@ -69,6 +69,19 @@ add_library(LDBHostExtension SHARED host.cpp)
 if(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
   target_compile_definitions(LDBHostExtension PRIVATE LDGF_HOST_C03_SHADOW_ALPHA_JOIN=1)
 endif()
+if(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+  add_executable(f7_c03_shadow_alpha_host_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_shadow_alpha_host_cases.cpp")
+  target_include_directories(f7_c03_shadow_alpha_host_test PRIVATE
+    "${VULKAN_HEADERS}/include" "${HOST_GENERATED}")
+  target_compile_features(f7_c03_shadow_alpha_host_test PRIVATE cxx_std_17)
+  target_compile_definitions(f7_c03_shadow_alpha_host_test PRIVATE
+    NOMINMAX WIN32_LEAN_AND_MEAN LDGF_HOST_C03_SHADOW_ALPHA_JOIN=1)
+  target_link_libraries(f7_c03_shadow_alpha_host_test PRIVATE minhook d3d9)
+  set_property(TARGET f7_c03_shadow_alpha_host_test PROPERTY MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 if(LDGF_HOST_C03_SHADOW_DRAW)
   target_compile_definitions(LDBHostExtension PRIVATE LDGF_HOST_C03_SHADOW_DRAW=1)
   target_link_libraries(LDBHostExtension PRIVATE minhook d3d9)
