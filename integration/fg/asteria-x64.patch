@@ -686,15 +686,44 @@ diff --git a/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.def b/Run
 index 8252413..46c3851 100644
 --- a/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.def
 +++ b/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.def
-@@ -15,3 +15,8 @@ EXPORTS
-     AsteriaUnregisterFrameInputProviderV1=_AsteriaUnregisterFrameInputProviderV1@8
-     AsteriaQueryFrameInputTicketV1=_AsteriaQueryFrameInputTicketV1@28
-     AsteriaSubmitFrameInputsV1=_AsteriaSubmitFrameInputsV1@4
-+    AsteriaSubmitFrameInputsV2=_AsteriaSubmitFrameInputsV2@4
-+    AsteriaSubmitHostFrameV2=_AsteriaSubmitHostFrameV2@4
-+    AsteriaQueryHostFrameStatsV2=_AsteriaQueryHostFrameStatsV2@4
-+    AsteriaQueryFrameInputConsumerV1=_AsteriaQueryFrameInputConsumerV1@4
-+    AsteriaQueryFrameInputConsumerExactV2=_AsteriaQueryFrameInputConsumerExactV2@4
+@@ -1,17 +1,22 @@
+ LIBRARY AsteriaFrameGenerationLayer
+ EXPORTS
+-    vkNegotiateLoaderLayerInterfaceVersion=_vkNegotiateLoaderLayerInterfaceVersion@4
+-    vkGetInstanceProcAddr=_LayerGetInstanceProcAddr@8
+-    vkGetDeviceProcAddr=_LayerGetDeviceProcAddr@8
+-    vkGetPhysicalDeviceProcAddr=_LayerGetPhysicalDeviceProcAddr@8
+-    AsteriaValidateNextDispatch=_AsteriaValidateNextDispatch@8
+-    AsteriaCopyMappedBufferBytes=_AsteriaCopyMappedBufferBytes@32
+-    AsteriaQueryBoundBufferDescriptor=_AsteriaQueryBoundBufferDescriptor@36
+-    AsteriaQueryNativeViewportV1=_AsteriaQueryNativeViewportV1@24
+-    AsteriaQueryDrawViewportV1=_AsteriaQueryDrawViewportV1@24
+-    AsteriaQueryDrawViewportDiagnosticV1=_AsteriaQueryDrawViewportDiagnosticV1@24
+-    AsteriaSubmitFrameGenerationCamera=_AsteriaSubmitFrameGenerationCamera@4
+-    AsteriaRegisterFrameInputProviderV1=_AsteriaRegisterFrameInputProviderV1@8
+-    AsteriaUnregisterFrameInputProviderV1=_AsteriaUnregisterFrameInputProviderV1@8
+-    AsteriaQueryFrameInputTicketV1=_AsteriaQueryFrameInputTicketV1@28
+-    AsteriaSubmitFrameInputsV1=_AsteriaSubmitFrameInputsV1@4
++    vkNegotiateLoaderLayerInterfaceVersion
++    vkGetInstanceProcAddr=LayerGetInstanceProcAddr
++    vkGetDeviceProcAddr=LayerGetDeviceProcAddr
++    vkGetPhysicalDeviceProcAddr=LayerGetPhysicalDeviceProcAddr
++    AsteriaValidateNextDispatch
++    AsteriaCopyMappedBufferBytes
++    AsteriaQueryBoundBufferDescriptor
++    AsteriaQueryNativeViewportV1
++    AsteriaQueryDrawViewportV1
++    AsteriaQueryDrawViewportDiagnosticV1
++    AsteriaSubmitFrameGenerationCamera
++    AsteriaRegisterFrameInputProviderV1
++    AsteriaUnregisterFrameInputProviderV1
++    AsteriaQueryFrameInputTicketV1
++    AsteriaSubmitFrameInputsV1
++    AsteriaSubmitFrameInputsV2
++    AsteriaSubmitHostFrameV2
++    AsteriaQueryHostFrameStatsV2
++    AsteriaQueryFrameInputConsumerV1
++    AsteriaQueryFrameInputConsumerExactV2
 diff --git a/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h b/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h
 index 1d8e39b..aa7c503 100644
 --- a/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h
