@@ -1,10 +1,13 @@
 name: LDGF FSR3 Asteria source-image GPU lease
 on:
   push:
-    branches: [research/ldgf-fsr3-asteria-source-lease]
+    branches: [research/ldgf-fsr3-asteria-source-lease, research/ldgf-c03-deferred-color-handoff-m]
     paths:
       - 'tools/host_extension/fsr_asteria_source_copy.h'
       - 'tools/host_extension/fsr_asteria_source_handoff.h'
+      - 'tools/host_extension/fsr_c03_queue_sharing_plan.h'
+      - 'tools/host_extension/fsr_c03_consumer_family_gate.h'
+      - 'tests/semantic_fsr_c03_queue_sharing_plan_cases.cpp'
       - 'tools/fsr_asteria_source_copy_vulkan_smoke.cpp'
       - 'tools/semantic_vulkan_fixture.h'
       - 'tools/host_extension/fsr_asteria_v2_provider.h'
@@ -29,6 +32,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers vulkan-tools
+      - name: Prove strict exact-device Vulkan image queue-family plan
+        run: |
+          set -euo pipefail
+          mkdir -p build/asteria-lease
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_queue_sharing_plan_cases.cpp \
+            -o build/asteria-lease/queue-sharing-plan
+          build/asteria-lease/queue-sharing-plan
       - name: Validate exact-layout private Vulkan ownership and Asteria leases
         run: |
           set -euo pipefail
@@ -40,6 +51,7 @@ jobs:
           timeout 90s build/asteria-lease/vulkan-lease | tee build/asteria-lease/vulkan.log
           grep -q 'LDGF_ASTERIA_LAYOUT_COPY_PASS' build/asteria-lease/vulkan.log
           grep -q 'validation_errors=0 generated_present=0' build/asteria-lease/vulkan.log
+          grep -q 'owned_destinations_shader_read_only=1' build/asteria-lease/vulkan.log
       - name: Revalidate presenter V2 acquire and callback ownership contracts
         run: |
           set -euo pipefail
