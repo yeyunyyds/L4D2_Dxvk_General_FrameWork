@@ -32,7 +32,8 @@ std::atomic<bool> g_started{false},g_hooked{false};
 std::atomic<IDirect3DDevice9*> g_device{nullptr};
 std::atomic<uint32_t> g_epoch{0},g_ownerThread{0};
 std::atomic<uint64_t> g_calls{0},g_valid{0},g_sent{0},g_failed{0};
-std::atomic<uint32_t> g_attempted{0},g_reportCap{24};
+std::atomic<uint64_t> g_attempted{0};
+std::atomic<uint32_t> g_reportCap{24}; // 0 means unlimited continuous
 uint64_t g_lastSample=0; // Only accessed by render callback on one owner thread.
 int hex(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
 bool shaModule(HMODULE module,const char* expectedHash) noexcept {
@@ -216,8 +217,9 @@ extern "C" __declspec(naked) void __cdecl LDGFAfterSceneThunk(){
 }
 extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
  if(!g_hooked.load(std::memory_order_acquire)||
-    g_attempted.load(std::memory_order_relaxed)>=
-    g_reportCap.load(std::memory_order_relaxed))return;
+    !ldgf_f7_camera_claim::withinLimit(
+       g_attempted.load(std::memory_order_relaxed),
+       g_reportCap.load(std::memory_order_relaxed)))return;
  g_calls.fetch_add(1,std::memory_order_relaxed);
  try {
   auto* d=g_device.load(std::memory_order_acquire);
@@ -234,11 +236,12 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   uint32_t width=0,height=0;
   if(!validSurfaces(d,width,height))return;
   const auto serial=g_valid.fetch_add(1,std::memory_order_relaxed)+1;
-  // Legacy research: 24 samples. Explicit continuous metadata mode
-  // sends at most 16,384 claims. Host GPU work stays capped at 3.
+  // Legacy research: 24 reports. Continuous producer metadata is
+  // uncapped while GPU/Host memory remains fixed at three slots.
   g_lastSample=serial;
-  const uint32_t attempt=g_attempted.fetch_add(1,std::memory_order_relaxed);
-  if(attempt>=g_reportCap.load(std::memory_order_relaxed))return;
+  const uint64_t attempt=g_attempted.fetch_add(1,std::memory_order_relaxed);
+  if(!ldgf_f7_camera_claim::withinLimit(
+      attempt,g_reportCap.load(std::memory_order_relaxed)))return;
   ldgf_bridge::F7StageWitness msg{};
   msg.epoch=epoch;msg.width=width;msg.height=height;
   msg.serial=serial;msg.thread=now;
@@ -289,8 +292,9 @@ DWORD WINAPI worker(void*) {
  g_reportCap.store(ldgf_f7_camera_claim::cap(continuous),
                    std::memory_order_release);
  std::fprintf(g_log,
-  "LDGF_F7_CONTINUOUS_PRODUCER schema=2 enabled=%u cap=%u camera_claim_cap=%u camera_matches_source_budget=1 source_claim_only=1 gpu_copy=0 generated_present=0\n",
-  unsigned(continuous),g_reportCap.load(),g_reportCap.load());
+  "LDGF_F7_CONTINUOUS_PRODUCER schema=3 enabled=%u cap=%u cap_zero_unbounded=%u camera_claim_cap=%u camera_matches_source_budget=1 host_slots=3 source_claim_only=1 gpu_copy=0 generated_present=0\n",
+  unsigned(continuous),g_reportCap.load(),unsigned(continuous),
+  g_reportCap.load());
  std::fprintf(g_log,"LDGF_F7_INTERNAL schema=1 mode=postcall x86=1 "
   "dango_dependency=0 world_certified=0 gpu_copy_submitted=0\n");
  HMODULE client=nullptr;
@@ -328,19 +332,27 @@ DWORD WINAPI worker(void*) {
                      "samples=%u postcall_rva=%08x\n",
                      g_reportCap.load(),unsigned(PostCallRva));
  std::fflush(g_log);
- for(unsigned n=0;n<72;++n){
+ // Continuous mode keeps one sleeping diagnostic worker until process
+ // exit. No growing RAM ledger, source cap, or six-minute logging expiry.
+ for(uint64_t n=0;g_hooked.load(std::memory_order_acquire);++n){
   Sleep(5000);
-  if(n%2==1||g_attempted.load()==g_reportCap.load()) {
+  const bool finishedLegacy=!continuous&&
+    !ldgf_f7_camera_claim::withinLimit(
+        g_attempted.load(std::memory_order_relaxed),
+        g_reportCap.load(std::memory_order_relaxed));
+  if(n%2==1||finishedLegacy){
    std::fprintf(g_log,
-    "LDGF_F7_INTERNAL_STATS sec=%u calls=%llu valid=%llu attempted=%u sent=%llu failed=%llu epoch=%u thread=%u\n",
-    (n+1)*5,static_cast<unsigned long long>(g_calls.load()),
-    static_cast<unsigned long long>(g_valid.load()),g_attempted.load(),
+    "LDGF_F7_INTERNAL_STATS sec=%llu calls=%llu valid=%llu attempted=%llu sent=%llu failed=%llu epoch=%u thread=%u\n",
+    static_cast<unsigned long long>((n+1)*5),
+    static_cast<unsigned long long>(g_calls.load()),
+    static_cast<unsigned long long>(g_valid.load()),
+    static_cast<unsigned long long>(g_attempted.load()),
     static_cast<unsigned long long>(g_sent.load()),
     static_cast<unsigned long long>(g_failed.load()),g_epoch.load(),
     g_ownerThread.load());
    std::fflush(g_log);
   }
-  if(g_attempted.load()>=g_reportCap.load())break;
+  if(finishedLegacy||(!continuous&&n>=71u))break;
  }
  std::fprintf(g_log,"LDGF_F7_INTERNAL_DONE hook_pinned_until_exit=1\n");
  std::fclose(g_log);g_log=nullptr;
