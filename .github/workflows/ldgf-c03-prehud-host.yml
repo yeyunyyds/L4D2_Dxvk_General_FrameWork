@@ -1,7 +1,7 @@
 name: LDGF C03 Host D3D9 pre-HUD color-copy candidate
 on:
   push:
-    branches: [research/ldgf-c03-prehud-capture-s]
+    branches: [research/ldgf-c03-prehud-capture-s, research/ldgf-c03-pair-lease-audit]
     paths:
       - 'tools/host_extension/host.cpp'
       - 'tools/host_extension/fsr_c03_prehud_color.h'
