@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Actual Host-side D3D9 StretchRect snapshot at the FIRST candidate
+// alpha-blended backbuffer draw message. Never a verified HUD or
+// tone-mapped scene proof until original command ordering is validated.
+// No native Vulkan/FFX Submit; only D3D9's own queued copy.
+#include "../../integration/host_extension/f7_prehud_witness.h"
+#include <windows.h>
+#include <d3d9.h>
+#include <array>
+#include <cstdint>
+namespace ldgf_c03_prehud {
+inline constexpr std::uint32_t Slots=3;
+enum class Stage:std::uint8_t { Free,Pending,Ready };
+struct Receipt {
+ std::uint32_t generation=0,stageUid=0,candidateUid=0,presentUid=0;
+ std::uint32_t epoch=0,width=0,height=0,format=0,slot=UINT32_MAX;
+ std::uint64_t serial=0;
+ bool candidateOnly=true,d3d9CopyIssued=false,originalPresentSucceeded=false;
+ bool hudCertified=false,overlayCertified=false,toneMappedCertified=false;
+ bool sdkDispatched=false,generatedPresent=false;
+};
+class Capture {
+ struct Entry {
+  IDirect3DSurface9* snapshot=nullptr;
+  Stage stage=Stage::Free;
+  Receipt receipt{};
+ };
+ std::array<Entry,Slots> entries_{};
+ std::uint32_t pending_=UINT32_MAX,kept_=0;
+ std::uint64_t lastSerial_=0;
+ bool blocked_=false;
+ static void release(Entry& e)noexcept{
+  if(e.snapshot)e.snapshot->Release();
+  e={};
+ }
+ static bool sameComIdentity(IDirect3DSurface9* a,
+                             IDirect3DSurface9* b)noexcept{
+  if(!a||!b)return false;
+  IUnknown *left=nullptr,*right=nullptr;
+  const bool ok=SUCCEEDED(a->QueryInterface(
+      IID_IUnknown,reinterpret_cast<void**>(&left)))&&left&&
+     SUCCEEDED(b->QueryInterface(
+      IID_IUnknown,reinterpret_cast<void**>(&right)))&&right;
+  const bool same=ok&&left==right;
+  if(right)right->Release();
+  if(left)left->Release();
+  return same;
+ }
+public:
+ Capture()=default;
+ Capture(const Capture&)=delete;
+ Capture& operator=(const Capture&)=delete;
+ ~Capture(){clear();}
+ void clear()noexcept{
+  for(auto& item:entries_)release(item);
+  pending_=UINT32_MAX;kept_=0;lastSerial_=0;blocked_=false;
+ }
+ bool blocked()const noexcept{return blocked_;}
+ std::uint32_t kept()const noexcept{return kept_;}
+ bool capture(IDirect3DDevice9* device,std::uint32_t generation,
+              std::uint32_t stageUid,std::uint32_t candidateUid,
+              const ldgf_bridge::F7PreHudWitness& w)noexcept{
+  if(blocked_||!device||!generation||!stageUid||
+     !candidateUid||candidateUid<=stageUid||pending_!=UINT32_MAX||
+     !w.epoch||!w.serial||w.serial<=lastSerial_||
+     !ldgf_bridge::f7DisplayColor(w.format))return false;
+  IDirect3DSurface9 *rt=nullptr,*back=nullptr,*copy=nullptr;
+  const auto done=[&](){if(copy)copy->Release();if(back)back->Release();
+                        if(rt)rt->Release();};
+  D3DVIEWPORT9 vp{};D3DSURFACE_DESC rd{},bd{};
+  DWORD blend=0,z=1;
+  const bool valid=SUCCEEDED(device->GetViewport(&vp))&&
+     SUCCEEDED(device->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))&&
+     SUCCEEDED(device->GetRenderState(D3DRS_ZENABLE,&z))&&
+     SUCCEEDED(device->GetRenderTarget(0,&rt))&&rt&&
+     SUCCEEDED(device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back&&
+     SUCCEEDED(rt->GetDesc(&rd))&&SUCCEEDED(back->GetDesc(&bd))&&
+     sameComIdentity(rt,back)&&blend!=FALSE&&z==D3DZB_FALSE&&
+     !vp.X&&!vp.Y&&vp.MinZ==0.f&&vp.MaxZ==1.f&&
+     vp.Width==w.width&&vp.Height==w.height&&
+     rd.Width==w.width&&rd.Height==w.height&&
+     bd.Width==w.width&&bd.Height==w.height&&
+     rd.Format==bd.Format&&std::uint32_t(bd.Format)==w.format&&
+     rd.MultiSampleType==D3DMULTISAMPLE_NONE&&
+     bd.MultiSampleType==D3DMULTISAMPLE_NONE;
+  if(!valid){done();return false;}
+  std::uint32_t slot=UINT32_MAX;
+  for(std::uint32_t i=0;i<Slots;++i)
+   if(entries_[i].stage==Stage::Free){slot=i;break;}
+  if(slot==UINT32_MAX){
+   // No outstanding external native leases exist in this experiment.
+   // Keep only TWO newest successful candidates; retire the oldest.
+   for(std::uint32_t i=0;i<Slots;++i)
+    if(entries_[i].stage==Stage::Ready&&
+       (slot==UINT32_MAX||
+        entries_[i].receipt.serial<entries_[slot].receipt.serial))slot=i;
+   if(slot==UINT32_MAX){done();return false;}
+   release(entries_[slot]);
+   --kept_;
+  }
+  if(FAILED(device->CreateRenderTarget(w.width,w.height,bd.Format,
+       D3DMULTISAMPLE_NONE,0,FALSE,&copy,nullptr))||!copy){
+   done();return false;
+  }
+  const HRESULT copied=device->StretchRect(
+     back,nullptr,copy,nullptr,D3DTEXF_NONE);
+  if(FAILED(copied)){done();return false;}
+  auto& item=entries_[slot];
+  item.snapshot=copy;copy=nullptr;
+  item.stage=Stage::Pending;
+  item.receipt={generation,stageUid,candidateUid,0,w.epoch,
+       w.width,w.height,w.format,slot,w.serial,true,true,false,
+       false,false,false,false,false};
+  pending_=slot;lastSerial_=w.serial;
+  done();return true;
+ }
+ Receipt afterPresent(std::uint32_t gen,std::uint32_t uid,
+                      bool success)noexcept{
+  Receipt result{};
+  if(pending_>=Slots)return result;
+  auto& item=entries_[pending_];
+  result=item.receipt;
+  pending_=UINT32_MAX;
+  if(item.stage!=Stage::Pending||gen!=result.generation||
+     uid<=result.candidateUid||!success){
+   release(item);blocked_=true;return result;
+  }
+  item.receipt.presentUid=uid;
+  item.receipt.originalPresentSucceeded=true;
+  item.stage=Stage::Ready;
+  ++kept_;result=item.receipt;return result;
+ }
+ bool pair(Receipt& older,Receipt& newer)const noexcept{
+  older={};newer={};
+  const Entry *a=nullptr,*b=nullptr;
+  for(const auto& item:entries_){
+   if(item.stage!=Stage::Ready||!item.snapshot)continue;
+   if(!b||item.receipt.serial>b->receipt.serial){
+    a=b;b=&item;
+   }else if(!a||item.receipt.serial>a->receipt.serial)a=&item;
+  }
+  if(!a||!b||a->receipt.generation!=b->receipt.generation||
+     a->receipt.epoch!=b->receipt.epoch||
+     a->receipt.width!=b->receipt.width||
+     a->receipt.height!=b->receipt.height||
+     a->receipt.format!=b->receipt.format||
+     a->receipt.serial+1!=b->receipt.serial)return false;
+  older=a->receipt;newer=b->receipt;
+  return true;
+ }
+ // Borrow a copied, post-Present-confirmed native D3D9 resource solely
+ // to an explicit on-stack Host caller. The returned AddRef owner must
+ // Release on the same live device, never cross IPC as a pointer.
+ bool acquire(std::uint32_t slot,std::uint32_t gen,
+              std::uint64_t serial,IDirect3DSurface9** out)const noexcept{
+  if(!out)return false;
+  *out=nullptr;
+  if(slot>=Slots)return false;
+  const auto& x=entries_[slot];
+  if(x.stage!=Stage::Ready||!x.snapshot||
+     !x.receipt.originalPresentSucceeded||
+     x.receipt.generation!=gen||x.receipt.serial!=serial)return false;
+  x.snapshot->AddRef();*out=x.snapshot;return true;
+ }
+};
+} // namespace ldgf_c03_prehud
