@@ -22,12 +22,15 @@ struct Receipt {
  bool sdkDispatched=false,generatedPresent=false;
  std::uint32_t beforePresentUid=0;
  bool finalDisplayColorCopied=false;
+ bool gpuCopiesComplete=false; // EVENT query was signaled after BOTH copies
 };
 class Capture {
  struct Entry {
   IDirect3DSurface9* snapshot=nullptr;
   IDirect3DSurface9* finalSnapshot=nullptr;
   IDirect3DSurface9* sourceBackbuffer=nullptr;
+  IDirect3DQuery9* copyCompletion=nullptr;
+  bool completionFailed=false;
   Stage stage=Stage::Free;
   Receipt receipt{};
   std::uint32_t gpuReaders=0;
@@ -40,6 +43,7 @@ class Capture {
   if(e.snapshot)e.snapshot->Release();
   if(e.finalSnapshot)e.finalSnapshot->Release();
   if(e.sourceBackbuffer)e.sourceBackbuffer->Release();
+  if(e.copyCompletion)e.copyCompletion->Release();
   e={};
  }
  static bool sameComIdentity(IDirect3DSurface9* a,
@@ -54,6 +58,21 @@ class Capture {
   if(right)right->Release();
   if(left)left->Release();
   return same;
+ }
+ // Never flush or block from the rendering callback. A successful
+ // StretchRect only enqueues a copy; the EVENT is issued AFTER the final
+ // copy and proves completion of both copies on this D3D9 device.
+ static bool gpuReady(Entry& e)noexcept{
+  if(e.receipt.gpuCopiesComplete)return true;
+  if(e.completionFailed||!e.copyCompletion)return false;
+  BOOL complete=FALSE;
+  const HRESULT hr=e.copyCompletion->GetData(&complete,sizeof(complete),0);
+  if(hr==S_OK&&complete==TRUE){
+   e.receipt.gpuCopiesComplete=true;
+   return true;
+  }
+  if(hr!=S_FALSE){e.completionFailed=true;}
+  return false;
  }
 public:
  Capture()=default;
@@ -109,6 +128,7 @@ public:
    // Keep only TWO newest successful candidates; retire the oldest.
    for(std::uint32_t i=0;i<Slots;++i)
     if(entries_[i].stage==Stage::Ready&&!entries_[i].gpuReaders&&
+       gpuReady(entries_[i])&&
        (slot==UINT32_MAX||
         entries_[i].receipt.serial<entries_[slot].receipt.serial))slot=i;
    if(slot==UINT32_MAX){done();return false;}
@@ -147,6 +167,10 @@ public:
      beforePresentUid<=r.candidateUid||item.finalSnapshot||
      r.finalDisplayColorCopied)return false;
   IDirect3DSurface9 *back=nullptr,*copy=nullptr;
+  IDirect3DQuery9 *complete=nullptr;
+  // Unsupported EVENT queries must fail closed, not imply GPU readiness.
+  if(FAILED(d->CreateQuery(D3DQUERYTYPE_EVENT,&complete))||!complete)
+   return false;
   const bool backReady=SUCCEEDED(d->GetBackBuffer(
       0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back;
   D3DSURFACE_DESC desc{};
@@ -161,10 +185,12 @@ public:
        r.width,r.height,desc.Format,D3DMULTISAMPLE_NONE,0,
        FALSE,&copy,nullptr))&&copy){
    done=SUCCEEDED(d->StretchRect(
-      back,nullptr,copy,nullptr,D3DTEXF_NONE));
+      back,nullptr,copy,nullptr,D3DTEXF_NONE))&&
+     SUCCEEDED(complete->Issue(D3DISSUE_END));
   }
   if(back)back->Release();
-  if(!done){if(copy)copy->Release();return false;}
+  if(!done){if(copy)copy->Release();complete->Release();return false;}
+  item.copyCompletion=complete;
   item.finalSnapshot=copy;
   r.beforePresentUid=beforePresentUid;
   r.finalDisplayColorCopied=true;
@@ -192,11 +218,12 @@ public:
   item.stage=Stage::Ready;
   ++kept_;result=item.receipt;return result;
  }
- bool pair(Receipt& older,Receipt& newer)const noexcept{
+ bool pair(Receipt& older,Receipt& newer)noexcept{
   older={};newer={};
-  const Entry *a=nullptr,*b=nullptr;
-  for(const auto& item:entries_){
-   if(item.stage!=Stage::Ready||!item.snapshot||!item.finalSnapshot)continue;
+  Entry *a=nullptr,*b=nullptr;
+  for(auto& item:entries_){
+   if(item.stage!=Stage::Ready||!item.snapshot||!item.finalSnapshot||
+      !gpuReady(item))continue;
    if(!b||item.receipt.serial>b->receipt.serial){
     a=b;b=&item;
    }else if(!a||item.receipt.serial>a->receipt.serial)a=&item;
@@ -211,6 +238,7 @@ public:
    x.serial=r.serial;x.preAlphaCopied=r.d3d9CopyIssued;
    x.finalCopied=r.finalDisplayColorCopied;
    x.presentConfirmed=r.originalPresentSucceeded;
+   x.gpuCopiesComplete=r.gpuCopiesComplete;
    return x;
   };
   if(ldgf_c03_dual_color::assess(
@@ -234,7 +262,8 @@ public:
      !item.snapshot||
      !item.finalSnapshot||!item.receipt.originalPresentSucceeded||
      !item.receipt.finalDisplayColorCopied||
-     item.receipt.generation!=gen||item.receipt.serial!=serial)return false;
+     item.receipt.generation!=gen||item.receipt.serial!=serial||
+     !gpuReady(item))return false;
   // Keep BOTH source slots unavailable for reuse until the caller
   // verifies its own GPU consumption fence and returns the lease.
   ++item.gpuReaders;
