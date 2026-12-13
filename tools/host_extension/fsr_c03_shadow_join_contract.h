@@ -12,6 +12,7 @@ struct Frame{
 };
 struct Native{
  std::uint64_t device=0,physical=0,queue=0;
+ // Native Vulkan format is NOT numerically identical to D3DFORMAT.
  std::uint32_t family=UINT32_MAX,width=0,height=0,format=0;
  std::uint64_t firstImage=0,secondImage=0;
  bool bothGpuFencesComplete=false,privateOwnersPinned=false;
@@ -50,8 +51,7 @@ constexpr Decision assess(const Frame& blackWhite,
     blackWhite.width!=scene.width||
     blackWhite.height!=shadows.height||
     blackWhite.height!=scene.height||
-    blackWhite.format!=shadows.format||
-    shadows.format!=scene.format)return Decision::ExtentOrFormatMismatch;
+    !shadows.format||shadows.format!=scene.format)return Decision::ExtentOrFormatMismatch;
  if(!shadows.device||!shadows.physical||!shadows.queue||
     shadows.family==UINT32_MAX||
     shadows.device!=scene.device||
