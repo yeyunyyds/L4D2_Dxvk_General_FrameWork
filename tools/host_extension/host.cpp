@@ -148,6 +148,11 @@ struct State {
  std::array<F7ResidualFrame,ldgf_c03_display_gpu::Slots>
     f7ResidualFrames{};
  bool f7DisplayGpuDisabled=false;
+ // Per-device source admission watermark: a completed native color
+ // receipt must never be submitted twice on later Presents.
+ std::uint64_t f7ResidualLastClaimedSerial=0;
+ std::uint32_t f7ShadowLatestEpoch=0;
+ std::uint64_t f7ShadowLatestPresentSerial=0;
  ldgf_f7_stream_convert::Converter* f7StreamConverter=nullptr;
  struct F7StreamPending {
   bool copying=false;
@@ -226,7 +231,9 @@ bool f7ShadowAlphaJoinPilot=false;
 void c03StartResidual(State& s,IDirect3DDevice9* d,
                       const ldgf_c03_prehud::Receipt& receipt)noexcept{
  if(s.f7DisplayGpuDisabled||!s.f7PreHud||!d||
-    !receipt.originalPresentSucceeded||!receipt.finalDisplayColorCopied)
+    !receipt.originalPresentSucceeded||!receipt.finalDisplayColorCopied||
+    !receipt.gpuCopiesComplete||!receipt.serial||
+    receipt.serial<=s.f7ResidualLastClaimedSerial)
   return;
  State::F7ResidualFrame* free=nullptr;
  for(auto& item:s.f7ResidualFrames)
@@ -239,6 +246,9 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
                                 receipt.serial,&pre,&final)){
   delete snapshot;return;
  }
+ // Admission happens only after the real D3D9 fence, and no later
+ // AfterPresent is allowed to replay this same serial into Vulkan.
+ s.f7ResidualLastClaimedSerial=receipt.serial;
  try {
   snapshot->beginColorPairAsync(d,pre,final,
                                receipt.width,receipt.height);
@@ -419,7 +429,19 @@ void c03PollShadowNative(State& s,IDirect3DDevice9* device)noexcept{
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
   // Three-image research path owns BOTH native copies and the COM
   // leases until the downstream alpha compute fence completes.
-  if(f7ShadowAlphaJoinPilot&&item.sceneSnapshot)continue;
+  if(f7ShadowAlphaJoinPilot){
+   if(item.sceneSnapshot)continue;
+   // A matching real scene may still be completing its D3D9 copies.
+   // Retain shadow VkImages briefly so a LATER Host Present can attach
+   // the exact source. Two newer serials bound this wait to three slots.
+   const bool recent=item.receipt.epoch==s.f7ShadowLatestEpoch&&
+     s.f7ShadowLatestPresentSerial>=item.receipt.serial&&
+     s.f7ShadowLatestPresentSerial-item.receipt.serial<2u;
+   if(recent&&s.f7PreHud&&s.f7PreHud->hasLiveSource(
+        item.receipt.generation,item.receipt.epoch,item.receipt.serial,
+        item.receipt.stageUid,item.receipt.candidateUid,
+        item.receipt.presentUid))continue;
+  }
 #endif
   if(!item.snapshot->pollAsync(device)){
    if(item.snapshot->asyncPoisoned()){
@@ -481,7 +503,7 @@ void c03AttachShadowScene(State& s,IDirect3DDevice9* d,
  if(!f7ShadowAlphaJoinPilot||s.f7ShadowAlphaDisabled||
     !s.f7Shadow||!s.f7PreHud||!d||
     !scene.originalPresentSucceeded||!scene.d3d9CopyIssued||
-    !scene.finalDisplayColorCopied)return;
+    !scene.finalDisplayColorCopied||!scene.gpuCopiesComplete)return;
  State::F7ShadowGpuCopy* item=nullptr;
  for(auto& candidate:s.f7ShadowGpuCopies)
   if(candidate.snapshot&&!candidate.quarantined&&!candidate.sceneSnapshot&&
@@ -2080,6 +2102,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
   }
 #endif
   c03CloseResidual(*s,e->device);
+  s->f7ResidualLastClaimedSerial=0;
+  s->f7ShadowLatestPresentSerial=0;
+  s->f7ShadowLatestEpoch=0;
   if(s->f7PreHud){
    s->f7PreHud->clear();
    delete s->f7PreHud;s->f7PreHud=nullptr;
@@ -2614,6 +2639,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
       Clock::now().time_since_epoch()).count());
    const auto entry=s->f7Continuous.after(
     s->generation,e->uid,e->result==S_OK&&ordered,nanos);
+   if(entry.serial&&entry.producerEpoch){
+    if(s->f7ShadowLatestEpoch!=entry.producerEpoch){
+     s->f7ShadowLatestEpoch=entry.producerEpoch;
+     s->f7ShadowLatestPresentSerial=entry.serial;
+    }else if(entry.serial>s->f7ShadowLatestPresentSerial)
+     s->f7ShadowLatestPresentSerial=entry.serial;
+   }
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
    if(f7ShadowPilot&&s->f7Shadow&&!s->f7ShadowDisabled){
     const auto shadow=s->f7Shadow->afterPresent(
@@ -2641,24 +2673,33 @@ void WINAPI onEvent(const ldb_host::Event* e){
     if(observed.serial){
      ldgf_c03_prehud::Receipt older{},newer{};
      const bool pair=s->f7PreHud->pair(older,newer);
+     const auto gpuCopy=s->f7PreHud->copyStatus();
      if(observed.serial<=8u||observed.serial%128u==0u||
         !observed.originalPresentSucceeded||!pair)
       std::fprintf(logFile,
-       "LDGF_C03_PREHUD_PRESENT schema=2 device=%u generation=%u epoch=%u candidate_uid=%u final_copy_before_present_uid=%u present_uid=%u serial=%llu snapshot_slot=%u d3d9_pre_copy=%u d3d9_final_copy=%u original_present_ok=%u ledger_matched=%u resident_color_pairs=%u adjacent_color_candidate=%u ui_certified=0 independent_overlay_verified=0 final_tonemap_verified=0 native_layer_lease=0 generated_present=0\n",
+       "LDGF_C03_PREHUD_PRESENT schema=2 device=%u generation=%u epoch=%u candidate_uid=%u final_copy_before_present_uid=%u present_uid=%u serial=%llu snapshot_slot=%u d3d9_pre_copy=%u d3d9_final_copy=%u original_present_ok=%u ledger_matched=%u resident_color_pairs=%u adjacent_color_candidate=%u gpu_copy_fence_complete=%u gpu_copy_fence_pending=%u gpu_copy_fence_failed=%u ui_certified=0 independent_overlay_verified=0 final_tonemap_verified=0 native_layer_lease=0 generated_present=0\n",
        s->id,s->generation,observed.epoch,observed.candidateUid,
        observed.beforePresentUid,observed.presentUid,
        static_cast<unsigned long long>(observed.serial),observed.slot,
        unsigned(observed.d3d9CopyIssued),
        unsigned(observed.finalDisplayColorCopied),
        unsigned(observed.originalPresentSucceeded),unsigned(matches),
-       s->f7PreHud->kept(),unsigned(pair));
-     if(f7DisplayResidualPilot&&observed.originalPresentSucceeded&&
-        matches&&!s->f7DisplayGpuDisabled)
-      c03StartResidual(*s,e->device,observed);
+       s->f7PreHud->kept(),unsigned(pair),
+       gpuCopy.completed,gpuCopy.pending,gpuCopy.failed);
+    }
+    // Real D3D9 EVENT completion is generally observed AFTER the
+    // source frame's own AfterPresent. Revisit up to three bounded
+    // exact-identity receipts and hand them to native Vulkan once ready.
+    std::array<ldgf_c03_prehud::Receipt,ldgf_c03_prehud::Slots>
+      readyColors{};
+    const auto readyCount=s->f7PreHud->collectReady(readyColors);
+    for(std::uint32_t n=0;n<readyCount;++n){
+     const auto& source=readyColors[n];
+     if(f7DisplayResidualPilot&&!s->f7DisplayGpuDisabled)
+      c03StartResidual(*s,e->device,source);
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
-     if(f7ShadowAlphaJoinPilot&&matches&&
-        observed.originalPresentSucceeded)
-      c03AttachShadowScene(*s,e->device,observed);
+     if(f7ShadowAlphaJoinPilot&&!s->f7ShadowAlphaDisabled)
+      c03AttachShadowScene(*s,e->device,source);
 #endif
     }
     if(f7DisplayResidualPilot)c03ServiceResidual(*s,e->device);
