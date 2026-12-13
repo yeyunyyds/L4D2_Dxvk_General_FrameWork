@@ -17,6 +17,7 @@
 #include "fsr_live_binding_probe.h"
 #include "fsr_f7_stage_probe.h"
 #include "fsr_f7_continuous_source.h"
+#include "../../integration/host_extension/f7_prehud_witness.h"
 #include "../../integration/host_extension/f7_camera_witness.h"
 #include "fsr_f7_metadata_gate.h"
 #include "fsr_f7_camera_audit.h"
@@ -31,6 +32,7 @@
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_async_gpu_capture.h"
+#include "fsr_c03_prehud_color.h"
 #include "fsr_f7_stream_converter_host.h"
 #include "fsr_c01_ticket_observer.h"
 #include "fsr_gpu_pair.h"
@@ -105,6 +107,7 @@ struct State {
  // One standalone F7 depth+HDR-color owner, independent of prior Camera pilots.
  ldgf_fsr_snapshot::Snapshot* f7PrivateSnapshot=nullptr;
  ldgf_f7_async_gpu::Capture* f7AsyncGpu=nullptr;
+ ldgf_c03_prehud::Capture* f7PreHud=nullptr;
  ldgf_f7_stream_convert::Converter* f7StreamConverter=nullptr;
  struct F7StreamPending {
   bool copying=false;
@@ -218,7 +221,7 @@ bool f7CameraAuditPilot=false;
 bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
-bool f7GpuOrderedPilot=false;
+bool f7GpuOrderedPilot=false,f7PreHudPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -1449,6 +1452,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+  if(s->f7PreHud){
+   s->f7PreHud->clear();
+   delete s->f7PreHud;s->f7PreHud=nullptr;
+  }
   if(s->f7StreamConverter){
    const auto* converter=s->f7StreamConverter;
    std::fprintf(logFile,
@@ -1542,6 +1549,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+  if(s->f7PreHud){
+   s->f7PreHud->clear();
+   delete s->f7PreHud;s->f7PreHud=nullptr;
+  }
   if(s->f7StreamConverter){
    const auto live=ldgf_f7_stream_host::native(e->device);
    const bool same=s->f7StreamConverter->matchesNative(
@@ -2701,6 +2712,8 @@ bool openLog(){
  f7EarlyConvertPilot=f7EarlyConvertPilot&&f7TicketPilot;
  f7GpuOrderedPilot=f7EarlyConvertPilot&&
     requestedF7StreamConvertPilot(L"F7GpuOrderedFast");
+ f7PreHudPilot=f7ContinuousWire&&
+    requestedF7StreamConvertPilot(L"F7PreHudCapture");
  std::fprintf(logFile,
   "LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=%u source_slots=3 output_slots=3 camera_motion_certified=0 world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
   unsigned(f7StreamConvertPilot));
@@ -2712,6 +2725,9 @@ bool openLog(){
  std::fprintf(logFile,
     "LDGF_C03_GPU_ORDERED_CONFIG schema=1 enabled=%u same_queue_only=1 source_copy_fence_not_required=1 explicit_transfer_to_compute_barrier=1 private_gpu_only=1 native_present=0 sdk_dispatch=0\n",
     unsigned(f7GpuOrderedPilot));
+ std::fprintf(logFile,
+   "LDGF_C03_PREHUD_CONFIG schema=1 enabled=%u source_serial_required=1 host_d3d9_stretchrect=1 format=display_candidate boundary_certified=0 ui_certified=0 native_present=0 sdk_dispatch=0\n",
+   unsigned(f7PreHudPilot));
  f7GpuSnapshotPilot=f7StagePilot&&!f7AsyncGpuPilot&&
     requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
  std::fprintf(logFile,
