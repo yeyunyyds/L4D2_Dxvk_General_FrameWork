@@ -24,6 +24,8 @@ on:
       - 'tools/host_extension/fsr_asteria_v2_ticket.h'
       - 'tools/host_extension/fsr_c01_ticket_observer.h'
       - 'tests/semantic_fsr_c03_native_consumer_cases.cpp'
+      - 'tests/native_c03_mock_asteria_layer.cpp'
+      - 'tests/semantic_fsr_c03_mock_asteria_windows.cpp'
       - 'tools/host_extension/fsr_asteria_v2_provider.h'
       - 'tests/semantic_fsr_c03_layer_callback_cases.cpp'
       - 'tests/semantic_fsr_c03_deferred_handoff_cases.cpp'
@@ -231,7 +233,7 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
           if($LASTEXITCODE -ne 0){throw 'C03 Host configure failed'}
-          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension host_extension_test f7_camera_push_test f7_early_fence_test f7_exact_ticket_test f7_private_early_test f7_gpu_ordered_test f7_continuous_source_test f7_c03_lease_retire_test f7_c03_prehud_test f7_c03_dual_color_test f7_c03_blackwhite_native_test f7_c03_blackwhite_contract_test f7_c03_shadow_native_test f7_c03_shadow_join_test f7_c03_shadow_alpha_host_test f7_c03_texture_feedback_test f7_c03_query_detour_test f7_c03_shadow_mutation_detour_test --parallel
+          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension host_extension_test f7_camera_push_test f7_early_fence_test f7_exact_ticket_test f7_private_early_test f7_gpu_ordered_test f7_continuous_source_test f7_c03_lease_retire_test f7_c03_prehud_test f7_c03_dual_color_test f7_c03_blackwhite_native_test f7_c03_blackwhite_contract_test f7_c03_shadow_native_test f7_c03_shadow_join_test f7_c03_shadow_alpha_host_test f7_c03_texture_feedback_test f7_c03_query_detour_test f7_c03_shadow_mutation_detour_test f7_c03_mock_asteria_test --parallel
           if($LASTEXITCODE -ne 0){throw 'C03 real x64 Host compile failed'}
           & build/c03-integrated-x64/Release/f7_camera_push_test.exe
           if($LASTEXITCODE -ne 0){throw 'C03 rigid camera test failed'}
@@ -267,6 +269,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'C03 real six mutator plus SetTexture forwarding regression failed'}
           & build/c03-integrated-x64/Release/f7_c03_texture_feedback_test.exe
           if($LASTEXITCODE -ne 0){throw 'C03 native 20-stage texture alias and restore gate failed'}
+          & build/c03-integrated-x64/Release/f7_c03_mock_asteria_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 x64 cross-DLL mock Layer registration, exact Acquire and consumer query failed'}
           Copy-Item tools/host_extension/hostplugin.ini build/c03-integrated-x64/Release/hostplugin.ini
           Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7ContinuousWire=1'
           Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7AsyncGpu=1'
