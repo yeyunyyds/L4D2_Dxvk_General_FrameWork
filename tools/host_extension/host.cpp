@@ -35,6 +35,9 @@
 #include "fsr_c03_prehud_color.h"
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
 #include "fsr_c03_host_shadow_draw.h"
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+#include "fsr_c03_shadow_alpha_host.h"
+#endif
 #endif
 #include "fsr_c03_display_gpu_host.h"
 #include "fsr_f7_stream_converter_host.h"
@@ -117,11 +120,22 @@ struct State {
  struct F7ShadowGpuCopy{
   ldgf_fsr_snapshot::Snapshot* snapshot=nullptr;
   ldgf_c03_host_shadow::Receipt receipt{};
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+  ldgf_fsr_snapshot::Snapshot* sceneSnapshot=nullptr;
+  ldgf_c03_prehud::Receipt sceneReceipt{};
+  ldgf_c03_blackwhite_gpu::Source alphaSource{};
+  std::uint32_t alphaSlot=UINT32_MAX;
+  bool alphaSubmitted=false;
+#endif
   bool quarantined=false;
  };
  std::array<F7ShadowGpuCopy,ldgf_c03_host_shadow::Slots>
    f7ShadowGpuCopies{};
  bool f7ShadowDisabled=false;
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+ ldgf_c03_blackwhite_gpu::Converter* f7ShadowAlphaGpu=nullptr;
+ bool f7ShadowAlphaDisabled=false;
+#endif
 #endif
  ldgf_c03_display_gpu::Converter* f7DisplayGpu=nullptr;
  struct F7ResidualFrame{
@@ -500,6 +514,7 @@ bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool f7GpuOrderedPilot=false,f7PreHudPilot=false,f7ShadowPilot=false;
+bool f7ShadowAlphaJoinPilot=false;
 bool f7DisplayResidualPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
