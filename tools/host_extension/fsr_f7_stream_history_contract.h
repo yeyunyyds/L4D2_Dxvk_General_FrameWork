@@ -16,6 +16,7 @@ constexpr bool rebase(std::uint32_t priorGeneration,
                       bool allGpuConsumersRetired)noexcept{
  if(!allGpuConsumersRetired||!priorGeneration||!priorEpoch||
     !priorNewSerial||!nextGeneration||!nextEpoch||!nextOldSerial||
+    !nextNewSerial||nextOldSerial==UINT64_MAX||
     nextNewSerial!=nextOldSerial+1u||
     nextGeneration!=priorGeneration)return false;
  return nextEpoch!=priorEpoch || nextOldSerial>priorNewSerial;
