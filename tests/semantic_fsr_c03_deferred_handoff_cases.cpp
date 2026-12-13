@@ -23,6 +23,22 @@ int main(){
  assert(!retainShadow(gen,gen,epoch,epoch,serial,serial-1,true));
  assert(!retainShadow(gen,gen,epoch,epoch,0,serial,true));
  assert(!retainShadow(0,gen,epoch,epoch,serial,serial,true));
+ // Source duplication must be scoped by BOTH producer epoch and
+ // Host generation. Old-epoch completions cannot escape after rollover.
+ ldgf_c03_deferred::SourceWatermark watermark{};
+ assert(watermark.claim(7,19,65540,7,19));
+ assert(!watermark.claim(7,19,65540,7,19));
+ assert(!watermark.claim(7,19,65539,7,19));
+ assert(watermark.claim(7,19,65541,7,19));
+ assert(!watermark.canClaim(7,19,65542,7,20)); // old epoch
+ assert(!watermark.claim(7,20,1,7,19)); // future/unobserved epoch
+ assert(watermark.claim(7,20,1,7,20)); // new epoch restarts serial
+ assert(!watermark.claim(7,19,65542,7,20));
+ assert(!watermark.claim(7,20,1,7,20));
+ assert(!watermark.claim(7,20,2,8,20));
+ assert(watermark.claim(8,20,1,8,20)); // Host device generation changed
+ watermark.reset();
+ assert(watermark.claim(8,20,1,8,20));
  // Avoid overflow / wraparound tricking the scheduler into retention.
  assert(!retainShadow(gen,gen,epoch,epoch,UINT64_MAX-1,1,true));
  return 0;
