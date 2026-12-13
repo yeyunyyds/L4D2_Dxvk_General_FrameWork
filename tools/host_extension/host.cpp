@@ -2639,7 +2639,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
         if(!sharing.valid()){
          s->f7CloneUnavailable=true;
          std::fprintf(logFile,
-           "LDGF_C01_CLONE_REFUSED schema=1 device=%u epoch=%u generation=%u serial=%llu exact_prior_ticket=%u layer_consumer_observed=%u queue_plan_decision=%u native_clone_submitted=0 ordinary_stream_disabled=0 generated_present=0\\n",
+           "LDGF_C01_CLONE_REFUSED schema=1 device=%u epoch=%u generation=%u serial=%llu exact_prior_ticket=%u layer_consumer_observed=%u queue_plan_decision=%u native_clone_submitted=0 ordinary_stream_disabled=0 generated_present=0\n",
            s->id,output.epoch,output.generation,
            static_cast<unsigned long long>(output.currentSerial),
            unsigned(sameDevice),unsigned(observed),unsigned(sharing.decision));
