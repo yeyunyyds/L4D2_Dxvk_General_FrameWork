@@ -12,6 +12,7 @@
 #include "fsr_c03_exact_ticket_contract.h"
 #include "fsr_c03_private_convert_contract.h"
 #include "fsr_c03_gpu_ordered_contract.h"
+#include "fsr_c03_lease_retire_contract.h"
 #include <cstring>
 #include <array>
 #include <cmath>
@@ -74,6 +75,9 @@ struct Pair {
  // not yet returned from the owning Host BeforePresent callback.
  bool currentPrePresentQualified=false,privateEarlyConversion=false;
  bool currentGpuOrderedQueued=false;
+ // The Host UID of the still-open current BeforePresent, which MUST
+ // be confirmed by its matching original successful AfterPresent.
+ std::uint32_t expectedCurrentPresentUid=0;
 };
 class Capture {
  struct Item {
@@ -430,6 +434,7 @@ public:
    out.currentPrePresentQualified=true;
    out.privateEarlyConversion=true;
    out.currentGpuOrderedQueued=queued;
+   out.expectedCurrentPresentUid=probe.presentUid;
    return true;
   }
   return false;
@@ -444,6 +449,8 @@ public:
      p.previous.slot>=Slots||p.current.slot>=Slots||
      p.previous.slot==p.current.slot||
      waitingSlot_!=p.current.slot||
+     !p.expectedCurrentPresentUid||
+     waitingUid_!=p.expectedCurrentPresentUid||
      waitingUid_<=p.current.stageUid)return false;
   auto& a=entries_[p.previous.slot];
   auto& c=entries_[p.current.slot];
@@ -462,8 +469,10 @@ public:
   ++a.gpuConsumers;++c.gpuConsumers;return true;
  }
  bool releaseEarlyPair(const Pair& p)noexcept{
-  if(!p.privateEarlyConversion||p.previous.slot>=Slots||
-     p.current.slot>=Slots||p.previous.slot==p.current.slot)return false;
+  if(!p.privateEarlyConversion||!p.expectedCurrentPresentUid||
+     waitingUid_!=p.expectedCurrentPresentUid||
+     p.previous.slot>=Slots||p.current.slot>=Slots||
+     p.previous.slot==p.current.slot)return false;
   auto& a=entries_[p.previous.slot];
   auto& c=entries_[p.current.slot];
   if(a.stage!=Stage::Ready||c.stage!=Stage::AwaitPresent||
@@ -598,6 +607,44 @@ public:
      a.receipt.serial!=p.previous.serial||
      b.receipt.serial!=p.current.serial)return false;
   --a.gpuConsumers;--b.gpuConsumers;return true;
+ }
+ // After converter VkFence completion, release its TWO held consumer
+ // counts even if the new source's own copy/return fence has not yet
+ // been observed on CPU. Neither source is freed here; normal slot
+ // retirement still separately requires Stage::Ready + asyncReady().
+ bool releaseCompletedPair(const Pair& p,bool converterFenceRetired)noexcept{
+  if(p.previous.slot>=Slots||p.current.slot>=Slots||
+     p.previous.slot==p.current.slot)return false;
+  auto& a=entries_[p.previous.slot];
+  auto& c=entries_[p.current.slot];
+  const auto stamp=[](const Item& x){
+   ldgf_c03_lease_retire::Stamp z{};
+   z.generation=x.receipt.generation;
+   z.epoch=x.receipt.sourceEpoch;z.serial=x.receipt.serial;
+   z.stageUid=x.receipt.stageUid;z.presentUid=x.receipt.presentUid;
+   z.presentConfirmed=x.receipt.presentConfirmed;
+   z.ownerPresent=x.owner!=nullptr;z.consumers=x.gpuConsumers;
+   switch(x.stage){
+    case Stage::Free:z.stage=ldgf_c03_lease_retire::Stage::Free;break;
+    case Stage::AwaitPresent:z.stage=ldgf_c03_lease_retire::Stage::AwaitPresent;break;
+    case Stage::CopyPending:z.stage=ldgf_c03_lease_retire::Stage::CopyPending;break;
+    case Stage::Ready:z.stage=ldgf_c03_lease_retire::Stage::Ready;break;
+    default:z.stage=ldgf_c03_lease_retire::Stage::Quarantined;break;
+   }
+   return z;
+  };
+  ldgf_c03_lease_retire::Retained ref{};
+  ref.generation=p.current.generation;
+  ref.epoch=p.current.sourceEpoch;
+  ref.oldSerial=p.previous.serial;ref.newSerial=p.current.serial;
+  ref.early=p.privateEarlyConversion;
+  ref.sourceQueueOrdered=p.currentGpuOrderedQueued;
+  ref.expectedPresentUid=p.expectedCurrentPresentUid;
+  if(ldgf_c03_lease_retire::assess(stamp(a),stamp(c),ref,
+                                  converterFenceRetired)!=
+     ldgf_c03_lease_retire::Decision::ConsumerReleased)return false;
+  --a.gpuConsumers;--c.gpuConsumers;
+  return true;
  }
  // A later converter may finish BEFORE an earlier queued converter.
  // Free only sources strictly older than the newest submitted input
