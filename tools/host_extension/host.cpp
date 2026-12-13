@@ -17,6 +17,7 @@
 #include "fsr_live_binding_probe.h"
 #include "fsr_f7_stage_probe.h"
 #include "fsr_f7_continuous_source.h"
+#include "../../integration/host_extension/f7_prehud_witness.h"
 #include "../../integration/host_extension/f7_camera_witness.h"
 #include "fsr_f7_metadata_gate.h"
 #include "fsr_f7_camera_audit.h"
@@ -31,6 +32,7 @@
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_async_gpu_capture.h"
+#include "fsr_c03_prehud_color.h"
 #include "fsr_f7_stream_converter_host.h"
 #include "fsr_c01_ticket_observer.h"
 #include "fsr_gpu_pair.h"
@@ -105,6 +107,7 @@ struct State {
  // One standalone F7 depth+HDR-color owner, independent of prior Camera pilots.
  ldgf_fsr_snapshot::Snapshot* f7PrivateSnapshot=nullptr;
  ldgf_f7_async_gpu::Capture* f7AsyncGpu=nullptr;
+ ldgf_c03_prehud::Capture* f7PreHud=nullptr;
  ldgf_f7_stream_convert::Converter* f7StreamConverter=nullptr;
  struct F7StreamPending {
   bool copying=false;
@@ -218,7 +221,7 @@ bool f7CameraAuditPilot=false;
 bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
-bool f7GpuOrderedPilot=false;
+bool f7GpuOrderedPilot=false,f7PreHudPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -1449,6 +1452,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+  if(s->f7PreHud){
+   s->f7PreHud->clear();
+   delete s->f7PreHud;s->f7PreHud=nullptr;
+  }
   if(s->f7StreamConverter){
    const auto* converter=s->f7StreamConverter;
    std::fprintf(logFile,
@@ -1542,6 +1549,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+  if(s->f7PreHud){
+   s->f7PreHud->clear();
+   delete s->f7PreHud;s->f7PreHud=nullptr;
+  }
   if(s->f7StreamConverter){
    const auto live=ldgf_f7_stream_host::native(e->device);
    const bool same=s->f7StreamConverter->matchesNative(
@@ -1654,14 +1665,24 @@ void WINAPI onEvent(const ldb_host::Event* e){
   }
 #endif
   report("after_reset",*s,e->uid,e->result);break;
- case ldb_host::BeforePresent:
+ case ldb_host::BeforePresent:{
   if(!primary(*e))break;
   if(s->before){++s->orphan;clearHistory(*s);}
   s->before=true;s->lastBefore=e->uid;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
-  if(f7ContinuousWire&&s->phaseDevice==e->device)
-   s->f7Continuous.before(s->generation,e->uid);
+  const bool f7SourceBefore=f7ContinuousWire&&
+    s->phaseDevice==e->device&&
+    s->f7Continuous.before(s->generation,e->uid);
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  if(f7PreHudPilot&&s->f7PreHud){
+   const bool finalCopied=f7SourceBefore&&
+     s->f7PreHud->captureFinal(e->device,s->generation,e->uid);
+   if(!finalCopied||e->uid<=8u||e->uid%128u==0u)
+    std::fprintf(logFile,
+     "LDGF_C03_FINAL_DISPLAY_COPY schema=1 device=%u generation=%u before_present_uid=%u f7_stage_before=%u host_d3d9_stretchrect_submitted=%u source_present_returned=0 scene_ui_separation_certified=0 final_tonemap_verified=0 native_layer_lease=0 sdk_dispatch=0 generated_present=0\n",
+     s->id,s->generation,e->uid,unsigned(f7SourceBefore),
+     unsigned(finalCopied));
+  }
   if(f7AsyncGpuPilot&&s->f7AsyncGpu&&
      !s->f7AsyncGpu->beforePresent(s->generation,e->uid))
    std::fprintf(logFile,
@@ -1813,6 +1834,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   captureAsyncPresent(*s,e->device,e->uid);
 #endif
   break;
+ }
  case ldb_host::AfterPresent:{
   if(!primary(*e))break;
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
@@ -2049,6 +2071,31 @@ void WINAPI onEvent(const ldb_host::Event* e){
       Clock::now().time_since_epoch()).count());
    const auto entry=s->f7Continuous.after(
     s->generation,e->uid,e->result==S_OK&&ordered,nanos);
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+   if(f7PreHudPilot&&s->f7PreHud){
+    const bool matches=entry.preHudCandidate&&
+        entry.preHudCandidateUid&&
+        s->f7PreHud->pendingMatches(
+          s->generation,entry.preHudCandidateUid,entry.serial);
+    const auto observed=s->f7PreHud->afterPresent(
+        s->generation,e->uid,matches&&e->result==S_OK&&ordered);
+    if(observed.serial){
+     ldgf_c03_prehud::Receipt older{},newer{};
+     const bool pair=s->f7PreHud->pair(older,newer);
+     if(observed.serial<=8u||observed.serial%128u==0u||
+        !observed.originalPresentSucceeded||!pair)
+      std::fprintf(logFile,
+       "LDGF_C03_PREHUD_PRESENT schema=2 device=%u generation=%u epoch=%u candidate_uid=%u final_copy_before_present_uid=%u present_uid=%u serial=%llu snapshot_slot=%u d3d9_pre_copy=%u d3d9_final_copy=%u original_present_ok=%u ledger_matched=%u resident_color_pairs=%u adjacent_color_candidate=%u ui_certified=0 independent_overlay_verified=0 final_tonemap_verified=0 native_layer_lease=0 generated_present=0\n",
+       s->id,s->generation,observed.epoch,observed.candidateUid,
+       observed.beforePresentUid,observed.presentUid,
+       static_cast<unsigned long long>(observed.serial),observed.slot,
+       unsigned(observed.d3d9CopyIssued),
+       unsigned(observed.finalDisplayColorCopied),
+       unsigned(observed.originalPresentSucceeded),unsigned(matches),
+       s->f7PreHud->kept(),unsigned(pair));
+    }
+   }
+#endif
    if(entry.slot!=UINT32_MAX){
     ldgf_f7_continuous::Receipt owned{};
     const bool acquired=s->f7Continuous.acquire(entry.slot,owned);
@@ -2701,6 +2748,8 @@ bool openLog(){
  f7EarlyConvertPilot=f7EarlyConvertPilot&&f7TicketPilot;
  f7GpuOrderedPilot=f7EarlyConvertPilot&&
     requestedF7StreamConvertPilot(L"F7GpuOrderedFast");
+ f7PreHudPilot=f7ContinuousWire&&
+    requestedF7StreamConvertPilot(L"F7PreHudCapture");
  std::fprintf(logFile,
   "LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=%u source_slots=3 output_slots=3 camera_motion_certified=0 world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
   unsigned(f7StreamConvertPilot));
@@ -2712,6 +2761,9 @@ bool openLog(){
  std::fprintf(logFile,
     "LDGF_C03_GPU_ORDERED_CONFIG schema=1 enabled=%u same_queue_only=1 source_copy_fence_not_required=1 explicit_transfer_to_compute_barrier=1 private_gpu_only=1 native_present=0 sdk_dispatch=0\n",
     unsigned(f7GpuOrderedPilot));
+ std::fprintf(logFile,
+   "LDGF_C03_PREHUD_CONFIG schema=1 enabled=%u source_serial_required=1 host_d3d9_stretchrect=1 format=display_candidate boundary_certified=0 ui_certified=0 native_present=0 sdk_dispatch=0\n",
+   unsigned(f7PreHudPilot));
  f7GpuSnapshotPilot=f7StagePilot&&!f7AsyncGpuPilot&&
     requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
  std::fprintf(logFile,
@@ -2855,6 +2907,36 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
  }
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+ if(m->type==ldgf_bridge::F7PreHudType){
+  ldgf_bridge::F7PreHudWitness candidate{};
+  const bool valid=ldgf_bridge::f7PreHud(m->data,m->bytes,candidate);
+  if(!valid){++s->rejected;return;}
+  if(!f7PreHudPilot||!f7ContinuousWire||
+     m->device!=s->phaseDevice)return;
+  std::uint32_t acceptedStageUid=0;
+  const bool matched=s->f7Continuous.preHudCandidate(
+    s->generation,m->uid,candidate,&acceptedStageUid);
+  bool copied=false;
+  if(matched){
+   if(!s->f7PreHud)
+    s->f7PreHud=new(std::nothrow) ldgf_c03_prehud::Capture;
+   if(s->f7PreHud)copied=s->f7PreHud->capture(
+     m->device,s->generation,
+     // Use the actual ledger Type8 UID: commands can interleave.
+     acceptedStageUid,m->uid,candidate);
+  }
+  // Matching alone is insufficient: Host independently checks current
+  // D3D9 backbuffer identity, viewport, blend/Z state and display format
+  // before StretchRect submits one real nonblocking D3D9 color copy.
+  if(candidate.serial<=8u||candidate.serial%128u==0u||!matched||!copied)
+   std::fprintf(logFile,
+    "LDGF_C03_PREHUD_COLOR schema=1 device=%u host_generation=%u candidate_uid=%u serial=%llu producer_epoch=%u width=%u height=%u format=%u draw_kind=%u stage_serial_matched=%u d3d9_before_draw_copy_queued=%u native_gpu_proven=0 first_ui_semantics_verified=0 final_tonemap_verified=0 independent_overlay_verified=0 layer_window_verified=0 sdk_dispatch=0 generated_present=0\n",
+    s->id,s->generation,m->uid,
+    static_cast<unsigned long long>(candidate.serial),
+    candidate.epoch,candidate.width,candidate.height,
+    candidate.format,candidate.drawKind,unsigned(matched),unsigned(copied));
+  return;
+ }
  if(m->type==ldgf_bridge::F7EngineCameraType){
   ldgf_bridge::F7EngineCameraWitness native{};
   if(!ldgf_bridge::f7Camera(m->data,m->bytes,native)||

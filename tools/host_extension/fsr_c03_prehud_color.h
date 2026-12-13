@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+// Actual Host-side D3D9 StretchRect snapshot at the FIRST candidate
+// alpha-blended backbuffer draw message. Never a verified HUD or
+// tone-mapped scene proof until original command ordering is validated.
+// No native Vulkan/FFX Submit; only D3D9's own queued copy.
+#include "../../integration/host_extension/f7_prehud_witness.h"
+#include "fsr_c03_dual_color_contract.h"
+#include <windows.h>
+#include <d3d9.h>
+#include <array>
+#include <cstdint>
+namespace ldgf_c03_prehud {
+inline constexpr std::uint32_t Slots=3;
+enum class Stage:std::uint8_t { Free,Pending,Ready };
+struct Receipt {
+ std::uint32_t generation=0,stageUid=0,candidateUid=0,presentUid=0;
+ std::uint32_t epoch=0,width=0,height=0,format=0,slot=UINT32_MAX;
+ std::uint64_t serial=0;
+ bool candidateOnly=true,d3d9CopyIssued=false,originalPresentSucceeded=false;
+ bool hudCertified=false,overlayCertified=false,toneMappedCertified=false;
+ bool sdkDispatched=false,generatedPresent=false;
+ std::uint32_t beforePresentUid=0;
+ bool finalDisplayColorCopied=false;
+};
+class Capture {
+ struct Entry {
+  IDirect3DSurface9* snapshot=nullptr;
+  IDirect3DSurface9* finalSnapshot=nullptr;
+  IDirect3DSurface9* sourceBackbuffer=nullptr;
+  Stage stage=Stage::Free;
+  Receipt receipt{};
+  std::uint32_t gpuReaders=0;
+ };
+ std::array<Entry,Slots> entries_{};
+ std::uint32_t pending_=UINT32_MAX,kept_=0;
+ std::uint64_t lastSerial_=0;
+ bool blocked_=false;
+ static void release(Entry& e)noexcept{
+  if(e.snapshot)e.snapshot->Release();
+  if(e.finalSnapshot)e.finalSnapshot->Release();
+  if(e.sourceBackbuffer)e.sourceBackbuffer->Release();
+  e={};
+ }
+ static bool sameComIdentity(IDirect3DSurface9* a,
+                             IDirect3DSurface9* b)noexcept{
+  if(!a||!b)return false;
+  IUnknown *left=nullptr,*right=nullptr;
+  const bool ok=SUCCEEDED(a->QueryInterface(
+      IID_IUnknown,reinterpret_cast<void**>(&left)))&&left&&
+     SUCCEEDED(b->QueryInterface(
+      IID_IUnknown,reinterpret_cast<void**>(&right)))&&right;
+  const bool same=ok&&left==right;
+  if(right)right->Release();
+  if(left)left->Release();
+  return same;
+ }
+public:
+ Capture()=default;
+ Capture(const Capture&)=delete;
+ Capture& operator=(const Capture&)=delete;
+ ~Capture(){clear();}
+ void clear()noexcept{
+  for(auto& item:entries_)release(item);
+  pending_=UINT32_MAX;kept_=0;lastSerial_=0;blocked_=false;
+ }
+ bool blocked()const noexcept{return blocked_;}
+ std::uint32_t kept()const noexcept{return kept_;}
+ bool pendingMatches(std::uint32_t generation,
+                     std::uint32_t candidateUid,
+                     std::uint64_t serial)const noexcept{
+  return pending_<Slots&&entries_[pending_].stage==Stage::Pending&&
+    entries_[pending_].receipt.generation==generation&&
+    entries_[pending_].receipt.candidateUid==candidateUid&&
+    entries_[pending_].receipt.serial==serial;
+ }
+ bool capture(IDirect3DDevice9* device,std::uint32_t generation,
+              std::uint32_t stageUid,std::uint32_t candidateUid,
+              const ldgf_bridge::F7PreHudWitness& w)noexcept{
+  if(blocked_||!device||!generation||!stageUid||
+     !candidateUid||candidateUid<=stageUid||pending_!=UINT32_MAX||
+     !w.epoch||!w.serial||w.serial<=lastSerial_||
+     !ldgf_bridge::f7DisplayColor(w.format))return false;
+  IDirect3DSurface9 *rt=nullptr,*back=nullptr,*copy=nullptr;
+  const auto done=[&](){if(copy)copy->Release();if(back)back->Release();
+                        if(rt)rt->Release();};
+  D3DVIEWPORT9 vp{};D3DSURFACE_DESC rd{},bd{};
+  DWORD blend=0,z=1;
+  const bool valid=SUCCEEDED(device->GetViewport(&vp))&&
+     SUCCEEDED(device->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))&&
+     SUCCEEDED(device->GetRenderState(D3DRS_ZENABLE,&z))&&
+     SUCCEEDED(device->GetRenderTarget(0,&rt))&&rt&&
+     SUCCEEDED(device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back&&
+     SUCCEEDED(rt->GetDesc(&rd))&&SUCCEEDED(back->GetDesc(&bd))&&
+     sameComIdentity(rt,back)&&blend!=FALSE&&z==D3DZB_FALSE&&
+     !vp.X&&!vp.Y&&vp.MinZ==0.f&&vp.MaxZ==1.f&&
+     vp.Width==w.width&&vp.Height==w.height&&
+     rd.Width==w.width&&rd.Height==w.height&&
+     bd.Width==w.width&&bd.Height==w.height&&
+     rd.Format==bd.Format&&std::uint32_t(bd.Format)==w.format&&
+     rd.MultiSampleType==D3DMULTISAMPLE_NONE&&
+     bd.MultiSampleType==D3DMULTISAMPLE_NONE;
+  if(!valid){done();return false;}
+  std::uint32_t slot=UINT32_MAX;
+  for(std::uint32_t i=0;i<Slots;++i)
+   if(entries_[i].stage==Stage::Free){slot=i;break;}
+  if(slot==UINT32_MAX){
+   // No outstanding external native leases exist in this experiment.
+   // Keep only TWO newest successful candidates; retire the oldest.
+   for(std::uint32_t i=0;i<Slots;++i)
+    if(entries_[i].stage==Stage::Ready&&!entries_[i].gpuReaders&&
+       (slot==UINT32_MAX||
+        entries_[i].receipt.serial<entries_[slot].receipt.serial))slot=i;
+   if(slot==UINT32_MAX){done();return false;}
+   release(entries_[slot]);
+   --kept_;
+  }
+  if(FAILED(device->CreateRenderTarget(w.width,w.height,bd.Format,
+       D3DMULTISAMPLE_NONE,0,FALSE,&copy,nullptr))||!copy){
+   done();return false;
+  }
+  const HRESULT copied=device->StretchRect(
+     back,nullptr,copy,nullptr,D3DTEXF_NONE);
+  if(FAILED(copied)){done();return false;}
+  auto& item=entries_[slot];
+  item.snapshot=copy;copy=nullptr;
+  item.sourceBackbuffer=back;back=nullptr; // exact COM origin
+  item.stage=Stage::Pending;
+  item.receipt={generation,stageUid,candidateUid,0,w.epoch,
+       w.width,w.height,w.format,slot,w.serial,true,true,false,
+       false,false,false,false,false};
+  pending_=slot;lastSerial_=w.serial;
+  done();return true;
+ }
+ // A second independently queued D3D9 copy in the SAME original
+ // Host BeforePresent callback preserves the FINAL, already-composited
+ // display backbuffer before the actual primary Present is invoked.
+ // The earlier alpha-boundary and this final color remain distinct
+ // private IDirect3DSurface9 COM owners until retirement.
+ bool captureFinal(IDirect3DDevice9* d,std::uint32_t gen,
+                   std::uint32_t beforePresentUid)noexcept{
+  if(blocked_||!d||pending_>=Slots)return false;
+  auto& item=entries_[pending_];
+  auto& r=item.receipt;
+  if(item.stage!=Stage::Pending||!item.snapshot||
+     gen!=r.generation||!beforePresentUid||
+     beforePresentUid<=r.candidateUid||item.finalSnapshot||
+     r.finalDisplayColorCopied)return false;
+  IDirect3DSurface9 *back=nullptr,*copy=nullptr;
+  const bool backReady=SUCCEEDED(d->GetBackBuffer(
+      0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back;
+  D3DSURFACE_DESC desc{};
+  const bool format=backReady&&item.sourceBackbuffer&&
+     sameComIdentity(item.sourceBackbuffer,back)&&
+     SUCCEEDED(back->GetDesc(&desc))&&
+     desc.Width==r.width&&desc.Height==r.height&&
+     std::uint32_t(desc.Format)==r.format&&
+     desc.MultiSampleType==D3DMULTISAMPLE_NONE;
+  bool done=false;
+  if(format&&SUCCEEDED(d->CreateRenderTarget(
+       r.width,r.height,desc.Format,D3DMULTISAMPLE_NONE,0,
+       FALSE,&copy,nullptr))&&copy){
+   done=SUCCEEDED(d->StretchRect(
+      back,nullptr,copy,nullptr,D3DTEXF_NONE));
+  }
+  if(back)back->Release();
+  if(!done){if(copy)copy->Release();return false;}
+  item.finalSnapshot=copy;
+  r.beforePresentUid=beforePresentUid;
+  r.finalDisplayColorCopied=true;
+  return true;
+ }
+ Receipt afterPresent(std::uint32_t gen,std::uint32_t uid,
+                      bool success)noexcept{
+  Receipt result{};
+  if(pending_>=Slots)return result;
+  auto& item=entries_[pending_];
+  result=item.receipt;
+  pending_=UINT32_MAX;
+  if(item.stage!=Stage::Pending||gen!=result.generation||
+     uid<=result.candidateUid||
+     !result.beforePresentUid||uid!=result.beforePresentUid||
+     !result.finalDisplayColorCopied||!item.finalSnapshot||!success){
+   release(item);blocked_=true;return result;
+  }
+  item.receipt.presentUid=uid;
+  item.receipt.originalPresentSucceeded=true;
+  // Do not hold the original swapchain backbuffer across another frame.
+  if(item.sourceBackbuffer){
+   item.sourceBackbuffer->Release();item.sourceBackbuffer=nullptr;
+  }
+  item.stage=Stage::Ready;
+  ++kept_;result=item.receipt;return result;
+ }
+ bool pair(Receipt& older,Receipt& newer)const noexcept{
+  older={};newer={};
+  const Entry *a=nullptr,*b=nullptr;
+  for(const auto& item:entries_){
+   if(item.stage!=Stage::Ready||!item.snapshot||!item.finalSnapshot)continue;
+   if(!b||item.receipt.serial>b->receipt.serial){
+    a=b;b=&item;
+   }else if(!a||item.receipt.serial>a->receipt.serial)a=&item;
+  }
+  if(!a||!b)return false;
+  const auto toContract=[](const Receipt& r){
+   ldgf_c03_dual_color::Source x{};
+   x.generation=r.generation;x.epoch=r.epoch;
+   x.width=r.width;x.height=r.height;x.format=r.format;
+   x.stageUid=r.stageUid;x.alphaUid=r.candidateUid;
+   x.beforeUid=r.beforePresentUid;x.presentUid=r.presentUid;
+   x.serial=r.serial;x.preAlphaCopied=r.d3d9CopyIssued;
+   x.finalCopied=r.finalDisplayColorCopied;
+   x.presentConfirmed=r.originalPresentSucceeded;
+   return x;
+  };
+  if(ldgf_c03_dual_color::assess(
+      toContract(a->receipt),toContract(b->receipt))!=
+     ldgf_c03_dual_color::Decision::PrivatePairedColorsOnly)return false;
+  older=a->receipt;newer=b->receipt;
+  return true;
+ }
+ // Acquire both private real D3D9 colors for a future GPU converter.
+ // Returned AddRef owners MUST be Released by the caller. No raw COM
+ // pointer crosses IPC or grants a Layer/FFX frame-generation lease.
+ bool acquireColors(std::uint32_t slot,std::uint32_t gen,
+                    std::uint64_t serial,
+                    IDirect3DSurface9** preHud,
+                    IDirect3DSurface9** finalDisplay)noexcept{
+  if(!preHud||!finalDisplay)return false;
+  *preHud=nullptr;*finalDisplay=nullptr;
+  if(slot>=Slots)return false;
+  auto& item=entries_[slot];
+  if(item.stage!=Stage::Ready||item.gpuReaders==UINT32_MAX||
+     !item.snapshot||
+     !item.finalSnapshot||!item.receipt.originalPresentSucceeded||
+     !item.receipt.finalDisplayColorCopied||
+     item.receipt.generation!=gen||item.receipt.serial!=serial)return false;
+  // Keep BOTH source slots unavailable for reuse until the caller
+  // verifies its own GPU consumption fence and returns the lease.
+  ++item.gpuReaders;
+  item.snapshot->AddRef();item.finalSnapshot->AddRef();
+  *preHud=item.snapshot;*finalDisplay=item.finalSnapshot;
+  return true;
+ }
+ // Call this ONLY after the downstream conversion fence has retired.
+ // The caller separately Release()s both AddRef COM pointers.
+ bool releaseColors(std::uint32_t slot,std::uint32_t gen,
+                    std::uint64_t serial,
+                    bool consumerGpuFenceComplete)noexcept{
+  if(!consumerGpuFenceComplete||slot>=Slots)return false;
+  auto& item=entries_[slot];
+  if(item.stage!=Stage::Ready||!item.gpuReaders||
+     item.receipt.generation!=gen||item.receipt.serial!=serial)
+   return false;
+  --item.gpuReaders;return true;
+ }
+};
+} // namespace ldgf_c03_prehud

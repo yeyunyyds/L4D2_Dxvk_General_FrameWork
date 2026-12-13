@@ -17,6 +17,7 @@
 #include "../../integration/host_extension/f7_stage_witness.h"
 #include "../../integration/host_extension/f7_camera_witness.h"
 #include "f7_camera_claim.h"
+#include "../../integration/host_extension/f7_prehud_witness.h"
 
 #pragma comment(lib,"bcrypt.lib")
 namespace {
@@ -35,6 +36,10 @@ std::atomic<uint64_t> g_calls{0},g_valid{0},g_sent{0},g_failed{0};
 std::atomic<uint64_t> g_attempted{0};
 std::atomic<uint32_t> g_reportCap{24}; // 0 means unlimited continuous
 uint64_t g_lastSample=0; // Only accessed by render callback on one owner thread.
+std::atomic<bool> g_preHudWanted{false},g_preHudInstalled{false};
+std::atomic<std::uint64_t> g_lastStagedSerial{0},g_lastPreHudSerial{0};
+std::atomic<std::uint32_t> g_lastStagedEpoch{0};
+std::atomic<std::uint64_t> g_preHudSent{0},g_preHudFailed{0};
 int hex(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
 bool shaModule(HMODULE module,const char* expectedHash) noexcept {
  wchar_t path[32768]{};
@@ -265,13 +270,173 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
       stream->Submit(ldgf_bridge::Channel,ldgf_bridge::F7StageType,
                      &msg,static_cast<uint32_t>(sizeof(msg))):E_FAIL;
   stream->Release();
-  if(result==S_OK)g_sent.fetch_add(1,std::memory_order_relaxed);
-  else g_failed.fetch_add(1,std::memory_order_relaxed);
+  if(result==S_OK){
+   g_sent.fetch_add(1,std::memory_order_relaxed);
+   // Only a successfully transported Type8 stage may authorize Type10.
+   g_lastStagedEpoch.store(epoch,std::memory_order_release);
+   g_lastStagedSerial.store(serial,std::memory_order_release);
+  }else g_failed.fetch_add(1,std::memory_order_relaxed);
  }catch(...) {
   g_failed.fetch_add(1,std::memory_order_relaxed);
  }
 }
 namespace {
+// Instrument ONLY the first suspected screen-space AlphaBlend Draw* after
+// the exact accepted Type8 stage. This hook adds no game draw and performs
+// no GPU copy in the x86 process; Host performs its own D3D9 copy after
+// seeing the ordered Type10 transport message.
+using DrawPrimitiveFn=HRESULT(STDMETHODCALLTYPE*)(
+ IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,UINT);
+using DrawIndexedFn=HRESULT(STDMETHODCALLTYPE*)(
+ IDirect3DDevice9*,D3DPRIMITIVETYPE,INT,UINT,UINT,UINT,UINT);
+using DrawPrimitiveUpFn=HRESULT(STDMETHODCALLTYPE*)(
+ IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,const void*,UINT);
+using DrawIndexedUpFn=HRESULT(STDMETHODCALLTYPE*)(
+ IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,UINT,UINT,
+ const void*,D3DFORMAT,const void*,UINT);
+DrawPrimitiveFn g_drawPrimitive=nullptr;
+DrawIndexedFn g_drawIndexed=nullptr;
+DrawPrimitiveUpFn g_drawUp=nullptr;
+DrawIndexedUpFn g_drawIndexedUp=nullptr;
+void* g_drawTargets[4]{};
+thread_local bool g_preHudReentrant=false;
+bool sameIdentity(IDirect3DSurface9* a,IDirect3DSurface9* b)noexcept{
+ if(!a||!b)return false;
+ IUnknown *left=nullptr,*right=nullptr;
+ const bool ok=SUCCEEDED(a->QueryInterface(
+     IID_IUnknown,reinterpret_cast<void**>(&left)))&&left&&
+    SUCCEEDED(b->QueryInterface(
+     IID_IUnknown,reinterpret_cast<void**>(&right)))&&right;
+ const bool same=ok&&left==right;
+ if(right)right->Release();
+ if(left)left->Release();
+ return same;
+}
+void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
+ if(!g_preHudInstalled.load(std::memory_order_acquire)||
+    g_preHudReentrant||!d||
+    d!=g_device.load(std::memory_order_acquire)||
+    GetCurrentThreadId()!=g_ownerThread.load(std::memory_order_relaxed))
+   return;
+ const auto serial=g_lastStagedSerial.load(std::memory_order_acquire);
+ const auto epoch=g_lastStagedEpoch.load(std::memory_order_acquire);
+ if(!serial||!epoch||
+    g_lastPreHudSerial.load(std::memory_order_relaxed)>=serial)return;
+ g_preHudReentrant=true;
+ struct Guard{~Guard(){g_preHudReentrant=false;}} guard;
+ IDirect3DSurface9 *rt=nullptr,*back=nullptr;
+ D3DVIEWPORT9 viewport{};D3DSURFACE_DESC bd{},rd{};
+ DWORD blend=0,depth=1;
+ try{
+  const bool candidate=SUCCEEDED(d->GetViewport(&viewport))&&
+    SUCCEEDED(d->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))&&
+    SUCCEEDED(d->GetRenderState(D3DRS_ZENABLE,&depth))&&
+    blend!=FALSE&&depth==D3DZB_FALSE&&
+    !viewport.X&&!viewport.Y&&viewport.MinZ==0.f&&
+    viewport.MaxZ==1.f&&
+    SUCCEEDED(d->GetRenderTarget(0,&rt))&&rt&&
+    SUCCEEDED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back&&
+    SUCCEEDED(rt->GetDesc(&rd))&&SUCCEEDED(back->GetDesc(&bd))&&
+    sameIdentity(rt,back)&&rd.Format==bd.Format&&
+    rd.Width==viewport.Width&&rd.Height==viewport.Height&&
+    bd.Width==viewport.Width&&bd.Height==viewport.Height&&
+    rd.MultiSampleType==D3DMULTISAMPLE_NONE&&
+    bd.MultiSampleType==D3DMULTISAMPLE_NONE&&
+    viewport.Width>=64&&viewport.Height>=64&&
+    viewport.Width<=4096&&viewport.Height<=4096&&
+    ldgf_bridge::f7DisplayColor(std::uint32_t(bd.Format));
+  if(candidate){
+   // One candidate per successful source-serial. Never resample the
+   // possibly modified backbuffer after a failed or delayed Submit.
+   g_lastPreHudSerial.store(serial,std::memory_order_release);
+   ldgf_bridge::F7PreHudWitness w{};
+   w.epoch=epoch;w.serial=serial;
+   w.thread=GetCurrentThreadId();w.width=viewport.Width;
+   w.height=viewport.Height;w.format=std::uint32_t(bd.Format);
+   w.drawKind=kind;
+   ldb_extension::IStream* stream=nullptr;
+   const auto hr=d->QueryInterface(ldb_extension::StreamGuid,
+      reinterpret_cast<void**>(&stream));
+   if(SUCCEEDED(hr)&&stream){
+    const auto active=stream->Activate(ldb_extension::Version);
+    const auto sent=active==S_OK?stream->Submit(
+      ldgf_bridge::Channel,ldgf_bridge::F7PreHudType,
+      &w,static_cast<std::uint32_t>(sizeof(w))):E_FAIL;
+    stream->Release();
+    if(sent==S_OK)g_preHudSent.fetch_add(1,std::memory_order_relaxed);
+    else g_preHudFailed.fetch_add(1,std::memory_order_relaxed);
+   }else g_preHudFailed.fetch_add(1,std::memory_order_relaxed);
+  }
+ }catch(...){g_preHudFailed.fetch_add(1,std::memory_order_relaxed);}
+ if(back)back->Release();
+ if(rt)rt->Release();
+}
+HRESULT STDMETHODCALLTYPE preHudDrawPrimitive(IDirect3DDevice9* d,
+ D3DPRIMITIVETYPE type,UINT first,UINT count){
+ beforeScreenDraw(d,1);
+ return g_drawPrimitive?g_drawPrimitive(d,type,first,count):D3DERR_INVALIDCALL;
+}
+HRESULT STDMETHODCALLTYPE preHudDrawIndexed(IDirect3DDevice9* d,
+ D3DPRIMITIVETYPE type,INT base,UINT min,UINT vertices,UINT start,UINT count){
+ beforeScreenDraw(d,2);
+ return g_drawIndexed?
+   g_drawIndexed(d,type,base,min,vertices,start,count):D3DERR_INVALIDCALL;
+}
+HRESULT STDMETHODCALLTYPE preHudDrawUp(IDirect3DDevice9* d,
+ D3DPRIMITIVETYPE type,UINT count,const void* data,UINT stride){
+ beforeScreenDraw(d,3);
+ return g_drawUp?g_drawUp(d,type,count,data,stride):D3DERR_INVALIDCALL;
+}
+HRESULT STDMETHODCALLTYPE preHudDrawIndexedUp(IDirect3DDevice9* d,
+ D3DPRIMITIVETYPE type,UINT min,UINT vertices,UINT count,
+ const void* indices,D3DFORMAT format,const void* data,UINT stride){
+ beforeScreenDraw(d,4);
+ return g_drawIndexedUp?g_drawIndexedUp(
+   d,type,min,vertices,count,indices,format,data,stride):D3DERR_INVALIDCALL;
+}
+bool installPreHudHooks(IDirect3DDevice9* d)noexcept{
+ if(!d||g_preHudInstalled.load())return false;
+ constexpr unsigned slots[]{81u,82u,83u,84u}; // D3D9 vtable Draw*
+ const void* detours[]{
+   reinterpret_cast<const void*>(&preHudDrawPrimitive),
+   reinterpret_cast<const void*>(&preHudDrawIndexed),
+   reinterpret_cast<const void*>(&preHudDrawUp),
+   reinterpret_cast<const void*>(&preHudDrawIndexedUp)};
+ void* trampoline[4]{};
+ uintptr_t table=0;
+ if(!read32(reinterpret_cast<uintptr_t>(d),&table,sizeof(table)))
+  return false;
+ for(unsigned i=0;i<4;++i){
+  uintptr_t entry=0;
+  if(!read32(table+slots[i]*sizeof(uintptr_t),&entry,sizeof(entry))||
+     !executable(entry))return false;
+  g_drawTargets[i]=reinterpret_cast<void*>(entry);
+  for(unsigned j=0;j<i;++j)
+   if(g_drawTargets[i]==g_drawTargets[j])return false;
+ }
+ unsigned created=0,enabled=0;
+ for(;created<4;++created)
+  if(MH_CreateHook(g_drawTargets[created],
+       const_cast<void*>(detours[created]),&trampoline[created])!=MH_OK)
+   break;
+ if(created==4){
+  g_drawPrimitive=reinterpret_cast<DrawPrimitiveFn>(trampoline[0]);
+  g_drawIndexed=reinterpret_cast<DrawIndexedFn>(trampoline[1]);
+  g_drawUp=reinterpret_cast<DrawPrimitiveUpFn>(trampoline[2]);
+  g_drawIndexedUp=reinterpret_cast<DrawIndexedUpFn>(trampoline[3]);
+  for(;enabled<4;++enabled)
+   if(MH_EnableHook(g_drawTargets[enabled])!=MH_OK)break;
+  if(enabled==4){
+   g_preHudInstalled.store(true,std::memory_order_release);
+   return true;
+  }
+ }
+ for(unsigned i=0;i<enabled;++i)MH_DisableHook(g_drawTargets[i]);
+ for(unsigned i=0;i<created;++i)MH_RemoveHook(g_drawTargets[i]);
+ g_drawPrimitive=nullptr;g_drawIndexed=nullptr;
+ g_drawUp=nullptr;g_drawIndexedUp=nullptr;
+ return false;
+}
 DWORD WINAPI worker(void*) {
  HMODULE pinned=nullptr;
  if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|
@@ -289,6 +454,19 @@ DWORD WINAPI worker(void*) {
  const DWORD flagLength=GetEnvironmentVariableW(
    L"LDGF_F7_CONTINUOUS",continuousFlag,4);
  const bool continuous=flagLength==1&&continuousFlag[0]==L'1';
+ wchar_t preHudFlag[4]{};
+ const DWORD preHudLength=GetEnvironmentVariableW(
+   L"LDGF_F7_PREHUD",preHudFlag,4);
+ const bool preHudRequested=preHudLength==1&&preHudFlag[0]==L'1';
+ g_preHudWanted.store(continuous&&preHudRequested,std::memory_order_release);
+ static_assert(D3DFMT_A8R8G8B8==ldgf_bridge::F7BGRA8&&
+               D3DFMT_X8R8G8B8==ldgf_bridge::F7BGRX8&&
+               D3DFMT_A8B8G8R8==ldgf_bridge::F7ABGR8&&
+               D3DFMT_A2R10G10B10==ldgf_bridge::F7RGB10A2,
+               "Pinned D3D9 display format ABI mismatch");
+ std::fprintf(g_log,
+  "LDGF_F7_PREHUD_CONFIG schema=1 requested=%u enabled=%u continuous_required=1 draw_methods=4 native_color_copy_in_x86=0 hud_certified=0 generated_present=0\n",
+  unsigned(preHudRequested),unsigned(continuous&&preHudRequested));
  g_reportCap.store(ldgf_f7_camera_claim::cap(continuous),
                    std::memory_order_release);
  std::fprintf(g_log,
@@ -332,10 +510,25 @@ DWORD WINAPI worker(void*) {
                      "samples=%u postcall_rva=%08x\n",
                      g_reportCap.load(),unsigned(PostCallRva));
  std::fflush(g_log);
+ // Install the independent Draw* hooks only AFTER the original pinned
+ // F7 source hook is live and only when explicitly opted in.
+ bool preHudInstallAttempted=false;
  // Continuous mode keeps one sleeping diagnostic worker until process
  // exit. No growing RAM ledger, source cap, or six-minute logging expiry.
  for(uint64_t n=0;g_hooked.load(std::memory_order_acquire);++n){
   Sleep(5000);
+  if(g_preHudWanted.load(std::memory_order_acquire)&&
+     !preHudInstallAttempted){
+   auto* d=g_device.load(std::memory_order_acquire);
+   if(d){
+    preHudInstallAttempted=true;
+    const bool installed=installPreHudHooks(d);
+    std::fprintf(g_log,
+      "LDGF_F7_PREHUD_HOOK schema=1 installed=%u draws=4 owner_thread_only=1 first_alpha_candidate=1 classification=heuristic x86_gpu_copy=0 native_present=0\n",
+      unsigned(installed));
+    std::fflush(g_log);
+   }
+  }
   const bool finishedLegacy=!continuous&&
     !ldgf_f7_camera_claim::withinLimit(
         g_attempted.load(std::memory_order_relaxed),
@@ -350,6 +543,12 @@ DWORD WINAPI worker(void*) {
     static_cast<unsigned long long>(g_sent.load()),
     static_cast<unsigned long long>(g_failed.load()),g_epoch.load(),
     g_ownerThread.load());
+   if(g_preHudWanted.load(std::memory_order_acquire))
+    std::fprintf(g_log,
+      "LDGF_F7_PREHUD_STATS sent=%llu refused=%llu last_serial=%llu\n",
+      static_cast<unsigned long long>(g_preHudSent.load()),
+      static_cast<unsigned long long>(g_preHudFailed.load()),
+      static_cast<unsigned long long>(g_lastPreHudSerial.load()));
    std::fflush(g_log);
   }
   if(finishedLegacy||(!continuous&&n>=71u))break;
@@ -381,6 +580,9 @@ public:
   auto* d=static_cast<IDirect3DDevice9*>(device);
   auto* prev=g_device.exchange(d,std::memory_order_acq_rel);
   if(prev!=d) {
+   g_lastStagedSerial.store(0,std::memory_order_release);
+   g_lastStagedEpoch.store(0,std::memory_order_release);
+   g_lastPreHudSerial.store(0,std::memory_order_release);
    g_epoch.fetch_add(1,std::memory_order_relaxed);
    g_ownerThread.store(0,std::memory_order_release);
   } else if(!g_epoch.load())g_epoch.store(1);
