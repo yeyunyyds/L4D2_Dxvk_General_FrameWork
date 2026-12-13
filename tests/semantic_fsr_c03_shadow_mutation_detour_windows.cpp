@@ -10,6 +10,8 @@
 #include <cassert>
 #include <array>
 #include <cstdint>
+#include <atomic>
+#include <thread>
 using namespace ldgf_c03_shadow_mutation;
 namespace {
 volatile LONG calls[10]{};
@@ -154,6 +156,30 @@ int main(){
  assert(SUCCEEDED(invoke(mock,4)));
  assert(!source.armed());
  assert(source.mutationRefusals()==7);
+ // A real foreign-thread ORIGINAL D3D9 Clear must not touch the
+ // device while the private black/white GPU Draw triple owns the gate.
+ ++w.serial;
+ assert(source.arm(d,3,11,12,w));
+ auto privateGate=query.tryShadowOperation();
+ assert(privateGate.owns_lock());
+ const LONG prior=calls[0];
+ std::atomic<bool> entered{false},completed{false};
+ HRESULT result=E_FAIL;
+ std::thread crossThreadClear([&](){
+  entered.store(true,std::memory_order_release);
+  result=invoke(mock,0); // the ACTUAL MinHook Clear trampoline
+  completed.store(true,std::memory_order_release);
+ });
+ while(!entered.load(std::memory_order_acquire))
+  std::this_thread::yield();
+ assert(!completed.load(std::memory_order_acquire));
+ assert(calls[0]==prior&&source.armed());
+ privateGate.unlock();
+ crossThreadClear.join();
+ assert(completed.load(std::memory_order_acquire));
+ assert(result==S_OK&&calls[0]==prior+1);
+ assert(!source.armed()); // foreign-thread native mutation rejects serial
+ assert(source.mutationRefusals()==8);
  mutations.detach(d);
  ldgf_c03_host_shadow::Hook::get().detach(d);
  ++w.serial;
