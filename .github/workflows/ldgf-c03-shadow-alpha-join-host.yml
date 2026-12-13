@@ -19,6 +19,10 @@ on:
       - 'tests/semantic_fsr_c03_texture_feedback_windows.cpp'
       - 'tools/host_extension/fsr_c03_deferred_handoff.h'
       - 'tools/host_extension/fsr_c03_consumer_family_gate.h'
+      - 'tools/host_extension/fsr_c03_queue_sharing_plan.h'
+      - 'tools/host_extension/fsr_asteria_source_copy.h'
+      - 'tools/host_extension/fsr_asteria_source_handoff.h'
+      - 'tests/semantic_fsr_c03_queue_sharing_plan_cases.cpp'
       - 'tools/f7_stage/**'
       - 'scripts/c03-unified/**'
       - 'tools/host_extension/fsr_asteria_v2_ticket.h'
@@ -145,6 +149,10 @@ jobs:
             tests/semantic_fsr_c03_native_consumer_cases.cpp \
             -o /tmp/ldgf-c03-native-consumer
           /tmp/ldgf-c03-native-consumer
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_queue_sharing_plan_cases.cpp \
+            -o /tmp/ldgf-c03-native-sharing
+          /tmp/ldgf-c03-native-sharing
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread \
             tests/semantic_fsr_c03_layer_callback_cases.cpp \
             -o /tmp/ldgf-c03-layer-callback
