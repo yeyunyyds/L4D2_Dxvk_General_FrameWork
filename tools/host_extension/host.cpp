@@ -1952,8 +1952,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
    s->f7ShadowDisabled=!installed;
    if(!installed){delete s->f7Shadow;s->f7Shadow=nullptr;}
    std::fprintf(logFile,
-     "LDGF_C03_SHADOW_HOOK schema=3 device=%u installed=%u four_real_d3d9_methods=1 six_non_draw_mutators_guarded=%u query_create_issue_tracked=%u active_queries_required_zero=1 original_draw_once=1 shadow_offscreen_only=1 preexisting_query_certified=0 ui_alpha_certified=0 native_present=0\n",
-     s->id,unsigned(installed),unsigned(guarded),unsigned(tracked));
+     "LDGF_C03_SHADOW_HOOK schema=4 device=%u installed=%u four_real_d3d9_methods=1 six_non_draw_mutators_guarded=%u settexture_original_serialized=%u query_create_issue_tracked=%u active_queries_required_zero=1 original_draw_once=1 shadow_offscreen_only=1 preexisting_query_certified=0 ui_alpha_certified=0 native_present=0\n",
+     s->id,unsigned(installed),unsigned(guarded),unsigned(guarded),unsigned(tracked));
   }
 #endif
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
