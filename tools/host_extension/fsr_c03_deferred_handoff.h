@@ -69,6 +69,31 @@ constexpr bool preferReusable(std::uint32_t activeGeneration,
  return candidateSerial<selectedSerial;
 }
 
+// A native Vulkan converter can accept a fresh producer epoch only
+// after ALL old-epoch GPU outputs and their consumers have retired.
+// Merely resetting serial while a VkFence still owns old images is unsafe.
+enum class ConverterEpoch : std::uint8_t {
+ InvalidSource,Replay,WaitForDrain,Eligible
+};
+constexpr ConverterEpoch admitConverterEpoch(
+ std::uint32_t previousGeneration,std::uint32_t previousEpoch,
+ std::uint64_t previousSerial,
+ std::uint32_t nextGeneration,std::uint32_t nextEpoch,
+ std::uint64_t nextSerial,std::uint32_t occupiedGpuSlots)noexcept{
+ if(!nextGeneration||!nextEpoch||!nextSerial)
+  return ConverterEpoch::InvalidSource;
+ if(!previousSerial)return ConverterEpoch::Eligible;
+ // A new Host device generation must recreate the Vulkan converter
+ // and prove its VkDevice/queue identity again.
+ if(previousGeneration!=nextGeneration)
+  return ConverterEpoch::InvalidSource;
+ if(previousEpoch==nextEpoch)
+  return nextSerial>previousSerial?ConverterEpoch::Eligible:
+    ConverterEpoch::Replay;
+ return occupiedGpuSlots?ConverterEpoch::WaitForDrain:
+   ConverterEpoch::Eligible;
+}
+
 constexpr bool retainShadow(std::uint32_t sourceGeneration,
                             std::uint32_t activeGeneration,
                             std::uint32_t sourceEpoch,
