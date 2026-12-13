@@ -2318,7 +2318,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
    // BeforePresent, not at a later poll of a potentially new swapchain.
    // Even when families match, no Vulkan memory barrier, final-use fence,
    // UI truth or Layer submit has been authenticated by this observation.
-   if(f7ColorTicketPilot&&(e->uid<=8u||e->uid%128u==0u||exact)){
+   // Query takes a Layer global state mutex. Sample rather than
+   // synchronously querying every game's render Present.
+   if(f7ColorTicketPilot&&(e->uid<=8u||e->uid%128u==0u)){
     ldgf_c03_consumer_family::Observation consumer{};
     const bool observed=exact&&s->ticketObserver.queryConsumer(
        reinterpret_cast<uintptr_t>(live.device),consumer);
