@@ -86,6 +86,32 @@ int main(){
  assert(!source.canClaim(7,20,1,7,20));
  assert(source.claim(7,20,2,7,20));
  assert(source.claim(8,1,1,8,1));
+ // GPU conversion must not recycle old epoch resources while a
+ // previous VkFence, source image, or output lease can still be active.
+ using ldgf_c03_deferred::ConverterEpoch;
+ using ldgf_c03_deferred::admitConverterEpoch;
+ assert(admitConverterEpoch(0,0,0,7,19,65540,0)==
+         ConverterEpoch::Eligible);
+ assert(admitConverterEpoch(7,19,65540,7,19,65541,2)==
+         ConverterEpoch::Eligible); // same epoch may use a free slot
+ assert(admitConverterEpoch(7,19,65540,7,19,65540,0)==
+         ConverterEpoch::Replay);
+ assert(admitConverterEpoch(7,19,65540,7,19,65539,0)==
+         ConverterEpoch::Replay);
+ assert(admitConverterEpoch(7,19,65540,7,20,1,2)==
+         ConverterEpoch::WaitForDrain);
+ assert(admitConverterEpoch(7,19,65540,7,20,1,1)==
+         ConverterEpoch::WaitForDrain);
+ assert(admitConverterEpoch(7,19,65540,7,20,1,0)==
+         ConverterEpoch::Eligible);
+ assert(admitConverterEpoch(7,20,1,7,20,1,0)==
+         ConverterEpoch::Replay);
+ assert(admitConverterEpoch(7,20,1,8,1,1,0)==
+         ConverterEpoch::InvalidSource); // Host Reset requires new owner
+ assert(admitConverterEpoch(7,20,1,7,0,1,0)==
+         ConverterEpoch::InvalidSource);
+ assert(admitConverterEpoch(7,20,1,7,21,0,0)==
+         ConverterEpoch::InvalidSource);
  // Avoid overflow / wraparound tricking the scheduler into retention.
  assert(!retainShadow(gen,gen,epoch,epoch,UINT64_MAX-1,1,true));
  return 0;
