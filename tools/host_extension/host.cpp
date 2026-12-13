@@ -45,6 +45,7 @@
 #include "fsr_c03_display_gpu_host.h"
 #include "fsr_f7_stream_converter_host.h"
 #include "fsr_c01_ticket_observer.h"
+#include "fsr_c03_queue_sharing_plan.h"
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
 #include "fsr_gpu_consumer.h"
@@ -2326,6 +2327,34 @@ void WINAPI onEvent(const ldb_host::Event* e){
        reinterpret_cast<uintptr_t>(live.device),consumer);
     const auto topology=ldgf_c03_consumer_family::assess(
        consumer,reinterpret_cast<uintptr_t>(live.device),live.family);
+    // The Asteria V1 family response alone is NOT a valid Vulkan
+    // VkImageCreateInfo. Read the PHYSICAL device's actual family count
+    // using the current DXVK VkInstance and the already loaded loader.
+    // No queue submit, image creation or game-state mutation occurs.
+    std::uint32_t physicalQueueFamilies=0;
+    if(observed&&live.instance&&live.physical){
+     const auto loader=GetModuleHandleW(L"vulkan-1.dll");
+     const auto gipa=loader?
+       reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+         GetProcAddress(loader,"vkGetInstanceProcAddr")):nullptr;
+     const auto queryFamilies=gipa?
+       reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+         gipa(live.instance,"vkGetPhysicalDeviceQueueFamilyProperties")):
+       nullptr;
+     if(queryFamilies)
+      queryFamilies(live.physical,&physicalQueueFamilies,nullptr);
+    }
+    const auto sharing=ldgf_c03_queue_sharing::derive(
+       consumer,reinterpret_cast<uintptr_t>(live.device),live.family,
+       physicalQueueFamilies);
+    std::fprintf(logFile,
+      "LDGF_C03_LAYER_QUEUE_SHARING schema=1 device=%u before_uid=%u ticket_exact=%u physical_queue_family_count=%u native_consumer_observed=%u decision=%u clone_plan_valid=%u clone_concurrent_required=%u family_count=%u producer_family=%u clone_family_1=%u clone_family_2=%u clone_created=0 interqueue_memory_sync_proven=0 native_layer_final_gpu_use_fence=0 native_submit=0 generated_present=0\\n",
+      s->id,e->uid,unsigned(exact),physicalQueueFamilies,
+      unsigned(observed),unsigned(sharing.decision),
+      unsigned(sharing.valid()),unsigned(sharing.concurrent()),
+      sharing.count,sharing.producerFamily,
+      sharing.count>1?sharing.families[1]:UINT32_MAX,
+      sharing.count>2?sharing.families[2]:UINT32_MAX);
     if(e->uid<=8u||e->uid%128u==0u||
        (exact&&topology!=
            ldgf_c03_consumer_family::Decision::SameFamilyCandidate))
