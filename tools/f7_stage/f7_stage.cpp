@@ -335,6 +335,12 @@ bool sameIdentity(IDirect3DSurface9* a,IDirect3DSurface9* b)noexcept{
 }
 void observeAlphaTail(IDirect3DDevice9* d)noexcept{
  if(!g_alphaAuditWanted.load(std::memory_order_acquire)||!d)return;
+ // Once the bounded 512-draw budget is exhausted, preserve the
+ // fail-closed overflow signal without issuing another 9+ D3D9 RPCs.
+ if(g_alphaAudit.close().draws>=ldgf_c03_blend_audit::MaxDrawsPerFrame){
+  g_alphaAudit.observe({});
+  return;
+ }
  ldgf_c03_blend_audit::State z{};
  DWORD blend=0,src=0,dst=0,op=0,write=0;
  DWORD depth=1,stencil=1,separate=1,srgb=1;
