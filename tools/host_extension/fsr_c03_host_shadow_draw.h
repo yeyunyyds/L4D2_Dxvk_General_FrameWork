@@ -13,6 +13,7 @@
 #include "fsr_c03_blackwhite_contract.h"
 #include "fsr_c03_shadow_draw_core.h"
 #include "fsr_c03_shadow_mutation_gate.h"
+#include "fsr_c03_query_lifecycle_gate.h"
 #include <cstddef>
 #include <windows.h>
 #include <d3d9.h>
@@ -65,6 +66,7 @@ class Capture {
  std::uint64_t lastSerial_=0;
  ldgf_c03_shadow_mutation::Guard mutations_{};
  std::uint64_t mutationRefusals_=0;
+ ldgf_c03_query::Tracker* queryTracker_=nullptr; // borrowed only until detach
  bool disabled_=false;
  static void release(Frame& f)noexcept{
   if(f.black)f.black->Release();
@@ -160,6 +162,12 @@ public:
  }
  bool armed()const noexcept{return active_<Slots;}
  bool disabled()const noexcept{return disabled_;}
+ void bindQueryTracker(ldgf_c03_query::Tracker* tracker)noexcept{
+  queryTracker_=tracker;
+ }
+ bool querySafe()const noexcept{
+  return queryTracker_&&queryTracker_->safeForShadow();
+ }
  std::uint64_t mutationRefusals()const noexcept{return mutationRefusals_;}
  ldgf_c03_shadow_mutation::Status mutationStatus()const noexcept{
   return mutations_.status();
@@ -185,6 +193,7 @@ public:
  void stop(bool liveDevice)noexcept{
   active_=UINT32_MAX;disabled_=true;
   mutations_.reset();
+  queryTracker_=nullptr;
   for(auto& f:entries_){
    if(liveDevice&&!f.gpuReaders)release(f);
    else f.stage=Stage::Quarantined;
@@ -194,7 +203,8 @@ public:
  bool arm(IDirect3DDevice9* d,std::uint32_t generation,
           std::uint32_t stageUid,std::uint32_t candidateUid,
           const ldgf_bridge::F7PreHudWitness& witness)noexcept{
-  if(!d||disabled_||active_<Slots||!generation||!stageUid||
+  if(!d||disabled_||!querySafe()||active_<Slots||
+     !generation||!stageUid||
      !candidateUid||candidateUid<=stageUid||!witness.serial||
      witness.serial<=lastSerial_||!witness.epoch||
      !ldgf_bridge::f7DisplayColor(witness.format))return false;
@@ -231,7 +241,7 @@ public:
    return original();
   Frame& f=entries_[active_];
   if((f.stage!=Stage::Armed&&f.stage!=Stage::Recording)||
-     !mutations_.canSeal()||
+     !querySafe()||!mutations_.canSeal()||
      f.thread!=GetCurrentThreadId()||
      f.receipt.originalDraws>=MaxTailDraws){
    reject(f);return original();
@@ -295,7 +305,8 @@ public:
   Frame& f=entries_[active_];
   const Receipt& r=f.receipt;
   const bool okay=sourceBeforePresentAccepted&&
-      mutations_.canSeal()&&f.stage==Stage::Recording&&
+      querySafe()&&mutations_.canSeal()&&
+      f.stage==Stage::Recording&&
       r.generation==generation&&uid>r.candidateUid&&
       r.originalDraws&&r.originalDraws==r.blackDraws&&
       r.originalDraws==r.whiteDraws&&

@@ -125,6 +125,8 @@ int main(){
  Fake mock{};
  auto* d=mock.device();
  ldgf_c03_host_shadow::Capture source;
+ ldgf_c03_query::Tracker query;
+ query.enable();source.bindQueryTracker(&query);
  assert(ldgf_c03_host_shadow::Hook::get().install(d,&source));
  auto& mutations=MutatorHooks::get();
  assert(mutations.install(d,&source));

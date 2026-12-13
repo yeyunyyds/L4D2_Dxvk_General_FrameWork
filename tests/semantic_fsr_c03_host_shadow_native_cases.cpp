@@ -8,6 +8,8 @@ int main(){
  using namespace ldgf_c03_host_shadow;
  static_assert(Slots==3&&MaxTailDraws==512);
  Capture capture;
+ ldgf_c03_query::Tracker query;
+ query.enable();capture.bindQueryTracker(&query);
  assert(capture.idle()&&!capture.armed()&&!capture.disabled());
  ldgf_bridge::F7PreHudWitness candidate{};
  candidate.serial=1;candidate.epoch=2;

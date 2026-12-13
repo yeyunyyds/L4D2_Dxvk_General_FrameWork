@@ -36,6 +36,7 @@
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
 #include "fsr_c03_host_shadow_draw.h"
 #include "fsr_c03_shadow_mutation_hooks.h"
+#include "fsr_c03_query_lifecycle_hooks.h"
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
 #include "fsr_c03_shadow_alpha_host.h"
 #endif
@@ -1932,19 +1933,27 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(f7ShadowPilot){
    s->f7Shadow=new(std::nothrow) ldgf_c03_host_shadow::Capture;
-   const bool drew=s->f7Shadow&&
+   const bool tracked=s->f7Shadow&&
+      ldgf_c03_query::Hooks::get().install(e->device,s->f7Shadow);
+   if(tracked)s->f7Shadow->bindQueryTracker(
+      &ldgf_c03_query::Hooks::get().tracker());
+   const bool drew=tracked&&
       ldgf_c03_host_shadow::Hook::get().install(e->device,s->f7Shadow);
    const bool guarded=drew&&
       ldgf_c03_shadow_mutation::MutatorHooks::get().install(
           e->device,s->f7Shadow);
-   const bool installed=drew&&guarded;
-   if(drew&&!guarded)
-    ldgf_c03_host_shadow::Hook::get().detach(e->device);
+   const bool installed=tracked&&drew&&guarded;
+   if(!installed){
+    if(guarded)
+     ldgf_c03_shadow_mutation::MutatorHooks::get().detach(e->device);
+    if(drew)ldgf_c03_host_shadow::Hook::get().detach(e->device);
+    if(tracked)ldgf_c03_query::Hooks::get().detach(e->device);
+   }
    s->f7ShadowDisabled=!installed;
    if(!installed){delete s->f7Shadow;s->f7Shadow=nullptr;}
    std::fprintf(logFile,
-     "LDGF_C03_SHADOW_HOOK schema=2 device=%u installed=%u four_real_d3d9_methods=1 six_non_draw_mutators_guarded=%u original_draw_once=1 shadow_offscreen_only=1 observed_query_inactivity_certified=0 ui_alpha_certified=0 native_present=0\n",
-     s->id,unsigned(installed),unsigned(guarded));
+     "LDGF_C03_SHADOW_HOOK schema=3 device=%u installed=%u four_real_d3d9_methods=1 six_non_draw_mutators_guarded=%u query_create_issue_tracked=%u active_queries_required_zero=1 original_draw_once=1 shadow_offscreen_only=1 preexisting_query_certified=0 ui_alpha_certified=0 native_present=0\n",
+     s->id,unsigned(installed),unsigned(guarded),unsigned(tracked));
   }
 #endif
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
@@ -1966,6 +1975,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(s->f7Shadow){
+   ldgf_c03_query::Hooks::get().detach(e->device);
    ldgf_c03_shadow_mutation::MutatorHooks::get().detach(e->device);
    ldgf_c03_host_shadow::Hook::get().detach(e->device);
    c03CloseShadowNative(*s,e->device,false);
@@ -2079,6 +2089,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(s->f7Shadow){
+   ldgf_c03_query::Hooks::get().detach(e->device);
    ldgf_c03_shadow_mutation::MutatorHooks::get().detach(e->device);
    ldgf_c03_host_shadow::Hook::get().detach(e->device);
    c03CloseShadowNative(*s,e->device,true);
@@ -3545,11 +3556,16 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      !s->f7ShadowDisabled){
    const bool armed=s->f7Shadow->arm(
       m->device,s->generation,acceptedStageUid,m->uid,candidate);
-   if(!armed&&candidate.serial<=8u)
+   if(!armed&&(candidate.serial<=8u||
+               candidate.serial%128u==0u)){
+    const auto q=ldgf_c03_query::Hooks::get().tracker().report();
     std::fprintf(logFile,
-      "LDGF_C03_SHADOW_ARM_REFUSED schema=1 device=%u generation=%u serial=%llu candidate_uid=%u reason=source_backpressure_or_identity game_draw_unchanged=1\n",
+      "LDGF_C03_SHADOW_ARM_REFUSED schema=2 device=%u generation=%u serial=%llu candidate_uid=%u reason=query_or_source_backpressure_or_identity query_created=%u query_issued=%u query_open=%u query_poisoned=%u query_refusal=%u query_global_certified=0 original_draw_unchanged=1\n",
       s->id,s->generation,
-      static_cast<unsigned long long>(candidate.serial),m->uid);
+      static_cast<unsigned long long>(candidate.serial),m->uid,
+      q.created,q.issued,q.open,unsigned(q.poisoned),
+      unsigned(q.refusal));
+   }
   }
 #endif
   // Matching alone is insufficient: Host independently checks current
