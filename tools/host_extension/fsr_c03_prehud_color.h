@@ -11,6 +11,7 @@
 #include <windows.h>
 #include <d3d9.h>
 #include <array>
+#include <atomic>
 #include <cstdint>
 namespace ldgf_c03_prehud {
 inline constexpr std::uint32_t Slots=3;
@@ -39,7 +40,27 @@ class Capture {
   Receipt receipt{};
   std::uint32_t gpuReaders=0;
  };
+ // Reserve one retirement record per distinct borrowed source on admission.
+ // These private tokens never cross IPC. IDs are not reused across Captures.
+ static constexpr unsigned ReaderLimit=16;
+ struct Reader { std::uint64_t token=0; Entry* source=nullptr; };
+ std::array<Reader,ReaderLimit> readers_{};
+ std::array<Entry,Slots> retired_{};
  std::array<Entry,Slots> entries_{};
+ static std::uint64_t nextToken()noexcept{
+  static std::atomic<std::uint64_t> last{0};
+  auto n=last.load(std::memory_order_relaxed);
+  while(n!=UINT64_MAX){
+   if(last.compare_exchange_weak(n,n+1,std::memory_order_relaxed))return n+1;
+  }
+  return 0;
+ }
+ unsigned reservedSources()const noexcept{
+  unsigned n=0;
+  for(const auto& e:entries_)if(e.gpuReaders)++n;
+  for(const auto& e:retired_)if(e.snapshot)++n;
+  return n;
+ }
  std::uint32_t pending_=UINT32_MAX,kept_=0;
  ldgf_c03_deferred::SourceWatermark lastSource_{};
  bool blocked_=false;
@@ -86,11 +107,12 @@ public:
  void clear()noexcept{
   for(auto& item:entries_){
    if(item.gpuReaders){
-    // One or more downstream native Vulkan readers still hold source
-    // ownership. Reset/device teardown cannot prove their final fence.
-    // Deliberately quarantine COM refs + EVENT rather than releasing
-    // resources still in use on an unknown GPU device.
-    item={};
+    // First borrow reserved space, so moving never evicts another owner.
+    for(auto& old:retired_)if(!old.snapshot){
+     old=item;
+     for(auto& r:readers_)if(r.source==&item)r.source=&old;
+     item={};break;
+    }
    }else release(item);
   }
   pending_=UINT32_MAX;kept_=0;lastSource_.reset();blocked_=false;
@@ -353,8 +375,8 @@ public:
  bool acquireColors(std::uint32_t slot,std::uint32_t gen,
                     std::uint64_t serial,
                     IDirect3DSurface9** preHud,
-                    IDirect3DSurface9** finalDisplay)noexcept{
-  if(!preHud||!finalDisplay)return false;
+                    IDirect3DSurface9** finalDisplay,std::uint64_t& token)noexcept{
+  if(token||!preHud||!finalDisplay)return false;
   *preHud=nullptr;*finalDisplay=nullptr;
   if(slot>=Slots)return false;
   auto& item=entries_[slot];
@@ -366,6 +388,11 @@ public:
      !gpuReady(item))return false;
   // Keep BOTH source slots unavailable for reuse until the caller
   // verifies its own GPU consumption fence and returns the lease.
+  if(reservedSources()>=Slots && !item.gpuReaders)return false;
+  Reader* reader=nullptr;
+  for(auto& r:readers_)if(!r.token){reader=&r;break;}
+  if(!reader || !(token=nextToken()))return false;
+  *reader={token,&item};
   ++item.gpuReaders;
   item.snapshot->AddRef();item.finalSnapshot->AddRef();
   *preHud=item.snapshot;*finalDisplay=item.finalSnapshot;
@@ -373,15 +400,24 @@ public:
  }
  // Call this ONLY after the downstream conversion fence has retired.
  // The caller separately Release()s both AddRef COM pointers.
- bool releaseColors(std::uint32_t slot,std::uint32_t gen,
-                    std::uint64_t serial,
-                    bool consumerGpuFenceComplete)noexcept{
-  if(!consumerGpuFenceComplete||slot>=Slots)return false;
-  auto& item=entries_[slot];
-  if(item.stage!=Stage::Ready||!item.gpuReaders||
-     item.receipt.generation!=gen||item.receipt.serial!=serial)
-   return false;
-  --item.gpuReaders;return true;
+ bool releaseColors(std::uint64_t token,bool consumerGpuFenceComplete)noexcept{
+  if(!token||!consumerGpuFenceComplete)return false;
+  for(auto& reader:readers_)if(reader.token==token){
+   auto& source=*reader.source;
+   if(source.gpuReaders==1){
+    for(auto& old:retired_)if(&source==&old){
+     IDirect3DDevice9* device=nullptr;
+     if(FAILED(old.snapshot->GetDevice(&device))||!device)return false;
+     const HRESULT state=device->TestCooperativeLevel();
+     device->Release();
+     if(state!=D3D_OK)return false; // Leave token and refs for a safe retry.
+     release(old);reader={};return true;
+    }
+   }
+   --source.gpuReaders;reader={};return true;
+  }
+  return false;
  }
+
 };
 } // namespace ldgf_c03_prehud
