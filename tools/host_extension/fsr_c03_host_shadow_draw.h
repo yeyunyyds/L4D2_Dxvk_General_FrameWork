@@ -185,7 +185,6 @@ public:
  // the private passes themselves (one shared TLS detour guard).
  bool originalMutation(ldgf_c03_shadow_mutation::Reason reason)noexcept{
   if(active_>=Slots||disabled_)return false;
-  const auto& frame=entries_[active_];
   // Foreign-thread observed native mutations must invalidate this
   // source, never silently leave it eligible.
   if(mutations_.observe(reason)){
@@ -416,6 +415,18 @@ struct Hook {
                  F&& original)noexcept{
   // Reentrant D3D9 callback from the side pass can never shadow itself.
   if(g_shadowReentrant||!installed||device!=d||!capture)return original();
+  // Try to reserve the WHOLE native Draw triple, not a detached
+  // "safeForShadow()" snapshot which another thread could invalidate.
+  auto gate=capture->tryShadowGate();
+  if(!gate.owns_lock()){
+   // Extra black/white Draws are skipped immediately. Ordinary game
+   // Draw still uses the SAME original ordering gate: no foreign game
+   // Draw may interleave with another ongoing shadow replay.
+   auto ordinary=capture->originalGate();
+   capture->originalMutation(
+      ldgf_c03_shadow_mutation::Reason::UnsupportedDraw);
+   return capture->disabled()?D3DERR_DEVICELOST:original();
+  }
   g_shadowReentrant=true;
   const auto result=capture->perform(d,kind,signature(args,n),
                                     std::forward<F>(original));
