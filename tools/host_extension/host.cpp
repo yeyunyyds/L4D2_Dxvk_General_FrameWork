@@ -1987,6 +1987,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
     s->phaseDevice==e->device&&
     s->f7Continuous.before(s->generation,e->uid);
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+  if(f7ShadowPilot&&s->f7Shadow&&!s->f7ShadowDisabled){
+   const bool sealed=f7SourceBefore&&
+     s->f7Shadow->beforePresent(e->device,s->generation,e->uid);
+   if(!sealed&&e->uid<=8u)
+    std::fprintf(logFile,
+      "LDGF_C03_SHADOW_BEFORE_PRESENT schema=1 uid=%u sealed=0 shadow_frame_incomplete_or_unmatched=1 original_present_unchanged=1\n",
+      e->uid);
+  }
+#endif
   if(f7PreHudPilot&&s->f7PreHud){
    const bool finalCopied=f7SourceBefore&&
      s->f7PreHud->captureFinal(e->device,s->generation,e->uid);
@@ -2384,6 +2394,17 @@ void WINAPI onEvent(const ldb_host::Event* e){
       Clock::now().time_since_epoch()).count());
    const auto entry=s->f7Continuous.after(
     s->generation,e->uid,e->result==S_OK&&ordered,nanos);
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+   if(f7ShadowPilot&&s->f7Shadow&&!s->f7ShadowDisabled){
+    const auto shadow=s->f7Shadow->afterPresent(
+       s->generation,e->uid,
+       e->result==S_OK&&ordered&&entry.preHudCandidate&&
+       entry.preHudCandidateUid);
+    if(shadow.serial&&shadow.originalPresentSucceeded)
+      c03StartShadowNative(*s,e->device,shadow);
+   }
+   if(f7ShadowPilot)c03PollShadowNative(*s,e->device);
+#endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
    if(f7PreHudPilot&&s->f7PreHud){
     const bool matches=entry.preHudCandidate&&
@@ -3259,6 +3280,18 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      // Use the actual ledger Type8 UID: commands can interleave.
      acceptedStageUid,m->uid,candidate);
   }
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+  if(f7ShadowPilot&&matched&&copied&&s->f7Shadow&&
+     !s->f7ShadowDisabled){
+   const bool armed=s->f7Shadow->arm(
+      m->device,s->generation,acceptedStageUid,m->uid,candidate);
+   if(!armed&&candidate.serial<=8u)
+    std::fprintf(logFile,
+      "LDGF_C03_SHADOW_ARM_REFUSED schema=1 device=%u generation=%u serial=%llu candidate_uid=%u reason=source_backpressure_or_identity game_draw_unchanged=1\n",
+      s->id,s->generation,
+      static_cast<unsigned long long>(candidate.serial),m->uid);
+  }
+#endif
   // Matching alone is insufficient: Host independently checks current
   // D3D9 backbuffer identity, viewport, blend/Z state and display format
   // before StretchRect submits one real nonblocking D3D9 color copy.
