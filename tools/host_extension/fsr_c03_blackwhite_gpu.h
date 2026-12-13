@@ -61,7 +61,7 @@ struct Source {
   // A field-trial source cannot set the shader's replayProven=1 flag.
   return researchOnlyUnproven&&thirdIsOriginalPreHud&&
     nativeShadowDrawsIssued&&privateInputsValid()&&
-    witness.generation==generation&&witness.epoch==epoch&&
+    witness.thread&&witness.generation==generation&&witness.epoch==epoch&&
     witness.serial==serial&&witness.stageUid&&
     witness.stageUid<witness.firstAlphaUid&&
     witness.firstAlphaUid<=witness.lastDrawUid&&
