@@ -318,7 +318,10 @@ jobs:
             Copy-Item C07Process.exe,$hostExe $dir
             $cfg=if ($mode -eq 'disabled') {'# server.plugins uses its compiled default'} else {'server.plugins = True'}
             Set-Content "$dir/bridge.conf" $cfg -Encoding ascii
-            if ($mode -ne 'missing') { Copy-Item $extension $plug }
+            if ($mode -ne 'missing') {
+              Copy-Item $extension $plug
+              Copy-Item tools/host_extension/hostplugin.ini $plug
+            }
             Get-ChildItem -Recurse $dir -File | Get-FileHash |
               ForEach-Object { Write-Host "C03_HOST_INPUT mode=$mode file=$([IO.Path]::GetFileName($_.Path)) sha256=$($_.Hash)" }
             & "$dir/C07Process.exe" $mode | Tee-Object -FilePath "c03-$mode-receipt.txt"
@@ -333,5 +336,6 @@ jobs:
             c03-disabled/L4D2BridgeLogs/**/*
             c03-missing/L4D2BridgeLogs/**/*
             c03-enabled/HostPlugins/LDBHostExtension.dll
+            c03-enabled/HostPlugins/hostplugin.ini
             c03-enabled/L4D2Bridge64.exe
           if-no-files-found: error
