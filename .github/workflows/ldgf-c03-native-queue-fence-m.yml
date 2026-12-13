@@ -1,0 +1,19 @@
+name: LDGF C03 native producer/consumer GPU queue semaphore safety
+on:
+  push:
+    branches: [research/ldgf-c03-native-queue-fence-m]
+    paths:
+      - 'tools/host_extension/fsr_asteria_source_copy.h'
+      - 'tools/host_extension/fsr_asteria_queue_fence.h'
+      - 'tools/fsr_asteria_source_copy_vulkan_smoke.cpp'
+      - 'tools/fsr_asteria_queue_fence_vulkan_smoke.cpp'
+      - '.github/workflows/ldgf-fsr3-asteria-source-lease.yml'
+      - '.github/workflows/ldgf-c03-native-queue-fence-m.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-vulkan-proof:
+    # One shared Lavapipe+validation run, not a second copy of the
+    # research M branch's Windows Host or Vulkan pipeline.
+    uses: ./.github/workflows/ldgf-fsr3-asteria-source-lease.yml
