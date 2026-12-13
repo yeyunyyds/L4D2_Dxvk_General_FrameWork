@@ -14,6 +14,7 @@
 #include "fsr_c03_shadow_draw_core.h"
 #include "fsr_c03_shadow_mutation_gate.h"
 #include "fsr_c03_query_lifecycle_gate.h"
+#include "fsr_c03_texture_feedback.h"
 #include <cstddef>
 #include <windows.h>
 #include <d3d9.h>
@@ -266,6 +267,13 @@ public:
    if(rt)rt->Release();
    reject(f);return original();
   }
+  // A texture may refer to a mip/face surface that aliases the ORIGINAL
+  // active backbuffer. That would render against a different source in
+  // the private black/white target, breaking the alpha equation.
+  ldgf_c03_texture_feedback::Bindings bound;
+  if(!bound.capture(d,rt)){
+   rt->Release();reject(f);return original();
+  }
   if(f.stage==Stage::Armed&&!make(d,f)){
    rt->Release();reject(f);return original();
   }
@@ -278,7 +286,13 @@ public:
       FAILED(d->SetViewport(&viewport)))return false;
    if(f.needsClear&&FAILED(d->Clear(0,nullptr,
        D3DCLEAR_TARGET,clearColor,1.0f,0)))return false;
-   return SUCCEEDED(original());
+   if(!bound.matches(d))return bound.restore(d)&&false;
+   const HRESULT result=original();
+   // A COM driver call must not leave a different bound source for
+   // the next private pass. On mismatch, restore the original texture
+   // state but reject this entire replay candidate.
+   if(!bound.matches(d))return bound.restore(d)&&false;
+   return SUCCEEDED(result);
   };
   const auto execution=ldgf_c03_shadow_core::execute(
      [&]()noexcept{return pass(f.black,0x00000000u);},
@@ -287,8 +301,9 @@ public:
       // Attempt BOTH restorations even if restoring RT0 fails.
       const bool rtRestored=SUCCEEDED(d->SetRenderTarget(0,rt));
       const bool vpRestored=SUCCEEDED(d->SetViewport(&viewport));
+      const bool textureRestored=bound.matches(d)||bound.restore(d);
       rt->Release();
-      return rtRestored&&vpRestored;
+      return rtRestored&&vpRestored&&textureRestored;
      },
      [&]()noexcept{return static_cast<std::int32_t>(original());});
   if(!execution.restored){
@@ -311,8 +326,11 @@ public:
    reject(f);return gameResult;
   }
   f.needsClear=false;f.stage=Stage::Recording;
-  const auto h=fnv(fnv(1469598103934665603ull,
-      kind),parameters);
+  // This fingerprint now includes real bound public COM sources,
+  // not just a tautological kind+argument signature. It remains
+  // evidence, NOT certification of target-independent pixel shaders.
+  const auto h=fnv(fnv(fnv(1469598103934665603ull,
+      kind),parameters),bound.result().identityHash);
   f.receipt.blackHash=fnv(f.receipt.blackHash,h);
   f.receipt.whiteHash=fnv(f.receipt.whiteHash,h);
   f.receipt.originalHash=fnv(f.receipt.originalHash,h);

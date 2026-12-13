@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Six native x64 Host D3D9 non-Draw mutators monitored while a real
+// Six invalidating mutators plus SetTexture ordering, all native x64 Host D3D9 while a real
 // black/white Draw shadow source is armed. Each ORIGINAL call is always
 // forwarded exactly once. Our own private RT/viewport/clear operations
 // are excluded by the shared cross-Draw TLS guard.
@@ -21,13 +21,16 @@ using SetViewFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,
  const D3DVIEWPORT9*);
 using SetDepthFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,
  IDirect3DSurface9*);
+using SetTextureFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,
+ DWORD,IDirect3DBaseTexture9*);
 struct MutatorHooks {
  IDirect3DDevice9* device=nullptr;
  ldgf_c03_host_shadow::Capture* capture=nullptr;
- std::array<void*,6> targets{};
+ std::array<void*,7> targets{};
  ClearFn clear=nullptr;StretchFn stretch=nullptr;FillFn fill=nullptr;
  SetTargetFn target=nullptr;SetViewFn viewport=nullptr;
  SetDepthFn depth=nullptr;
+ SetTextureFn setTexture=nullptr;
  bool installed=false;
  static MutatorHooks& get()noexcept{
   static MutatorHooks hooks{};return hooks;
@@ -90,6 +93,17 @@ struct MutatorHooks {
    return self.depth?self.depth(d,depth):D3DERR_INVALIDCALL;
   });
  }
+ static HRESULT STDMETHODCALLTYPE onSetTexture(IDirect3DDevice9* d,
+   DWORD stage,IDirect3DBaseTexture9* texture)noexcept{
+  auto& self=get();
+  // Texture state updates BETWEEN UI draws are expected and allowed.
+  // They still cannot interleave with our three-pass Draw, because
+  // forward() acquires the exact same native COM operation gate.
+  return self.forward(d,Reason::None,[&]()noexcept{
+   return self.setTexture?self.setTexture(d,stage,texture):
+      D3DERR_INVALIDCALL;
+  });
+ }
  bool install(IDirect3DDevice9* d,
               ldgf_c03_host_shadow::Capture* owner)noexcept{
   if(!d||!owner||installed)return false;
@@ -98,15 +112,16 @@ struct MutatorHooks {
   void** table=nullptr;SIZE_T read=0;
   if(!ReadProcessMemory(GetCurrentProcess(),d,&table,sizeof(table),
         &read)||!table||read!=sizeof(table))return false;
-  constexpr unsigned methods[6]{43,34,35,37,47,39};
-  void* detours[6]{
+  constexpr unsigned methods[7]{43,34,35,37,47,39,65};
+  void* detours[7]{
    reinterpret_cast<void*>(&onClear),
    reinterpret_cast<void*>(&onStretch),
    reinterpret_cast<void*>(&onFill),
    reinterpret_cast<void*>(&onTarget),
    reinterpret_cast<void*>(&onViewport),
-   reinterpret_cast<void*>(&onDepth)};
-  for(unsigned i=0;i<6;++i){
+   reinterpret_cast<void*>(&onDepth),
+   reinterpret_cast<void*>(&onSetTexture)};
+  for(unsigned i=0;i<7;++i){
    void* entry=nullptr;read=0;
    if(!ReadProcessMemory(GetCurrentProcess(),table+methods[i],&entry,
       sizeof(entry),&read)||read!=sizeof(entry)||!entry)return false;
@@ -124,21 +139,22 @@ struct MutatorHooks {
   }
   const auto init=MH_Initialize();
   if(init!=MH_OK&&init!=MH_ERROR_ALREADY_INITIALIZED)return false;
-  void* trampolines[6]{};
+  void* trampolines[7]{};
   unsigned made=0,enabled=0;
-  for(;made<6;++made)
+  for(;made<7;++made)
    if(MH_CreateHook(targets[made],detours[made],
        &trampolines[made])!=MH_OK)break;
-  if(made==6){
+  if(made==7){
    clear=reinterpret_cast<ClearFn>(trampolines[0]);
    stretch=reinterpret_cast<StretchFn>(trampolines[1]);
    fill=reinterpret_cast<FillFn>(trampolines[2]);
    target=reinterpret_cast<SetTargetFn>(trampolines[3]);
    viewport=reinterpret_cast<SetViewFn>(trampolines[4]);
    depth=reinterpret_cast<SetDepthFn>(trampolines[5]);
-   for(;enabled<6;++enabled)
+   setTexture=reinterpret_cast<SetTextureFn>(trampolines[6]);
+   for(;enabled<7;++enabled)
     if(MH_EnableHook(targets[enabled])!=MH_OK)break;
-   if(enabled==6){
+   if(enabled==7){
     device=d;capture=owner;installed=true;return true;
    }
   }
@@ -147,6 +163,7 @@ struct MutatorHooks {
   targets={};
   clear=nullptr;stretch=nullptr;fill=nullptr;
   target=nullptr;viewport=nullptr;depth=nullptr;
+  setTexture=nullptr;
   return false;
  }
  void detach(IDirect3DDevice9* d)noexcept{
@@ -157,6 +174,7 @@ struct MutatorHooks {
   targets={};
   clear=nullptr;stretch=nullptr;fill=nullptr;
   target=nullptr;viewport=nullptr;depth=nullptr;
+  setTexture=nullptr;
  }
 };
 } // namespace ldgf_c03_shadow_mutation
