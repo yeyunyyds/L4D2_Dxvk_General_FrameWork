@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Real Windows x64 MinHook detour exercise against a SYNTHETIC public
 // D3D9-compatible vtable. No game, DXVK, or graphics device is needed.
-// Verifies six typed original trampolines, exact forwarding, observation,
+// Verifies six invalidating + one texture-binding original trampolines, exact forwarding, observation,
 // self-replay suppression, and clean detach.
 #if defined(NDEBUG)
 #undef NDEBUG
@@ -14,7 +14,7 @@
 #include <thread>
 using namespace ldgf_c03_shadow_mutation;
 namespace {
-volatile LONG calls[10]{};
+volatile LONG calls[11]{};
 __declspec(noinline) HRESULT STDMETHODCALLTYPE stubClear(
  IDirect3DDevice9* d,DWORD count,const D3DRECT* rect,DWORD flags,
  D3DCOLOR color,float z,DWORD stencil)noexcept{
@@ -83,6 +83,12 @@ __declspec(noinline) HRESULT STDMETHODCALLTYPE stubIndexedUp(
  return type==D3DPT_TRIANGLELIST&&primitives==3&&
      format==D3DFMT_INDEX16&&stride==32?S_OK:E_FAIL;
 }
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubSetTexture(
+ IDirect3DDevice9* d,DWORD stage,IDirect3DBaseTexture9* tex)noexcept{
+ (void)d;(void)tex;
+ InterlockedIncrement(&calls[10]);
+ return stage==5u?S_OK:E_FAIL;
+}
 struct Fake {
  void** vtable=nullptr;
  std::array<void*,119> methods{};
@@ -93,6 +99,7 @@ struct Fake {
   methods[37]=reinterpret_cast<void*>(&stubTarget);
   methods[47]=reinterpret_cast<void*>(&stubViewport);
   methods[39]=reinterpret_cast<void*>(&stubDepth);
+  methods[65]=reinterpret_cast<void*>(&stubSetTexture);
   methods[81]=reinterpret_cast<void*>(&stubDraw);
   methods[82]=reinterpret_cast<void*>(&stubIndexed);
   methods[83]=reinterpret_cast<void*>(&stubUp);
@@ -118,8 +125,10 @@ HRESULT invoke(Fake& obj,unsigned index){
   D3DVIEWPORT9 vp{0,0,128,96,0.f,1.f};
   return reinterpret_cast<SetViewFn>(obj.methods[47])(d,&vp);
  }
- default:return reinterpret_cast<SetDepthFn>(obj.methods[39])(
+ case 5:return reinterpret_cast<SetDepthFn>(obj.methods[39])(
     d,reinterpret_cast<IDirect3DSurface9*>(1));
+ default:return reinterpret_cast<SetTextureFn>(obj.methods[65])(
+    d,5,nullptr);
  }
 }
 }
@@ -153,6 +162,11 @@ int main(){
  assert(calls[4]==old+1);
  assert(source.armed()); // private RT state changes are excluded
  ldgf_c03_host_shadow::g_shadowReentrant=false;
+ // Changing a texture binding BETWEEN Draws is normal and must not
+ // invalidate the source. The 7th native method is still serialized.
+ const auto previousSetTexture=calls[10];
+ assert(SUCCEEDED(invoke(mock,6)));
+ assert(calls[10]==previousSetTexture+1&&source.armed());
  assert(SUCCEEDED(invoke(mock,4)));
  assert(!source.armed());
  assert(source.mutationRefusals()==7);
