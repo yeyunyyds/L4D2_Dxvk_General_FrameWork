@@ -499,12 +499,17 @@ public:
  }
  // The slot command and fence are available after the converter fence signaled.
  // Keep the source leased until this second submission has completed.
- bool startClone(const Outputs& expected,void (*lock)(void*),
+ bool startClone(const Outputs& expected,
+                 const ldgf_c03_queue_sharing::Plan& queuePlan,
+                 void (*lock)(void*),
                  void (*unlock)(void*),void* queueOwner)noexcept{
   Outputs out{};
   if(!inspect(expected.slot,out)||out.generation!=expected.generation||
      out.epoch!=expected.epoch||out.previousSerial!=expected.previousSerial||
-     out.currentSerial!=expected.currentSerial||bool(lock)!=bool(unlock))
+     out.currentSerial!=expected.currentSerial||bool(lock)!=bool(unlock)||
+     !queuePlan.valid()||queuePlan.producerFamily!=family_||
+     queuePlan.device!=static_cast<std::uint64_t>(
+       reinterpret_cast<std::uintptr_t>(device_)))
    return false;
   auto& slot=slots_[out.slot];
   if(slot.leased||slot.clone)return false;
@@ -514,8 +519,9 @@ public:
     return ldgf_asteria_copy::Source{image,format,out.layout,width_,height_,
       family_,out.generation,out.currentSerial,true,VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
    };
-   slot.clone->init(device_,v_.copy,memory_,input(out.currentDepth,out.depthFormat),
-                    input(out.motion,out.motionFormat));
+   slot.clone->init(device_,v_.copy,memory_,
+                    input(out.currentDepth,out.depthFormat),
+                    input(out.motion,out.motionFormat),queuePlan);
    checked(v_.ResetCommandBuffer(slot.command,0),"reset clone command");
    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
    checked(v_.BeginCommandBuffer(slot.command,&begin),"begin clone command");
@@ -524,12 +530,14 @@ public:
    checked(v_.ResetFences(device_,1,&slot.fence),"reset clone fence");
    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    submit.commandBufferCount=1;submit.pCommandBuffers=&slot.command;
+   // Bind THIS actual vkQueueSubmit fence while it is still unsignaled.
+   // Source serial alone cannot mark an Asteria private clone ready.
+   slot.clone->submitted(device_,slot.fence,out.currentSerial);
    slot.leased=true;
    if(lock)lock(queueOwner);
    const auto result=v_.QueueSubmit(queue_,1,&submit,slot.fence);
    if(unlock)unlock(queueOwner);
    checked(result,"submit clone command");
-   slot.clone->submitted(out.currentSerial);
    return true;
   }catch(...){
    if(slot.clone){
