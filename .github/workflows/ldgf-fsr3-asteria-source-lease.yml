@@ -5,6 +5,8 @@ on:
     paths:
       - 'tools/host_extension/fsr_asteria_source_copy.h'
       - 'tools/host_extension/fsr_asteria_source_handoff.h'
+      - 'tools/host_extension/fsr_asteria_queue_fence.h'
+      - 'tools/fsr_asteria_queue_fence_vulkan_smoke.cpp'
       - 'tools/host_extension/fsr_c03_queue_sharing_plan.h'
       - 'tools/host_extension/fsr_c03_consumer_family_gate.h'
       - 'tests/semantic_fsr_c03_queue_sharing_plan_cases.cpp'
@@ -55,6 +57,20 @@ jobs:
           grep -q 'LDGF_ASTERIA_LAYOUT_COPY_PASS' build/asteria-lease/vulkan.log
           grep -q 'validation_errors=0 generated_present=0' build/asteria-lease/vulkan.log
           grep -q 'owned_destinations_shader_read_only=1' build/asteria-lease/vulkan.log
+      - name: Verify real Vulkan dual-consumer queue semaphore and final-use fence
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers \
+            -Itools tools/fsr_asteria_queue_fence_vulkan_smoke.cpp \
+            -lvulkan -o build/asteria-lease/native-queue-fence
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          timeout 90s build/asteria-lease/native-queue-fence | tee build/asteria-lease/queue-fence.log
+          grep -q 'LDGF_ASTERIA_NATIVE_QUEUE_FANOUT_PASS' build/asteria-lease/queue-fence.log
+          grep -q 'separate_ready_semaphores=2' build/asteria-lease/queue-fence.log
+          grep -q 'final_gpu_read_fence=1' build/asteria-lease/queue-fence.log
+          grep -q 'validation_errors=0 generated_present=0' build/asteria-lease/queue-fence.log
       - name: Revalidate presenter V2 acquire and callback ownership contracts
         run: |
           set -euo pipefail
@@ -66,5 +82,7 @@ jobs:
         if: always()
         with:
           name: ldgf-fsr3-asteria-native-vulkan-source-lease-logs
-          path: build/asteria-lease/vulkan.log
+          path: |
+            build/asteria-lease/vulkan.log
+            build/asteria-lease/queue-fence.log
           if-no-files-found: warn
