@@ -5,6 +5,7 @@
 // tone-mapped scene proof until original command ordering is validated.
 // No native Vulkan/FFX Submit; only D3D9's own queued copy.
 #include "../../integration/host_extension/f7_prehud_witness.h"
+#include "fsr_c03_dual_color_contract.h"
 #include <windows.h>
 #include <d3d9.h>
 #include <array>
@@ -190,12 +191,21 @@ public:
     a=b;b=&item;
    }else if(!a||item.receipt.serial>a->receipt.serial)a=&item;
   }
-  if(!a||!b||a->receipt.generation!=b->receipt.generation||
-     a->receipt.epoch!=b->receipt.epoch||
-     a->receipt.width!=b->receipt.width||
-     a->receipt.height!=b->receipt.height||
-     a->receipt.format!=b->receipt.format||
-     a->receipt.serial+1!=b->receipt.serial)return false;
+  if(!a||!b)return false;
+  const auto toContract=[](const Receipt& r){
+   ldgf_c03_dual_color::Source x{};
+   x.generation=r.generation;x.epoch=r.epoch;
+   x.width=r.width;x.height=r.height;x.format=r.format;
+   x.stageUid=r.stageUid;x.alphaUid=r.candidateUid;
+   x.beforeUid=r.beforePresentUid;x.presentUid=r.presentUid;
+   x.serial=r.serial;x.preAlphaCopied=r.d3d9CopyIssued;
+   x.finalCopied=r.finalDisplayColorCopied;
+   x.presentConfirmed=r.originalPresentSucceeded;
+   return x;
+  };
+  if(ldgf_c03_dual_color::assess(
+      toContract(a->receipt),toContract(b->receipt))!=
+     ldgf_c03_dual_color::Decision::PrivatePairedColorsOnly)return false;
   older=a->receipt;newer=b->receipt;
   return true;
  }
