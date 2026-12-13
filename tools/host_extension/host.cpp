@@ -2082,17 +2082,19 @@ void WINAPI onEvent(const ldb_host::Event* e){
     if(observed.serial){
      ldgf_c03_prehud::Receipt older{},newer{};
      const bool pair=s->f7PreHud->pair(older,newer);
+     const auto gpu=s->f7PreHud->copyStatus();
      if(observed.serial<=8u||observed.serial%128u==0u||
         !observed.originalPresentSucceeded||!pair)
       std::fprintf(logFile,
-       "LDGF_C03_PREHUD_PRESENT schema=2 device=%u generation=%u epoch=%u candidate_uid=%u final_copy_before_present_uid=%u present_uid=%u serial=%llu snapshot_slot=%u d3d9_pre_copy=%u d3d9_final_copy=%u original_present_ok=%u ledger_matched=%u resident_color_pairs=%u adjacent_color_candidate=%u ui_certified=0 independent_overlay_verified=0 final_tonemap_verified=0 native_layer_lease=0 generated_present=0\n",
+       "LDGF_C03_PREHUD_PRESENT schema=2 device=%u generation=%u epoch=%u candidate_uid=%u final_copy_before_present_uid=%u present_uid=%u serial=%llu snapshot_slot=%u d3d9_pre_copy=%u d3d9_final_copy=%u original_present_ok=%u ledger_matched=%u resident_color_pairs=%u adjacent_color_candidate=%u gpu_copy_fence_complete=%u gpu_copy_fence_pending=%u gpu_copy_fence_failed=%u ui_certified=0 independent_overlay_verified=0 final_tonemap_verified=0 native_layer_lease=0 generated_present=0\n",
        s->id,s->generation,observed.epoch,observed.candidateUid,
        observed.beforePresentUid,observed.presentUid,
        static_cast<unsigned long long>(observed.serial),observed.slot,
        unsigned(observed.d3d9CopyIssued),
        unsigned(observed.finalDisplayColorCopied),
        unsigned(observed.originalPresentSucceeded),unsigned(matches),
-       s->f7PreHud->kept(),unsigned(pair));
+       s->f7PreHud->kept(),unsigned(pair),
+       gpu.completed,gpu.pending,gpu.failed);
     }
    }
 #endif
