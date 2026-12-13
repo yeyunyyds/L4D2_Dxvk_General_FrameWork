@@ -5,6 +5,7 @@ on:
     paths:
       - 'tools/host_extension/host.cpp'
       - 'tools/host_extension/fsr_c03_prehud_color.h'
+      - 'tools/host_extension/fsr_c03_dual_color_contract.h'
       - 'integration/host_extension/f7_prehud_witness.h'
       - 'tools/host_extension/fsr_f7_continuous_source.h'
       - 'tools/host_extension/fsr_c03_lease_retire_contract.h'
@@ -30,6 +31,7 @@ on:
       - 'tests/semantic_fsr_c03_gpu_ordered_cases.cpp'
       - 'tests/semantic_fsr_c03_lease_retirement_cases.cpp'
       - 'tests/semantic_fsr_c03_prehud_cases.cpp'
+      - 'tests/semantic_fsr_c03_dual_color_cases.cpp'
       - 'tests/semantic_fsr_f7_camera_claim_cases.cpp'
       - 'tests/semantic_fsr_f7_continuous_source_cases.cpp'
       - 'tests/semantic_fsr_f7_camera_push_cases.cpp'
@@ -71,6 +73,10 @@ jobs:
             tests/semantic_fsr_c03_prehud_cases.cpp \
             -o /tmp/ldgf-c03-prehud
           /tmp/ldgf-c03-prehud
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_dual_color_cases.cpp \
+            -o /tmp/ldgf-c03-dual
+          /tmp/ldgf-c03-dual
           for test in camera_claim continuous_source; do
             g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
               "tests/semantic_fsr_f7_${test}_cases.cpp" -o "/tmp/ldgf-${test}"
@@ -116,7 +122,7 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON
           if($LASTEXITCODE -ne 0){throw 'C03 Host configure failed'}
-          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension host_extension_test f7_camera_push_test f7_early_fence_test f7_exact_ticket_test f7_private_early_test f7_gpu_ordered_test f7_continuous_source_test f7_c03_lease_retire_test f7_c03_prehud_test --parallel
+          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension host_extension_test f7_camera_push_test f7_early_fence_test f7_exact_ticket_test f7_private_early_test f7_gpu_ordered_test f7_continuous_source_test f7_c03_lease_retire_test f7_c03_prehud_test f7_c03_dual_color_test --parallel
           if($LASTEXITCODE -ne 0){throw 'C03 real x64 Host compile failed'}
           & build/c03-integrated-x64/Release/f7_camera_push_test.exe
           if($LASTEXITCODE -ne 0){throw 'C03 rigid camera test failed'}
@@ -134,6 +140,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Early converter lease retirement test failed'}
           & build/c03-integrated-x64/Release/f7_c03_prehud_test.exe
           if($LASTEXITCODE -ne 0){throw 'Pre-HUD candidate source/UID test failed'}
+          & build/c03-integrated-x64/Release/f7_c03_dual_color_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Dual display-color chronology test failed'}
           Copy-Item tools/host_extension/hostplugin.ini build/c03-integrated-x64/Release/hostplugin.ini
           Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7ContinuousWire=1'
           Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7AsyncGpu=1'
