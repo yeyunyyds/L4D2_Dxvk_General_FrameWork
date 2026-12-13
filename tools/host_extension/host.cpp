@@ -1991,9 +1991,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(f7ShadowPilot&&s->f7Shadow&&!s->f7ShadowDisabled){
    // Always close the shadow candidate even when the F7 source
    // window was rejected; otherwise a failed frame remains armed.
-   const bool drawTail=s->f7Shadow->beforePresent(
-       e->device,s->generation,e->uid);
-   const bool sealed=f7SourceBefore&&drawTail;
+   const bool sealed=s->f7Shadow->beforePresent(
+       e->device,s->generation,e->uid,f7SourceBefore);
    if(!sealed&&e->uid<=8u)
     std::fprintf(logFile,
       "LDGF_C03_SHADOW_BEFORE_PRESENT schema=1 uid=%u sealed=0 shadow_frame_incomplete_or_unmatched=1 original_present_unchanged=1\n",
