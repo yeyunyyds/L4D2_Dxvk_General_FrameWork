@@ -2060,6 +2060,29 @@ void WINAPI onEvent(const ldb_host::Event* e){
       Clock::now().time_since_epoch()).count());
    const auto entry=s->f7Continuous.after(
     s->generation,e->uid,e->result==S_OK&&ordered,nanos);
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+   if(f7PreHudPilot&&s->f7PreHud){
+    const bool matches=entry.preHudCandidate&&
+        entry.preHudCandidateUid&&
+        s->f7PreHud->pendingMatches(
+          s->generation,entry.preHudCandidateUid,entry.serial);
+    const auto observed=s->f7PreHud->afterPresent(
+        s->generation,e->uid,matches&&e->result==S_OK&&ordered);
+    if(observed.serial){
+     ldgf_c03_prehud::Receipt older{},newer{};
+     const bool pair=s->f7PreHud->pair(older,newer);
+     if(observed.serial<=8u||observed.serial%128u==0u||
+        !observed.originalPresentSucceeded||!pair)
+      std::fprintf(logFile,
+       "LDGF_C03_PREHUD_PRESENT schema=1 device=%u generation=%u epoch=%u candidate_uid=%u present_uid=%u serial=%llu snapshot_slot=%u d3d9_copy_issued=%u original_present_ok=%u ledger_matched=%u resident_color_copies=%u adjacent_color_candidate=%u ui_certified=0 independent_overlay_verified=0 final_tonemap_verified=0 native_layer_lease=0 generated_present=0\n",
+       s->id,s->generation,observed.epoch,observed.candidateUid,
+       observed.presentUid,static_cast<unsigned long long>(observed.serial),
+       observed.slot,unsigned(observed.d3d9CopyIssued),
+       unsigned(observed.originalPresentSucceeded),unsigned(matches),
+       s->f7PreHud->kept(),unsigned(pair));
+    }
+   }
+#endif
    if(entry.slot!=UINT32_MAX){
     ldgf_f7_continuous::Receipt owned{};
     const bool acquired=s->f7Continuous.acquire(entry.slot,owned);
