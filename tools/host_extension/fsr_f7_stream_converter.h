@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "fsr_f7_stream_history_contract.h"
 // Vulkan-only, nonblocking OFFSCREEN F7 depth/motion converter.
 // Reuses the existing shaders/fsr_camera_inputs.comp ABI. No native
 // Present, no SDK dispatch, no world/HUD/motion semantic certification.
@@ -403,8 +404,13 @@ public:
    slots_[i].descriptors[1]=sets[i*2+1];
   }
  }
- bool resetHistoryIfDrained()noexcept{
-  if(!initialized()||poisoned_||occupied())return false;
+ bool resetHistoryIfDrained(const Source& next)noexcept{
+  if(!initialized()||poisoned_||!next.valid()||
+     !sameNative(next)||
+     !ldgf_f7_history::rebase(
+       lastGeneration_,lastEpoch_,lastSerial_,
+       next.generation,next.epoch,next.oldSerial,next.newSerial,
+       occupied()==0))return false;
   lastSerial_=0;lastGeneration_=lastEpoch_=0;return true;
  }
  bool sameNative(const Source& s)const noexcept{
@@ -493,12 +499,17 @@ public:
  }
  // The slot command and fence are available after the converter fence signaled.
  // Keep the source leased until this second submission has completed.
- bool startClone(const Outputs& expected,void (*lock)(void*),
+ bool startClone(const Outputs& expected,
+                 const ldgf_c03_queue_sharing::Plan& queuePlan,
+                 void (*lock)(void*),
                  void (*unlock)(void*),void* queueOwner)noexcept{
   Outputs out{};
   if(!inspect(expected.slot,out)||out.generation!=expected.generation||
      out.epoch!=expected.epoch||out.previousSerial!=expected.previousSerial||
-     out.currentSerial!=expected.currentSerial||bool(lock)!=bool(unlock))
+     out.currentSerial!=expected.currentSerial||bool(lock)!=bool(unlock)||
+     !queuePlan.valid()||queuePlan.producerFamily!=family_||
+     queuePlan.device!=static_cast<std::uint64_t>(
+       reinterpret_cast<std::uintptr_t>(device_)))
    return false;
   auto& slot=slots_[out.slot];
   if(slot.leased||slot.clone)return false;
@@ -508,22 +519,26 @@ public:
     return ldgf_asteria_copy::Source{image,format,out.layout,width_,height_,
       family_,out.generation,out.currentSerial,true,VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
    };
-   slot.clone->init(device_,v_.copy,memory_,input(out.currentDepth,out.depthFormat),
-                    input(out.motion,out.motionFormat));
+   slot.clone->init(device_,v_.copy,memory_,
+                    input(out.currentDepth,out.depthFormat),
+                    input(out.motion,out.motionFormat),queuePlan);
    checked(v_.ResetCommandBuffer(slot.command,0),"reset clone command");
    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
    checked(v_.BeginCommandBuffer(slot.command,&begin),"begin clone command");
    slot.clone->record(slot.command);
    checked(v_.EndCommandBuffer(slot.command),"end clone command");
-   checked(v_.ResetFences(device_,1,&slot.fence),"reset clone fence");
    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    submit.commandBufferCount=1;submit.pCommandBuffers=&slot.command;
+   // The converter slot's OWN fence may be reset when that slot is
+   // reused. The exported Asteria clone must NOT borrow that fence:
+   // give the PRIVATE copy an independently owned, exact-queue fence.
+   slot.clone->armOwnedCopyFence(out.currentSerial);
    slot.leased=true;
    if(lock)lock(queueOwner);
-   const auto result=v_.QueueSubmit(queue_,1,&submit,slot.fence);
+   const auto result=v_.QueueSubmit(queue_,1,&submit,
+                                    slot.clone->nativeCopyFence());
    if(unlock)unlock(queueOwner);
    checked(result,"submit clone command");
-   slot.clone->submitted(out.currentSerial);
    return true;
   }catch(...){
    if(slot.clone){
@@ -540,10 +555,12 @@ public:
   if(!slot.leased||!slot.clone||slot.source.generation!=source.generation||
      slot.source.epoch!=source.epoch||slot.source.oldSerial!=source.oldSerial||
      slot.source.newSerial!=source.newSerial)return nullptr;
-  const auto result=v_.GetFenceStatus(device_,slot.fence);
-  if(result==VK_NOT_READY)return nullptr;
-  if(result!=VK_SUCCESS||!slot.clone->completed(source.newSerial)){
-   slot.clone->quarantine();slot.poisoned=poisoned_=true;return nullptr;
+  // Poll the CLONE's own real fence, never the reusable converter-slot
+  // fence. A normal unsignaled result is bounded backpressure, not poison.
+  if(!slot.clone->completed(source.newSerial)){
+   if(slot.clone->stage()==ldgf_asteria_copy::Stage::Quarantined)
+    slot.poisoned=poisoned_=true;
+   return nullptr;
   }
   auto* owner=slot.clone;slot.clone=nullptr;slot.leased=false;
   return owner;

@@ -65,6 +65,28 @@ if(LDGF_HOST_C03_SHADOW_DRAW)
   set_property(TARGET minhook PROPERTY MSVC_RUNTIME_LIBRARY
     "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
+# Real Windows x64 cross-DLL ABI validation for the optional Asteria
+# native source-input contract. This mock is NEVER bundled with the game,
+# installed as a real Layer or treated as Vulkan/FSR3 runtime evidence.
+add_library(ldgf_c03_mock_asteria SHARED
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/native_c03_mock_asteria_layer.cpp")
+set_target_properties(ldgf_c03_mock_asteria PROPERTIES
+  OUTPUT_NAME "AsteriaFrameGenerationLayer64")
+target_compile_features(ldgf_c03_mock_asteria PRIVATE cxx_std_17)
+target_compile_definitions(ldgf_c03_mock_asteria PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET ldgf_c03_mock_asteria PROPERTY MSVC_RUNTIME_LIBRARY
+  "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+add_executable(f7_c03_mock_asteria_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_mock_asteria_windows.cpp")
+target_compile_features(f7_c03_mock_asteria_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_c03_mock_asteria_test PRIVATE
+  NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_c03_mock_asteria_test PROPERTY MSVC_RUNTIME_LIBRARY
+  "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+add_dependencies(f7_c03_mock_asteria_test ldgf_c03_mock_asteria)
+
 add_library(LDBHostExtension SHARED host.cpp)
 if(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
   target_compile_definitions(LDBHostExtension PRIVATE LDGF_HOST_C03_SHADOW_ALPHA_JOIN=1)
@@ -85,6 +107,33 @@ endif()
 if(LDGF_HOST_C03_SHADOW_DRAW)
   target_compile_definitions(LDBHostExtension PRIVATE LDGF_HOST_C03_SHADOW_DRAW=1)
   target_link_libraries(LDBHostExtension PRIVATE minhook d3d9)
+endif()
+if(LDGF_HOST_C03_SHADOW_DRAW)
+  add_executable(f7_c03_texture_feedback_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_texture_feedback_windows.cpp")
+  target_compile_features(f7_c03_texture_feedback_test PRIVATE cxx_std_17)
+  target_compile_definitions(f7_c03_texture_feedback_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_link_libraries(f7_c03_texture_feedback_test PRIVATE d3d9)
+  set_property(TARGET f7_c03_texture_feedback_test PROPERTY MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+if(LDGF_HOST_C03_SHADOW_DRAW)
+  add_executable(f7_c03_query_detour_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_query_detour_windows.cpp")
+  target_compile_features(f7_c03_query_detour_test PRIVATE cxx_std_17)
+  target_compile_definitions(f7_c03_query_detour_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_link_libraries(f7_c03_query_detour_test PRIVATE minhook d3d9)
+  set_property(TARGET f7_c03_query_detour_test PROPERTY MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+if(LDGF_HOST_C03_SHADOW_DRAW)
+  add_executable(f7_c03_shadow_mutation_detour_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_shadow_mutation_detour_windows.cpp")
+  target_compile_features(f7_c03_shadow_mutation_detour_test PRIVATE cxx_std_17)
+  target_compile_definitions(f7_c03_shadow_mutation_detour_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_link_libraries(f7_c03_shadow_mutation_detour_test PRIVATE minhook d3d9)
+  set_property(TARGET f7_c03_shadow_mutation_detour_test PROPERTY MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 if(LDGF_HOST_C03_SHADOW_DRAW)
   add_executable(f7_c03_shadow_native_test

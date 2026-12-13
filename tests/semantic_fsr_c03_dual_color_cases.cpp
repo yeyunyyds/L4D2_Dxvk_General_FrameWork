@@ -16,6 +16,7 @@ int main(){
  old.serial=40;now.serial=41;
  old.preAlphaCopied=old.finalCopied=old.presentConfirmed=true;
  now.preAlphaCopied=now.finalCopied=now.presentConfirmed=true;
+ old.gpuCopiesComplete=now.gpuCopiesComplete=true;
  auto evaluate=[&](){return assess(old,now);};
  assert(evaluate()==Decision::PrivatePairedColorsOnly);
  now.finalCopied=false;
@@ -24,7 +25,11 @@ int main(){
  assert(evaluate()==Decision::IncompleteCopies);
  old.preAlphaCopied=true;now.presentConfirmed=false;
  assert(evaluate()==Decision::BadOriginalPresent);
- now.presentConfirmed=true;now.presentUid=20;
+ now.presentConfirmed=true;now.gpuCopiesComplete=false;
+ assert(evaluate()==Decision::IncompleteGpuCopies);
+ now.gpuCopiesComplete=true;old.gpuCopiesComplete=false;
+ assert(evaluate()==Decision::IncompleteGpuCopies);
+ old.gpuCopiesComplete=true;now.presentUid=20;
  assert(evaluate()==Decision::WrongHostPhaseOrder);
  now.presentUid=19;old.beforeUid=11;
  assert(evaluate()==Decision::WrongHostPhaseOrder);

@@ -1,11 +1,43 @@
 name: LDGF C03 Host real shadow/preHUD triple GPU alpha-safe join
 on:
   push:
-    branches: [research/ldgf-c03-shadow-alpha-join-s]
+    branches: [research/ldgf-c03-shadow-alpha-join-s, research/ldgf-c03-deferred-color-handoff-m]
     paths:
       - 'tools/host_extension/host.cpp'
       - 'tools/host_extension/fsr_c03_shadow_alpha_host.h'
       - 'tools/host_extension/fsr_c03_shadow_join_contract.h'
+      - 'tools/host_extension/fsr_c03_shadow_mutation_gate.h'
+      - 'tools/host_extension/fsr_c03_shadow_mutation_hooks.h'
+      - 'tools/host_extension/fsr_c03_query_lifecycle_gate.h'
+      - 'tools/host_extension/fsr_c03_query_lifecycle_hooks.h'
+      - 'tools/host_extension/fsr_c03_texture_feedback.h'
+      - 'tests/semantic_fsr_c03_query_atomic_cases.cpp'
+      - 'tests/semantic_fsr_c03_query_lifecycle_cases.cpp'
+      - 'tests/semantic_fsr_c03_shadow_mutation_cases.cpp'
+      - 'tests/semantic_fsr_c03_query_detour_windows.cpp'
+      - 'tests/semantic_fsr_c03_shadow_mutation_detour_windows.cpp'
+      - 'tests/semantic_fsr_c03_texture_feedback_windows.cpp'
+      - 'tools/host_extension/fsr_c03_deferred_handoff.h'
+      - 'tools/host_extension/fsr_c03_consumer_family_gate.h'
+      - 'tools/host_extension/fsr_c03_queue_sharing_plan.h'
+      - 'tools/host_extension/fsr_asteria_source_copy.h'
+      - 'tools/fsr_asteria_source_copy_vulkan_smoke.cpp'
+      - '.github/workflows/ldgf-fsr3-asteria-source-lease.yml'
+      - 'tools/host_extension/fsr_asteria_source_handoff.h'
+      - 'tests/semantic_fsr_c03_queue_sharing_plan_cases.cpp'
+      - 'tools/f7_stage/**'
+      - 'scripts/c03-unified/**'
+      - 'tools/host_extension/fsr_asteria_v2_ticket.h'
+      - 'integration/fg/asteria-x64.patch'
+      - 'integration/fg/asteria-source.json'
+      - 'tests/semantic_fsr_c03_exact_layer_consumer_abi.cpp'
+      - 'tools/host_extension/fsr_c01_ticket_observer.h'
+      - 'tests/semantic_fsr_c03_native_consumer_cases.cpp'
+      - 'tests/native_c03_mock_asteria_layer.cpp'
+      - 'tests/semantic_fsr_c03_mock_asteria_windows.cpp'
+      - 'tools/host_extension/fsr_asteria_v2_provider.h'
+      - 'tests/semantic_fsr_c03_layer_callback_cases.cpp'
+      - 'tests/semantic_fsr_c03_deferred_handoff_cases.cpp'
       - 'tests/semantic_fsr_c03_shadow_join_cases.cpp'
       - 'tests/semantic_fsr_c03_shadow_alpha_host_cases.cpp'
       - 'tools/fsr_c03_blackwhite_native_vulkan_smoke.cpp'
@@ -37,6 +69,8 @@ on:
       - 'tools/host_extension/fsr_c03_gpu_ordered_contract.h'
       - 'tools/host_extension/fsr_gpu_snapshot.h'
       - 'tools/host_extension/fsr_f7_stream_converter.h'
+      - 'tools/host_extension/fsr_f7_stream_history_contract.h'
+      - 'tests/semantic_fsr_f7_stream_history_cases.cpp'
       - 'tools/host_extension/hostplugin.ini'
       - 'tools/host_extension/fsr_f7_early_fence_contract.h'
       - 'tools/host_extension/fsr_c03_exact_ticket_contract.h'
@@ -112,12 +146,120 @@ jobs:
              tests/semantic_fsr_c03_shadow_join_cases.cpp \
              -o /tmp/ldgf-c03-source-join
           /tmp/ldgf-c03-source-join
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_deferred_handoff_cases.cpp \
+            -o /tmp/ldgf-c03-deferred
+          /tmp/ldgf-c03-deferred
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_native_consumer_cases.cpp \
+            -o /tmp/ldgf-c03-native-consumer
+          /tmp/ldgf-c03-native-consumer
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_queue_sharing_plan_cases.cpp \
+            -o /tmp/ldgf-c03-native-sharing
+          /tmp/ldgf-c03-native-sharing
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread \
+            tests/semantic_fsr_c03_layer_callback_cases.cpp \
+            -o /tmp/ldgf-c03-layer-callback
+          /tmp/ldgf-c03-layer-callback
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_f7_stream_history_cases.cpp \
+            -o /tmp/ldgf-f7-stream-history
+          /tmp/ldgf-f7-stream-history
+          for name in shadow_mutation query_lifecycle query_atomic; do
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread \
+              "tests/semantic_fsr_c03_${name}_cases.cpp" -o "/tmp/ldgf-c03-${name}"
+            "/tmp/ldgf-c03-${name}"
+          done
           for test in camera_claim continuous_source; do
             g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
               "tests/semantic_fsr_f7_${test}_cases.cpp" -o "/tmp/ldgf-${test}"
             "/tmp/ldgf-${test}"
           done
           python3 tools/offline/c03/test_eligibility.py -v
+          python3 scripts/c03-unified/test_package.py
+  layer-exact-consumer-abi:
+    # Treat a syntactically valid mock ABI as insufficient. Verify the
+    # real pinned upstream Asteria patch applies, and compile its newly
+    # exported exact Acquire V2 header against the matching Host mirror.
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Anokianx/L4D2-Asteria-Graphics-Enhancement
+          ref: 5c78e76b08171cfa1e797e4eece0b4a42bf9018b
+          path: pinned-asteria
+          persist-credentials: false
+      - name: Verify pinned Layer patch and exact V2 native header ABI
+        run: |
+          set -euo pipefail
+          git -C pinned-asteria apply --check "$GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          git -C pinned-asteria apply "$GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          g++ -std=c++17 -D__stdcall= -O2 -Wall -Wextra -Werror -pedantic \
+            -Ipinned-asteria \
+            tests/semantic_fsr_c03_exact_layer_consumer_abi.cpp \
+            -o /tmp/ldgf-c03-exact-layer-abi
+          /tmp/ldgf-c03-exact-layer-abi
+          grep -q 'AsteriaQueryFrameInputConsumerExactV2' \
+            pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.cpp
+          grep -q 'AsteriaQueryFrameInputConsumerExactV2' \
+            pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.def
+          if grep -Eq '@[0-9]+' pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.def; then
+            echo 'FAIL CLOSED: pinned x64 Layer exports still use Win32 stdcall symbol decorations' >&2
+            exit 1
+          fi
+          grep -q 'ASTERIA_FG_CONSUMER_EXACT_API_V2 2u' \
+            pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h
+          echo 'LDGF_C03_PINNED_LAYER_EXACT_CONSUMER_ABI_PASS patch_apply=1 mirror_compile=1 generated_present=0'
+  layer-native-win64-syntax:
+    # Cross-repo ABI header parity is necessary but insufficient. Compile
+    # the ACTUAL patched Asteria Layer translation unit with MSVC x64,
+    # without linking FFX or claiming a game/Vulkan runtime execution.
+    needs: layer-exact-consumer-abi
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Anokianx/L4D2-Asteria-Graphics-Enhancement
+          ref: 5c78e76b08171cfa1e797e4eece0b4a42bf9018b
+          path: pinned-asteria
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile pinned native Layer exact V2 source with MSVC
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          git -C pinned-asteria apply "$env:GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          if($LASTEXITCODE -ne 0){throw 'Asteria pinned patch failed'}
+          Push-Location pinned-asteria/Runtime/FrameGeneration/Layer
+          & cl /nologo /Zs /std:c++17 /EHsc /DNOMINMAX /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR /I ThirdParty\Vulkan-Headers\include /I ..\..\sdk\json /I ..\Port\include /I ..\Port\sources /I ..\Research\sdk-v1.1.4\sdk\include AsteriaFrameGenerationLayer.cpp
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria Layer C++ native compile failed'}
+          # A real x64 OBJ is stronger proof than parser-only /Zs.
+          # No FFX/Presenter link, no DLL install or runtime claim.
+          & cl /nologo /c /std:c++17 /EHsc /O2 /DNOMINMAX /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR /I ThirdParty\Vulkan-Headers\include /I ..\..\sdk\json /I ..\Port\include /I ..\Port\sources /I ..\Research\sdk-v1.1.4\sdk\include AsteriaFrameGenerationLayer.cpp
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria real x64 translation unit codegen failed'}
+          $symbols=(& dumpbin /nologo /symbols AsteriaFrameGenerationLayer.obj | Out-String)
+          if($LASTEXITCODE -ne 0 -or !$symbols.Contains('AsteriaQueryFrameInputConsumerExactV2') -or !$symbols.Contains('LayerGetInstanceProcAddr')){
+            throw 'Pinned Asteria x64 OBJ missing real exact consumer/loader symbol'
+          }
+          & lib /nologo /def:AsteriaFrameGenerationLayer.def /machine:x64 /out:AsteriaFrameGenerationLayerNativeExports.lib
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 exports DEF cannot produce an import library'}
+          Pop-Location
+          Write-Host 'LDGF_C03_EXACT_LAYER_NATIVE_SOURCE_PASS msvc_win64=1 real_obj=1 x64_exports=1 ffx_link=0 game=0 generated_present=0'
+
+  native-vulkan-lease:
+    # Use exactly one Lavapipe + validation-layer proof per C03 M
+    # commit. Its actual VkQueueSubmit fences and clone sharing must
+    # pass BEFORE any matched x86/x64 game research ZIP is published.
+    needs: portable-gates
+    uses: ./.github/workflows/ldgf-fsr3-asteria-source-lease.yml
+
   embed-validated-display-shader:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -186,7 +328,7 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
           if($LASTEXITCODE -ne 0){throw 'C03 Host configure failed'}
-          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension host_extension_test f7_camera_push_test f7_early_fence_test f7_exact_ticket_test f7_private_early_test f7_gpu_ordered_test f7_continuous_source_test f7_c03_lease_retire_test f7_c03_prehud_test f7_c03_dual_color_test f7_c03_blackwhite_native_test f7_c03_blackwhite_contract_test f7_c03_shadow_native_test f7_c03_shadow_join_test f7_c03_shadow_alpha_host_test --parallel
+          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension host_extension_test f7_camera_push_test f7_early_fence_test f7_exact_ticket_test f7_private_early_test f7_gpu_ordered_test f7_continuous_source_test f7_c03_lease_retire_test f7_c03_prehud_test f7_c03_dual_color_test f7_c03_blackwhite_native_test f7_c03_blackwhite_contract_test f7_c03_shadow_native_test f7_c03_shadow_join_test f7_c03_shadow_alpha_host_test f7_c03_texture_feedback_test f7_c03_query_detour_test f7_c03_shadow_mutation_detour_test f7_c03_mock_asteria_test --parallel
           if($LASTEXITCODE -ne 0){throw 'C03 real x64 Host compile failed'}
           & build/c03-integrated-x64/Release/f7_camera_push_test.exe
           if($LASTEXITCODE -ne 0){throw 'C03 rigid camera test failed'}
@@ -216,6 +358,14 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'F7 3-source exact UID+serial+Vulkan fence gate failed'}
           & build/c03-integrated-x64/Release/f7_c03_shadow_alpha_host_test.exe
           if($LASTEXITCODE -ne 0){throw 'F7 actual x64 Host triple-image adapter and alpha mask gate failed'}
+          & build/c03-integrated-x64/Release/f7_c03_query_detour_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 real Query Create/Issue original forwarding regression failed'}
+          & build/c03-integrated-x64/Release/f7_c03_shadow_mutation_detour_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 real six mutator plus SetTexture forwarding regression failed'}
+          & build/c03-integrated-x64/Release/f7_c03_texture_feedback_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 native 20-stage texture alias and restore gate failed'}
+          & build/c03-integrated-x64/Release/f7_c03_mock_asteria_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 x64 cross-DLL mock Layer registration, exact Acquire and consumer query failed'}
           Copy-Item tools/host_extension/hostplugin.ini build/c03-integrated-x64/Release/hostplugin.ini
           Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7ContinuousWire=1'
           Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7AsyncGpu=1'
@@ -233,12 +383,15 @@ jobs:
           $settings=$settings.Replace('F7ShadowDraw=0','F7ShadowDraw=1')
           if(-not $settings.Contains('F7ShadowAlphaJoin=0')){throw 'Missing default-off three-source alpha pilot'}
           $settings=$settings.Replace('F7ShadowAlphaJoin=0','F7ShadowAlphaJoin=1')
+          if(-not $settings.Contains('F7C03TicketBind=0')){throw 'Missing default-off C03 exact color Layer ticket pilot'}
+          $settings=$settings.Replace('F7C03TicketBind=0','F7C03TicketBind=1')
           if(-not $settings.Contains('F7PreHudCapture=0')){throw 'Missing default-off Host UI color key'}
           $settings=$settings.Replace('F7PreHudCapture=0','F7PreHudCapture=1')
           Set-Content $ini $settings -Encoding ascii
           & build/c03-integrated-x64/Release/host_extension_test.exe (Resolve-Path build/c03-integrated-x64/Release/LDBHostExtension.dll).Path
           if($LASTEXITCODE -ne 0){throw 'C03 x64 Host load/callback test failed'}
           $log='build/c03-integrated-x64/Release/LDGFHost.log'
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_C03_COLOR_TICKET_CONFIG schema=1 enabled=1' -Quiet)){throw 'C03 Layer exact color ticket pilot not enabled in Windows x64 Host'}
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_C03_SHADOW_ALPHA_JOIN_CONFIG schema=1 enabled=1' -Quiet)){
             throw 'C03 Host 3 native source alpha preview opt-in not acknowledged'
           }
@@ -248,4 +401,154 @@ jobs:
           path: |
             build/c03-integrated-x64/Release/LDBHostExtension.dll
             build/c03-integrated-x64/Release/LDGFHost.log
+          if-no-files-found: error
+
+  x86-producer-windows:
+    name: Exact-commit native x86 F7 producer
+    needs: portable-gates
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile real x86 F7 producer
+        shell: pwsh
+        run: |
+          cmake -S tools/f7_stage -B build/c03-f7-x86 -A Win32
+          if($LASTEXITCODE -ne 0){throw 'C03 Win32 F7 configure failed'}
+          cmake --build build/c03-f7-x86 --config Release --target LDGFF7Stage --parallel
+          if($LASTEXITCODE -ne 0){throw 'C03 Win32 F7 build failed'}
+          python -c "from pathlib import Path; import struct; p=Path('build/c03-f7-x86/Release/LDGFF7Stage.dll'); d=p.read_bytes(); o=struct.unpack_from('<I',d,0x3c)[0]; assert d[o:o+4]==bytes.fromhex('50450000') and struct.unpack_from('<H',d,o+4)[0]==0x14c; print('C03_PRODUCER_PE32_X86_OK',len(d))"
+          if($LASTEXITCODE -ne 0){throw 'C03 x86 PE validation failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C03-F7Stage-x86-EXACT-COMMIT-NOT-GAME
+          path: build/c03-f7-x86/Release/LDGFF7Stage.dll
+          if-no-files-found: error
+
+  host-real-process:
+    name: Real pinned x64 Bridge Host and this exact C03 extension
+    needs: host-native-windows-x64
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - name: Preserve pinned Git blob bytes before every checkout
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: 84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee
+          path: adapter
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          ref: research/ldgf-c01-runtime
+          path: c07-proof-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check locked x64 Host adapter ABI
+        run: python scripts/verify_ldgf_host_adapter.py --source adapter
+      - run: python -m pip install meson==1.3.2 ninja==1.11.1.1
+      - name: Compile pinned real x64 Bridge Host
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          python adapter/scripts/prepare_bridge.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # C07Process.cs passes the pinned Host build ID as its second argument.
+          $env:L4D2_BRIDGE_BUILD_ID='ldgf-c07-adapter'
+          Set-Location adapter/.deps/dxvk-remix/bridge
+          . .\build_common.ps1
+          SetupVS -Platform x64 -VcVarsVer 14.29
+          meson setup _ldgf_c03_host --buildtype release --backend ninja
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item Directory.Build.Props _ldgf_c03_host
+          meson compile -C _ldgf_c03_host
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-FileHash _ldgf_c03_host/src/server/L4D2Bridge64.exe
+      - uses: actions/download-artifact@v4
+        with:
+          name: LDGF-C03-ShadowAlphaTripleHost-x64-COMPILE-PROOF-NOT-GAME
+          path: c03-compiled-extension
+      - name: Exercise enabled, disabled, and absent plugin in actual Host process
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /platform:x64 /out:C07Process.exe (Resolve-Path 'c07-proof-source/tools/offline/c07/C07Process.cs').Path
+          if ($LASTEXITCODE) { throw 'C07 x64 parent compiler failed' }
+          $hostExe='adapter/.deps/dxvk-remix/bridge/_ldgf_c03_host/src/server/L4D2Bridge64.exe'
+          $extension='c03-compiled-extension/LDBHostExtension.dll'
+          if (!(Test-Path $hostExe) -or !(Test-Path $extension)) { throw 'Missing compiled real Host or matching C03 DLL' }
+          foreach ($mode in 'enabled','disabled','missing') {
+            $dir=New-Item -ItemType Directory -Path "c03-$mode" -Force
+            $plug=New-Item -ItemType Directory -Path "$dir/HostPlugins" -Force
+            Copy-Item C07Process.exe,$hostExe $dir
+            $cfg=if ($mode -eq 'disabled') {'# server.plugins uses its compiled default'} else {'server.plugins = True'}
+            Set-Content "$dir/bridge.conf" $cfg -Encoding ascii
+            if ($mode -ne 'missing') {
+              Copy-Item $extension $plug
+              Copy-Item tools/host_extension/hostplugin.ini $plug
+            }
+            Get-ChildItem -Recurse $dir -File | Get-FileHash |
+              ForEach-Object { Write-Host "C03_HOST_INPUT mode=$mode file=$([IO.Path]::GetFileName($_.Path)) sha256=$($_.Hash)" }
+            & "$dir/C07Process.exe" $mode | Tee-Object -FilePath "c03-$mode-receipt.txt"
+            if ($LASTEXITCODE) {
+              Write-Host "C03_PROCESS_FAILURE mode=$mode parent_exit=$LASTEXITCODE"
+              Get-ChildItem "$dir/L4D2BridgeLogs" -Recurse -File -ErrorAction SilentlyContinue |
+                ForEach-Object {
+                  Write-Host "C03_HOST_LOG_PATH=$($_.FullName)"
+                  Get-Content $_.FullName -Tail 120 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "C03_HOST_LOG $_" }
+                }
+              throw "C03 native Host process failed: $mode"
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LDGF-C03-RealHost-3Mode-Process-Proof-NOT-GAME
+          path: |
+            c03-*-receipt.txt
+            c03-enabled/L4D2BridgeLogs/**/*
+            c03-disabled/L4D2BridgeLogs/**/*
+            c03-missing/L4D2BridgeLogs/**/*
+            c03-enabled/HostPlugins/LDBHostExtension.dll
+            c03-enabled/HostPlugins/hostplugin.ini
+            c03-enabled/L4D2Bridge64.exe
+          if-no-files-found: error
+
+  unified-research-bundle:
+    name: Strict same-commit x86 F7 + x64 Host research archive
+    needs: [x86-producer-windows,host-real-process,native-vulkan-lease,layer-exact-consumer-abi,layer-native-win64-syntax]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: LDGF-C03-F7Stage-x86-EXACT-COMMIT-NOT-GAME
+          path: build/c03-bundle-x86
+      - uses: actions/download-artifact@v4
+        with:
+          name: LDGF-C03-ShadowAlphaTripleHost-x64-COMPILE-PROOF-NOT-GAME
+          path: build/c03-bundle-x64
+      - name: Assert binary provenance and produce one default-off research ZIP
+        run: |
+          set -euo pipefail
+          python3 scripts/c03-unified/test_package.py
+          python3 scripts/c03-unified/package.py \
+            --f7 build/c03-bundle-x86/LDGFF7Stage.dll \
+            --host build/c03-bundle-x64/LDBHostExtension.dll \
+            --ini tools/host_extension/hostplugin.ini \
+            --source-sha "$GITHUB_SHA" \
+            --bridge-sha 84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee \
+            --out build/LDGF-C03-F7-x86-Host-x64-RESEARCH-ONE-ZIP.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C03-F7-x86-Host-x64-RESEARCH-ONE-ZIP
+          path: build/LDGF-C03-F7-x86-Host-x64-RESEARCH-ONE-ZIP.zip
           if-no-files-found: error

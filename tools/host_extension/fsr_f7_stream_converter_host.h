@@ -81,6 +81,24 @@ inline Live native(IDirect3DDevice9* d)noexcept{
  live.dxvk->GetSubmissionQueue(&live.queue,nullptr,&live.family);
  return live;
 }
+// Vulkan device-scoped queue families are read from the exact native
+// VkInstance/VkPhysicalDevice returned by DXVK, not hard-coded family 0.
+// This never creates a queue or changes game submission ordering.
+inline std::uint32_t physicalQueueFamilyCount(const Live& live)noexcept{
+ if(!live.instance||!live.physical||!live.device)return 0;
+ HMODULE loader=GetModuleHandleW(L"vulkan-1.dll");
+ if(!loader)return 0;
+ const auto gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+   GetProcAddress(loader,"vkGetInstanceProcAddr"));
+ if(!gipa)return 0;
+ const auto families=reinterpret_cast<
+   PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+      gipa(live.instance,"vkGetPhysicalDeviceQueueFamilyProperties"));
+ if(!families)return 0;
+ std::uint32_t count=0;
+ families(live.physical,&count,nullptr);
+ return count;
+}
 inline bool init(ldgf_f7_stream_convert::Converter& converter,
                  const Live& live,const Source& s)noexcept{
  if(converter.initialized())return converter.sameNative(s);

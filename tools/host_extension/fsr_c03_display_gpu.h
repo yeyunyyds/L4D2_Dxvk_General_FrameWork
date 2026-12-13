@@ -5,6 +5,7 @@
 // the same original F7 backbuffer/Present. No independent HUD alpha
 // certification, no FFX Submit, no swapchain image or generated Present.
 #include "fsr_f7_stream_converter.h"
+#include "fsr_c03_deferred_handoff.h"
 #include "../../integration/host_extension/f7_prehud_witness.h"
 #include <array>
 #include <cstdint>
@@ -300,9 +301,14 @@ public:
                void* context,std::uint32_t& outputSlot)noexcept{
   outputSlot=UINT32_MAX;
   if(poisoned_)return Result::Poisoned;
-  if(!src.valid()||!same(src)||threshold<0.f||threshold>1.f||
-     (lastSerial_&&(src.generation!=lastGeneration_||
-                    src.epoch!=lastEpoch_||src.serial<=lastSerial_)))
+  if(!src.valid()||!same(src)||threshold<0.f||threshold>1.f)
+   return Result::Invalid;
+  const auto epochDecision=ldgf_c03_deferred::admitConverterEpoch(
+    lastGeneration_,lastEpoch_,lastSerial_,
+    src.generation,src.epoch,src.serial,occupied());
+  if(epochDecision==ldgf_c03_deferred::ConverterEpoch::WaitForDrain)
+   return Result::Backpressure;
+  if(epochDecision!=ldgf_c03_deferred::ConverterEpoch::Eligible)
    return Result::Invalid;
   std::uint32_t index=UINT32_MAX;
   for(std::uint32_t i=0;i<Slots;++i)

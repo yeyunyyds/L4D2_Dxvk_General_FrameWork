@@ -58,6 +58,7 @@ struct CallbackLease {
  // Shared independently of Provider lifetime: the Layer may call back
  // on another thread after an ambiguous submit or Host Reset.
  std::shared_ptr<std::atomic<uint32_t>> outstanding{};
+ std::shared_ptr<std::atomic<uint32_t>> violations{};
  static void
 #if defined(_WIN32)
  __stdcall
@@ -65,9 +66,13 @@ struct CallbackLease {
  retain(void* owner)noexcept{
   if(owner){
    auto* lease=static_cast<CallbackLease*>(owner);
-   lease->retained.fetch_add(1u,std::memory_order_release);
+   // Publish the shared count FIRST: a different Layer thread may
+   // release the lease immediately after it observes retained==1.
+   // Publishing retained first could make release underflow a still-zero
+   // outstanding count despite its own correctly paired callback.
    if(lease->outstanding)
     lease->outstanding->fetch_add(1u,std::memory_order_acq_rel);
+   lease->retained.fetch_add(1u,std::memory_order_release);
   }
  }
  static void
@@ -75,26 +80,44 @@ struct CallbackLease {
  __stdcall
 #endif
  release(void* owner)noexcept{
-  if(owner){
-   auto* lease=static_cast<CallbackLease*>(owner);
-   lease->released.fetch_add(1u,std::memory_order_release);
-   if(lease->outstanding)
-    lease->outstanding->fetch_sub(1u,std::memory_order_acq_rel);
+  if(!owner)return;
+  auto* lease=static_cast<CallbackLease*>(owner);
+  // Never subtract a global lease without a matching retain. Release
+  // can arrive on another Layer thread or be erroneously duplicated.
+  auto observed=lease->released.load(std::memory_order_acquire);
+  for(;;){
+   const auto holds=lease->retained.load(std::memory_order_acquire);
+   if(observed>=holds){
+    if(lease->violations)
+     lease->violations->fetch_add(1u,std::memory_order_acq_rel);
+    return;
+   }
+   if(lease->released.compare_exchange_weak(observed,observed+1u,
+       std::memory_order_acq_rel,std::memory_order_acquire)){
+    if(lease->outstanding)
+     lease->outstanding->fetch_sub(1u,std::memory_order_acq_rel);
+    return;
+   }
   }
  }
  bool complete()const noexcept {
   return retained.load(std::memory_order_acquire)==1u &&
-         released.load(std::memory_order_acquire)==1u;
+         released.load(std::memory_order_acquire)==1u &&
+         !(violations&&violations->load(std::memory_order_acquire));
  }
  bool pending()const noexcept {
   return retained.load(std::memory_order_acquire)!=
-         released.load(std::memory_order_acquire);
+         released.load(std::memory_order_acquire)||
+         (violations&&violations->load(std::memory_order_acquire));
  }
 };
 class Provider {
  Functions api_{};
  uint64_t registration_=0,device_=0,swapchain_=0;
  std::shared_ptr<std::atomic<uint32_t>> outstanding_=
+   std::make_shared<std::atomic<uint32_t>>(0);
+ // Shared across all owners; detached callback invalidity is permanent.
+ std::shared_ptr<std::atomic<uint32_t>> violations_=
    std::make_shared<std::atomic<uint32_t>>(0);
  bool poisoned_=false;
 public:
@@ -153,12 +176,15 @@ public:
      fresh.imageIndex!=submission.ticket.imageIndex||
      fresh.acquireId!=submission.ticket.acquireId)return false;
   owner.outstanding=outstanding_;
+  owner.violations=violations_;
   submission.leaseContext=&owner;
   submission.retain=&CallbackLease::retain;
   submission.release=&CallbackLease::release;
   if(!validateSubmission(submission))return false;
   const int32_t result=api_.submitFrameInputsV2(&submission);
-  if(result==Ok&&owner.retained.load(std::memory_order_acquire)!=1u){
+  if(result==Ok&&
+      (owner.retained.load(std::memory_order_acquire)!=1u||
+       violations_->load(std::memory_order_acquire)!=0u)){
    // The pinned Layer must retain the source owner before acceptance.
    poisoned_=true;return false;
   }
@@ -173,7 +199,8 @@ public:
  // No destructor/unregister here: the Host must explicitly ensure ALL
  // callback owners have been released or quarantine the Layer module.
  bool unregisterWhenSafe()noexcept{
-  if(!registration_||poisoned_||outstandingLeases()!=0)return false;
+  if(!registration_||poisoned_||outstandingLeases()!=0||
+     violations_->load(std::memory_order_acquire)!=0u)return false;
   if(api_.unregisterProvider(registration_)!=Ok){
    poisoned_=true;return false;
   }

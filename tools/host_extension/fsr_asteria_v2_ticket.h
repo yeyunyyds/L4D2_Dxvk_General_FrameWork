@@ -27,6 +27,26 @@ struct Ticket {
  uint32_t width=0,height=0,imageIndex=UINT32_MAX,reserved=0;
  uint64_t acquireId=0;
 };
+// Exact native AsteriaFrameInputConsumerV1 mirror. Returned values are
+// device-scoped and only topology evidence, not a swapchain-specific lease.
+struct Consumer {
+ uint32_t size=sizeof(Consumer),version=Version;
+ uint64_t device=0;
+ uint32_t graphicsFamily=UINT32_MAX,asyncComputeFamily=UINT32_MAX;
+ uint32_t flags=0,reserved=0;
+};
+using QueryConsumerFn=int32_t(LDGF_AST_CALL*)(Consumer*);
+// V2 Layer ABI returns a single exact acquired-swapchain consumer. Unlike
+// the legacy device-scoped V1 family query this includes the live ticket.
+struct ConsumerExact {
+ uint32_t size=sizeof(ConsumerExact),version=2;
+ Ticket ticket{};
+ uint32_t graphicsFamily=UINT32_MAX,asyncComputeFamily=UINT32_MAX;
+ uint32_t flags=0,reserved=0;
+};
+static_assert(sizeof(ConsumerExact)==96,
+              "Asteria pinned exact native consumer ABI diverged");
+using QueryConsumerExactFn=int32_t(LDGF_AST_CALL*)(ConsumerExact*);
 using LeaseCallback=void(LDGF_AST_CALL*)(void*);
 struct Submission {
  uint32_t size=sizeof(Submission),version=SubmissionVersion;
@@ -42,6 +62,7 @@ struct Submission {
 };
 #pragma pack(pop)
 static_assert(sizeof(Ticket)==72,"Asteria pinned native ticket ABI diverged");
+static_assert(sizeof(Consumer)==32,"Asteria native consumer queue ABI diverged");
 static_assert(sizeof(Submission)==256,"Asteria pinned source V2 ABI diverged");
 inline bool validateTicket(const Ticket& t,uint64_t registration,
  uint64_t device,uint64_t swapchain,uint64_t generation,uint64_t frame,

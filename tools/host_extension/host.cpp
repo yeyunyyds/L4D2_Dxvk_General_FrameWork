@@ -33,8 +33,11 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_async_gpu_capture.h"
 #include "fsr_c03_prehud_color.h"
+#include "fsr_c03_deferred_handoff.h"
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
 #include "fsr_c03_host_shadow_draw.h"
+#include "fsr_c03_shadow_mutation_hooks.h"
+#include "fsr_c03_query_lifecycle_hooks.h"
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
 #include "fsr_c03_shadow_alpha_host.h"
 #endif
@@ -42,6 +45,7 @@
 #include "fsr_c03_display_gpu_host.h"
 #include "fsr_f7_stream_converter_host.h"
 #include "fsr_c01_ticket_observer.h"
+#include "fsr_c03_queue_sharing_plan.h"
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
 #include "fsr_gpu_consumer.h"
@@ -148,6 +152,11 @@ struct State {
  std::array<F7ResidualFrame,ldgf_c03_display_gpu::Slots>
     f7ResidualFrames{};
  bool f7DisplayGpuDisabled=false;
+ // Per-device source admission watermark: a completed native color
+ // receipt must never be submitted twice on later Presents.
+ ldgf_c03_deferred::SourceWatermark f7ResidualWatermark{};
+ std::uint32_t f7ShadowLatestEpoch=0;
+ std::uint64_t f7ShadowLatestPresentSerial=0;
  ldgf_f7_stream_convert::Converter* f7StreamConverter=nullptr;
  struct F7StreamPending {
   bool copying=false;
@@ -226,7 +235,11 @@ bool f7ShadowAlphaJoinPilot=false;
 void c03StartResidual(State& s,IDirect3DDevice9* d,
                       const ldgf_c03_prehud::Receipt& receipt)noexcept{
  if(s.f7DisplayGpuDisabled||!s.f7PreHud||!d||
-    !receipt.originalPresentSucceeded||!receipt.finalDisplayColorCopied)
+    !receipt.originalPresentSucceeded||!receipt.finalDisplayColorCopied||
+    !receipt.gpuCopiesComplete||
+    !s.f7ResidualWatermark.canClaim(
+      receipt.generation,receipt.epoch,receipt.serial,
+      s.generation,s.f7ShadowLatestEpoch))
   return;
  State::F7ResidualFrame* free=nullptr;
  for(auto& item:s.f7ResidualFrames)
@@ -238,6 +251,18 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
  if(!s.f7PreHud->acquireColors(receipt.slot,receipt.generation,
                                 receipt.serial,&pre,&final)){
   delete snapshot;return;
+ }
+ // Admission happens only after the real D3D9 fence, and no later
+ // AfterPresent is allowed to replay this same serial into Vulkan.
+ if(!s.f7ResidualWatermark.claim(
+       receipt.generation,receipt.epoch,receipt.serial,
+       s.generation,s.f7ShadowLatestEpoch)){
+  if(final)final->Release();
+  if(pre)pre->Release();
+  delete snapshot;
+  s.f7PreHud->releaseColors(receipt.slot,receipt.generation,
+                             receipt.serial,true);
+  return;
  }
  try {
   snapshot->beginColorPairAsync(d,pre,final,
@@ -419,7 +444,21 @@ void c03PollShadowNative(State& s,IDirect3DDevice9* device)noexcept{
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
   // Three-image research path owns BOTH native copies and the COM
   // leases until the downstream alpha compute fence completes.
-  if(f7ShadowAlphaJoinPilot&&item.sceneSnapshot)continue;
+  if(f7ShadowAlphaJoinPilot){
+   if(item.sceneSnapshot)continue;
+   // A matching real scene may still be completing its D3D9 copies.
+   // Retain shadow VkImages briefly so a LATER Host Present can attach
+   // the exact source. Two newer serials bound this wait to three slots.
+   const bool exact=s.f7PreHud&&s.f7PreHud->hasLiveSource(
+        item.receipt.generation,item.receipt.epoch,item.receipt.serial,
+        item.receipt.stageUid,item.receipt.candidateUid,
+        item.receipt.presentUid);
+   if(ldgf_c03_deferred::retainShadow(
+        item.receipt.generation,s.generation,
+        item.receipt.epoch,s.f7ShadowLatestEpoch,
+        item.receipt.serial,s.f7ShadowLatestPresentSerial,exact))
+    continue;
+  }
 #endif
   if(!item.snapshot->pollAsync(device)){
    if(item.snapshot->asyncPoisoned()){
@@ -481,7 +520,7 @@ void c03AttachShadowScene(State& s,IDirect3DDevice9* d,
  if(!f7ShadowAlphaJoinPilot||s.f7ShadowAlphaDisabled||
     !s.f7Shadow||!s.f7PreHud||!d||
     !scene.originalPresentSucceeded||!scene.d3d9CopyIssued||
-    !scene.finalDisplayColorCopied)return;
+    !scene.finalDisplayColorCopied||!scene.gpuCopiesComplete)return;
  State::F7ShadowGpuCopy* item=nullptr;
  for(auto& candidate:s.f7ShadowGpuCopies)
   if(candidate.snapshot&&!candidate.quarantined&&!candidate.sceneSnapshot&&
@@ -710,6 +749,7 @@ bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool f7GpuOrderedPilot=false,f7PreHudPilot=false,f7ShadowPilot=false;
+bool f7ColorTicketPilot=false;
 bool f7DisplayResidualPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
@@ -1931,13 +1971,27 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(f7ShadowPilot){
    s->f7Shadow=new(std::nothrow) ldgf_c03_host_shadow::Capture;
-   const bool installed=s->f7Shadow&&
+   const bool tracked=s->f7Shadow&&
+      ldgf_c03_query::Hooks::get().install(e->device,s->f7Shadow);
+   if(tracked)s->f7Shadow->bindQueryTracker(
+      &ldgf_c03_query::Hooks::get().tracker());
+   const bool drew=tracked&&
       ldgf_c03_host_shadow::Hook::get().install(e->device,s->f7Shadow);
+   const bool guarded=drew&&
+      ldgf_c03_shadow_mutation::MutatorHooks::get().install(
+          e->device,s->f7Shadow);
+   const bool installed=tracked&&drew&&guarded;
+   if(!installed){
+    if(guarded)
+     ldgf_c03_shadow_mutation::MutatorHooks::get().detach(e->device);
+    if(drew)ldgf_c03_host_shadow::Hook::get().detach(e->device);
+    if(tracked)ldgf_c03_query::Hooks::get().detach(e->device);
+   }
    s->f7ShadowDisabled=!installed;
    if(!installed){delete s->f7Shadow;s->f7Shadow=nullptr;}
    std::fprintf(logFile,
-     "LDGF_C03_SHADOW_HOOK schema=1 device=%u installed=%u four_real_d3d9_methods=1 original_draw_once=1 shadow_offscreen_only=1 ui_alpha_certified=0 native_present=0\n",
-     s->id,unsigned(installed));
+     "LDGF_C03_SHADOW_HOOK schema=4 device=%u installed=%u four_real_d3d9_methods=1 six_non_draw_mutators_guarded=%u settexture_original_serialized=%u query_create_issue_tracked=%u active_queries_required_zero=1 original_draw_once=1 shadow_offscreen_only=1 preexisting_query_certified=0 ui_alpha_certified=0 native_present=0\n",
+     s->id,unsigned(installed),unsigned(guarded),unsigned(guarded),unsigned(tracked));
   }
 #endif
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
@@ -1959,6 +2013,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(s->f7Shadow){
+   ldgf_c03_query::Hooks::get().detach(e->device);
+   ldgf_c03_shadow_mutation::MutatorHooks::get().detach(e->device);
    ldgf_c03_host_shadow::Hook::get().detach(e->device);
    c03CloseShadowNative(*s,e->device,false);
    // DeviceDestroy has no trustworthy pending VkFence; preserve any
@@ -2071,6 +2127,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(s->f7Shadow){
+   ldgf_c03_query::Hooks::get().detach(e->device);
+   ldgf_c03_shadow_mutation::MutatorHooks::get().detach(e->device);
    ldgf_c03_host_shadow::Hook::get().detach(e->device);
    c03CloseShadowNative(*s,e->device,true);
    s->f7Shadow->stop(true);
@@ -2080,6 +2138,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
   }
 #endif
   c03CloseResidual(*s,e->device);
+  s->f7ResidualWatermark.reset();
+  s->f7ShadowLatestPresentSerial=0;
+  s->f7ShadowLatestEpoch=0;
   if(s->f7PreHud){
    s->f7PreHud->clear();
    delete s->f7PreHud;s->f7PreHud=nullptr;
@@ -2209,8 +2270,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(f7ShadowPilot&&s->f7Shadow&&!s->f7ShadowDisabled){
    // Always close the shadow candidate even when the F7 source
    // window was rejected; otherwise a failed frame remains armed.
+   const auto mutation=s->f7Shadow->mutationStatus();
    const bool sealed=s->f7Shadow->beforePresent(
        e->device,s->generation,e->uid,f7SourceBefore);
+   if(!sealed&&mutation.blocked&&
+      (mutation.serial<=8u||mutation.serial%128u==0u))
+    std::fprintf(logFile,
+      "LDGF_C03_SHADOW_MUTATION_REFUSED schema=1 device=%u generation=%u serial=%llu mutation_kind=%u original_op_forwarded=1 private_shadow_refused=1 active_query_unknown=1 alpha_certified=0 generated_present=0\n",
+      s->id,s->generation,
+      static_cast<unsigned long long>(mutation.serial),
+      unsigned(mutation.last));
    if(!sealed&&e->uid<=8u)
     std::fprintf(logFile,
       "LDGF_C03_SHADOW_BEFORE_PRESENT schema=1 uid=%u sealed=0 shadow_frame_incomplete_or_unmatched=1 original_present_unchanged=1\n",
@@ -2230,13 +2299,81 @@ void WINAPI onEvent(const ldb_host::Event* e){
      !s->f7AsyncGpu->beforePresent(s->generation,e->uid))
    std::fprintf(logFile,
     "LDGF_F7_ASYNC_GPU_REFUSED schema=1 stage=before_present device=%u uid=%u reason=missing_matching_stage sdk_dispatch=0\n",s->id,e->uid);
-  if(f7TicketPilot&&!s->f7StreamDisabled&&s->f7AsyncGpu){
+  // One Layer query for this real source BeforePresent, shared by F7
+  // depth/motion and C03 colors; never invent a second acquisition from
+  // numeric Host UID or by querying again after original Present.
+  const bool f7DepthTicket=(f7TicketPilot||f7ColorTicketPilot)&&
+      !s->f7StreamDisabled&&s->f7AsyncGpu;
+  const bool c03ColorTicket=f7ColorTicketPilot&&f7SourceBefore&&s->f7PreHud;
+  ldgf_c03_prehud::Receipt c03TicketSource{};
+  bool c03TicketBound=false;
+  if(f7DepthTicket||c03ColorTicket){
    const auto live=ldgf_f7_stream_host::native(e->device);
    ldgf_asteria_v2::Ticket ticket{};
    const bool exact=s->ticketObserver.queryExact(
      reinterpret_cast<uintptr_t>(live.device),ticket);
-   s->f7AsyncGpu->attachObservedTicket(
+   if(f7DepthTicket)s->f7AsyncGpu->attachObservedTicket(
      s->generation,e->uid,ticket,s->ticketObserver.reason,exact);
+   // V1 consumer information is device-scoped and may refer to the WRONG
+   // native swapchain. Only the optional V2 query, revalidated for THIS
+   // exact Acquire before the source Present returns, can inform clone
+   // VkImage sharing mode. Even this is NOT execution/memory sync proof.
+   // Clone research opts into each native ticket's lookup; color-only
+   // diagnostics keep low-frequency sampling to avoid extra Layer locks.
+   if((f7ClonePilot&&f7DepthTicket)||
+      (f7ColorTicketPilot&&(e->uid<=8u||e->uid%128u==0u))){
+    ldgf_c03_consumer_family::Observation consumer{};
+    const bool observed=exact&&s->ticketObserver.queryConsumerExact(
+       ticket,consumer);
+    const auto topology=ldgf_c03_consumer_family::assess(
+       consumer,reinterpret_cast<uintptr_t>(live.device),live.family);
+    const std::uint32_t physicalQueueFamilies=
+      observed?ldgf_f7_stream_host::physicalQueueFamilyCount(live):0u;
+    const auto sharing=ldgf_c03_queue_sharing::derive(
+       consumer,reinterpret_cast<uintptr_t>(live.device),live.family,
+       physicalQueueFamilies);
+    const bool attached=f7DepthTicket&&sharing.valid()&&
+      s->f7AsyncGpu->attachExactConsumerQueue(
+        s->generation,e->uid,ticket,sharing);
+    if(e->uid<=8u||e->uid%128u==0u){
+     std::fprintf(logFile,
+      "LDGF_C03_LAYER_QUEUE_SHARING schema=2 device=%u before_uid=%u ticket_exact=%u consumer_exact_acquire_observed=%u source_scope_attached=%u physical_queue_family_count=%u decision=%u clone_plan_valid=%u clone_concurrent_required=%u family_count=%u producer_family=%u clone_family_1=%u clone_family_2=%u interqueue_memory_sync_proven=0 native_layer_final_gpu_use_fence=0 native_submit=0 generated_present=0\n",
+      s->id,e->uid,unsigned(exact),unsigned(observed),unsigned(attached),
+      physicalQueueFamilies,unsigned(sharing.decision),
+      unsigned(sharing.valid()),unsigned(sharing.concurrent()),
+      sharing.count,sharing.producerFamily,
+      sharing.count>1?sharing.families[1]:UINT32_MAX,
+      sharing.count>2?sharing.families[2]:UINT32_MAX);
+     std::fprintf(logFile,
+      "LDGF_C03_LAYER_CONSUMER schema=2 device=%u generation=%u before_uid=%u ticket_exact=%u consumer_observed=%u native_device=%llu producer_family=%u graphics_family=%u async_family=%u async_enabled=%u topology_decision=%u same_family_candidate=%u cross_family_clone_required=%u ownership_barrier_verified=0 final_gpu_use_fence_verified=0 same_swapchain_consumer_proven=%u scene_ui_certified=0 submit_attempted=0 generated_present=0\n",
+      s->id,s->generation,e->uid,unsigned(exact),unsigned(observed),
+      static_cast<unsigned long long>(
+        reinterpret_cast<uintptr_t>(live.device)),
+      live.family,consumer.graphics,consumer.asyncCompute,
+      unsigned((consumer.flags&ldgf_c03_consumer_family::AsyncEnabled)!=0),
+      unsigned(topology),
+      unsigned(topology==
+        ldgf_c03_consumer_family::Decision::SameFamilyCandidate),
+      unsigned(sharing.concurrent()),unsigned(observed));
+    }
+   }
+   if(c03ColorTicket){
+    c03TicketBound=s->f7PreHud->attachNativeTicket(
+       s->generation,e->uid,ticket,exact,&c03TicketSource);
+    const bool bound=c03TicketBound;
+    const auto& source=c03TicketSource;
+    if(bound||e->uid<=8u||e->uid%128u==0u)
+     std::fprintf(logFile,
+      "LDGF_C03_COLOR_TICKET schema=1 device=%u generation=%u epoch=%u serial=%llu before_uid=%u alpha_uid=%u native_ticket_exact=%u same_source_color=%u native_swapchain=%llu native_generation=%llu native_frame=%llu native_acquire=%llu image_index=%u before_present_unreturned=1 native_submit=0 generated_present=0\n",
+      s->id,s->generation,source.epoch,
+      static_cast<unsigned long long>(source.serial),
+      e->uid,source.candidateUid,unsigned(exact),unsigned(bound),
+      static_cast<unsigned long long>(bound?ticket.swapchain:0ull),
+      static_cast<unsigned long long>(bound?ticket.generation:0ull),
+      static_cast<unsigned long long>(bound?ticket.frame:0ull),
+      static_cast<unsigned long long>(bound?ticket.acquireId:0ull),
+      bound?ticket.imageIndex:UINT32_MAX);
+   }
   }
   // C03 evidence-only: a pre-Present GPU fence can complete even when
   // the AfterPresent-only capture state machine never observed it.
@@ -2244,6 +2381,31 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(f7AsyncGpuPilot&&s->f7AsyncGpu){
    const auto probe=s->f7AsyncGpu->probeBeforePresent(
        e->device,s->generation,e->uid,f7GpuOrderedPilot);
+   if(f7ColorTicketPilot&&c03TicketBound&&
+      probe.status!=ldgf_f7_async_gpu::EarlyStatus::NoWaiting){
+    const ldgf_c03_deferred::WindowIdentity f7Identity{
+      probe.generation,probe.epoch,probe.presentUid,probe.serial,
+      probe.nativeCurrentFrame,probe.nativeCurrentAcquire,
+      probe.nativeSwapchain,probe.ticketPairCandidate};
+    const auto& t=c03TicketSource.nativeTicket;
+    const ldgf_c03_deferred::WindowIdentity colorIdentity{
+      c03TicketSource.generation,c03TicketSource.epoch,
+      c03TicketSource.beforePresentUid,c03TicketSource.serial,
+      t.frame,t.acquireId,t.swapchain,
+      c03TicketSource.nativeTicketExactlyRequeried};
+    const bool joined=ldgf_c03_deferred::sameWindow(
+       f7Identity,colorIdentity);
+    if(joined||probe.serial<=8u||probe.serial%128u==0u)
+     std::fprintf(logFile,
+      "LDGF_C03_F7_COLOR_LAYER_JOIN schema=1 device=%u generation=%u epoch=%u serial=%llu before_uid=%u f7_ticket_pair=%u color_ticket_exact=1 same_layer_acquire=%u previous_native_frame=%llu current_native_frame=%llu current_acquire=%llu swapchain=%llu source_present_returned=0 gpu_color_ready=0 world_hud_certified=0 native_submission_authorized=0 sdk_dispatch=0 generated_present=0\n",
+       s->id,probe.generation,probe.epoch,
+       static_cast<unsigned long long>(probe.serial),e->uid,
+       unsigned(probe.ticketPairCandidate),unsigned(joined),
+       static_cast<unsigned long long>(probe.nativePreviousFrame),
+       static_cast<unsigned long long>(probe.nativeCurrentFrame),
+       static_cast<unsigned long long>(probe.nativeCurrentAcquire),
+       static_cast<unsigned long long>(probe.nativeSwapchain));
+   }
    if(probe.status!=ldgf_f7_async_gpu::EarlyStatus::NoWaiting)
     std::fprintf(logFile,
      "LDGF_C03_EARLY_FENCE schema=1 device=%u generation=%u epoch=%u stage_uid=%u present_uid=%u serial=%llu slot=%u probe_status=%u copy_and_return_fenced=%u adjacent_previous_serial=%llu adjacent_pair_candidate=%u gpu_ordered_pair_candidate=%u ticket_reason=%u ticket_pair_candidate=%u native_old_frame=%llu native_frame=%llu native_acquire=%llu native_swapchain=%llu source_present_returned=0 native_window=unobserved scene_verified=0 ui_verified=0 layer_submission_authorized=0 sdk_dispatch=0 generated_present=0\n",
@@ -2284,7 +2446,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
       result=ldgf_f7_stream_host::submit(
         *s->f7StreamConverter,e->device,early,outputSlot);
       if(result==ldgf_f7_stream_convert::Result::Invalid&&
-         s->f7StreamConverter->resetHistoryIfDrained())
+         s->f7StreamConverter->resetHistoryIfDrained(
+           ldgf_f7_stream_host::source(early)))
        result=ldgf_f7_stream_host::submit(
          *s->f7StreamConverter,e->device,early,outputSlot);
       submitted=result==ldgf_f7_stream_convert::Result::Submitted&&
@@ -2440,14 +2603,39 @@ void WINAPI onEvent(const ldb_host::Event* e){
          output.previousSerial==item.sources.previous.serial&&
          output.epoch==item.sources.current.sourceEpoch&&
          output.generation==item.sources.current.generation;
-      if(f7ClonePilot&&converted){
+      if((f7ClonePilot&&converted)||item.copying){
        if(!item.copying){
-        item.copying=s->f7StreamConverter->startClone(output,
-          &ldgf_f7_stream_host::queueLock,&ldgf_f7_stream_host::queueUnlock,live.dxvk.p);
-        if(!item.copying){s->f7StreamDisabled=true;break;}
-        continue;
+        // A source's exact Layer V2 consumer plan was captured WHILE
+        // its original BeforePresent owned the live native Acquire.
+        // Never re-query device-only V1 families after its Present.
+        const auto& prior=item.sources.current;
+        const auto& ticket=prior.observedTicket;
+        const bool exactSourcePlan=prior.exactTicketRequeried&&
+          prior.exactConsumerQueueObserved&&ticket.acquireId&&
+          ticket.device==reinterpret_cast<uintptr_t>(live.device)&&
+          prior.exactConsumerQueuePlan.valid()&&
+          prior.exactConsumerQueuePlan.device==ticket.device&&
+          prior.exactConsumerQueuePlan.producerFamily==live.family;
+        const auto& sharing=prior.exactConsumerQueuePlan;
+        if(!exactSourcePlan){
+         if(output.currentSerial<=8u||output.currentSerial%128u==0u)
+          std::fprintf(logFile,
+           "LDGF_C01_CLONE_REFUSED schema=2 device=%u epoch=%u generation=%u serial=%llu exact_prior_ticket=%u exact_consumer_scope=%u queue_plan_decision=%u native_clone_submitted=0 ordinary_stream_disabled=0 generated_present=0\n",
+           s->id,output.epoch,output.generation,
+           static_cast<unsigned long long>(output.currentSerial),
+           unsigned(prior.exactTicketRequeried),
+           unsigned(prior.exactConsumerQueueObserved),
+           unsigned(sharing.decision));
+        }else{
+         item.copying=s->f7StreamConverter->startClone(output,sharing,
+           &ldgf_f7_stream_host::queueLock,
+           &ldgf_f7_stream_host::queueUnlock,live.dxvk.p);
+         if(!item.copying){s->f7StreamDisabled=true;break;}
+         continue;
+        }
        }
-       auto* clone=s->f7StreamConverter->takeClone(item.outputSlot,item.native);
+       if(item.copying){
+        auto* clone=s->f7StreamConverter->takeClone(item.outputSlot,item.native);
        if(!clone){
         if(s->f7StreamConverter->poisoned()){s->f7StreamDisabled=true;break;}
         continue;
@@ -2498,6 +2686,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
         item.sources.previous.slot,item.sources.current.slot,item.outputSlot,
         unsigned(dropped),rigidCandidate?"rigid_camera_candidate":"zero_fallback");
        if(!dropped){s->f7StreamDisabled=true;break;}
+       }
       }
       const bool outputRetired=converted&&
         s->f7StreamConverter->retire(item.outputSlot,output.currentSerial);
@@ -2549,7 +2738,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
        auto result=ldgf_f7_stream_host::submit(
          *s->f7StreamConverter,e->device,pair,slot);
        if(result==ldgf_f7_stream_convert::Result::Invalid&&
-          s->f7StreamConverter->resetHistoryIfDrained())
+          s->f7StreamConverter->resetHistoryIfDrained(
+           ldgf_f7_stream_host::source(pair)))
         result=ldgf_f7_stream_host::submit(
           *s->f7StreamConverter,e->device,pair,slot);
        status=unsigned(result);
@@ -2614,6 +2804,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
       Clock::now().time_since_epoch()).count());
    const auto entry=s->f7Continuous.after(
     s->generation,e->uid,e->result==S_OK&&ordered,nanos);
+   if(entry.serial&&entry.producerEpoch){
+    if(s->f7ShadowLatestEpoch!=entry.producerEpoch){
+     s->f7ShadowLatestEpoch=entry.producerEpoch;
+     s->f7ShadowLatestPresentSerial=entry.serial;
+    }else if(entry.serial>s->f7ShadowLatestPresentSerial)
+     s->f7ShadowLatestPresentSerial=entry.serial;
+   }
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
    if(f7ShadowPilot&&s->f7Shadow&&!s->f7ShadowDisabled){
     const auto shadow=s->f7Shadow->afterPresent(
@@ -2641,24 +2838,33 @@ void WINAPI onEvent(const ldb_host::Event* e){
     if(observed.serial){
      ldgf_c03_prehud::Receipt older{},newer{};
      const bool pair=s->f7PreHud->pair(older,newer);
+     const auto gpuCopy=s->f7PreHud->copyStatus();
      if(observed.serial<=8u||observed.serial%128u==0u||
         !observed.originalPresentSucceeded||!pair)
       std::fprintf(logFile,
-       "LDGF_C03_PREHUD_PRESENT schema=2 device=%u generation=%u epoch=%u candidate_uid=%u final_copy_before_present_uid=%u present_uid=%u serial=%llu snapshot_slot=%u d3d9_pre_copy=%u d3d9_final_copy=%u original_present_ok=%u ledger_matched=%u resident_color_pairs=%u adjacent_color_candidate=%u ui_certified=0 independent_overlay_verified=0 final_tonemap_verified=0 native_layer_lease=0 generated_present=0\n",
+       "LDGF_C03_PREHUD_PRESENT schema=2 device=%u generation=%u epoch=%u candidate_uid=%u final_copy_before_present_uid=%u present_uid=%u serial=%llu snapshot_slot=%u d3d9_pre_copy=%u d3d9_final_copy=%u original_present_ok=%u ledger_matched=%u resident_color_pairs=%u adjacent_color_candidate=%u gpu_copy_fence_complete=%u gpu_copy_fence_pending=%u gpu_copy_fence_failed=%u ui_certified=0 independent_overlay_verified=0 final_tonemap_verified=0 native_layer_lease=0 generated_present=0\n",
        s->id,s->generation,observed.epoch,observed.candidateUid,
        observed.beforePresentUid,observed.presentUid,
        static_cast<unsigned long long>(observed.serial),observed.slot,
        unsigned(observed.d3d9CopyIssued),
        unsigned(observed.finalDisplayColorCopied),
        unsigned(observed.originalPresentSucceeded),unsigned(matches),
-       s->f7PreHud->kept(),unsigned(pair));
-     if(f7DisplayResidualPilot&&observed.originalPresentSucceeded&&
-        matches&&!s->f7DisplayGpuDisabled)
-      c03StartResidual(*s,e->device,observed);
+       s->f7PreHud->kept(),unsigned(pair),
+       gpuCopy.completed,gpuCopy.pending,gpuCopy.failed);
+    }
+    // Real D3D9 EVENT completion is generally observed AFTER the
+    // source frame's own AfterPresent. Revisit up to three bounded
+    // exact-identity receipts and hand them to native Vulkan once ready.
+    std::array<ldgf_c03_prehud::Receipt,ldgf_c03_prehud::Slots>
+      readyColors{};
+    const auto readyCount=s->f7PreHud->collectReady(readyColors);
+    for(std::uint32_t n=0;n<readyCount;++n){
+     const auto& source=readyColors[n];
+     if(f7DisplayResidualPilot&&!s->f7DisplayGpuDisabled)
+      c03StartResidual(*s,e->device,source);
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
-     if(f7ShadowAlphaJoinPilot&&matches&&
-        observed.originalPresentSucceeded)
-      c03AttachShadowScene(*s,e->device,observed);
+     if(f7ShadowAlphaJoinPilot&&!s->f7ShadowAlphaDisabled)
+      c03AttachShadowScene(*s,e->device,source);
 #endif
     }
     if(f7DisplayResidualPilot)c03ServiceResidual(*s,e->device);
@@ -3322,6 +3528,8 @@ bool openLog(){
     requestedF7StreamConvertPilot(L"F7GpuOrderedFast");
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
+ f7ColorTicketPilot=f7PreHudPilot&&
+    requestedF7StreamConvertPilot(L"F7C03TicketBind");
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
  f7ShadowPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7ShadowDraw");
@@ -3350,6 +3558,9 @@ bool openLog(){
  std::fprintf(logFile,
     "LDGF_C03_GPU_ORDERED_CONFIG schema=1 enabled=%u same_queue_only=1 source_copy_fence_not_required=1 explicit_transfer_to_compute_barrier=1 private_gpu_only=1 native_present=0 sdk_dispatch=0\n",
     unsigned(f7GpuOrderedPilot));
+ std::fprintf(logFile,
+   "LDGF_C03_COLOR_TICKET_CONFIG schema=1 enabled=%u source_before_present_only=1 exact_requery_required=1 native_submission=0 generated_present=0\n",
+   unsigned(f7ColorTicketPilot));
  std::fprintf(logFile,
    "LDGF_C03_PREHUD_CONFIG schema=1 enabled=%u source_serial_required=1 host_d3d9_stretchrect=1 format=display_candidate boundary_certified=0 ui_certified=0 native_present=0 sdk_dispatch=0\n",
    unsigned(f7PreHudPilot));
@@ -3528,11 +3739,16 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      !s->f7ShadowDisabled){
    const bool armed=s->f7Shadow->arm(
       m->device,s->generation,acceptedStageUid,m->uid,candidate);
-   if(!armed&&candidate.serial<=8u)
+   if(!armed&&(candidate.serial<=8u||
+               candidate.serial%128u==0u)){
+    const auto q=ldgf_c03_query::Hooks::get().tracker().report();
     std::fprintf(logFile,
-      "LDGF_C03_SHADOW_ARM_REFUSED schema=1 device=%u generation=%u serial=%llu candidate_uid=%u reason=source_backpressure_or_identity game_draw_unchanged=1\n",
+      "LDGF_C03_SHADOW_ARM_REFUSED schema=2 device=%u generation=%u serial=%llu candidate_uid=%u reason=query_or_source_backpressure_or_identity query_created=%u query_issued=%u query_open=%u query_poisoned=%u query_refusal=%u query_global_certified=0 original_draw_unchanged=1\n",
       s->id,s->generation,
-      static_cast<unsigned long long>(candidate.serial),m->uid);
+      static_cast<unsigned long long>(candidate.serial),m->uid,
+      q.created,q.issued,q.open,unsigned(q.poisoned),
+      unsigned(q.refusal));
+   }
   }
 #endif
   // Matching alone is insufficient: Host independently checks current

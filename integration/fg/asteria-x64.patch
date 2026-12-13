@@ -167,7 +167,7 @@ index 0476bc7..8e5ba19 100644
              }
          }
      }
-@@ -1756,6 +1780,138 @@ extern "C" BOOL __stdcall AsteriaSubmitFrameGenerationCamera(const AsteriaFrameG
+@@ -1756,6 +1780,201 @@ extern "C" BOOL __stdcall AsteriaSubmitFrameGenerationCamera(const AsteriaFrameG
      return TRUE;
  }
  
@@ -303,10 +303,73 @@ index 0476bc7..8e5ba19 100644
 +    return ASTERIA_FG_INPUT_UNAVAILABLE;
 +}
 +
++// V2 answers only for the EXACT native swapchain/Acquire ticket;
++// device-only V1 remains diagnostic and cannot authorize a clone.
++extern "C" int32_t __stdcall AsteriaQueryFrameInputConsumerExactV2(
++    AsteriaFrameInputConsumerExactV2 *consumer)
++{
++    if (!consumer || consumer->struct_size != sizeof(*consumer) ||
++        consumer->api_version != ASTERIA_FG_CONSUMER_EXACT_API_V2)
++        return ASTERIA_FG_INPUT_INVALID_ARGUMENT;
++    const auto ticket = consumer->ticket;
++    if (ticket.struct_size != sizeof(ticket) ||
++        ticket.api_version != ASTERIA_FG_INPUT_API_V1 ||
++        ticket.reserved || !ticket.registration || !ticket.device ||
++        !ticket.swapchain || !ticket.generation || !ticket.frame_id ||
++        !ticket.acquire_id || !ticket.width || !ticket.height ||
++        ticket.image_index == UINT32_MAX)
++        return ASTERIA_FG_INPUT_INVALID_ARGUMENT;
++    try
++    {
++        AsteriaFrameInputTicketV1 first{sizeof(ticket), ASTERIA_FG_INPUT_API_V1};
++        const auto result = asteria_fg_runtime::input_bridge::Query(
++            ticket.registration, ticket.device, ticket.swapchain, first);
++        if (result != ASTERIA_FG_INPUT_OK) return result;
++        if (!asteria_fg_runtime::input_bridge::TicketMatches(first, ticket))
++            return ASTERIA_FG_INPUT_STALE_TICKET;
++        uint32_t graphics = UINT32_MAX, compute = UINT32_MAX, flags = 0;
++        uint32_t matches = 0;
++        {
++            const std::lock_guard<std::mutex> lock(StateMutex);
++            for (const auto &entry : FgSwapchains)
++            {
++                const auto &state = entry.second;
++                if (!state || !state->nativeProviderBound ||
++                    state->retiredForAcquisition ||
++                    asteria_vk::Bits(state->device) != ticket.device ||
++                    asteria_vk::Bits(state->proxySwapchain) != ticket.swapchain)
++                    continue;
++                graphics = state->graphicsFamily;
++                compute = state->asyncComputeFamily;
++                flags = state->asyncWorkloadsEnabled ? 1u : 0u;
++                ++matches;
++            }
++        }
++        if (matches != 1 || graphics == UINT32_MAX ||
++            ((flags & 1u) && compute == UINT32_MAX))
++            return ASTERIA_FG_INPUT_UNAVAILABLE;
++        // Session Query uses a different mutex; never call it while
++        // holding StateMutex. Recheck the entire live Acquire after lookup.
++        AsteriaFrameInputTicketV1 last{sizeof(ticket), ASTERIA_FG_INPUT_API_V1};
++        if (asteria_fg_runtime::input_bridge::Query(
++                ticket.registration, ticket.device, ticket.swapchain, last)
++                != ASTERIA_FG_INPUT_OK)
++            return ASTERIA_FG_INPUT_UNAVAILABLE;
++        if (!asteria_fg_runtime::input_bridge::TicketMatches(last, first))
++            return ASTERIA_FG_INPUT_STALE_TICKET;
++        consumer->graphics_family = graphics;
++        consumer->async_compute_family = compute;
++        consumer->flags = flags;
++        consumer->reserved = 0;
++        return ASTERIA_FG_INPUT_OK;
++    }
++    catch (...) { return ASTERIA_FG_INPUT_INTERNAL_ERROR; }
++}
++
  static bool IsFgSwapchainHandle(VkSwapchainKHR swapchain)
  {
      const std::lock_guard<std::mutex> lock(StateMutex);
-@@ -1816,6 +1972,69 @@ static VkResult SafeGetSwapchainImagesFFX(VkDevice device, VkSwapchainKHR swapch
+@@ -1816,6 +2035,69 @@ static VkResult SafeGetSwapchainImagesFFX(VkDevice device, VkSwapchainKHR swapch
      }
  }
  
@@ -376,7 +439,7 @@ index 0476bc7..8e5ba19 100644
  static VkResult VKAPI_CALL CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR *info, const VkAllocationCallbacks *allocator, VkSwapchainKHR *swapchain)
  
  {
-@@ -1875,6 +2094,7 @@ static VkResult VKAPI_CALL CreateSwapchain(VkDevice device, const VkSwapchainCre
+@@ -1875,6 +2157,7 @@ static VkResult VKAPI_CALL CreateSwapchain(VkDevice device, const VkSwapchainCre
          if (qIt != FgDeviceQueuesMap.end()) fgQueues = qIt->second;
  
      }
@@ -384,7 +447,7 @@ index 0476bc7..8e5ba19 100644
  if (oldState && !FgSwapchainRuntime.wait(*oldState)) return VK_ERROR_DEVICE_LOST;
  
      const auto retireOld = [&] {
-@@ -2250,7 +2470,11 @@ static void RecordAcquire(const char *method, VkSwapchainKHR swapchain, VkSemaph
+@@ -2250,7 +2533,11 @@ static void RecordAcquire(const char *method, VkSwapchainKHR swapchain, VkSemaph
  
                  record["last_acquired_index"] = *index;
  
@@ -397,7 +460,7 @@ index 0476bc7..8e5ba19 100644
  
                  if (fg != FgSwapchains.end()) session = fg->second->inputSession;
  
-@@ -2319,8 +2543,10 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
+@@ -2319,8 +2606,10 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
      VkResult result = VK_ERROR_EXTENSION_NOT_PRESENT;
      uint64_t inputAttempts = 0;
      uint64_t interpolationDispatches = 0;
@@ -408,7 +471,7 @@ index 0476bc7..8e5ba19 100644
      {
          const std::lock_guard<std::mutex> lock(StateMutex);
          for (uint32_t index = 0; index < info->swapchainCount; ++index)
-@@ -2332,6 +2558,10 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
+@@ -2332,6 +2621,10 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
              {
                  if (info->swapchainCount != 1) return VK_ERROR_FEATURE_NOT_PRESENT;
                  fg = it->second.get();
@@ -419,7 +482,7 @@ index 0476bc7..8e5ba19 100644
              }
              else if (asteria_vk::IsProxyToken(info->pSwapchains[index]))
                  return VK_ERROR_SURFACE_LOST_KHR;
-@@ -2359,6 +2589,9 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
+@@ -2359,6 +2652,9 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
      }
      bool inputReady = false;
      bool callbackRecorded = false;
@@ -429,7 +492,7 @@ index 0476bc7..8e5ba19 100644
      uint32_t motionSource = 0;
      if (isFgPresent)
      {
-@@ -2373,15 +2606,52 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
+@@ -2373,15 +2669,52 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
              const auto input = std::atomic_load_explicit(&fg->currentInputs, std::memory_order_acquire);
              inputReady = bool(input);
              if (input) motionSource = uint32_t(input->motionSource);
@@ -482,7 +545,7 @@ index 0476bc7..8e5ba19 100644
      }
      else
      {
-@@ -2407,6 +2668,26 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
+@@ -2407,6 +2740,26 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
              State["fg_camera_valid"] = FgCamera.valid;
              State["fg_camera_in_game"] = FgCamera.inGame;
              State["fg_camera_sample_count"] = FgCamera.sampleCount;
@@ -509,7 +572,7 @@ index 0476bc7..8e5ba19 100644
          }
          Json waits = Json::array();
          for (uint32_t i = 0; i < info->waitSemaphoreCount; ++i) waits.push_back(Id(info->pWaitSemaphores[i]));
-@@ -2422,13 +2703,109 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
+@@ -2422,13 +2775,109 @@ static VkResult VKAPI_CALL QueuePresent(VkQueue queue, const VkPresentInfoKHR *i
              {
                  record["frame_input_attempts"] = inputAttempts;
                  record["interpolation_dispatches"] = interpolationDispatches;
@@ -623,28 +686,59 @@ diff --git a/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.def b/Run
 index 8252413..46c3851 100644
 --- a/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.def
 +++ b/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.def
-@@ -15,3 +15,7 @@ EXPORTS
-     AsteriaUnregisterFrameInputProviderV1=_AsteriaUnregisterFrameInputProviderV1@8
-     AsteriaQueryFrameInputTicketV1=_AsteriaQueryFrameInputTicketV1@28
-     AsteriaSubmitFrameInputsV1=_AsteriaSubmitFrameInputsV1@4
-+    AsteriaSubmitFrameInputsV2=_AsteriaSubmitFrameInputsV2@4
-+    AsteriaSubmitHostFrameV2=_AsteriaSubmitHostFrameV2@4
-+    AsteriaQueryHostFrameStatsV2=_AsteriaQueryHostFrameStatsV2@4
-+    AsteriaQueryFrameInputConsumerV1=_AsteriaQueryFrameInputConsumerV1@4
+@@ -1,17 +1,22 @@
+ LIBRARY AsteriaFrameGenerationLayer
+ EXPORTS
+-    vkNegotiateLoaderLayerInterfaceVersion=_vkNegotiateLoaderLayerInterfaceVersion@4
+-    vkGetInstanceProcAddr=_LayerGetInstanceProcAddr@8
+-    vkGetDeviceProcAddr=_LayerGetDeviceProcAddr@8
+-    vkGetPhysicalDeviceProcAddr=_LayerGetPhysicalDeviceProcAddr@8
+-    AsteriaValidateNextDispatch=_AsteriaValidateNextDispatch@8
+-    AsteriaCopyMappedBufferBytes=_AsteriaCopyMappedBufferBytes@32
+-    AsteriaQueryBoundBufferDescriptor=_AsteriaQueryBoundBufferDescriptor@36
+-    AsteriaQueryNativeViewportV1=_AsteriaQueryNativeViewportV1@24
+-    AsteriaQueryDrawViewportV1=_AsteriaQueryDrawViewportV1@24
+-    AsteriaQueryDrawViewportDiagnosticV1=_AsteriaQueryDrawViewportDiagnosticV1@24
+-    AsteriaSubmitFrameGenerationCamera=_AsteriaSubmitFrameGenerationCamera@4
+-    AsteriaRegisterFrameInputProviderV1=_AsteriaRegisterFrameInputProviderV1@8
+-    AsteriaUnregisterFrameInputProviderV1=_AsteriaUnregisterFrameInputProviderV1@8
+-    AsteriaQueryFrameInputTicketV1=_AsteriaQueryFrameInputTicketV1@28
+-    AsteriaSubmitFrameInputsV1=_AsteriaSubmitFrameInputsV1@4
++    vkNegotiateLoaderLayerInterfaceVersion
++    vkGetInstanceProcAddr=LayerGetInstanceProcAddr
++    vkGetDeviceProcAddr=LayerGetDeviceProcAddr
++    vkGetPhysicalDeviceProcAddr=LayerGetPhysicalDeviceProcAddr
++    AsteriaValidateNextDispatch
++    AsteriaCopyMappedBufferBytes
++    AsteriaQueryBoundBufferDescriptor
++    AsteriaQueryNativeViewportV1
++    AsteriaQueryDrawViewportV1
++    AsteriaQueryDrawViewportDiagnosticV1
++    AsteriaSubmitFrameGenerationCamera
++    AsteriaRegisterFrameInputProviderV1
++    AsteriaUnregisterFrameInputProviderV1
++    AsteriaQueryFrameInputTicketV1
++    AsteriaSubmitFrameInputsV1
++    AsteriaSubmitFrameInputsV2
++    AsteriaSubmitHostFrameV2
++    AsteriaQueryHostFrameStatsV2
++    AsteriaQueryFrameInputConsumerV1
++    AsteriaQueryFrameInputConsumerExactV2
 diff --git a/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h b/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h
 index 1d8e39b..aa7c503 100644
 --- a/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h
 +++ b/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h
-@@ -8,6 +8,8 @@
+@@ -8,6 +8,9 @@
  #endif
  
  #define ASTERIA_FG_INPUT_API_V1 1u
 +#define ASTERIA_FG_INPUT_API_V2 2u
 +#define ASTERIA_FG_CONSUMER_API_V1 1u
++#define ASTERIA_FG_CONSUMER_EXACT_API_V2 2u
  #define ASTERIA_FG_INPUT_OK 0
  #define ASTERIA_FG_INPUT_INVALID_ARGUMENT -1
  #define ASTERIA_FG_INPUT_UNAVAILABLE -2
-@@ -19,11 +21,15 @@
+@@ -19,11 +22,15 @@
  #define ASTERIA_FG_FORMAT_R32_FLOAT 1u
  #define ASTERIA_FG_FORMAT_RG16_FLOAT 2u
  #define ASTERIA_FG_FORMAT_RG32_FLOAT 3u
@@ -660,7 +754,7 @@ index 1d8e39b..aa7c503 100644
  
  #pragma pack(push, 8)
  typedef struct AsteriaFrameInputRegistrationV1
-@@ -79,9 +85,66 @@ typedef struct AsteriaFrameInputSubmissionV1
+@@ -79,9 +86,79 @@ typedef struct AsteriaFrameInputSubmissionV1
      AsteriaFrameInputLeaseCallbackV1 retain_lease;
      AsteriaFrameInputLeaseCallbackV1 release_lease;
  } AsteriaFrameInputSubmissionV1;
@@ -713,12 +807,24 @@ index 1d8e39b..aa7c503 100644
 +    uint32_t flags;
 +    uint32_t reserved;
 +} AsteriaFrameInputConsumerV1;
++// Exact native Acquire-scoped consumer topology, read-only.
++typedef struct AsteriaFrameInputConsumerExactV2
++{
++    uint32_t struct_size;
++    uint32_t api_version;
++    AsteriaFrameInputTicketV1 ticket;
++    uint32_t graphics_family;
++    uint32_t async_compute_family;
++    uint32_t flags;
++    uint32_t reserved;
++} AsteriaFrameInputConsumerExactV2;
  #pragma pack(pop)
  
 +#if defined(__cplusplus)
 +static_assert(sizeof(AsteriaFrameInputTicketV1) == 72, "Asteria frame-input ticket ABI changed");
 +static_assert(sizeof(AsteriaFrameInputSubmissionV2) == 256, "Asteria frame-input V2 ABI changed");
 +static_assert(sizeof(AsteriaFrameInputConsumerV1) == 32, "Asteria frame-input consumer ABI changed");
++static_assert(sizeof(AsteriaFrameInputConsumerExactV2) == 96, "Asteria exact consumer ABI changed");
 +#endif
 +
  typedef int32_t (ASTERIA_FG_CALL *PFN_AsteriaRegisterFrameInputProviderV1)(const AsteriaFrameInputRegistrationV1 *, uint64_t *);
@@ -727,6 +833,7 @@ index 1d8e39b..aa7c503 100644
  typedef int32_t (ASTERIA_FG_CALL *PFN_AsteriaSubmitFrameInputsV1)(const AsteriaFrameInputSubmissionV1 *);
 +typedef int32_t (ASTERIA_FG_CALL *PFN_AsteriaSubmitFrameInputsV2)(const AsteriaFrameInputSubmissionV2 *);
 +typedef int32_t (ASTERIA_FG_CALL *PFN_AsteriaQueryFrameInputConsumerV1)(AsteriaFrameInputConsumerV1 *);
++typedef int32_t (ASTERIA_FG_CALL *PFN_AsteriaQueryFrameInputConsumerExactV2)(AsteriaFrameInputConsumerExactV2 *);
 diff --git a/Runtime/FrameGeneration/Layer/DeviceFeatureChain.h b/Runtime/FrameGeneration/Layer/DeviceFeatureChain.h
 index 3f56217..328acbf 100644
 --- a/Runtime/FrameGeneration/Layer/DeviceFeatureChain.h
@@ -1198,7 +1305,7 @@ index 54799dd..9eff8e5 100644
  inline bool IsFrameGenerationRequestedByEnv()
  {
      wchar_t value[64]{};
-@@ -130,6 +353,24 @@ inline bool IsEstimatedInternalInputsRequested()
+@@ -130,6 +364,24 @@ inline bool IsEstimatedInternalInputsRequested()
      const DWORD length = GetEnvironmentVariableW(L"ASTERIA_FG_ESTIMATED_INTERNAL", value, 64);
      return length && length < 64 && (std::wcscmp(value, L"1") == 0 || _wcsicmp(value, L"true") == 0);
  }
@@ -1223,7 +1330,7 @@ index 54799dd..9eff8e5 100644
  
  
  inline VkFormat ToVkFormat(FfxSurfaceFormat format)
-@@ -220,6 +455,134 @@ inline bool AllocateGpuImage(
+@@ -220,6 +472,134 @@ inline bool AllocateGpuImage(
      return true;
  }
  
@@ -1358,7 +1465,7 @@ index 54799dd..9eff8e5 100644
  inline void DestroyGpuImage(VkDevice device, GpuImage &img)
  {
      if (img.handle != VK_NULL_HANDLE)
-@@ -258,9 +621,6 @@ struct InternalInputLease
+@@ -258,9 +638,6 @@ struct InternalInputLease
  inline std::shared_ptr<const FrameInputs> MakeEstimatedInternalInputs(FgSwapchainState &state, uint64_t frame)
  {
      auto lease = std::make_shared<InternalInputLease>();
@@ -1368,7 +1475,7 @@ index 54799dd..9eff8e5 100644
      asteria_live_scene::GlobalRuntime().EnsureInitialized(
          state.device, state.physicalDevice, state.nextGdpa,
          state.width, state.height, state.internalDepth.handle, state.estimatedMotion.handle);
-@@ -269,7 +629,59 @@ inline std::shared_ptr<const FrameInputs> MakeEstimatedInternalInputs(FgSwapchai
+@@ -269,7 +646,59 @@ inline std::shared_ptr<const FrameInputs> MakeEstimatedInternalInputs(FgSwapchai
      auto input = std::make_shared<FrameInputs>();
      input->device = reinterpret_cast<uintptr_t>(state.device); input->frameID = frame;
      input->width = state.width; input->height = state.height; input->deltaMilliseconds = 16.6667f;
@@ -1429,7 +1536,7 @@ index 54799dd..9eff8e5 100644
      {
          input->nearPlane = committed.nearPlane;
          input->farPlane = committed.farPlane;
-@@ -281,17 +693,18 @@ inline std::shared_ptr<const FrameInputs> MakeEstimatedInternalInputs(FgSwapchai
+@@ -281,17 +710,18 @@ inline std::shared_ptr<const FrameInputs> MakeEstimatedInternalInputs(FgSwapchai
          std::memcpy(input->forward, committed.forward, sizeof(input->forward));
          input->historyReset = (frame == 0 || !committed.hasPreviousCamera);
      }
@@ -1452,7 +1559,7 @@ index 54799dd..9eff8e5 100644
      return input;
  }
  
-@@ -324,11 +737,22 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
+@@ -324,11 +754,22 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
  {
      if (!desc || !userCtx) return FFX_ERROR_INVALID_ARGUMENT;
      auto &state = *static_cast<FgSwapchainState *>(userCtx);
@@ -1476,7 +1583,7 @@ index 54799dd..9eff8e5 100644
      {
          state.historyReset.store(true);
          return FFX_ERROR_INVALID_ARGUMENT;
-@@ -340,6 +764,7 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
+@@ -340,6 +781,7 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
          ~ResetOnFailure() { if (!successful) state.historyReset.store(true); }
      } recovery{state};
      const uint64_t currentFrameId = input->frameID;
@@ -1484,7 +1591,7 @@ index 54799dd..9eff8e5 100644
      const bool pendingReset = state.historyReset.exchange(false);
      const bool reset = desc->reset || input->historyReset || pendingReset;
      if (asteria_vk::Decode<VkImage>(input->depth.resource, state.device, asteria_vk::HandleKind::Image) == VK_NULL_HANDLE ||
-@@ -348,7 +773,7 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
+@@ -348,7 +790,7 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
      if (currentFrameId == 0 || reset)
          for (GpuImage *image : {&state.reconstructed, &state.dilatedDepth, &state.dilatedMotion, &state.vectors, &state.scd})
              RecordImageBarrier(cmd, image->handle, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
@@ -1493,7 +1600,7 @@ index 54799dd..9eff8e5 100644
      {
          if (!asteria_live_scene::GlobalRuntime().RecordResolveAndMotion(
                  state.device, cmd, state.internalDepth.handle, state.estimatedMotion.handle, reset))
-@@ -368,7 +793,7 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
+@@ -368,7 +810,7 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
  
      FfxOpticalflowDispatchDescription flow{};
      flow.commandList = desc->commandList;
@@ -1502,7 +1609,7 @@ index 54799dd..9eff8e5 100644
      flow.opticalFlowVector = WrapGpuImage(state.device, state.vectors, L"AsteriaFG_OpticalFlowVector", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
      flow.opticalFlowSCD = WrapGpuImage(state.device, state.scd, L"AsteriaFG_OpticalFlowSCD", FFX_RESOURCE_STATE_UNORDERED_ACCESS);
      flow.reset = reset;
-@@ -406,7 +831,7 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
+@@ -406,7 +848,7 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
      dispatch.commandList = desc->commandList;
      dispatch.displaySize = {state.width, state.height};
      dispatch.renderSize = {state.width, state.height};
@@ -1511,7 +1618,7 @@ index 54799dd..9eff8e5 100644
      dispatch.output = desc->outputs[0];
      dispatch.interpolationRect = {0, 0, int32_t(state.width), int32_t(state.height)};
      dispatch.opticalFlowVector = flow.opticalFlowVector;
-@@ -429,30 +854,41 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
+@@ -429,30 +871,41 @@ inline FfxErrorCode LayerFrameGenerationCallback(const FfxFrameGenerationDispatc
      dispatch.reconstructedPrevDepth = prepare.reconstructedPrevDepth;
      const auto result = ffxFrameInterpolationDispatch(state.interpolation.get(), &dispatch);
      recovery.successful = result == FFX_OK;
@@ -1558,7 +1665,7 @@ index 54799dd..9eff8e5 100644
      if (state.inputSession)
      {
          try { state.inputSession->RetireAfterGpuIdle(); } catch (...) {}
-@@ -461,18 +896,28 @@ inline void DestroySwapchainResources(FgSwapchainState &state)
+@@ -461,18 +914,28 @@ inline void DestroySwapchainResources(FgSwapchainState &state)
      state.historyReset.store(true);
      if (state.interpolationCreated && state.interpolation)
      {
@@ -1587,7 +1694,7 @@ index 54799dd..9eff8e5 100644
          DestroyGpuImage(state.device, state.reconstructed);
          DestroyGpuImage(state.device, state.dilatedDepth);
          DestroyGpuImage(state.device, state.dilatedMotion);
-@@ -494,13 +939,24 @@ inline VkResult InitializeSwapchainResources(
+@@ -494,13 +957,24 @@ inline VkResult InitializeSwapchainResources(
      FgCameraState *cameraState)
  {
      auto provider = CurrentFrameInputProvider();
@@ -1612,7 +1719,7 @@ index 54799dd..9eff8e5 100644
      state.nextGdpa = nextGdpa;
      state.width = createInfo->imageExtent.width;
      state.height = createInfo->imageExtent.height;
-@@ -512,9 +968,12 @@ inline VkResult InitializeSwapchainResources(
+@@ -512,9 +986,12 @@ inline VkResult InitializeSwapchainResources(
      fgInfo.device = device;
      fgInfo.physicalDevice = physicalDevice;
      fgInfo.gameQueue = {queues.gameQueue, queues.graphicsFamily, nullptr};
@@ -1629,7 +1736,7 @@ index 54799dd..9eff8e5 100644
 +    fgInfo.compositionMode = VK_COMPOSITION_MODE_GAME_QUEUE_FFX;
  
      state.deviceContext = {device, physicalDevice, nextGdpa};
-@@ -545,6 +1001,7 @@ inline VkResult InitializeSwapchainResources(
+@@ -545,6 +1022,7 @@ inline VkResult InitializeSwapchainResources(
              }
          }
      }
@@ -1637,7 +1744,7 @@ index 54799dd..9eff8e5 100644
      const VkResult scResult = replacement.createSwapchainFFX(device, &ffxCreateInfo, allocator, &state.proxySwapchain, &fgInfo);
      state.nativeCreateAttempted = AsteriaNativeSwapchainCreateAttempted();
      if (scResult != VK_SUCCESS || state.proxySwapchain == VK_NULL_HANDLE)
-@@ -616,16 +1073,19 @@ inline VkResult InitializeSwapchainResources(
+@@ -616,16 +1094,19 @@ inline VkResult InitializeSwapchainResources(
          DestroySwapchainResources(state);
          return VK_ERROR_OUT_OF_DEVICE_MEMORY;
      }
@@ -1659,7 +1766,7 @@ index 54799dd..9eff8e5 100644
      {
          DestroySwapchainResources(state);
          return VK_ERROR_INITIALIZATION_FAILED;
-@@ -636,36 +1095,72 @@ inline VkResult InitializeSwapchainResources(
+@@ -636,36 +1117,72 @@ inline VkResult InitializeSwapchainResources(
  
  inline bool WaitForSwapchainIdle(FgSwapchainState &state)
  {
@@ -1744,7 +1851,7 @@ index 54799dd..9eff8e5 100644
      {
          input = MakeEstimatedInternalInputs(state, frame);
          valid = input && ValidFrameInputs(*input, reinterpret_cast<uintptr_t>(state.device), frame, state.width, state.height) &&
-@@ -674,15 +1165,31 @@ inline bool AdvanceSwapchainFrameConfig(FgSwapchainState &state, uint32_t imageI
+@@ -674,15 +1191,31 @@ inline bool AdvanceSwapchainFrameConfig(FgSwapchainState &state, uint32_t imageI
      }
      if (!valid) { input.reset(); state.historyReset.store(true); }
      std::atomic_store_explicit(&state.currentInputs, std::move(input), std::memory_order_release);
@@ -1987,20 +2094,33 @@ index 6c51cc9..1acb2c9 100644
          {
              std::lock_guard<std::mutex> lock(mutex);
              if (closed || !registration->active.load() || presentInProgress || ambiguousAcquire || acquisitions.size() != 1) return ASTERIA_FG_INPUT_UNAVAILABLE;
-@@ -295,7 +400,11 @@ inline int32_t Query(uint64_t id, uint64_t device, uint64_t swapchain, AsteriaFr
+@@ -295,7 +400,23 @@ inline int32_t Query(uint64_t id, uint64_t device, uint64_t swapchain, AsteriaFr
      const auto provider = Find(id);
      if (!provider) return ASTERIA_FG_INPUT_UNAVAILABLE;
-     for (auto &session : Sessions(provider))
+-    for (auto &session : Sessions(provider))
 -        if (session->Query(device, swapchain, ticket) == ASTERIA_FG_INPUT_OK) return ASTERIA_FG_INPUT_OK;
-+        if (session->Query(device, swapchain, ticket) == ASTERIA_FG_INPUT_OK)
-+        {
-+            ++TicketQueriesAccepted;
-+            return ASTERIA_FG_INPUT_OK;
-+        }
++    // A device-only discovery MUST refuse two live Acquires rather
++    // than silently choosing the first session on the same VkDevice.
++    // Exact-swapchain lookup also refuses two matching active sessions.
++    AsteriaFrameInputTicketV1 unique{};
++    uint32_t matches = 0;
++    for (auto &session : Sessions(provider))
++    {
++        AsteriaFrameInputTicketV1 candidate{};
++        if (session->Query(device, swapchain, candidate) != ASTERIA_FG_INPUT_OK) continue;
++        if (++matches != 1) return ASTERIA_FG_INPUT_UNAVAILABLE;
++        unique = candidate;
++    }
++    if (matches == 1)
++    {
++        ticket = unique;
++        ++TicketQueriesAccepted;
++        return ASTERIA_FG_INPUT_OK;
++    }
      return ASTERIA_FG_INPUT_UNAVAILABLE;
  }
  
-@@ -311,4 +420,22 @@ inline int32_t Submit(const AsteriaFrameInputSubmissionV1 &input)
+@@ -311,4 +432,25 @@ inline int32_t Submit(const AsteriaFrameInputSubmissionV1 &input)
      }
      return ASTERIA_FG_INPUT_UNAVAILABLE;
  }
@@ -2010,17 +2130,20 @@ index 6c51cc9..1acb2c9 100644
 +    ++NativeV2Submitted;
 +    const auto provider = Find(input.ticket.registration);
 +    if (!provider) return ASTERIA_FG_INPUT_UNAVAILABLE;
++    std::shared_ptr<Session> unique;
 +    for (auto &session : Sessions(provider))
 +    {
-+        AsteriaFrameInputTicketV1 ticket{};
-+        if (session->Query(input.ticket.device, input.ticket.swapchain, ticket) == ASTERIA_FG_INPUT_OK)
-+        {
-+            const int32_t result = session->Submit(input);
-+            if (result == ASTERIA_FG_INPUT_OK) ++NativeV2Accepted;
-+            return result;
-+        }
++        AsteriaFrameInputTicketV1 current{};
++        if (session->Query(input.ticket.device, input.ticket.swapchain, current) != ASTERIA_FG_INPUT_OK)
++            continue;
++        if (!TicketMatches(input.ticket, current)) return ASTERIA_FG_INPUT_STALE_TICKET;
++        if (unique) return ASTERIA_FG_INPUT_UNAVAILABLE;
++        unique = session;
 +    }
-+    return ASTERIA_FG_INPUT_UNAVAILABLE;
++    if (!unique) return ASTERIA_FG_INPUT_UNAVAILABLE;
++    const int32_t result = unique->Submit(input);
++    if (result == ASTERIA_FG_INPUT_OK) ++NativeV2Accepted;
++    return result;
 +}
  }
 diff --git a/Runtime/FrameGeneration/Layer/FrameInputExports.h b/Runtime/FrameGeneration/Layer/FrameInputExports.h

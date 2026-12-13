@@ -10,6 +10,7 @@
 #include "fsr_f7_gpu_pair_contract.h"
 #include "fsr_f7_early_fence_contract.h"
 #include "fsr_c03_exact_ticket_contract.h"
+#include "fsr_c03_queue_sharing_plan.h"
 #include "fsr_c03_private_convert_contract.h"
 #include "fsr_c03_gpu_ordered_contract.h"
 #include "fsr_c03_lease_retire_contract.h"
@@ -56,6 +57,11 @@ struct Receipt {
  bool cameraCandidate=false;
  ldgf_asteria_v2::Ticket observedTicket{};
  bool exactTicketRequeried=false;
+ // Captured ONLY inside the same authoritative BeforePresent as the
+ // corresponding exact native Acquire. The source serial/UID carries
+ // this immutable plan through subsequent GPU clone polling.
+ ldgf_c03_queue_sharing::Plan exactConsumerQueuePlan{};
+ bool exactConsumerQueueObserved=false;
  const char* ticketStatus="not_observed";
 };
 struct Counters {
@@ -235,6 +241,20 @@ public:
   }
   item.receipt.observedTicket=ticket;
   item.receipt.exactTicketRequeried=true;
+  return true;
+ }
+ bool attachExactConsumerQueue(uint32_t gen,uint32_t uid,
+         const ldgf_asteria_v2::Ticket& expected,
+         const ldgf_c03_queue_sharing::Plan& plan)noexcept{
+  if(waitingSlot_==UINT32_MAX||waitingUid_!=uid||!plan.valid())return false;
+  auto& item=entries_[waitingSlot_];
+  auto& receipt=item.receipt;
+  if(item.stage!=Stage::AwaitPresent||receipt.generation!=gen||
+     !receipt.exactTicketRequeried||receipt.exactConsumerQueueObserved||
+     !ldgf_c03_exact_ticket::equalIdentity(receipt.observedTicket,expected)||
+     plan.device!=expected.device)return false;
+  receipt.exactConsumerQueuePlan=plan;
+  receipt.exactConsumerQueueObserved=true;
   return true;
  }
  // One nonblocking GPU-fence observation while the source Present has
