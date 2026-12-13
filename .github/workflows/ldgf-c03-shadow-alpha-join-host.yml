@@ -262,6 +262,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
+      - name: Preserve pinned Git blob bytes before every checkout
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
