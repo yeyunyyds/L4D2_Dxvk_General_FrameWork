@@ -61,6 +61,16 @@ if(LDGF_HOST_C03_SHADOW_DRAW)
   target_compile_definitions(LDBHostExtension PRIVATE LDGF_HOST_C03_SHADOW_DRAW=1)
   target_link_libraries(LDBHostExtension PRIVATE minhook d3d9)
 endif()
+if(LDGF_HOST_C03_SHADOW_DRAW)
+  add_executable(f7_c03_shadow_native_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_host_shadow_native_cases.cpp")
+  target_compile_features(f7_c03_shadow_native_test PRIVATE cxx_std_17)
+  target_compile_definitions(f7_c03_shadow_native_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_link_libraries(f7_c03_shadow_native_test PRIVATE minhook d3d9)
+  set_property(TARGET f7_c03_shadow_native_test PROPERTY MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 if(LDGF_HOST_C03_DISPLAY_GPU)
   target_compile_definitions(LDBHostExtension PRIVATE LDGF_HOST_C03_DISPLAY_GPU=1)
 endif()
