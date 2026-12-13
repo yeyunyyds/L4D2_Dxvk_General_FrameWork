@@ -1,7 +1,7 @@
 name: LDGF FSR3 Asteria source-image GPU lease
 on:
   push:
-    branches: [research/ldgf-fsr3-asteria-source-lease, research/ldgf-c03-deferred-color-handoff-m]
+    branches: [research/ldgf-fsr3-asteria-source-lease]
     paths:
       - 'tools/host_extension/fsr_asteria_source_copy.h'
       - 'tools/host_extension/fsr_asteria_source_handoff.h'
@@ -17,6 +17,9 @@ on:
       - 'docs/research/ldgf-fsr3-asteria-source-lease-2026-12-12.md'
       - '.github/workflows/ldgf-fsr3-asteria-source-lease.yml'
   workflow_dispatch:
+  # M integration invokes this as a reusable workflow. Do not run a
+  # second overlapping native Vulkan CI on every research M push.
+  workflow_call:
 permissions:
   contents: read
 concurrency:
