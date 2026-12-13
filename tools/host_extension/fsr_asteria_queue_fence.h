@@ -96,6 +96,7 @@ public:
  // The private clone VkImage sharing plan is checked, not inferred.
  void arm(VkDevice device,const Dispatch& dispatch,VkQueue producer,
           const ldgf_c03_queue_sharing::Plan& plan,
+          const ldgf_c03_consumer_family::Observation& exactConsumer,
           const ldgf_asteria_v2::Ticket& exact,
           QueueLane graphics,QueueLane async,bool asyncEnabled){
   ldgf_live_handoff::NativeTicket native{};
@@ -105,8 +106,15 @@ public:
    ldgf_asteria_v2::validateTicket(
       exact,exact.registration,plan.device,exact.swapchain,
       exact.generation,exact.frame,exact.width,exact.height,native)&&
+   exactConsumer.queried&&
+   exactConsumer.device==plan.device&&
+   exactConsumer.graphics==graphics.family&&
+   (bool(exactConsumer.flags&ldgf_c03_consumer_family::AsyncEnabled)==
+      asyncEnabled)&&
    graphics.queue&&plan.includes(graphics.family)&&
-   (!asyncEnabled||(async.queue&&plan.includes(async.family))),
+   (!asyncEnabled||(async.queue&&
+     exactConsumer.asyncCompute==async.family&&
+     plan.includes(async.family))),
    "Asteria queue fanout needs exact Layer Acquire and native queue plan");
   device_=device;f_=dispatch;producer_=producer;exact_=exact;
   lanes_[0]=graphics;
