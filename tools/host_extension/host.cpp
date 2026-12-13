@@ -2273,8 +2273,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
   // One Layer query for this real source BeforePresent, shared by F7
   // depth/motion and C03 colors; never invent a second acquisition from
   // numeric Host UID or by querying again after original Present.
-  const bool f7DepthTicket=f7TicketPilot&&!s->f7StreamDisabled&&s->f7AsyncGpu;
+  const bool f7DepthTicket=(f7TicketPilot||f7ColorTicketPilot)&&
+      !s->f7StreamDisabled&&s->f7AsyncGpu;
   const bool c03ColorTicket=f7ColorTicketPilot&&f7SourceBefore&&s->f7PreHud;
+  ldgf_c03_prehud::Receipt c03TicketSource{};
+  bool c03TicketBound=false;
   if(f7DepthTicket||c03ColorTicket){
    const auto live=ldgf_f7_stream_host::native(e->device);
    ldgf_asteria_v2::Ticket ticket{};
@@ -2283,9 +2286,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
    if(f7DepthTicket)s->f7AsyncGpu->attachObservedTicket(
      s->generation,e->uid,ticket,s->ticketObserver.reason,exact);
    if(c03ColorTicket){
-    ldgf_c03_prehud::Receipt source{};
-    const bool bound=s->f7PreHud->attachNativeTicket(
-       s->generation,e->uid,ticket,exact,&source);
+    c03TicketBound=s->f7PreHud->attachNativeTicket(
+       s->generation,e->uid,ticket,exact,&c03TicketSource);
+    const bool bound=c03TicketBound;
+    const auto& source=c03TicketSource;
     if(bound||e->uid<=8u||e->uid%128u==0u)
      std::fprintf(logFile,
       "LDGF_C03_COLOR_TICKET schema=1 device=%u generation=%u epoch=%u serial=%llu before_uid=%u alpha_uid=%u native_ticket_exact=%u same_source_color=%u native_swapchain=%llu native_generation=%llu native_frame=%llu native_acquire=%llu image_index=%u before_present_unreturned=1 native_submit=0 generated_present=0\n",
@@ -2305,6 +2309,31 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(f7AsyncGpuPilot&&s->f7AsyncGpu){
    const auto probe=s->f7AsyncGpu->probeBeforePresent(
        e->device,s->generation,e->uid,f7GpuOrderedPilot);
+   if(f7ColorTicketPilot&&c03TicketBound&&
+      probe.status!=ldgf_f7_async_gpu::EarlyStatus::NoWaiting){
+    const ldgf_c03_deferred::WindowIdentity f7Identity{
+      probe.generation,probe.epoch,probe.presentUid,probe.serial,
+      probe.nativeCurrentFrame,probe.nativeCurrentAcquire,
+      probe.nativeSwapchain,probe.ticketPairCandidate};
+    const auto& t=c03TicketSource.nativeTicket;
+    const ldgf_c03_deferred::WindowIdentity colorIdentity{
+      c03TicketSource.generation,c03TicketSource.epoch,
+      c03TicketSource.beforePresentUid,c03TicketSource.serial,
+      t.frame,t.acquireId,t.swapchain,
+      c03TicketSource.nativeTicketExactlyRequeried};
+    const bool joined=ldgf_c03_deferred::sameWindow(
+       f7Identity,colorIdentity);
+    if(joined||probe.serial<=8u||probe.serial%128u==0u)
+     std::fprintf(logFile,
+      "LDGF_C03_F7_COLOR_LAYER_JOIN schema=1 device=%u generation=%u epoch=%u serial=%llu before_uid=%u f7_ticket_pair=%u color_ticket_exact=1 same_layer_acquire=%u previous_native_frame=%llu current_native_frame=%llu current_acquire=%llu swapchain=%llu source_present_returned=0 gpu_color_ready=0 world_hud_certified=0 native_submission_authorized=0 sdk_dispatch=0 generated_present=0\n",
+       s->id,probe.generation,probe.epoch,
+       static_cast<unsigned long long>(probe.serial),e->uid,
+       unsigned(probe.ticketPairCandidate),unsigned(joined),
+       static_cast<unsigned long long>(probe.nativePreviousFrame),
+       static_cast<unsigned long long>(probe.nativeCurrentFrame),
+       static_cast<unsigned long long>(probe.nativeCurrentAcquire),
+       static_cast<unsigned long long>(probe.nativeSwapchain));
+   }
    if(probe.status!=ldgf_f7_async_gpu::EarlyStatus::NoWaiting)
     std::fprintf(logFile,
      "LDGF_C03_EARLY_FENCE schema=1 device=%u generation=%u epoch=%u stage_uid=%u present_uid=%u serial=%llu slot=%u probe_status=%u copy_and_return_fenced=%u adjacent_previous_serial=%llu adjacent_pair_candidate=%u gpu_ordered_pair_candidate=%u ticket_reason=%u ticket_pair_candidate=%u native_old_frame=%llu native_frame=%llu native_acquire=%llu native_swapchain=%llu source_present_returned=0 native_window=unobserved scene_verified=0 ui_verified=0 layer_submission_authorized=0 sdk_dispatch=0 generated_present=0\n",
