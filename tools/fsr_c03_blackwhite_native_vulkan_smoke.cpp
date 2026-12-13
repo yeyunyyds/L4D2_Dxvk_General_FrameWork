@@ -133,7 +133,8 @@ int main(int argc,char** argv){
      throw std::runtime_error("GPU fence missed");
     Output out{};
     if(!gpu.inspect(slots[i],out)||!out.fenceComplete||
-       !out.privateAlphaCandidateOnly||out.generatedPresent||
+       out.privateAlphaCandidateOnly!=(batch!=2)||
+       out.generatedPresent||
        out.nativeLayerSubmitted||out.gameDrawsVerified||
        out.layout!=VK_IMAGE_LAYOUT_GENERAL||
        !out.premultipliedUi||!out.validMask||!out.composite)
