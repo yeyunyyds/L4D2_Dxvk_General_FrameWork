@@ -3556,11 +3556,16 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      !s->f7ShadowDisabled){
    const bool armed=s->f7Shadow->arm(
       m->device,s->generation,acceptedStageUid,m->uid,candidate);
-   if(!armed&&candidate.serial<=8u)
+   if(!armed&&(candidate.serial<=8u||
+               candidate.serial%128u==0u)){
+    const auto q=ldgf_c03_query::Hooks::get().tracker().report();
     std::fprintf(logFile,
-      "LDGF_C03_SHADOW_ARM_REFUSED schema=1 device=%u generation=%u serial=%llu candidate_uid=%u reason=source_backpressure_or_identity game_draw_unchanged=1\n",
+      "LDGF_C03_SHADOW_ARM_REFUSED schema=2 device=%u generation=%u serial=%llu candidate_uid=%u reason=query_or_source_backpressure_or_identity query_created=%u query_issued=%u query_open=%u query_poisoned=%u query_refusal=%u query_global_certified=0 original_draw_unchanged=1\n",
       s->id,s->generation,
-      static_cast<unsigned long long>(candidate.serial),m->uid);
+      static_cast<unsigned long long>(candidate.serial),m->uid,
+      q.created,q.issued,q.open,unsigned(q.poisoned),
+      unsigned(q.refusal));
+   }
   }
 #endif
   // Matching alone is insufficient: Host independently checks current
