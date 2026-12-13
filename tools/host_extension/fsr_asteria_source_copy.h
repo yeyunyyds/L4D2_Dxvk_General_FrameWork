@@ -318,7 +318,15 @@ public:
  bool bindLastUse(const ldgf_asteria_v2::CallbackLease& receipt,
                   VkDevice device,VkFence fence) noexcept{
   if(stage_!=Stage::Leased||presenterReceipt_!=&receipt||device!=device_||
-     !fence||lastUseFence_)return false;
+     !fence||lastUseFence_||!f_.fenceStatus)return false;
+  // The consumer MUST supply a fresh unsignaled fence BEFORE the final
+  // queue submit. A pre-signaled, stale or unrelated fence cannot prove
+  // a future GPU read. Device-lost/unknown statuses quarantine the owner.
+  const VkResult status=f_.fenceStatus(device_,fence);
+  if(status!=VK_NOT_READY){
+   if(status!=VK_SUCCESS)quarantine();
+   return false;
+  }
   lastUseFence_=fence;return true;
  }
  bool releasedByPresenter(const ldgf_asteria_v2::CallbackLease& receipt) noexcept {
