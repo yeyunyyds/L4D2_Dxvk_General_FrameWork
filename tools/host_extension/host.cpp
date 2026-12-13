@@ -2871,6 +2871,36 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
  }
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+ if(m->type==ldgf_bridge::F7PreHudType){
+  ldgf_bridge::F7PreHudWitness candidate{};
+  const bool valid=ldgf_bridge::f7PreHud(m->data,m->bytes,candidate);
+  if(!valid){++s->rejected;return;}
+  if(!f7PreHudPilot||!f7ContinuousWire||
+     m->device!=s->phaseDevice)return;
+  const bool matched=s->f7Continuous.preHudCandidate(
+    s->generation,m->uid,candidate);
+  bool copied=false;
+  if(matched){
+   if(!s->f7PreHud)
+    s->f7PreHud=new(std::nothrow) ldgf_c03_prehud::Capture;
+   if(s->f7PreHud)copied=s->f7PreHud->capture(
+     m->device,s->generation,
+     // The wire remembers the exact F7 stage UID independently:
+     // capture uses only the known earlier accepted stage order.
+     m->uid-1,m->uid,candidate);
+  }
+  // Matching alone is insufficient: Host independently checks current
+  // D3D9 backbuffer identity, viewport, blend/Z state and display format
+  // before StretchRect submits one real nonblocking D3D9 color copy.
+  if(candidate.serial<=8u||candidate.serial%128u==0u||!matched||!copied)
+   std::fprintf(logFile,
+    "LDGF_C03_PREHUD_COLOR schema=1 device=%u host_generation=%u candidate_uid=%u serial=%llu producer_epoch=%u width=%u height=%u format=%u draw_kind=%u stage_serial_matched=%u d3d9_before_draw_copy_queued=%u native_gpu_proven=0 first_ui_semantics_verified=0 final_tonemap_verified=0 independent_overlay_verified=0 layer_window_verified=0 sdk_dispatch=0 generated_present=0\n",
+    s->id,s->generation,m->uid,
+    static_cast<unsigned long long>(candidate.serial),
+    candidate.epoch,candidate.width,candidate.height,
+    candidate.format,candidate.drawKind,unsigned(matched),unsigned(copied));
+  return;
+ }
  if(m->type==ldgf_bridge::F7EngineCameraType){
   ldgf_bridge::F7EngineCameraWitness native{};
   if(!ldgf_bridge::f7Camera(m->data,m->bytes,native)||
