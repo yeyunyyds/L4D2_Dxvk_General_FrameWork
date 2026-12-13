@@ -2248,7 +2248,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
        unsigned(observed.finalDisplayColorCopied),
        unsigned(observed.originalPresentSucceeded),unsigned(matches),
        s->f7PreHud->kept(),unsigned(pair));
+     if(f7DisplayResidualPilot&&observed.originalPresentSucceeded&&
+        matches&&!s->f7DisplayGpuDisabled)
+      c03StartResidual(*s,e->device,observed);
     }
+    if(f7DisplayResidualPilot)c03ServiceResidual(*s,e->device);
    }
 #endif
    if(entry.slot!=UINT32_MAX){
