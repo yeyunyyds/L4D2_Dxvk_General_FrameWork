@@ -21,12 +21,17 @@ function Run([string]$command,[string[]]$options){
 }
 function NativeCompile([string]$source,[string]$object,[string[]]$includes,
                        [string[]]$definitions=@()){
- $args=@('/nologo','/c','/EHsc','/std:c++17','/MT','/O2','/DNOMINMAX',
-         '/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR')
- $args+=$definitions
- foreach($include in $includes){$args+=('/I'+$include)}
- $args+=('/Fo'+(Join-Path $out $object),$source)
- Run 'cl.exe' $args
+ $compilerArgs=@('/nologo','/c','/EHsc','/std:c++17','/MT','/O2','/DNOMINMAX',
+                 '/D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR')
+ $compilerArgs+=$definitions
+ foreach($include in $includes){$compilerArgs+=('/I'+$include)}
+ $compilerArgs+=('/Fo'+(Join-Path $out $object))
+ $compilerArgs+=($source)
+ if($compilerArgs.Count -lt 9 -or !(Test-Path $source)){
+   throw "Invalid native compilation source or args for $object : $source"
+ }
+ Write-Host "NATIVE_COMPILE source=$source args=$($compilerArgs.Count)"
+ Run 'cl.exe' $compilerArgs
 }
 $fg=Join-Path $root "Runtime/FrameGeneration"
 $sdk=Join-Path $fg "Research/sdk-v1.1.4/sdk"
