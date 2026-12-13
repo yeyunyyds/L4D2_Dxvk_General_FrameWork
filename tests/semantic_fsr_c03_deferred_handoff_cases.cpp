@@ -23,6 +23,32 @@ int main(){
  assert(!retainShadow(gen,gen,epoch,epoch,serial,serial-1,true));
  assert(!retainShadow(gen,gen,epoch,epoch,0,serial,true));
  assert(!retainShadow(0,gen,epoch,epoch,serial,serial,true));
+ // The same Layer Acquire must cover BOTH native sources, not
+ // merely two unrelated tickets valid on their own.
+ ldgf_c03_deferred::WindowIdentity f7{},color{};
+ f7.hostGeneration=color.hostGeneration=7;
+ f7.epoch=color.epoch=19;
+ f7.serial=color.serial=65540;
+ f7.beforeUid=color.beforeUid=108;
+ f7.nativeFrame=color.nativeFrame=312;
+ f7.nativeAcquire=color.nativeAcquire=999;
+ f7.swapchain=color.swapchain=0x1234;
+ f7.exact=color.exact=true;
+ assert(ldgf_c03_deferred::sameWindow(f7,color));
+ color.nativeAcquire++;
+ assert(!ldgf_c03_deferred::sameWindow(f7,color));
+ color=f7;color.serial++;
+ assert(!ldgf_c03_deferred::sameWindow(f7,color));
+ color=f7;color.beforeUid++;
+ assert(!ldgf_c03_deferred::sameWindow(f7,color));
+ color=f7;color.epoch++;
+ assert(!ldgf_c03_deferred::sameWindow(f7,color));
+ color=f7;color.swapchain++;
+ assert(!ldgf_c03_deferred::sameWindow(f7,color));
+ color=f7;color.exact=false;
+ assert(!ldgf_c03_deferred::sameWindow(f7,color));
+ color=f7;color.nativeFrame=0;
+ assert(!ldgf_c03_deferred::sameWindow(f7,color));
  // Source duplication must be scoped by BOTH producer epoch and
  // Host generation. Old-epoch completions cannot escape after rollover.
  ldgf_c03_deferred::SourceWatermark watermark{};
