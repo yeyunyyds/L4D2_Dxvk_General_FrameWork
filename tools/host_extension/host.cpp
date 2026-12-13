@@ -746,6 +746,7 @@ bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool f7GpuOrderedPilot=false,f7PreHudPilot=false,f7ShadowPilot=false;
+bool f7ColorTicketPilot=false;
 bool f7DisplayResidualPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
@@ -2269,13 +2270,34 @@ void WINAPI onEvent(const ldb_host::Event* e){
      !s->f7AsyncGpu->beforePresent(s->generation,e->uid))
    std::fprintf(logFile,
     "LDGF_F7_ASYNC_GPU_REFUSED schema=1 stage=before_present device=%u uid=%u reason=missing_matching_stage sdk_dispatch=0\n",s->id,e->uid);
-  if(f7TicketPilot&&!s->f7StreamDisabled&&s->f7AsyncGpu){
+  // One Layer query for this real source BeforePresent, shared by F7
+  // depth/motion and C03 colors; never invent a second acquisition from
+  // numeric Host UID or by querying again after original Present.
+  const bool f7DepthTicket=f7TicketPilot&&!s->f7StreamDisabled&&s->f7AsyncGpu;
+  const bool c03ColorTicket=f7ColorTicketPilot&&f7SourceBefore&&s->f7PreHud;
+  if(f7DepthTicket||c03ColorTicket){
    const auto live=ldgf_f7_stream_host::native(e->device);
    ldgf_asteria_v2::Ticket ticket{};
    const bool exact=s->ticketObserver.queryExact(
      reinterpret_cast<uintptr_t>(live.device),ticket);
-   s->f7AsyncGpu->attachObservedTicket(
+   if(f7DepthTicket)s->f7AsyncGpu->attachObservedTicket(
      s->generation,e->uid,ticket,s->ticketObserver.reason,exact);
+   if(c03ColorTicket){
+    ldgf_c03_prehud::Receipt source{};
+    const bool bound=s->f7PreHud->attachNativeTicket(
+       s->generation,e->uid,ticket,exact,&source);
+    if(bound||e->uid<=8u||e->uid%128u==0u)
+     std::fprintf(logFile,
+      "LDGF_C03_COLOR_TICKET schema=1 device=%u generation=%u epoch=%u serial=%llu before_uid=%u alpha_uid=%u native_ticket_exact=%u same_source_color=%u native_swapchain=%llu native_generation=%llu native_frame=%llu native_acquire=%llu image_index=%u before_present_unreturned=1 native_submit=0 generated_present=0\n",
+      s->id,s->generation,source.epoch,
+      static_cast<unsigned long long>(source.serial),
+      e->uid,source.candidateUid,unsigned(exact),unsigned(bound),
+      static_cast<unsigned long long>(bound?ticket.swapchain:0ull),
+      static_cast<unsigned long long>(bound?ticket.generation:0ull),
+      static_cast<unsigned long long>(bound?ticket.frame:0ull),
+      static_cast<unsigned long long>(bound?ticket.acquireId:0ull),
+      bound?ticket.imageIndex:UINT32_MAX);
+   }
   }
   // C03 evidence-only: a pre-Present GPU fence can complete even when
   // the AfterPresent-only capture state machine never observed it.
@@ -3377,6 +3399,8 @@ bool openLog(){
     requestedF7StreamConvertPilot(L"F7GpuOrderedFast");
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
+ f7ColorTicketPilot=f7PreHudPilot&&
+    requestedF7StreamConvertPilot(L"F7C03TicketBind");
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
  f7ShadowPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7ShadowDraw");
@@ -3405,6 +3429,9 @@ bool openLog(){
  std::fprintf(logFile,
     "LDGF_C03_GPU_ORDERED_CONFIG schema=1 enabled=%u same_queue_only=1 source_copy_fence_not_required=1 explicit_transfer_to_compute_barrier=1 private_gpu_only=1 native_present=0 sdk_dispatch=0\n",
     unsigned(f7GpuOrderedPilot));
+ std::fprintf(logFile,
+   "LDGF_C03_COLOR_TICKET_CONFIG schema=1 enabled=%u source_before_present_only=1 exact_requery_required=1 native_submission=0 generated_present=0\n",
+   unsigned(f7ColorTicketPilot));
  std::fprintf(logFile,
    "LDGF_C03_PREHUD_CONFIG schema=1 enabled=%u source_serial_required=1 host_d3d9_stretchrect=1 format=display_candidate boundary_certified=0 ui_certified=0 native_present=0 sdk_dispatch=0\n",
    unsigned(f7PreHudPilot));
