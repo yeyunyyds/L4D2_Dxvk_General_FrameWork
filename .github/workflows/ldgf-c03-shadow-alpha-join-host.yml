@@ -206,6 +206,10 @@ jobs:
             pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.cpp
           grep -q 'AsteriaQueryFrameInputConsumerExactV2' \
             pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.def
+          if grep -Eq '@[0-9]+' pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.def; then
+            echo 'FAIL CLOSED: pinned x64 Layer exports still use Win32 stdcall symbol decorations' >&2
+            exit 1
+          fi
           grep -q 'ASTERIA_FG_CONSUMER_EXACT_API_V2 2u' \
             pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h
           echo 'LDGF_C03_PINNED_LAYER_EXACT_CONSUMER_ABI_PASS patch_apply=1 mirror_compile=1 generated_present=0'
@@ -236,8 +240,18 @@ jobs:
           Push-Location pinned-asteria/Runtime/FrameGeneration/Layer
           & cl /nologo /Zs /std:c++17 /EHsc /DNOMINMAX /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR /I ThirdParty\Vulkan-Headers\include /I ..\..\sdk\json /I ..\Port\include /I ..\Port\sources /I ..\Research\sdk-v1.1.4\sdk\include AsteriaFrameGenerationLayer.cpp
           if($LASTEXITCODE -ne 0){throw 'Pinned Asteria Layer C++ native compile failed'}
+          # A real x64 OBJ is stronger proof than parser-only /Zs.
+          # No FFX/Presenter link, no DLL install or runtime claim.
+          & cl /nologo /c /std:c++17 /EHsc /O2 /DNOMINMAX /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR /I ThirdParty\Vulkan-Headers\include /I ..\..\sdk\json /I ..\Port\include /I ..\Port\sources /I ..\Research\sdk-v1.1.4\sdk\include AsteriaFrameGenerationLayer.cpp
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria real x64 translation unit codegen failed'}
+          $symbols=(& dumpbin /nologo /symbols AsteriaFrameGenerationLayer.obj | Out-String)
+          if($LASTEXITCODE -ne 0 -or !$symbols.Contains('AsteriaQueryFrameInputConsumerExactV2') -or !$symbols.Contains('LayerGetInstanceProcAddr')){
+            throw 'Pinned Asteria x64 OBJ missing real exact consumer/loader symbol'
+          }
+          & lib /nologo /def:AsteriaFrameGenerationLayer.def /machine:x64 /out:AsteriaFrameGenerationLayerNativeExports.lib
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 exports DEF cannot produce an import library'}
           Pop-Location
-          Write-Host 'LDGF_C03_EXACT_LAYER_NATIVE_SOURCE_PASS msvc_win64=1 link=0 game=0 generated_present=0'
+          Write-Host 'LDGF_C03_EXACT_LAYER_NATIVE_SOURCE_PASS msvc_win64=1 real_obj=1 x64_exports=1 ffx_link=0 game=0 generated_present=0'
 
   native-vulkan-lease:
     # Use exactly one Lavapipe + validation-layer proof per C03 M
