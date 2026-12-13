@@ -12,6 +12,7 @@
 #include "../../integration/host_extension/f7_prehud_witness.h"
 #include "fsr_c03_blackwhite_contract.h"
 #include "fsr_c03_shadow_draw_core.h"
+#include "fsr_c03_shadow_mutation_gate.h"
 #include <cstddef>
 #include <windows.h>
 #include <d3d9.h>
@@ -62,6 +63,8 @@ class Capture {
  std::array<Frame,Slots> entries_{};
  std::uint32_t active_=UINT32_MAX;
  std::uint64_t lastSerial_=0;
+ ldgf_c03_shadow_mutation::Guard mutations_{};
+ std::uint64_t mutationRefusals_=0;
  bool disabled_=false;
  static void release(Frame& f)noexcept{
   if(f.black)f.black->Release();
@@ -69,6 +72,7 @@ class Capture {
   f={};
  }
  void reject(Frame& f)noexcept{
+  mutations_.close();
   // A normal unsupported HUD draw MUST NOT permanently consume one
   // of three native source slots. Only an outstanding Vulkan consumer
   // is quarantined; ordinary failures release their private COM RTs.
@@ -156,6 +160,23 @@ public:
  }
  bool armed()const noexcept{return active_<Slots;}
  bool disabled()const noexcept{return disabled_;}
+ std::uint64_t mutationRefusals()const noexcept{return mutationRefusals_;}
+ ldgf_c03_shadow_mutation::Status mutationStatus()const noexcept{
+  return mutations_.status();
+ }
+ // Called only by observed ORIGINAL Host D3D9 methods. Never called for
+ // the private passes themselves (one shared TLS detour guard).
+ bool originalMutation(ldgf_c03_shadow_mutation::Reason reason)noexcept{
+  if(active_>=Slots||disabled_)return false;
+  const auto& frame=entries_[active_];
+  if(frame.thread!=GetCurrentThreadId())return false;
+  if(mutations_.observe(reason)){
+   ++mutationRefusals_;
+   reject(entries_[active_]); // frees only unowned native shadow RTs
+   return true;
+  }
+  return false;
+ }
  bool idle()const noexcept{
   if(active_<Slots)return false;
   for(const auto& f:entries_)if(f.gpuReaders)return false;
@@ -163,6 +184,7 @@ public:
  }
  void stop(bool liveDevice)noexcept{
   active_=UINT32_MAX;disabled_=true;
+  mutations_.reset();
   for(auto& f:entries_){
    if(liveDevice&&!f.gpuReaders)release(f);
    else f.stage=Stage::Quarantined;
@@ -197,7 +219,9 @@ public:
   f.receipt.format=witness.format;
   f.receipt.originalHash=f.receipt.blackHash=
     f.receipt.whiteHash=1469598103934665603ull;
-  lastSerial_=witness.serial;active_=free;device_=d;return true;
+  lastSerial_=witness.serial;active_=free;device_=d;
+  mutations_.arm(generation,witness.serial);
+  return true;
  }
  template<class Draw>
  HRESULT perform(IDirect3DDevice9* d,std::uint32_t kind,
@@ -207,6 +231,7 @@ public:
    return original();
   Frame& f=entries_[active_];
   if((f.stage!=Stage::Armed&&f.stage!=Stage::Recording)||
+     !mutations_.canSeal()||
      f.thread!=GetCurrentThreadId()||
      f.receipt.originalDraws>=MaxTailDraws){
    reject(f);return original();
@@ -270,7 +295,7 @@ public:
   Frame& f=entries_[active_];
   const Receipt& r=f.receipt;
   const bool okay=sourceBeforePresentAccepted&&
-      f.stage==Stage::Recording&&
+      mutations_.canSeal()&&f.stage==Stage::Recording&&
       r.generation==generation&&uid>r.candidateUid&&
       r.originalDraws&&r.originalDraws==r.blackDraws&&
       r.originalDraws==r.whiteDraws&&
@@ -278,7 +303,9 @@ public:
       r.originalHash==r.whiteHash&&f.black&&f.white;
   if(!okay){reject(f);return false;}
   f.receipt.presentUid=uid;
-  f.stage=Stage::AwaitPresent;active_=UINT32_MAX;return true;
+  f.stage=Stage::AwaitPresent;active_=UINT32_MAX;
+  mutations_.close();
+  return true;
  }
  Receipt afterPresent(std::uint32_t generation,
                       std::uint32_t uid,bool succeeded)noexcept{
