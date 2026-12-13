@@ -139,9 +139,43 @@ int main(){
    throw std::runtime_error("Asteria native exclusive clone allocation missing");
   if(owner.stage()!=Stage::Allocated||owner.depthImage()||owner.motionImage())
    throw std::runtime_error("Asteria source lease acquired before GPU copy");
-  d.begin();owner.record(d.cmd);owner.submitted(42);
-  d.submit();  // Test GPU completion, not a production blocking path.
+  d.begin();owner.record(d.cmd);
+  VkFenceCreateInfo unsignaled{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  VkFence copyFence{};
+  vkcheck(vkCreateFence(d.device,&unsignaled,nullptr,&copyFence),
+          "real source clone submit fence");
+  // An arbitrary serial, a null fence or a pre-signaled unrelated fence
+  // MUST NEVER turn a private copy into a Present-readable source.
+  bool falseFenceRejected=false;
+  try{owner.submitted(d.device,VK_NULL_HANDLE,42);}
+  catch(const std::exception&){falseFenceRejected=true;}
+  if(!falseFenceRejected)
+   throw std::runtime_error("Asteria clone admitted null copy fence");
+  VkFenceCreateInfo signaled{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  signaled.flags=VK_FENCE_CREATE_SIGNALED_BIT;
+  VkFence staleFence{};
+  vkcheck(vkCreateFence(d.device,&signaled,nullptr,&staleFence),
+          "already signaled unrelated fence");
+  falseFenceRejected=false;
+  try{owner.submitted(d.device,staleFence,42);}
+  catch(const std::exception&){falseFenceRejected=true;}
+  vkDestroyFence(d.device,staleFence,nullptr);
+  if(!falseFenceRejected)
+   throw std::runtime_error("Asteria clone accepted pre-signaled false GPU proof");
+  owner.submitted(d.device,copyFence,42);
+  if(owner.completed(42)||owner.gpuCopyFenceVerified()||
+     owner.depthImage()||owner.motionImage())
+   throw std::runtime_error("Asteria clone admitted GPU copy before queue submit");
+  vkcheck(vkEndCommandBuffer(d.cmd),"source clone end commands");
+  VkSubmitInfo copySubmit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  copySubmit.commandBufferCount=1;copySubmit.pCommandBuffers=&d.cmd;
+  vkcheck(vkQueueSubmit(d.queue,1,&copySubmit,copyFence),
+          "real Asteria source clone VkQueueSubmit");
+  // Fixture-only wait; production must poll with vkGetFenceStatus.
+  vkcheck(vkWaitForFences(d.device,1,&copyFence,VK_TRUE,5000000000ULL),
+          "real source copy VkFence");
   if(owner.completed(41)||!owner.completed(42)||
+     !owner.gpuCopyFenceVerified()||
      !owner.depthImage()||!owner.motionImage()||
      owner.depthImage()==sd.image||owner.motionImage()==sm.image)
     throw std::runtime_error("Asteria source lease fence or separate owners invalid");
@@ -250,6 +284,7 @@ int main(){
      owner.depthImage()||owner.motionImage())
     throw std::runtime_error("Asteria source GPU image retired unsafely");
   vkDestroyFence(d.device,lastUse,nullptr);
+  vkDestroyFence(d.device,copyFence,nullptr);
   // Sources may share one converter owner; mismatched generations/queues,
   // false producer completion and image aliasing must be refused.
   const auto negative=[&](Source a,Source b){
@@ -299,10 +334,24 @@ int main(){
    if(realImageCreates!=countBefore+2||
       !ownerCross.nativeQueueTopologyBound())
     throw std::runtime_error("Asteria real CONCURRENT VkImages missing");
-   d.begin();ownerCross.record(d.cmd);ownerCross.submitted(43);
-   d.submit();
-   if(!ownerCross.completed(43)||!ownerCross.retire())
+   VkFence crossFence{};
+   vkcheck(vkCreateFence(d.device,&unsignaled,nullptr,&crossFence),
+           "concurrent-family real copy fence");
+   d.begin();ownerCross.record(d.cmd);
+   ownerCross.submitted(d.device,crossFence,43);
+   if(ownerCross.completed(43))
+    throw std::runtime_error("cross-family clone falsely ready before submit");
+   vkcheck(vkEndCommandBuffer(d.cmd),"concurrent-family end commands");
+   VkSubmitInfo crossSubmit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   crossSubmit.commandBufferCount=1;crossSubmit.pCommandBuffers=&d.cmd;
+   vkcheck(vkQueueSubmit(d.queue,1,&crossSubmit,crossFence),
+           "concurrent-family VkQueueSubmit");
+   vkcheck(vkWaitForFences(d.device,1,&crossFence,VK_TRUE,5000000000ULL),
+           "concurrent-family VkFence");
+   if(!ownerCross.completed(43)||!ownerCross.gpuCopyFenceVerified()||
+      !ownerCross.retire())
     throw std::runtime_error("Asteria cross-family clone not fenced/retired");
+   vkDestroyFence(d.device,crossFence,nullptr);
   }
   if(validationErrors.load())
    throw std::runtime_error("Asteria source copy Vulkan validation errors");
@@ -312,6 +361,9 @@ int main(){
     <<" owned_destinations_shader_read_only=1"
     <<" presenter_lease_guard=1"
     <<" native_provider_mock_submit_and_release=1 final_gpu_read_fenced=1 wrong_lease_rejected=1"
+    <<" native_copy_fence_verified=1"
+    <<" pre_signaled_false_fence_rejected=1"
+    <<" native_concurrent_family_copy_tested="<<unsigned(eligibleOther!=UINT32_MAX)
     <<" validation_errors=0 generated_present=0\n";
   return 0;
  }catch(const std::exception& e){
