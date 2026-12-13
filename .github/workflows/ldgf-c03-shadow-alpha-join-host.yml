@@ -209,9 +209,9 @@ jobs:
           grep -q 'ASTERIA_FG_CONSUMER_EXACT_API_V2 2u' \
             pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h
           echo 'LDGF_C03_PINNED_LAYER_EXACT_CONSUMER_ABI_PASS patch_apply=1 mirror_compile=1 generated_present=0'
-  layer-native-win32-syntax:
+  layer-native-win64-syntax:
     # Cross-repo ABI header parity is necessary but insufficient. Compile
-    # the ACTUAL patched Asteria Layer translation unit with MSVC x86,
+    # the ACTUAL patched Asteria Layer translation unit with MSVC x64,
     # without linking FFX or claiming a game/Vulkan runtime execution.
     needs: layer-exact-consumer-abi
     runs-on: windows-2022
@@ -226,7 +226,7 @@ jobs:
           persist-credentials: false
       - uses: ilammy/msvc-dev-cmd@v1
         with:
-          arch: x86
+          arch: x64
       - name: Compile pinned native Layer exact V2 source with MSVC
         shell: pwsh
         run: |
@@ -237,7 +237,7 @@ jobs:
           & cl /nologo /Zs /std:c++17 /EHsc /DNOMINMAX /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR /I ThirdParty\Vulkan-Headers\include /I ..\..\sdk\json /I ..\Port\include /I ..\Port\sources /I ..\Research\sdk-v1.1.4\sdk\include AsteriaFrameGenerationLayer.cpp
           if($LASTEXITCODE -ne 0){throw 'Pinned Asteria Layer C++ native compile failed'}
           Pop-Location
-          Write-Host 'LDGF_C03_EXACT_LAYER_NATIVE_SOURCE_PASS msvc_win32=1 link=0 game=0 generated_present=0'
+          Write-Host 'LDGF_C03_EXACT_LAYER_NATIVE_SOURCE_PASS msvc_win64=1 link=0 game=0 generated_present=0'
 
   native-vulkan-lease:
     # Use exactly one Lavapipe + validation-layer proof per C03 M
@@ -509,7 +509,7 @@ jobs:
 
   unified-research-bundle:
     name: Strict same-commit x86 F7 + x64 Host research archive
-    needs: [x86-producer-windows,host-real-process,native-vulkan-lease,layer-exact-consumer-abi,layer-native-win32-syntax]
+    needs: [x86-producer-windows,host-real-process,native-vulkan-lease,layer-exact-consumer-abi,layer-native-win64-syntax]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
