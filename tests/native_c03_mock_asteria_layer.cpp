@@ -8,6 +8,7 @@
 #include <windows.h>
 #include "../tools/host_extension/fsr_asteria_v2_provider.h"
 #include "../tools/host_extension/fsr_c03_consumer_family_gate.h"
+#include "../tools/host_extension/fsr_c03_exact_ticket_contract.h"
 #include <atomic>
 #include <cstdint>
 
