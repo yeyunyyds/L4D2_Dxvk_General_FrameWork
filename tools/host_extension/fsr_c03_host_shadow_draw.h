@@ -69,9 +69,11 @@ class Capture {
   f={};
  }
  void reject(Frame& f)noexcept{
-  f.stage=Stage::Rejected;
-  if(!f.gpuReaders){if(f.black){f.black->Release();f.black=nullptr;}
-   if(f.white){f.white->Release();f.white=nullptr;}}
+  // A normal unsupported HUD draw MUST NOT permanently consume one
+  // of three native source slots. Only an outstanding Vulkan consumer
+  // is quarantined; ordinary failures release their private COM RTs.
+  if(f.gpuReaders)f.stage=Stage::Quarantined;
+  else release(f);
   active_=UINT32_MAX;
  }
  static bool safeState(IDirect3DDevice9* d,
@@ -261,11 +263,13 @@ public:
   return gameResult;
  }
  bool beforePresent(IDirect3DDevice9* d,std::uint32_t generation,
-                    std::uint32_t uid)noexcept{
+                    std::uint32_t uid,
+                    bool sourceBeforePresentAccepted)noexcept{
   if(active_>=Slots||d!=device_)return false;
   Frame& f=entries_[active_];
   const Receipt& r=f.receipt;
-  const bool okay=f.stage==Stage::Recording&&
+  const bool okay=sourceBeforePresentAccepted&&
+      f.stage==Stage::Recording&&
       r.generation==generation&&uid>r.candidateUid&&
       r.originalDraws&&r.originalDraws==r.blackDraws&&
       r.originalDraws==r.whiteDraws&&
