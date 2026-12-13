@@ -47,6 +47,19 @@ int main(){
   assert(!capture.beforePresent(fake,1,13,true));
  }
  assert(capture.mutationRefusals()==7);
+ // The real x86 producer can restart a source epoch without the Host
+ // device being Reset. Reject same-epoch replay, admit fresh serial=1.
+ candidate.serial=8;candidate.epoch=2;
+ assert(!capture.arm(fake,1,10,11,candidate));
+ candidate.serial=1;candidate.epoch=3;
+ assert(capture.arm(fake,1,10,11,candidate));
+ assert(capture.originalMutation(Reason::Clear));
+ assert(!capture.armed());
+ assert(!capture.arm(fake,1,10,11,candidate));
+ candidate.serial=2;
+ assert(capture.arm(fake,1,10,11,candidate));
+ assert(capture.originalMutation(Reason::Clear));
+ assert(!capture.armed());
  capture.stop(false);
  assert(capture.disabled()&&!capture.armed());
  return 0;
