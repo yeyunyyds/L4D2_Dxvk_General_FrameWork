@@ -50,5 +50,13 @@ int main(){
  assert(assess(shadow,scene,n,original)==Decision::UnfencedSources);
  c=scene;c.serial=0;
  assert(assess(shadow,c,black,original)==Decision::MissingSource);
+ c=scene;c.originalPresentOk=false;
+ assert(assess(shadow,c,black,original)==Decision::MissingSource);
+ auto badNative=original;badNative.secondImage=badNative.firstImage;
+ assert(assess(shadow,scene,black,badNative)==Decision::AliasedImages);
+ badNative=original;badNative.bothGpuFencesComplete=false;
+ assert(assess(shadow,scene,black,badNative)==Decision::UnfencedSources);
+ badNative=original;badNative.width++;
+ assert(assess(shadow,scene,black,badNative)==Decision::ExtentOrFormatMismatch);
  return 0;
 }
