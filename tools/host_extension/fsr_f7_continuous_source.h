@@ -115,7 +115,8 @@ public:
  // This is NOT a certified UI classifier nor a completed GPU copy.
  // Only the FIRST candidate after the exact accepted Type8 may bind.
  bool preHudCandidate(std::uint32_t gen,std::uint32_t uid,
-                      const ldgf_bridge::F7PreHudWitness& f)noexcept{
+                      const ldgf_bridge::F7PreHudWitness& f,
+                      std::uint32_t* acceptedStageUid=nullptr)noexcept{
   if(!waiting_||before_||preHudSeen_||gen!=generation_||
      !pendingUid_||uid<=pendingUid_||
      f.version!=ldgf_bridge::F7PreHudVersion||
@@ -126,6 +127,7 @@ public:
      f.serial!=pending_.serial||f.width!=pending_.width||
      f.height!=pending_.height)return false;
   preHudSeen_=true;preHudUid_=uid;
+  if(acceptedStageUid)*acceptedStageUid=pendingUid_;
   return true;
  }
  bool before(std::uint32_t gen,std::uint32_t uid)noexcept {
