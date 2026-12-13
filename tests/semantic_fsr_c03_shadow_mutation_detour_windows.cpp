@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MIT
+// Real Windows x64 MinHook detour exercise against a SYNTHETIC public
+// D3D9-compatible vtable. No game, DXVK, or graphics device is needed.
+// Verifies six typed original trampolines, exact forwarding, observation,
+// self-replay suppression, and clean detach.
+#if defined(NDEBUG)
+#undef NDEBUG
+#endif
+#include "../tools/host_extension/fsr_c03_shadow_mutation_hooks.h"
+#include <cassert>
+#include <array>
+#include <cstdint>
+using namespace ldgf_c03_shadow_mutation;
+namespace {
+volatile LONG calls[10]{};
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubClear(
+ IDirect3DDevice9* d,DWORD count,const D3DRECT* rect,DWORD flags,
+ D3DCOLOR color,float z,DWORD stencil)noexcept{
+ (void)d;(void)rect;(void)color;(void)z;(void)stencil;
+ InterlockedIncrement(&calls[0]);
+ return count==11u&&flags==D3DCLEAR_TARGET?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubStretch(
+ IDirect3DDevice9* d,IDirect3DSurface9* a,const RECT* b,
+ IDirect3DSurface9* c,const RECT* e,D3DTEXTUREFILTERTYPE filter)noexcept{
+ (void)d;(void)a;(void)b;(void)c;(void)e;
+ InterlockedIncrement(&calls[1]);
+ return filter==D3DTEXF_NONE?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubFill(
+ IDirect3DDevice9* d,IDirect3DSurface9* a,const RECT* b,
+ D3DCOLOR color)noexcept{
+ (void)d;(void)a;(void)b;
+ InterlockedIncrement(&calls[2]);
+ return color==0x11223344u?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubTarget(
+ IDirect3DDevice9* d,DWORD index,IDirect3DSurface9* rt)noexcept{
+ (void)d;(void)rt;
+ InterlockedIncrement(&calls[3]);
+ return index==2u?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubViewport(
+ IDirect3DDevice9* d,const D3DVIEWPORT9* vp)noexcept{
+ (void)d;
+ InterlockedIncrement(&calls[4]);
+ return vp&&vp->Width==128u?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubDepth(
+ IDirect3DDevice9* d,IDirect3DSurface9* rt)noexcept{
+ (void)d;
+ InterlockedIncrement(&calls[5]);
+ return rt?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubDraw(
+ IDirect3DDevice9* d,D3DPRIMITIVETYPE type,UINT start,UINT count)noexcept{
+ (void)d;
+ InterlockedIncrement(&calls[6]);
+ return type==D3DPT_TRIANGLELIST&&start==101&&count==42?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubIndexed(
+ IDirect3DDevice9* d,D3DPRIMITIVETYPE type,INT base,
+ UINT min,UINT count,UINT first,UINT primitive)noexcept{
+ (void)d;(void)min;(void)count;(void)first;
+ InterlockedIncrement(&calls[7]);
+ return type==D3DPT_TRIANGLELIST&&base==-2&&primitive==13?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubUp(
+ IDirect3DDevice9* d,D3DPRIMITIVETYPE type,UINT count,
+ const void* ptr,UINT stride)noexcept{
+ (void)d;(void)ptr;
+ InterlockedIncrement(&calls[8]);
+ return type==D3DPT_POINTLIST&&count==17&&stride==16?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubIndexedUp(
+ IDirect3DDevice9* d,D3DPRIMITIVETYPE type,UINT min,UINT count,
+ UINT primitives,const void* indices,D3DFORMAT format,
+ const void* ptr,UINT stride)noexcept{
+ (void)d;(void)min;(void)count;(void)indices;(void)ptr;
+ InterlockedIncrement(&calls[9]);
+ return type==D3DPT_TRIANGLELIST&&primitives==3&&
+     format==D3DFMT_INDEX16&&stride==32?S_OK:E_FAIL;
+}
+struct Fake {
+ void** vtable=nullptr;
+ std::array<void*,119> methods{};
+ Fake(){
+  methods[43]=reinterpret_cast<void*>(&stubClear);
+  methods[34]=reinterpret_cast<void*>(&stubStretch);
+  methods[35]=reinterpret_cast<void*>(&stubFill);
+  methods[37]=reinterpret_cast<void*>(&stubTarget);
+  methods[47]=reinterpret_cast<void*>(&stubViewport);
+  methods[39]=reinterpret_cast<void*>(&stubDepth);
+  methods[81]=reinterpret_cast<void*>(&stubDraw);
+  methods[82]=reinterpret_cast<void*>(&stubIndexed);
+  methods[83]=reinterpret_cast<void*>(&stubUp);
+  methods[84]=reinterpret_cast<void*>(&stubIndexedUp);
+  vtable=methods.data();
+ }
+ IDirect3DDevice9* device()noexcept{
+  return reinterpret_cast<IDirect3DDevice9*>(this);
+ }
+};
+HRESULT invoke(Fake& obj,unsigned index){
+ auto* d=obj.device();
+ switch(index){
+ case 0:return reinterpret_cast<ClearFn>(obj.methods[43])(
+      d,11,nullptr,D3DCLEAR_TARGET,0x11223344u,1.f,0);
+ case 1:return reinterpret_cast<StretchFn>(obj.methods[34])(
+      d,nullptr,nullptr,nullptr,nullptr,D3DTEXF_NONE);
+ case 2:return reinterpret_cast<FillFn>(obj.methods[35])(
+      d,nullptr,nullptr,0x11223344u);
+ case 3:return reinterpret_cast<SetTargetFn>(obj.methods[37])(
+      d,2,nullptr);
+ case 4:{
+  D3DVIEWPORT9 vp{0,0,128,96,0.f,1.f};
+  return reinterpret_cast<SetViewFn>(obj.methods[47])(d,&vp);
+ }
+ default:return reinterpret_cast<SetDepthFn>(obj.methods[39])(
+    d,reinterpret_cast<IDirect3DSurface9*>(1));
+ }
+}
+}
+int main(){
+ Fake mock{};
+ auto* d=mock.device();
+ ldgf_c03_host_shadow::Capture source;
+ assert(ldgf_c03_host_shadow::Hook::get().install(d,&source));
+ auto& mutations=MutatorHooks::get();
+ assert(mutations.install(d,&source));
+ ldgf_bridge::F7PreHudWitness w{};
+ w.epoch=7;w.serial=100;w.width=128;w.height=96;
+ w.thread=GetCurrentThreadId();w.format=ldgf_bridge::F7BGRA8;
+ for(unsigned i=0;i<6;++i){
+  ++w.serial;
+  assert(source.arm(d,3,11,12,w));
+  const LONG before=calls[i];
+  assert(SUCCEEDED(invoke(mock,i)));
+  assert(calls[i]==before+1); // exactly ONE actual original mutator
+  assert(!source.armed()); // whole black/white replay rejected
+  assert(source.mutationRefusals()==i+1);
+  assert(source.mutationStatus().refused==1);
+ }
+ ++w.serial;
+ assert(source.arm(d,3,11,12,w));
+ ldgf_c03_host_shadow::g_shadowReentrant=true;
+ const auto old=calls[4];
+ assert(SUCCEEDED(invoke(mock,4)));
+ assert(calls[4]==old+1);
+ assert(source.armed()); // private RT state changes are excluded
+ ldgf_c03_host_shadow::g_shadowReentrant=false;
+ assert(SUCCEEDED(invoke(mock,4)));
+ assert(!source.armed());
+ assert(source.mutationRefusals()==7);
+ mutations.detach(d);
+ ldgf_c03_host_shadow::Hook::get().detach(d);
+ ++w.serial;
+ assert(source.arm(d,3,11,12,w));
+ const LONG pre=calls[0];
+ assert(SUCCEEDED(invoke(mock,0)));
+ assert(calls[0]==pre+1); // detours actually removed
+ assert(source.armed()); // no callback after detach
+ source.stop(true);
+ assert(source.idle()&&source.disabled());
+ return 0;
+}

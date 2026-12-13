@@ -1,0 +1,261 @@
+name: LDGF C03 native Host black-white shadow draw non-Draw mutation safety
+on:
+  push:
+    branches: [research/ldgf-c03-shadow-mutation-guard-s]
+    paths:
+      - 'tools/host_extension/host.cpp'
+      - 'tools/host_extension/fsr_c03_shadow_mutation_gate.h'
+      - 'tools/host_extension/fsr_c03_shadow_mutation_hooks.h'
+      - 'tests/semantic_fsr_c03_shadow_mutation_cases.cpp'
+      - 'tests/semantic_fsr_c03_shadow_mutation_detour_windows.cpp'
+      - 'tools/host_extension/fsr_c03_shadow_alpha_host.h'
+      - 'tools/host_extension/fsr_c03_shadow_join_contract.h'
+      - 'tests/semantic_fsr_c03_shadow_join_cases.cpp'
+      - 'tests/semantic_fsr_c03_shadow_alpha_host_cases.cpp'
+      - 'tools/fsr_c03_blackwhite_native_vulkan_smoke.cpp'
+      - 'tools/host_extension/fsr_c03_host_shadow_draw.h'
+      - 'tools/host_extension/fsr_c03_shadow_draw_core.h'
+      - 'tests/semantic_fsr_c03_host_shadow_native_cases.cpp'
+      - 'tests/semantic_fsr_c03_host_shadow_order_cases.cpp'
+      - 'tools/host_extension/fsr_c03_display_gpu.h'
+      - 'tools/host_extension/fsr_c03_display_gpu_host.h'
+      - 'tools/host_extension/fsr_gpu_snapshot.h'
+      - 'shaders/fsr_c03_display_residual.comp'
+      - 'shaders/fsr_c03_dual_background_alpha.comp'
+      - 'tools/host_extension/fsr_c03_blackwhite_gpu.h'
+      - 'tools/host_extension/fsr_c03_blackwhite_contract.h'
+      - 'tests/semantic_fsr_c03_blackwhite_native_cases.cpp'
+      - 'tests/semantic_fsr_c03_blackwhite_contract_cases.cpp'
+      - 'scripts/embed_c03_display_spv.py'
+      - 'tools/host_extension/fsr_c03_prehud_color.h'
+      - 'tools/host_extension/fsr_c03_dual_color_contract.h'
+      - 'integration/host_extension/f7_prehud_witness.h'
+      - 'tools/host_extension/fsr_f7_continuous_source.h'
+      - 'tools/host_extension/fsr_c03_lease_retire_contract.h'
+      - 'tools/host_extension/fsr_f7_async_gpu_capture.h'
+      - 'tools/host_extension/fsr_f7_continuous_source.h'
+      - 'integration/host_extension/f7_stage_witness.h'
+      - 'tools/f7_stage/f7_camera_claim.h'
+      - 'tools/host_extension/fsr_f7_async_gpu_capture.h'
+      - 'tools/host_extension/fsr_c03_private_convert_contract.h'
+      - 'tools/host_extension/fsr_c03_gpu_ordered_contract.h'
+      - 'tools/host_extension/fsr_gpu_snapshot.h'
+      - 'tools/host_extension/fsr_f7_stream_converter.h'
+      - 'tools/host_extension/hostplugin.ini'
+      - 'tools/host_extension/fsr_f7_early_fence_contract.h'
+      - 'tools/host_extension/fsr_c03_exact_ticket_contract.h'
+      - 'tools/host_extension/fsr_c01_ticket_observer.h'
+      - 'tools/host_extension/fsr_f7_camera_push_contract.h'
+      - 'tools/host_extension/fsr_f7_stream_converter_host.h'
+      - 'tools/host_extension/CMakeLists.txt'
+      - 'tests/semantic_fsr_f7_early_fence_cases.cpp'
+      - 'tests/semantic_fsr_c03_exact_ticket_cases.cpp'
+      - 'tests/semantic_fsr_c03_private_convert_cases.cpp'
+      - 'tests/semantic_fsr_c03_gpu_ordered_cases.cpp'
+      - 'tests/semantic_fsr_c03_lease_retirement_cases.cpp'
+      - 'tests/semantic_fsr_c03_prehud_cases.cpp'
+      - 'tests/semantic_fsr_c03_dual_color_cases.cpp'
+      - 'tests/semantic_fsr_f7_camera_claim_cases.cpp'
+      - 'tests/semantic_fsr_f7_continuous_source_cases.cpp'
+      - 'tests/semantic_fsr_f7_camera_push_cases.cpp'
+      - '.github/workflows/ldgf-c03-shadow-mutation-host.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  portable-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run both strict source/identity gates
+        run: |
+          set -euo pipefail
+          for name in early_fence camera_push; do
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+              "tests/semantic_fsr_f7_${name}_cases.cpp" -o "/tmp/ldgf-${name}"
+            "/tmp/ldgf-${name}"
+          done
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_exact_ticket_cases.cpp \
+            -o /tmp/ldgf-c03-exact-ticket
+          /tmp/ldgf-c03-exact-ticket
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_private_convert_cases.cpp \
+            -o /tmp/ldgf-c03-private
+          /tmp/ldgf-c03-private
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_gpu_ordered_cases.cpp -o /tmp/ldgf-c03-gpu-ordered
+          /tmp/ldgf-c03-gpu-ordered
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_lease_retirement_cases.cpp \
+            -o /tmp/ldgf-c03-lease-retire
+          /tmp/ldgf-c03-lease-retire
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_prehud_cases.cpp \
+            -o /tmp/ldgf-c03-prehud
+          /tmp/ldgf-c03-prehud
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_dual_color_cases.cpp \
+            -o /tmp/ldgf-c03-dual
+          /tmp/ldgf-c03-dual
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_blackwhite_contract_cases.cpp \
+            -o /tmp/ldgf-c03-blackwhite
+          /tmp/ldgf-c03-blackwhite
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_blend_audit_cases.cpp \
+            -o /tmp/ldgf-c03-blackwhite-tail
+          /tmp/ldgf-c03-blackwhite-tail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_host_shadow_order_cases.cpp \
+            -o /tmp/ldgf-c03-host-shadow-order
+          /tmp/ldgf-c03-host-shadow-order
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_shadow_mutation_cases.cpp \
+            -o /tmp/ldgf-c03-shadow-mutation
+          /tmp/ldgf-c03-shadow-mutation
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+             tests/semantic_fsr_c03_shadow_join_cases.cpp \
+             -o /tmp/ldgf-c03-source-join
+          /tmp/ldgf-c03-source-join
+          for test in camera_claim continuous_source; do
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+              "tests/semantic_fsr_f7_${test}_cases.cpp" -o "/tmp/ldgf-${test}"
+            "/tmp/ldgf-${test}"
+          done
+          python3 tools/offline/c03/test_eligibility.py -v
+  embed-validated-display-shader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and validate same C03 display residual shader
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y glslang-tools spirv-tools
+          mkdir -p build/c03-display-spv
+          glslangValidator -V -S comp shaders/fsr_c03_display_residual.comp -o build/c03-display-spv/display.spv
+          spirv-val build/c03-display-spv/display.spv
+          python3 scripts/embed_c03_display_spv.py --input build/c03-display-spv/display.spv --output build/c03-display-spv/host_c03_display_spirv.h
+          glslangValidator -V -S comp shaders/fsr_c03_dual_background_alpha.comp -o build/c03-display-spv/alpha.spv
+          spirv-val build/c03-display-spv/alpha.spv
+          python3 scripts/embed_c03_display_spv.py --input build/c03-display-spv/alpha.spv --output build/c03-display-spv/host_c03_blackwhite_spirv.h --symbol hostC03BlackwhiteSpirv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C03-Display-Validated-SPIRV-Header
+          path: |
+            build/c03-display-spv/host_c03_display_spirv.h
+            build/c03-display-spv/host_c03_blackwhite_spirv.h
+          if-no-files-found: error
+  host-native-windows-x64:
+    needs: [portable-gates,embed-validated-display-shader]
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+      - name: Reuse pinned Host depth/shader build inputs
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned private scene compositor SPIR-V header
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48922176308
+          name: f7-private-compositor-shader-header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Use exact validated C03 GPU shader in the native Host
+        uses: actions/download-artifact@v4
+        with:
+          name: LDGF-C03-Display-Validated-SPIRV-Header
+          path: build/host-deps
+      - name: Generate native Host includes using pinned shader inputs
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - name: Compile real x64 Host plus C03 camera and early-fence unit targets
+        shell: pwsh
+        run: |
+          cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
+          if($LASTEXITCODE -ne 0){throw 'C03 Host configure failed'}
+          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension host_extension_test f7_camera_push_test f7_early_fence_test f7_exact_ticket_test f7_private_early_test f7_gpu_ordered_test f7_continuous_source_test f7_c03_lease_retire_test f7_c03_prehud_test f7_c03_dual_color_test f7_c03_blackwhite_native_test f7_c03_blackwhite_contract_test f7_c03_shadow_native_test f7_c03_shadow_join_test f7_c03_shadow_alpha_host_test f7_c03_shadow_mutation_detour_test --parallel
+          if($LASTEXITCODE -ne 0){throw 'C03 real x64 Host compile failed'}
+          & build/c03-integrated-x64/Release/f7_camera_push_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 rigid camera test failed'}
+          & build/c03-integrated-x64/Release/f7_early_fence_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 early fence test failed'}
+          & build/c03-integrated-x64/Release/f7_exact_ticket_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 exact Layer ticket test failed'}
+          & build/c03-integrated-x64/Release/f7_private_early_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 private pre-Present converter admission test failed'}
+          & build/c03-integrated-x64/Release/f7_gpu_ordered_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C03 GPU ordered semantic regression failed'}
+          & build/c03-integrated-x64/Release/f7_continuous_source_test.exe
+          if($LASTEXITCODE -ne 0){throw 'F7 65K+ source ledger regression failed'}
+          & build/c03-integrated-x64/Release/f7_c03_lease_retire_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Early converter lease retirement test failed'}
+          & build/c03-integrated-x64/Release/f7_c03_prehud_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Pre-HUD candidate source/UID test failed'}
+          & build/c03-integrated-x64/Release/f7_c03_dual_color_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Dual display-color chronology test failed'}
+          & build/c03-integrated-x64/Release/f7_c03_blackwhite_contract_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Strict black-white provenance test failed'}
+          & build/c03-integrated-x64/Release/f7_c03_blackwhite_native_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Native 3-slot Vulkan compositor source rejection failed'}
+          & build/c03-integrated-x64/Release/f7_c03_shadow_native_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Real Host shadow D3D9 Draw* class compile and reject test failed'}
+          & build/c03-integrated-x64/Release/f7_c03_shadow_join_test.exe
+          if($LASTEXITCODE -ne 0){throw 'F7 3-source exact UID+serial+Vulkan fence gate failed'}
+          & build/c03-integrated-x64/Release/f7_c03_shadow_alpha_host_test.exe
+          if($LASTEXITCODE -ne 0){throw 'F7 actual x64 Host triple-image adapter and alpha mask gate failed'}
+          & build/c03-integrated-x64/Release/f7_c03_shadow_mutation_detour_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Actual Windows x64 six non-Draw D3D9 MinHook mutator forwarding failed'}
+          Copy-Item tools/host_extension/hostplugin.ini build/c03-integrated-x64/Release/hostplugin.ini
+          Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7ContinuousWire=1'
+          Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7AsyncGpu=1'
+          Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7StreamConvert=1'
+          Add-Content build/c03-integrated-x64/Release/hostplugin.ini 'F7AsteriaObserveTicket=1'
+          $ini='build/c03-integrated-x64/Release/hostplugin.ini'
+          $settings=Get-Content $ini -Raw
+          if(-not $settings.Contains('F7EarlyConvert=0')){throw 'Missing default-off early converter key'}
+          $settings=$settings.Replace('F7EarlyConvert=0','F7EarlyConvert=1')
+          if(-not $settings.Contains('F7GpuOrderedFast=0')){throw 'Missing default-off GPU queued key'}
+          $settings=$settings.Replace('F7GpuOrderedFast=0','F7GpuOrderedFast=1')
+          if(-not $settings.Contains('F7DisplayResidual=0')){throw 'Missing default-off Vulkan residual key'}
+          $settings=$settings.Replace('F7DisplayResidual=0','F7DisplayResidual=1')
+          if(-not $settings.Contains('F7ShadowDraw=0')){throw 'Missing default-off native shadow Draw pilot'}
+          $settings=$settings.Replace('F7ShadowDraw=0','F7ShadowDraw=1')
+          if(-not $settings.Contains('F7ShadowAlphaJoin=0')){throw 'Missing default-off three-source alpha pilot'}
+          $settings=$settings.Replace('F7ShadowAlphaJoin=0','F7ShadowAlphaJoin=1')
+          if(-not $settings.Contains('F7PreHudCapture=0')){throw 'Missing default-off Host UI color key'}
+          $settings=$settings.Replace('F7PreHudCapture=0','F7PreHudCapture=1')
+          Set-Content $ini $settings -Encoding ascii
+          & build/c03-integrated-x64/Release/host_extension_test.exe (Resolve-Path build/c03-integrated-x64/Release/LDBHostExtension.dll).Path
+          if($LASTEXITCODE -ne 0){throw 'C03 x64 Host load/callback test failed'}
+          $log='build/c03-integrated-x64/Release/LDGFHost.log'
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_C03_SHADOW_ALPHA_JOIN_CONFIG schema=1 enabled=1' -Quiet)){
+            throw 'C03 Host 3 native source alpha preview opt-in not acknowledged'
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C03-ShadowMutationGuard-x64-COMPILE-PROOF-NOT-GAME
+          path: |
+            build/c03-integrated-x64/Release/LDBHostExtension.dll
+            build/c03-integrated-x64/Release/LDGFHost.log
+          if-no-files-found: error
