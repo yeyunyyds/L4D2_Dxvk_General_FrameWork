@@ -169,6 +169,7 @@ struct State {
  std::array<ldgf_f7_async_gpu::Receipt,ldgf_f7_async_gpu::Slots> loggedSources{};
  uint64_t f7StreamLastSubmittedSerial=0;
  bool f7StreamDisabled=false;
+ bool f7CloneUnavailable=false; // lack of live native Layer queue plan is clone-only
  ldgf_c01::TicketObserver ticketObserver{};
  ldgf_fsr_snapshot::Snapshot* f7PreviousGpuSnapshot=nullptr;
  ldgf_fsr_convert::Converter* f7SceneConverter=nullptr;
@@ -2617,14 +2618,41 @@ void WINAPI onEvent(const ldb_host::Event* e){
          output.previousSerial==item.sources.previous.serial&&
          output.epoch==item.sources.current.sourceEpoch&&
          output.generation==item.sources.current.generation;
-      if(f7ClonePilot&&converted){
+      if((f7ClonePilot&&!s->f7CloneUnavailable&&converted)||item.copying){
        if(!item.copying){
-        item.copying=s->f7StreamConverter->startClone(output,
-          &ldgf_f7_stream_host::queueLock,&ldgf_f7_stream_host::queueUnlock,live.dxvk.p);
-        if(!item.copying){s->f7StreamDisabled=true;break;}
-        continue;
+        // Private clone allocation must name the REAL Layer's device-
+        // scoped graphics and async queue families. This is not evidence
+        // of image content, a specific swapchain consumer, or a valid
+        // Asteria FFX submit. Missing Layer topology only disables C01
+        // cloning; ordinary F7 GPU motion conversion may still finish.
+        const auto& prior=item.sources.current;
+        const auto& ticket=prior.observedTicket;
+        const bool sameDevice=prior.exactTicketRequeried&&
+          ticket.device==reinterpret_cast<uintptr_t>(live.device)&&
+          ticket.swapchain&&ticket.acquireId;
+        ldgf_c03_consumer_family::Observation consumer{};
+        const bool observed=sameDevice&&s->ticketObserver.queryConsumer(
+          reinterpret_cast<uintptr_t>(live.device),consumer);
+        const auto sharing=ldgf_c03_queue_sharing::derive(
+          consumer,reinterpret_cast<uintptr_t>(live.device),live.family,
+          observed?ldgf_f7_stream_host::physicalQueueFamilyCount(live):0u);
+        if(!sharing.valid()){
+         s->f7CloneUnavailable=true;
+         std::fprintf(logFile,
+           "LDGF_C01_CLONE_REFUSED schema=1 device=%u epoch=%u generation=%u serial=%llu exact_prior_ticket=%u layer_consumer_observed=%u queue_plan_decision=%u native_clone_submitted=0 ordinary_stream_disabled=0 generated_present=0\\n",
+           s->id,output.epoch,output.generation,
+           static_cast<unsigned long long>(output.currentSerial),
+           unsigned(sameDevice),unsigned(observed),unsigned(sharing.decision));
+        }else{
+         item.copying=s->f7StreamConverter->startClone(output,sharing,
+           &ldgf_f7_stream_host::queueLock,
+           &ldgf_f7_stream_host::queueUnlock,live.dxvk.p);
+         if(!item.copying){s->f7StreamDisabled=true;break;}
+         continue;
+        }
        }
-       auto* clone=s->f7StreamConverter->takeClone(item.outputSlot,item.native);
+       if(item.copying){
+        auto* clone=s->f7StreamConverter->takeClone(item.outputSlot,item.native);
        if(!clone){
         if(s->f7StreamConverter->poisoned()){s->f7StreamDisabled=true;break;}
         continue;
@@ -2675,6 +2703,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
         item.sources.previous.slot,item.sources.current.slot,item.outputSlot,
         unsigned(dropped),rigidCandidate?"rigid_camera_candidate":"zero_fallback");
        if(!dropped){s->f7StreamDisabled=true;break;}
+       }
       }
       const bool outputRetired=converted&&
         s->f7StreamConverter->retire(item.outputSlot,output.currentSerial);
