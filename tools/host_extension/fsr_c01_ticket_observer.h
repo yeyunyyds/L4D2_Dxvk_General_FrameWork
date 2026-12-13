@@ -3,6 +3,7 @@
 #include <windows.h>
 #include "fsr_asteria_v2_provider.h"
 #include "fsr_c03_exact_ticket_contract.h"
+#include "fsr_c03_consumer_family_gate.h"
 
 namespace ldgf_c01 {
 // Optional observer for a research process with the sole pinned Layer.
@@ -12,6 +13,7 @@ struct TicketObserver {
  HMODULE module{};
  ldgf_asteria_v2::UnregisterFn unregisterProvider{};
  ldgf_asteria_v2::QueryFn queryTicket{};
+ ldgf_asteria_v2::QueryConsumerFn queryConsumerFn{};
  uint64_t registration{};
  bool attempted=false;
  const char* reason="unobserved";
@@ -30,6 +32,8 @@ struct TicketObserver {
     GetProcAddress(loaded,"AsteriaUnregisterFrameInputProviderV1"));
   queryTicket=reinterpret_cast<ldgf_asteria_v2::QueryFn>(
     GetProcAddress(loaded,"AsteriaQueryFrameInputTicketV1"));
+  queryConsumerFn=reinterpret_cast<ldgf_asteria_v2::QueryConsumerFn>(
+    GetProcAddress(loaded,"AsteriaQueryFrameInputConsumerV1"));
   if(!reg||!unregisterProvider||!queryTicket||
      !GetProcAddress(loaded,"AsteriaSubmitFrameInputsV2")){
    reason="layer_exports_missing";FreeLibrary(loaded);return false;
@@ -72,6 +76,33 @@ struct TicketObserver {
   }
   out=exact;reason="observed_exact";
   return true;
+ }
+ // Query the actual loaded Layer's device-scoped graphics/async
+ // queue families. No synthetic fallback and no implied ownership
+ // transfer; a different native swapchain may share this device.
+ bool queryConsumer(uint64_t device,
+                    ldgf_c03_consumer_family::Observation& out)noexcept{
+  out={};
+  if(!device||!connect())return false;
+  if(!queryConsumerFn){reason="consumer_export_missing";return false;}
+  ldgf_asteria_v2::Consumer c{};c.device=device;
+  if(queryConsumerFn(&c)!=ldgf_asteria_v2::Ok){
+   reason="consumer_query_refused";return false;
+  }
+  const ldgf_c03_consumer_family::Observation observed{
+   c.size,c.version,c.device,c.graphicsFamily,c.asyncComputeFamily,
+   c.flags,c.reserved,true};
+  // The Layer returns device-wide data. We cannot silently apply
+  // queue-family 0 to a source belonging to a different VkDevice.
+  if(observed.size!=sizeof(c)||observed.version!=1||
+     observed.device!=device||observed.reserved||
+     observed.graphics==UINT32_MAX||
+     ((observed.flags&ldgf_c03_consumer_family::AsyncEnabled)&&
+       observed.asyncCompute==UINT32_MAX)||
+     (observed.flags&~ldgf_c03_consumer_family::AsyncEnabled)){
+   reason="consumer_invalid";return false;
+  }
+  out=observed;reason="consumer_observed";return true;
  }
  void close() noexcept {
   if(registration&&unregisterProvider(registration)==ldgf_asteria_v2::Ok){
