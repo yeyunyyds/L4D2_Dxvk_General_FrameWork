@@ -2313,6 +2313,33 @@ void WINAPI onEvent(const ldb_host::Event* e){
      reinterpret_cast<uintptr_t>(live.device),ticket);
    if(f7DepthTicket)s->f7AsyncGpu->attachObservedTicket(
      s->generation,e->uid,ticket,s->ticketObserver.reason,exact);
+   // Native Asteria V1 reports device-scoped graphics and async-compute
+   // consumers. Compare the real DXVK producer family in THIS exact
+   // BeforePresent, not at a later poll of a potentially new swapchain.
+   // Even when families match, no Vulkan memory barrier, final-use fence,
+   // UI truth or Layer submit has been authenticated by this observation.
+   if(f7ColorTicketPilot&&(e->uid<=8u||e->uid%128u==0u||exact)){
+    ldgf_c03_consumer_family::Observation consumer{};
+    const bool observed=exact&&s->ticketObserver.queryConsumer(
+       reinterpret_cast<uintptr_t>(live.device),consumer);
+    const auto topology=ldgf_c03_consumer_family::assess(
+       consumer,reinterpret_cast<uintptr_t>(live.device),live.family);
+    if(e->uid<=8u||e->uid%128u==0u||
+       (exact&&topology!=
+           ldgf_c03_consumer_family::Decision::SameFamilyCandidate))
+     std::fprintf(logFile,
+      "LDGF_C03_LAYER_CONSUMER schema=1 device=%u generation=%u before_uid=%u ticket_exact=%u consumer_observed=%u native_device=%llu producer_family=%u graphics_family=%u async_family=%u async_enabled=%u topology_decision=%u same_family_candidate=%u interfamily_ownership_transfer_required=%u ownership_barrier_verified=0 final_gpu_use_fence_verified=0 same_swapchain_consumer_proven=0 scene_ui_certified=0 submit_attempted=0 generated_present=0\n",
+      s->id,s->generation,e->uid,unsigned(exact),unsigned(observed),
+      static_cast<unsigned long long>(
+        reinterpret_cast<uintptr_t>(live.device)),
+      live.family,consumer.graphics,consumer.asyncCompute,
+      unsigned((consumer.flags&ldgf_c03_consumer_family::AsyncEnabled)!=0),
+      unsigned(topology),
+      unsigned(topology==
+        ldgf_c03_consumer_family::Decision::SameFamilyCandidate),
+      unsigned(topology==
+        ldgf_c03_consumer_family::Decision::ExplicitOwnershipTransferRequired));
+   }
    if(c03ColorTicket){
     c03TicketBound=s->f7PreHud->attachNativeTicket(
        s->generation,e->uid,ticket,exact,&c03TicketSource);
