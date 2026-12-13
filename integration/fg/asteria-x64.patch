@@ -2094,20 +2094,33 @@ index 6c51cc9..1acb2c9 100644
          {
              std::lock_guard<std::mutex> lock(mutex);
              if (closed || !registration->active.load() || presentInProgress || ambiguousAcquire || acquisitions.size() != 1) return ASTERIA_FG_INPUT_UNAVAILABLE;
-@@ -295,7 +400,11 @@ inline int32_t Query(uint64_t id, uint64_t device, uint64_t swapchain, AsteriaFr
+@@ -295,7 +400,23 @@ inline int32_t Query(uint64_t id, uint64_t device, uint64_t swapchain, AsteriaFr
      const auto provider = Find(id);
      if (!provider) return ASTERIA_FG_INPUT_UNAVAILABLE;
-     for (auto &session : Sessions(provider))
+-    for (auto &session : Sessions(provider))
 -        if (session->Query(device, swapchain, ticket) == ASTERIA_FG_INPUT_OK) return ASTERIA_FG_INPUT_OK;
-+        if (session->Query(device, swapchain, ticket) == ASTERIA_FG_INPUT_OK)
-+        {
-+            ++TicketQueriesAccepted;
-+            return ASTERIA_FG_INPUT_OK;
-+        }
++    // A device-only discovery MUST refuse two live Acquires rather
++    // than silently choosing the first session on the same VkDevice.
++    // Exact-swapchain lookup also refuses two matching active sessions.
++    AsteriaFrameInputTicketV1 unique{};
++    uint32_t matches = 0;
++    for (auto &session : Sessions(provider))
++    {
++        AsteriaFrameInputTicketV1 candidate{};
++        if (session->Query(device, swapchain, candidate) != ASTERIA_FG_INPUT_OK) continue;
++        if (++matches != 1) return ASTERIA_FG_INPUT_UNAVAILABLE;
++        unique = candidate;
++    }
++    if (matches == 1)
++    {
++        ticket = unique;
++        ++TicketQueriesAccepted;
++        return ASTERIA_FG_INPUT_OK;
++    }
      return ASTERIA_FG_INPUT_UNAVAILABLE;
  }
  
-@@ -311,4 +420,22 @@ inline int32_t Submit(const AsteriaFrameInputSubmissionV1 &input)
+@@ -311,4 +432,25 @@ inline int32_t Submit(const AsteriaFrameInputSubmissionV1 &input)
      }
      return ASTERIA_FG_INPUT_UNAVAILABLE;
  }
@@ -2117,17 +2130,20 @@ index 6c51cc9..1acb2c9 100644
 +    ++NativeV2Submitted;
 +    const auto provider = Find(input.ticket.registration);
 +    if (!provider) return ASTERIA_FG_INPUT_UNAVAILABLE;
++    std::shared_ptr<Session> unique;
 +    for (auto &session : Sessions(provider))
 +    {
-+        AsteriaFrameInputTicketV1 ticket{};
-+        if (session->Query(input.ticket.device, input.ticket.swapchain, ticket) == ASTERIA_FG_INPUT_OK)
-+        {
-+            const int32_t result = session->Submit(input);
-+            if (result == ASTERIA_FG_INPUT_OK) ++NativeV2Accepted;
-+            return result;
-+        }
++        AsteriaFrameInputTicketV1 current{};
++        if (session->Query(input.ticket.device, input.ticket.swapchain, current) != ASTERIA_FG_INPUT_OK)
++            continue;
++        if (!TicketMatches(input.ticket, current)) return ASTERIA_FG_INPUT_STALE_TICKET;
++        if (unique) return ASTERIA_FG_INPUT_UNAVAILABLE;
++        unique = session;
 +    }
-+    return ASTERIA_FG_INPUT_UNAVAILABLE;
++    if (!unique) return ASTERIA_FG_INPUT_UNAVAILABLE;
++    const int32_t result = unique->Submit(input);
++    if (result == ASTERIA_FG_INPUT_OK) ++NativeV2Accepted;
++    return result;
 +}
  }
 diff --git a/Runtime/FrameGeneration/Layer/FrameInputExports.h b/Runtime/FrameGeneration/Layer/FrameInputExports.h
