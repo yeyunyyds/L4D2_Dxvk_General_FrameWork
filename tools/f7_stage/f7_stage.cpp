@@ -17,6 +17,7 @@
 #include "../../integration/host_extension/f7_stage_witness.h"
 #include "../../integration/host_extension/f7_camera_witness.h"
 #include "f7_camera_claim.h"
+#include "../../integration/host_extension/f7_prehud_witness.h"
 
 #pragma comment(lib,"bcrypt.lib")
 namespace {
@@ -35,6 +36,10 @@ std::atomic<uint64_t> g_calls{0},g_valid{0},g_sent{0},g_failed{0};
 std::atomic<uint64_t> g_attempted{0};
 std::atomic<uint32_t> g_reportCap{24}; // 0 means unlimited continuous
 uint64_t g_lastSample=0; // Only accessed by render callback on one owner thread.
+std::atomic<bool> g_preHudWanted{false},g_preHudInstalled{false};
+std::atomic<std::uint64_t> g_lastStagedSerial{0},g_lastPreHudSerial{0};
+std::atomic<std::uint32_t> g_lastStagedEpoch{0};
+std::atomic<std::uint64_t> g_preHudSent{0},g_preHudFailed{0};
 int hex(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
 bool shaModule(HMODULE module,const char* expectedHash) noexcept {
  wchar_t path[32768]{};
@@ -265,8 +270,12 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
       stream->Submit(ldgf_bridge::Channel,ldgf_bridge::F7StageType,
                      &msg,static_cast<uint32_t>(sizeof(msg))):E_FAIL;
   stream->Release();
-  if(result==S_OK)g_sent.fetch_add(1,std::memory_order_relaxed);
-  else g_failed.fetch_add(1,std::memory_order_relaxed);
+  if(result==S_OK){
+   g_sent.fetch_add(1,std::memory_order_relaxed);
+   // Only a successfully transported Type8 stage may authorize Type10.
+   g_lastStagedEpoch.store(epoch,std::memory_order_release);
+   g_lastStagedSerial.store(serial,std::memory_order_release);
+  }else g_failed.fetch_add(1,std::memory_order_relaxed);
  }catch(...) {
   g_failed.fetch_add(1,std::memory_order_relaxed);
  }
@@ -381,6 +390,9 @@ public:
   auto* d=static_cast<IDirect3DDevice9*>(device);
   auto* prev=g_device.exchange(d,std::memory_order_acq_rel);
   if(prev!=d) {
+   g_lastStagedSerial.store(0,std::memory_order_release);
+   g_lastStagedEpoch.store(0,std::memory_order_release);
+   g_lastPreHudSerial.store(0,std::memory_order_release);
    g_epoch.fetch_add(1,std::memory_order_relaxed);
    g_ownerThread.store(0,std::memory_order_release);
   } else if(!g_epoch.load())g_epoch.store(1);
