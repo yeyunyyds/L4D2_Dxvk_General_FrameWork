@@ -18,6 +18,7 @@
 #include "../../integration/host_extension/f7_camera_witness.h"
 #include "f7_camera_claim.h"
 #include "../../integration/host_extension/f7_prehud_witness.h"
+#include "f7_alpha_blend_audit.h"
 
 #pragma comment(lib,"bcrypt.lib")
 namespace {
@@ -40,6 +41,9 @@ std::atomic<bool> g_preHudWanted{false},g_preHudInstalled{false};
 std::atomic<std::uint64_t> g_lastStagedSerial{0},g_lastPreHudSerial{0};
 std::atomic<std::uint32_t> g_lastStagedEpoch{0};
 std::atomic<std::uint64_t> g_preHudSent{0},g_preHudFailed{0};
+std::atomic<bool> g_alphaAuditWanted{false};
+ldgf_c03_blend_audit::Probe g_alphaAudit{}; // only render owner thread
+std::uint64_t g_alphaAuditSamples=0,g_alphaAuditEligible=0;
 int hex(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
 bool shaModule(HMODULE module,const char* expectedHash) noexcept {
  wchar_t path[32768]{};
@@ -241,6 +245,23 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   uint32_t width=0,height=0;
   if(!validSurfaces(d,width,height))return;
   const auto serial=g_valid.fetch_add(1,std::memory_order_relaxed)+1;
+  // Close PREVIOUS stage's draw-tail evidence on same owner thread.
+  // This is NOT shadow replay, and cannot grant UI Alpha authority.
+  if(g_alphaAuditWanted.load(std::memory_order_acquire)){
+   const auto result=g_alphaAudit.close();
+   if(result.serial&&result.epoch==epoch){
+    ++g_alphaAuditSamples;
+    g_alphaAuditEligible+=unsigned(result.allTailDrawsEligible);
+    if(g_log&&(result.serial<=4||result.serial%128u==0u))
+     std::fprintf(g_log,
+      "LDGF_F7_ALPHA_TAIL_AUDIT schema=1 epoch=%u serial=%llu observed_draws=%u compatible_blend_draws=%u unsafe_state_draws=%u probe_overflow=%u all_tail_blend_eligible=%u black_shadow_passes=0 white_shadow_passes=0 alpha_source_certified=0 game_present_unchanged=1\n",
+      result.epoch,static_cast<unsigned long long>(result.serial),
+      result.draws,result.compatible,result.unsafe,
+      unsigned(result.overflow),
+      unsigned(result.allTailDrawsEligible));
+   }
+   g_alphaAudit.invalidate();
+  }
   // Legacy research: 24 reports. Continuous producer metadata is
   // uncapped while GPU/Host memory remains fixed at three slots.
   g_lastSample=serial;
@@ -312,6 +333,39 @@ bool sameIdentity(IDirect3DSurface9* a,IDirect3DSurface9* b)noexcept{
  if(left)left->Release();
  return same;
 }
+void observeAlphaTail(IDirect3DDevice9* d)noexcept{
+ if(!g_alphaAuditWanted.load(std::memory_order_acquire)||!d)return;
+ // Once the bounded 512-draw budget is exhausted, preserve the
+ // fail-closed overflow signal without issuing another 9+ D3D9 RPCs.
+ if(g_alphaAudit.close().draws>=ldgf_c03_blend_audit::MaxDrawsPerFrame){
+  g_alphaAudit.observe({});
+  return;
+ }
+ ldgf_c03_blend_audit::State z{};
+ DWORD blend=0,src=0,dst=0,op=0,write=0;
+ DWORD depth=1,stencil=1,separate=1,srgb=1;
+ z.queryComplete=
+   SUCCEEDED(d->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))&&
+   SUCCEEDED(d->GetRenderState(D3DRS_SRCBLEND,&src))&&
+   SUCCEEDED(d->GetRenderState(D3DRS_DESTBLEND,&dst))&&
+   SUCCEEDED(d->GetRenderState(D3DRS_BLENDOP,&op))&&
+   SUCCEEDED(d->GetRenderState(D3DRS_COLORWRITEENABLE,&write))&&
+   SUCCEEDED(d->GetRenderState(D3DRS_ZENABLE,&depth))&&
+   SUCCEEDED(d->GetRenderState(D3DRS_STENCILENABLE,&stencil))&&
+   SUCCEEDED(d->GetRenderState(D3DRS_SEPARATEALPHABLENDENABLE,&separate))&&
+   SUCCEEDED(d->GetRenderState(D3DRS_SRGBWRITEENABLE,&srgb));
+ z.blend=blend!=FALSE;z.depth=depth!=D3DZB_FALSE;
+ z.stencil=stencil!=FALSE;z.separateAlpha=separate!=FALSE;
+ z.srgb=srgb!=FALSE;z.src=src;z.dst=dst;z.op=op;
+ z.writeMask=write;
+ IDirect3DSurface9 *rt=nullptr,*back=nullptr;
+ if(SUCCEEDED(d->GetRenderTarget(0,&rt))&&rt&&
+    SUCCEEDED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back)
+  z.sameBackbuffer=sameIdentity(rt,back);
+ if(back)back->Release();
+ if(rt)rt->Release();
+ g_alphaAudit.observe(z);
+}
 void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
  if(!g_preHudInstalled.load(std::memory_order_acquire)||
     g_preHudReentrant||!d||
@@ -320,10 +374,15 @@ void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
    return;
  const auto serial=g_lastStagedSerial.load(std::memory_order_acquire);
  const auto epoch=g_lastStagedEpoch.load(std::memory_order_acquire);
- if(!serial||!epoch||
-    g_lastPreHudSerial.load(std::memory_order_relaxed)>=serial)return;
+ if(!serial||!epoch)return;
+ const bool alreadyCandidate=
+    g_lastPreHudSerial.load(std::memory_order_relaxed)>=serial;
  g_preHudReentrant=true;
  struct Guard{~Guard(){g_preHudReentrant=false;}} guard;
+ if(alreadyCandidate){
+  observeAlphaTail(d);
+  return;
+ }
  IDirect3DSurface9 *rt=nullptr,*back=nullptr;
  D3DVIEWPORT9 viewport{};D3DSURFACE_DESC bd{},rd{};
  DWORD blend=0,depth=1;
@@ -349,6 +408,10 @@ void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
    // One candidate per successful source-serial. Never resample the
    // possibly modified backbuffer after a failed or delayed Submit.
    g_lastPreHudSerial.store(serial,std::memory_order_release);
+   if(g_alphaAuditWanted.load(std::memory_order_acquire)){
+    g_alphaAudit.start(epoch,serial);
+    observeAlphaTail(d);
+   }
    ldgf_bridge::F7PreHudWitness w{};
    w.epoch=epoch;w.serial=serial;
    w.thread=GetCurrentThreadId();w.width=viewport.Width;
@@ -459,6 +522,12 @@ DWORD WINAPI worker(void*) {
    L"LDGF_F7_PREHUD",preHudFlag,4);
  const bool preHudRequested=preHudLength==1&&preHudFlag[0]==L'1';
  g_preHudWanted.store(continuous&&preHudRequested,std::memory_order_release);
+ wchar_t alphaAuditFlag[4]{};
+ const DWORD alphaAuditLen=GetEnvironmentVariableW(
+    L"LDGF_F7_ALPHA_BLEND_AUDIT",alphaAuditFlag,4);
+ const bool alphaAuditRequested=alphaAuditLen==1&&alphaAuditFlag[0]==L'1';
+ g_alphaAuditWanted.store(continuous&&preHudRequested&&
+   alphaAuditRequested,std::memory_order_release);
  static_assert(D3DFMT_A8R8G8B8==ldgf_bridge::F7BGRA8&&
                D3DFMT_X8R8G8B8==ldgf_bridge::F7BGRX8&&
                D3DFMT_A8B8G8R8==ldgf_bridge::F7ABGR8&&
@@ -467,6 +536,10 @@ DWORD WINAPI worker(void*) {
  std::fprintf(g_log,
   "LDGF_F7_PREHUD_CONFIG schema=1 requested=%u enabled=%u continuous_required=1 draw_methods=4 native_color_copy_in_x86=0 hud_certified=0 generated_present=0\n",
   unsigned(preHudRequested),unsigned(continuous&&preHudRequested));
+ std::fprintf(g_log,
+  "LDGF_F7_ALPHA_AUDIT_CONFIG schema=1 requested=%u enabled=%u draw_limit=512 read_only=1 shadow_draws=0 alpha_certified=0 generated_present=0\n",
+  unsigned(alphaAuditRequested),
+  unsigned(continuous&&preHudRequested&&alphaAuditRequested));
  g_reportCap.store(ldgf_f7_camera_claim::cap(continuous),
                    std::memory_order_release);
  std::fprintf(g_log,
