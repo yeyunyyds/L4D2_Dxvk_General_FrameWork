@@ -20,7 +20,7 @@ int main(){
  assert(!capture.acquire(receipt,&black,&white));
  assert(!black&&!white);
  assert(!capture.releaseGpu(receipt,false));
- assert(!capture.beforePresent(nullptr,1,12));
+ assert(!capture.beforePresent(nullptr,1,12,false));
  assert(!capture.afterPresent(1,13,true).serial);
  assert(!Hook::get().install(nullptr,&capture));
  // The real Host load harness deliberately passes device=(void*)1.
