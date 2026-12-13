@@ -66,9 +66,13 @@ struct CallbackLease {
  retain(void* owner)noexcept{
   if(owner){
    auto* lease=static_cast<CallbackLease*>(owner);
-   lease->retained.fetch_add(1u,std::memory_order_release);
+   // Publish the shared count FIRST: a different Layer thread may
+   // release the lease immediately after it observes retained==1.
+   // Publishing retained first could make release underflow a still-zero
+   // outstanding count despite its own correctly paired callback.
    if(lease->outstanding)
     lease->outstanding->fetch_add(1u,std::memory_order_acq_rel);
+   lease->retained.fetch_add(1u,std::memory_order_release);
   }
  }
  static void
