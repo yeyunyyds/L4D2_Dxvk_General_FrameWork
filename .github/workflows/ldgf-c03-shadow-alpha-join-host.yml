@@ -239,12 +239,15 @@ jobs:
           $settings=$settings.Replace('F7ShadowDraw=0','F7ShadowDraw=1')
           if(-not $settings.Contains('F7ShadowAlphaJoin=0')){throw 'Missing default-off three-source alpha pilot'}
           $settings=$settings.Replace('F7ShadowAlphaJoin=0','F7ShadowAlphaJoin=1')
+          if(-not $settings.Contains('F7C03TicketBind=0')){throw 'Missing default-off C03 exact color Layer ticket pilot'}
+          $settings=$settings.Replace('F7C03TicketBind=0','F7C03TicketBind=1')
           if(-not $settings.Contains('F7PreHudCapture=0')){throw 'Missing default-off Host UI color key'}
           $settings=$settings.Replace('F7PreHudCapture=0','F7PreHudCapture=1')
           Set-Content $ini $settings -Encoding ascii
           & build/c03-integrated-x64/Release/host_extension_test.exe (Resolve-Path build/c03-integrated-x64/Release/LDBHostExtension.dll).Path
           if($LASTEXITCODE -ne 0){throw 'C03 x64 Host load/callback test failed'}
           $log='build/c03-integrated-x64/Release/LDGFHost.log'
+          if(-not (Select-String -Path $log -SimpleMatch 'LDGF_C03_COLOR_TICKET_CONFIG schema=1 enabled=1' -Quiet)){throw 'C03 Layer exact color ticket pilot not enabled in Windows x64 Host'}
           if(-not (Select-String -Path $log -SimpleMatch 'LDGF_C03_SHADOW_ALPHA_JOIN_CONFIG schema=1 enabled=1' -Quiet)){
             throw 'C03 Host 3 native source alpha preview opt-in not acknowledged'
           }
