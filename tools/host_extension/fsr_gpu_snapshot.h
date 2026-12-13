@@ -318,6 +318,29 @@ class Snapshot {
   p={};
  }
 public:
+ struct ColorPairResources {
+  VkDevice device{};VkPhysicalDevice physical{};VkQueue queue{};
+  VkImage preAlpha{},finalDisplay{};
+  VkFormat format=VK_FORMAT_UNDEFINED;
+  VkImageLayout preLayout=VK_IMAGE_LAYOUT_UNDEFINED,
+                finalLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+  uint32_t family=UINT32_MAX,width=0,height=0;
+  bool fullyFenced=false;
+ };
+ ColorPairResources colorPairResources()const noexcept{
+  ColorPairResources x{};
+  if(!completed||!asyncReady()||!privateColor.image||
+     !privateDepth.image||privateColor.format!=privateDepth.format||
+     privateColor.aspects!=VK_IMAGE_ASPECT_COLOR_BIT||
+     privateDepth.aspects!=VK_IMAGE_ASPECT_COLOR_BIT)return x;
+  x.device=device;x.physical=physical;x.queue=queue;
+  x.family=family;x.width=snapshotWidth;x.height=snapshotHeight;
+  x.preAlpha=privateColor.image;x.finalDisplay=privateDepth.image;
+  x.format=privateColor.format;
+  x.preLayout=x.finalLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  x.fullyFenced=true;
+  return x;
+ }
  struct Resources {
   VkDevice device{};VkPhysicalDevice physical{};VkQueue queue{};
   uint32_t family=0,width=0,height=0;
@@ -429,15 +452,33 @@ public:
   live->GetSubmissionQueue(&q,nullptr,&fam);
   return i==instance&&p==physical&&v==device&&q==queue&&fam==family;
  }
+ // The same real DXVK borrow/copy/return-fence code can snapshot
+ // TWO display colors, not only one scene color + depth. Both sources
+ // must have identical Vulkan formats, and stay separately COM pinned.
+ void beginColorPairAsync(IDirect3DDevice9* d,
+                          IDirect3DSurface9* preAlpha,
+                          IDirect3DSurface9* finalColor,
+                          uint32_t width,uint32_t height){
+  beginPairAsync(d,preAlpha,finalColor,width,height,false);
+ }
  void beginAsync(IDirect3DDevice9* d,IDirect3DSurface9* color,
                  IDirect3DSurface9* depth,
                  uint32_t width,uint32_t height){
+  beginPairAsync(d,color,depth,width,height,true);
+ }
+ void beginPairAsync(IDirect3DDevice9* d,IDirect3DSurface9* color,
+                 IDirect3DSurface9* depth,
+                 uint32_t width,uint32_t height,bool secondIsDepth){
   ldgf_depth::require(d&&color&&depth&&(!device||asyncReady()),
                       "F7 async requires fresh or fully retired owner");
   ldgf_depth::require(width>=64&&height>=64&&width<=2560&&height<=1440,
                       "F7 async viewport rejected");
   Source a{},b{};
-  get(a,color,false,width,height);get(b,depth,true,width,height);
+  get(a,color,false,width,height);
+  get(b,depth,secondIsDepth,width,height);
+  if(!secondIsDepth)
+   ldgf_depth::require(a.info.format==b.info.format,
+                       "C03 paired display colors format mismatch");
   ldgf_depth::require(a.image!=b.image,"F7 async source alias");
   ldgf_depth::require(colorPin.hold(a.surface,a.interop.p)&&
                       depthPin.hold(b.surface,b.interop.p),
