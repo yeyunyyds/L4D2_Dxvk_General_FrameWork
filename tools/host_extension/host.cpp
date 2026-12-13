@@ -151,7 +151,7 @@ struct State {
  bool f7DisplayGpuDisabled=false;
  // Per-device source admission watermark: a completed native color
  // receipt must never be submitted twice on later Presents.
- std::uint64_t f7ResidualLastClaimedSerial=0;
+ ldgf_c03_deferred::SourceWatermark f7ResidualWatermark{};
  std::uint32_t f7ShadowLatestEpoch=0;
  std::uint64_t f7ShadowLatestPresentSerial=0;
  ldgf_f7_stream_convert::Converter* f7StreamConverter=nullptr;
@@ -233,8 +233,10 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
                       const ldgf_c03_prehud::Receipt& receipt)noexcept{
  if(s.f7DisplayGpuDisabled||!s.f7PreHud||!d||
     !receipt.originalPresentSucceeded||!receipt.finalDisplayColorCopied||
-    !receipt.gpuCopiesComplete||!receipt.serial||
-    receipt.serial<=s.f7ResidualLastClaimedSerial)
+    !receipt.gpuCopiesComplete||
+    !s.f7ResidualWatermark.canClaim(
+      receipt.generation,receipt.epoch,receipt.serial,
+      s.generation,s.f7ShadowLatestEpoch))
   return;
  State::F7ResidualFrame* free=nullptr;
  for(auto& item:s.f7ResidualFrames)
@@ -249,7 +251,16 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
  }
  // Admission happens only after the real D3D9 fence, and no later
  // AfterPresent is allowed to replay this same serial into Vulkan.
- s.f7ResidualLastClaimedSerial=receipt.serial;
+ if(!s.f7ResidualWatermark.claim(
+       receipt.generation,receipt.epoch,receipt.serial,
+       s.generation,s.f7ShadowLatestEpoch)){
+  if(final)final->Release();
+  if(pre)pre->Release();
+  delete snapshot;
+  s.f7PreHud->releaseColors(receipt.slot,receipt.generation,
+                             receipt.serial,true);
+  return;
+ }
  try {
   snapshot->beginColorPairAsync(d,pre,final,
                                receipt.width,receipt.height);
@@ -2105,7 +2116,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   }
 #endif
   c03CloseResidual(*s,e->device);
-  s->f7ResidualLastClaimedSerial=0;
+  s->f7ResidualWatermark.reset();
   s->f7ShadowLatestPresentSerial=0;
   s->f7ShadowLatestEpoch=0;
   if(s->f7PreHud){
