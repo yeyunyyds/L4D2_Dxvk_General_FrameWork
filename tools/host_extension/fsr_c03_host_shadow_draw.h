@@ -202,7 +202,8 @@ public:
  template<class Draw>
  HRESULT perform(IDirect3DDevice9* d,std::uint32_t kind,
                  std::uint64_t parameters,Draw&& original)noexcept{
-  if(!d||disabled_||active_>=Slots||d!=device_)
+  if(disabled_)return D3DERR_DEVICELOST; // failed native RT restore
+  if(!d||active_>=Slots||d!=device_)
    return original();
   Frame& f=entries_[active_];
   if((f.stage!=Stage::Armed&&f.stage!=Stage::Recording)||
@@ -328,6 +329,9 @@ using DrawUp=HRESULT(STDMETHODCALLTYPE*)(
 using DrawIndexedUp=HRESULT(STDMETHODCALLTYPE*)(
  IDirect3DDevice9*,D3DPRIMITIVETYPE,UINT,UINT,UINT,
  const void*,D3DFORMAT,const void*,UINT);
+// One TLS guard for ALL four typed Draw trampolines. Different Draw
+// signatures must never re-enter each other's offscreen replay.
+inline thread_local bool g_shadowReentrant=false;
 struct Hook {
  IDirect3DDevice9* device=nullptr;
  Capture* capture=nullptr;
@@ -347,12 +351,11 @@ struct Hook {
                  const std::uint64_t* args,std::size_t n,
                  F&& original)noexcept{
   // Reentrant D3D9 callback from the side pass can never shadow itself.
-  static thread_local bool busy=false;
-  if(busy||!installed||device!=d||!capture)return original();
-  busy=true;
+  if(g_shadowReentrant||!installed||device!=d||!capture)return original();
+  g_shadowReentrant=true;
   const auto result=capture->perform(d,kind,signature(args,n),
                                     std::forward<F>(original));
-  busy=false;return result;
+  g_shadowReentrant=false;return result;
  }
  static HRESULT STDMETHODCALLTYPE drawHook(IDirect3DDevice9* d,
     D3DPRIMITIVETYPE type,UINT start,UINT count){
