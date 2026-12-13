@@ -14,6 +14,7 @@ struct TicketObserver {
  ldgf_asteria_v2::UnregisterFn unregisterProvider{};
  ldgf_asteria_v2::QueryFn queryTicket{};
  ldgf_asteria_v2::QueryConsumerFn queryConsumerFn{};
+ ldgf_asteria_v2::QueryConsumerExactFn queryConsumerExactFn{};
  uint64_t registration{};
  bool attempted=false;
  const char* reason="unobserved";
@@ -34,6 +35,8 @@ struct TicketObserver {
     GetProcAddress(loaded,"AsteriaQueryFrameInputTicketV1"));
   queryConsumerFn=reinterpret_cast<ldgf_asteria_v2::QueryConsumerFn>(
     GetProcAddress(loaded,"AsteriaQueryFrameInputConsumerV1"));
+  queryConsumerExactFn=reinterpret_cast<ldgf_asteria_v2::QueryConsumerExactFn>(
+    GetProcAddress(loaded,"AsteriaQueryFrameInputConsumerExactV2"));
   if(!reg||!unregisterProvider||!queryTicket||
      !GetProcAddress(loaded,"AsteriaSubmitFrameInputsV2")){
    reason="layer_exports_missing";FreeLibrary(loaded);return false;
@@ -76,6 +79,42 @@ struct TicketObserver {
   }
   out=exact;reason="observed_exact";
   return true;
+ }
+ // Require a genuinely acquired native Layer ticket AND an exact
+ // swapchain-scoped V2 export before describing the queue topology as
+ // applicable to THIS source. There is deliberately no V1 fallback:
+ // multiple swapchains on one VkDevice may use different queues.
+ bool queryConsumerExact(const ldgf_asteria_v2::Ticket& ticket,
+                         ldgf_c03_consumer_family::Observation& out)noexcept{
+  out={};
+  if(!ticket.device||!connect())return false;
+  ldgf_live_handoff::NativeTicket native{};
+  if(!ldgf_asteria_v2::validateTicket(
+       ticket,registration,ticket.device,ticket.swapchain,
+       ticket.generation,ticket.frame,ticket.width,ticket.height,native)){
+   reason="consumer_exact_invalid_source_ticket";return false;
+  }
+  if(!queryConsumerExactFn){
+   reason="consumer_exact_export_missing";return false;
+  }
+  ldgf_asteria_v2::ConsumerExact c{};c.ticket=ticket;
+  if(queryConsumerExactFn(&c)!=ldgf_asteria_v2::Ok){
+   reason="consumer_exact_query_refused";return false;
+  }
+  if(c.size!=sizeof(c)||c.version!=2||
+     !ldgf_c03_exact_ticket::equalIdentity(ticket,c.ticket)){
+   reason="consumer_exact_ticket_changed";return false;
+  }
+  const ldgf_c03_consumer_family::Observation checked{
+   sizeof(ldgf_asteria_v2::Consumer),1,c.ticket.device,
+   c.graphicsFamily,c.asyncComputeFamily,c.flags,c.reserved,true};
+  if(checked.reserved||checked.graphics==UINT32_MAX||
+     (checked.flags&~ldgf_c03_consumer_family::AsyncEnabled)||
+     ((checked.flags&ldgf_c03_consumer_family::AsyncEnabled)&&
+       checked.asyncCompute==UINT32_MAX)){
+   reason="consumer_exact_invalid_family";return false;
+  }
+  out=checked;reason="consumer_exact_acquire_observed";return true;
  }
  // Query the actual loaded Layer's device-scoped graphics/async
  // queue families. No synthetic fallback and no implied ownership
