@@ -14,6 +14,34 @@
 // NEVER be emitted as authenticated gameplay evidence.
 namespace {
 ldgf_asteria_v2::Submission accepted{};
+// Inspect the ACTUAL VkImageCreateInfo handed to the Vulkan driver, not
+// just a pure CPU queue-family plan. Never intercept the game's queue.
+std::uint32_t expectedFamilies[3]{},expectedCount=0,realImageCreates=0;
+VkSharingMode expectedSharing=VK_SHARING_MODE_EXCLUSIVE;
+VKAPI_ATTR VkResult VKAPI_CALL observedCreateImage(
+ VkDevice device,const VkImageCreateInfo* info,
+ const VkAllocationCallbacks* alloc,VkImage* out){
+ if(!info||info->sharingMode!=expectedSharing)
+  throw std::runtime_error("Asteria Vulkan clone sharing mode mismatch");
+ if(expectedSharing==VK_SHARING_MODE_CONCURRENT){
+  if(info->queueFamilyIndexCount!=expectedCount||
+     !info->pQueueFamilyIndices)
+   throw std::runtime_error("Asteria clone missing Vulkan family set");
+  for(std::uint32_t k=0;k<expectedCount;++k)
+   if(info->pQueueFamilyIndices[k]!=expectedFamilies[k])
+    throw std::runtime_error("Asteria clone queued on wrong family");
+ }else if(info->queueFamilyIndexCount||info->pQueueFamilyIndices){
+  throw std::runtime_error("Exclusive VkImage has unexpected family list");
+ }
+ ++realImageCreates;
+ return vkCreateImage(device,info,alloc,out);
+}
+void expectPlan(const ldgf_c03_queue_sharing::Plan& p){
+ expectedSharing=p.concurrent()?
+   VK_SHARING_MODE_CONCURRENT:VK_SHARING_MODE_EXCLUSIVE;
+ expectedCount=p.count;
+ for(std::uint32_t i=0;i<p.count;++i)expectedFamilies[i]=p.families[i];
+}
 int32_t regMock(const ldgf_asteria_v2::Registration* cfg,uint64_t* out){
  if(!cfg||!out||cfg->size!=16)return -1;
  *out=42;return 0;
@@ -87,9 +115,28 @@ int main(){
                   W,H,d.family,1,9001,true,usage};
   const Source sm{motion.image,VK_FORMAT_R32G32_SFLOAT,VK_IMAGE_LAYOUT_GENERAL,
                   W,H,d.family,1,9001,true,usage};
-  const auto funcs=Dispatch::fromDevice(d.device,vkGetDeviceProcAddr);
+  std::uint32_t familyCount=0;
+  vkGetPhysicalDeviceQueueFamilyProperties(d.physical,&familyCount,nullptr);
+  ldgf_c03_consumer_family::Observation nativeConsumer{};
+  nativeConsumer.queried=true;
+  nativeConsumer.size=ldgf_c03_consumer_family::ConsumerAbiBytes;
+  nativeConsumer.version=ldgf_c03_consumer_family::ConsumerVersion;
+  nativeConsumer.device=static_cast<std::uint64_t>(
+    reinterpret_cast<std::uintptr_t>(d.device));
+  nativeConsumer.graphics=d.family;
+  nativeConsumer.asyncCompute=d.family;
+  nativeConsumer.flags=ldgf_c03_consumer_family::AsyncEnabled;
+  auto plan=ldgf_c03_queue_sharing::derive(
+    nativeConsumer,nativeConsumer.device,d.family,familyCount);
+  if(!plan.valid()||plan.concurrent())
+   throw std::runtime_error("Asteria same-family native topology refused");
+  auto funcs=Dispatch::fromDevice(d.device,vkGetDeviceProcAddr);
+  funcs.createImage=&observedCreateImage;
+  expectPlan(plan);
   Lease owner;
-  owner.init(d.device,funcs,props,sd,sm);
+  owner.init(d.device,funcs,props,sd,sm,plan);
+  if(realImageCreates!=2||!owner.nativeQueueTopologyBound())
+   throw std::runtime_error("Asteria native exclusive clone allocation missing");
   if(owner.stage()!=Stage::Allocated||owner.depthImage()||owner.motionImage())
    throw std::runtime_error("Asteria source lease acquired before GPU copy");
   d.begin();owner.record(d.cmd);owner.submitted(42);
@@ -208,7 +255,7 @@ int main(){
   const auto negative=[&](Source a,Source b){
    Lease invalid;
    try{
-    invalid.init(d.device,funcs,props,a,b);
+    invalid.init(d.device,funcs,props,a,b,plan);
    }catch(const std::exception&){return true;}
    return false;
   };
@@ -222,6 +269,41 @@ int main(){
   if(!negative(sd,bad))throw std::runtime_error("accepted source-image alias");
   bad=sm;bad.originalUsage&=~VkImageUsageFlags(VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
   if(!negative(sd,bad))throw std::runtime_error("accepted source missing transfer-src usage");
+  if(owner.nativeQueueTopologyBound())
+   throw std::runtime_error("Retired Asteria clone left its topology live");
+  // On physical drivers with a second suitable queue family, create two
+  // REAL driver VkImages with CONCURRENT sharing. No second queue is
+  // submitted here; that requires authentic Layer synchronization.
+  std::uint32_t eligibleOther=UINT32_MAX;
+  if(familyCount>1){
+   std::vector<VkQueueFamilyProperties> q(familyCount);
+   vkGetPhysicalDeviceQueueFamilyProperties(d.physical,&familyCount,q.data());
+   for(std::uint32_t i=0;i<familyCount;++i)
+    if(i!=d.family&&q[i].queueCount&&
+       (q[i].queueFlags&(VK_QUEUE_GRAPHICS_BIT|
+                         VK_QUEUE_COMPUTE_BIT|VK_QUEUE_TRANSFER_BIT))){
+     eligibleOther=i;break;
+    }
+  }
+  if(eligibleOther!=UINT32_MAX){
+   nativeConsumer.graphics=eligibleOther;
+   nativeConsumer.asyncCompute=d.family;
+   const auto cross=ldgf_c03_queue_sharing::derive(
+       nativeConsumer,nativeConsumer.device,d.family,familyCount);
+   if(!cross.valid()||!cross.concurrent()||cross.count!=2)
+    throw std::runtime_error("Asteria real cross-family plan refused");
+   expectPlan(cross);
+   const auto countBefore=realImageCreates;
+   Lease ownerCross;
+   ownerCross.init(d.device,funcs,props,sd,sm,cross);
+   if(realImageCreates!=countBefore+2||
+      !ownerCross.nativeQueueTopologyBound())
+    throw std::runtime_error("Asteria real CONCURRENT VkImages missing");
+   d.begin();ownerCross.record(d.cmd);ownerCross.submitted(43);
+   d.submit();
+   if(!ownerCross.completed(43)||!ownerCross.retire())
+    throw std::runtime_error("Asteria cross-family clone not fenced/retired");
+  }
   if(validationErrors.load())
    throw std::runtime_error("Asteria source copy Vulkan validation errors");
   std::cout<<"LDGF_ASTERIA_LAYOUT_COPY_PASS depth_pixels="<<count
