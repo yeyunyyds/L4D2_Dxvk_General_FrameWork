@@ -2348,7 +2348,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
        consumer,reinterpret_cast<uintptr_t>(live.device),live.family,
        physicalQueueFamilies);
     std::fprintf(logFile,
-      "LDGF_C03_LAYER_QUEUE_SHARING schema=1 device=%u before_uid=%u ticket_exact=%u physical_queue_family_count=%u native_consumer_observed=%u decision=%u clone_plan_valid=%u clone_concurrent_required=%u family_count=%u producer_family=%u clone_family_1=%u clone_family_2=%u clone_created=0 interqueue_memory_sync_proven=0 native_layer_final_gpu_use_fence=0 native_submit=0 generated_present=0\\n",
+      "LDGF_C03_LAYER_QUEUE_SHARING schema=1 device=%u before_uid=%u ticket_exact=%u physical_queue_family_count=%u native_consumer_observed=%u decision=%u clone_plan_valid=%u clone_concurrent_required=%u family_count=%u producer_family=%u clone_family_1=%u clone_family_2=%u clone_created=0 interqueue_memory_sync_proven=0 native_layer_final_gpu_use_fence=0 native_submit=0 generated_present=0\n",
       s->id,e->uid,unsigned(exact),physicalQueueFamilies,
       unsigned(observed),unsigned(sharing.decision),
       unsigned(sharing.valid()),unsigned(sharing.concurrent()),
