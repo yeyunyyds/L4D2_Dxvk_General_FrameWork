@@ -24,7 +24,7 @@ int main(){
  t.candidateUid=s.candidateUid;t.presentUid=s.presentUid;
  t.beforePresentUid=s.presentUid;t.slot=0;
  t.d3d9CopyIssued=t.finalDisplayColorCopied=
-   t.originalPresentSucceeded=true;
+   t.originalPresentSucceeded=t.gpuCopiesComplete=true;
  Images shadow{},scene{};
  shadow.device=scene.device=handle<VkDevice>(0x1000);
  shadow.physical=scene.physical=handle<VkPhysicalDevice>(0x2000);
@@ -49,7 +49,9 @@ int main(){
  assert(gpu.witness.feedbackRead&&gpu.witness.shaderChangesByTarget&&
         !gpu.witness.originalSourcePreserved);
  assert(gpu.witness.privateWhiteFenced);
- auto broken=t;broken.serial++;
+ auto broken=t;broken.gpuCopiesComplete=false;
+ assert(!source(s,broken,shadow,scene).privateResearchValid());
+ broken=t;broken.serial++;
  assert(!source(s,broken,shadow,scene).privateResearchValid());
  broken=t;broken.candidateUid++;
  assert(!source(s,broken,shadow,scene).privateResearchValid());
