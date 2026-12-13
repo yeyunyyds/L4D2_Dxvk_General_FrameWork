@@ -2877,17 +2877,17 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   if(!valid){++s->rejected;return;}
   if(!f7PreHudPilot||!f7ContinuousWire||
      m->device!=s->phaseDevice)return;
+  std::uint32_t acceptedStageUid=0;
   const bool matched=s->f7Continuous.preHudCandidate(
-    s->generation,m->uid,candidate);
+    s->generation,m->uid,candidate,&acceptedStageUid);
   bool copied=false;
   if(matched){
    if(!s->f7PreHud)
     s->f7PreHud=new(std::nothrow) ldgf_c03_prehud::Capture;
    if(s->f7PreHud)copied=s->f7PreHud->capture(
      m->device,s->generation,
-     // The wire remembers the exact F7 stage UID independently:
-     // capture uses only the known earlier accepted stage order.
-     m->uid-1,m->uid,candidate);
+     // Use the actual ledger Type8 UID: commands can interleave.
+     acceptedStageUid,m->uid,candidate);
   }
   // Matching alone is insufficient: Host independently checks current
   // D3D9 backbuffer identity, viewport, blend/Z state and display format
