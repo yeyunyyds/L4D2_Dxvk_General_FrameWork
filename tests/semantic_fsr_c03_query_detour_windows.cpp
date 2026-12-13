@@ -8,6 +8,8 @@
 #include "../tools/host_extension/fsr_c03_query_lifecycle_hooks.h"
 #include <cassert>
 #include <array>
+#include <atomic>
+#include <thread>
 using namespace ldgf_c03_query;
 namespace {
 volatile LONG creates=0,issues=0,otherIssues=0;
@@ -132,6 +134,27 @@ int main(){
  q=nullptr;
  assert(make(fake,D3DQUERYTYPE_OCCLUSION,&q)==S_OK);
  assert(q==occlusion.ptr()&&hooks.issueInstalled());
+ // Real MinHook ORIGINAL Query::Issue must NOT enter the D3D9 driver
+ // between two shadow draw passes protected by the common gate.
+ auto shadowPermit=hooks.tracker().tryShadowOperation();
+ assert(shadowPermit.owns_lock());
+ std::atomic<bool> started{false},completed{false};
+ HRESULT threadedResult=E_FAIL;
+ std::thread concurrent([&](){
+  started.store(true,std::memory_order_release);
+  threadedResult=issue(occlusion,IssueBegin);
+  completed.store(true,std::memory_order_release);
+ });
+ while(!started.load(std::memory_order_acquire))
+  std::this_thread::yield();
+ assert(!completed.load(std::memory_order_acquire));
+ assert(capture.querySafe()); // Issue not yet sent to original COM
+ shadowPermit.unlock();
+ concurrent.join();
+ assert(completed.load(std::memory_order_acquire));
+ assert(threadedResult==S_OK&&!capture.querySafe());
+ assert(issue(occlusion,IssueEnd)==S_OK);
+ assert(capture.querySafe());
  IDirect3DQuery9* variant=nullptr;
  assert(make(fake,D3DQUERYTYPE_EVENT,&variant)==S_OK);
  assert(variant==different.ptr());
