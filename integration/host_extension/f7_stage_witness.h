@@ -9,7 +9,7 @@
 // Only by-value metadata crosses IPC. No D3D9/COM/Vulkan pointer is sent.
 namespace ldgf_bridge {
 constexpr uint32_t F7StageType=8,F7StageVersion=1,F7AfterScene=1;
-// Research metadata-only continuous source cap, NOT a GPU source queue.
+// Historical 16K diagnostic checkpoint, NOT a producer lifetime cap or GPU queue.
 constexpr uint32_t F7ContinuousCap=16384;
 #pragma pack(push,4)
 struct F7StageWitness {
