@@ -149,7 +149,7 @@ jobs:
       - name: Compile real x64 Host plus C03 camera and early-fence unit targets
         shell: pwsh
         run: |
-          cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON
+          cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON
           if($LASTEXITCODE -ne 0){throw 'C03 Host configure failed'}
           cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension host_extension_test f7_camera_push_test f7_early_fence_test f7_exact_ticket_test f7_private_early_test f7_gpu_ordered_test f7_continuous_source_test f7_c03_lease_retire_test f7_c03_prehud_test f7_c03_dual_color_test --parallel
           if($LASTEXITCODE -ne 0){throw 'C03 real x64 Host compile failed'}
