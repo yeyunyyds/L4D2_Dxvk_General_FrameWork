@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "../tools/f7_stage/f7_camera_claim.h"
 #include "../integration/host_extension/f7_camera_witness.h"
+#if defined(NDEBUG)
+#undef NDEBUG // Make Windows Release test assertions executable.
+#endif
 #include <cassert>
 #include <cstdint>
 #include <limits>
