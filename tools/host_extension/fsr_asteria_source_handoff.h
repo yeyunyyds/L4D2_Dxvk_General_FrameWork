@@ -19,7 +19,11 @@ inline bool submit(ldgf_asteria_copy::Lease& gpu,
                    ldgf_asteria_v2::Submission submission,
                    ldgf_asteria_v2::CallbackLease& owner,
                    const ldgf_asteria_v2::SourceProof& proof)noexcept{
+ // Matching Vulkan queue-family creation mode is required for
+ // the exact PRIVATE images. This does not prove queue submission
+ // ordering, actual consumer fence or game-world input provenance.
  if(gpu.stage()!=ldgf_asteria_copy::Stage::Ready||
+    !gpu.nativeQueueTopologyBound()||
     !gpu.depthImage()||!gpu.motionImage()||
     submission.ticket.generation!=gpu.generation()||
     submission.depthImage!=nativeImage(gpu.depthImage())||
