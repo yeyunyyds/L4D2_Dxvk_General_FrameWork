@@ -9,7 +9,10 @@
 #include "fsr_c03_prehud_color.h"
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_stream_converter_host.h"
+// Existing Host builds need no C03 SPIR-V or changed build inputs.
+#if defined(LDGF_HOST_C03_DISPLAY_GPU)
 #include "host_c03_display_spirv.h"
+#endif
 #include <windows.h>
 namespace ldgf_c03_display_host {
 using Source=ldgf_c03_display_gpu::Source;
@@ -43,6 +46,10 @@ inline Source source(const Receipt& receipt,
 }
 inline bool init(ldgf_c03_display_gpu::Converter& converter,
                  const Native& live,const Source& s)noexcept{
+#if !defined(LDGF_HOST_C03_DISPLAY_GPU)
+ (void)converter;(void)live;(void)s;
+ return false; // No native shader compiled in ordinary Host.
+#else
  if(converter.initialized())return converter.same(s);
  if(!live.dxvk.p||!live.instance||live.physical!=s.physical||
     live.device!=s.device||live.queue!=s.queue||live.family!=s.family||
@@ -76,6 +83,7 @@ inline bool init(ldgf_c03_display_gpu::Converter& converter,
        sizeof(hostC03DisplaySpirv)/sizeof(std::uint32_t));
   return true;
  }catch(...){return false;}
+#endif
 }
 inline ldgf_c03_display_gpu::Result submit(
  ldgf_c03_display_gpu::Converter& converter,
