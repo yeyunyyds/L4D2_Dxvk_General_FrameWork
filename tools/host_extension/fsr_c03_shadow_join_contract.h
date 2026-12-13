@@ -34,7 +34,7 @@ constexpr Decision assess(const Frame& blackWhite,
     blackWhite.epoch!=originalScene.epoch||
     blackWhite.serial!=originalScene.serial)return Decision::WrongSerial;
  if(!(blackWhite.stageUid<blackWhite.candidateUid&&
-      blackWhite.candidateUid<blackWhite.presentUid)&&
+      blackWhite.candidateUid<blackWhite.presentUid)||
     !(originalScene.stageUid<originalScene.candidateUid&&
       originalScene.candidateUid<originalScene.presentUid))
   return Decision::WrongUidWindow;
