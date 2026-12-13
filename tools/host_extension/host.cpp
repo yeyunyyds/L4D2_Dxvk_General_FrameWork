@@ -2218,8 +2218,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(f7ShadowPilot&&s->f7Shadow&&!s->f7ShadowDisabled){
    // Always close the shadow candidate even when the F7 source
    // window was rejected; otherwise a failed frame remains armed.
+   const auto mutation=s->f7Shadow->mutationStatus();
    const bool sealed=s->f7Shadow->beforePresent(
        e->device,s->generation,e->uid,f7SourceBefore);
+   if(!sealed&&mutation.blocked&&
+      (mutation.serial<=8u||mutation.serial%128u==0u))
+    std::fprintf(logFile,
+      "LDGF_C03_SHADOW_MUTATION_REFUSED schema=1 device=%u generation=%u serial=%llu mutation_kind=%u original_op_forwarded=1 private_shadow_refused=1 active_query_unknown=1 alpha_certified=0 generated_present=0\n",
+      s->id,s->generation,
+      static_cast<unsigned long long>(mutation.serial),
+      unsigned(mutation.last));
    if(!sealed&&e->uid<=8u)
     std::fprintf(logFile,
       "LDGF_C03_SHADOW_BEFORE_PRESENT schema=1 uid=%u sealed=0 shadow_frame_incomplete_or_unmatched=1 original_present_unchanged=1\n",
