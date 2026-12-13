@@ -78,9 +78,11 @@ NativeCompile (Join-Path $backShared "ffx_shader_blobs.cpp") "ffx_shader_blobs.o
 NativeCompile (Join-Path $backShared "blob_accessors/ffx_frameinterpolation_shaderblobs.cpp") "ffx_frameinterpolation_shaderblobs.obj" $shaderIncludes $shaderDefs
 NativeCompile (Join-Path $backShared "blob_accessors/ffx_opticalflow_shaderblobs.cpp") "ffx_opticalflow_shaderblobs.obj" $shaderIncludes $shaderDefs
 $shaderLib=Join-Path $out "AsteriaFGShaders-x64.lib"
-Run 'lib.exe' (@('/nologo','/out:'+$shaderLib)+
- @('ffx_shader_blobs.obj','ffx_frameinterpolation_shaderblobs.obj','ffx_opticalflow_shaderblobs.obj') |
- ForEach-Object {Join-Path $out $_})
+$shaderObjects=@('ffx_shader_blobs.obj',
+                 'ffx_frameinterpolation_shaderblobs.obj',
+                 'ffx_opticalflow_shaderblobs.obj') |
+               ForEach-Object {Join-Path $out $_}
+Run 'lib.exe' (@('/nologo',('/out:'+$shaderLib))+$shaderObjects)
 $backendIncludes=@((Join-Path $port "include"),$vk,$includeSdk,$shared,$backShared)
 NativeCompile (Join-Path $port "sources/vk/ffx_vk.cpp") "ffx_vk.obj" $backendIncludes @('/DUNICODE','/D_UNICODE')
 NativeCompile (Join-Path $port "AsteriaVkHandles.cpp") "AsteriaVkHandles.obj" @((Join-Path $port "include"),$vk)
@@ -94,10 +96,12 @@ foreach($file in @('FrameInterpolationSwapchainVK.cpp',
  NativeCompile (Join-Path $port "sources/FrameInterpolationSwapchain/$file") ($file.Replace('.cpp','.obj')) $presenterIncludes @('/DUNICODE','/D_UNICODE')
 }
 $presenterLib=Join-Path $out "AsteriaFGPresenter-x64.lib"
-Run 'lib.exe' (@('/nologo','/out:'+$presenterLib)+
- @('FrameInterpolationSwapchainVK.obj','FrameInterpolationSwapchainVK_UiComposition.obj',
-   'FrameInterpolationSwapchainVK_DebugPacing.obj','FrameInterpolationSwapchainVK_Helpers.obj') |
- ForEach-Object {Join-Path $out $_})
+$presenterObjects=@('FrameInterpolationSwapchainVK.obj',
+                   'FrameInterpolationSwapchainVK_UiComposition.obj',
+                   'FrameInterpolationSwapchainVK_DebugPacing.obj',
+                   'FrameInterpolationSwapchainVK_Helpers.obj') |
+                  ForEach-Object {Join-Path $out $_}
+Run 'lib.exe' (@('/nologo',('/out:'+$presenterLib))+$presenterObjects)
 $layerIncludes=@((Join-Path $layer "ThirdParty/Vulkan-Headers/include"),
                   (Join-Path $root "Runtime/sdk/json"),
                   (Join-Path $port "include"),
