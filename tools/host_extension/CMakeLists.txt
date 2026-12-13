@@ -102,6 +102,15 @@ target_compile_definitions(f7_camera_push_test PRIVATE NOMINMAX WIN32_LEAN_AND_M
 set_property(TARGET f7_camera_push_test PROPERTY MSVC_RUNTIME_LIBRARY
   "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+# C03 source-vs-consumer fence split: completed private GPU consumer
+# may release its lease while the new source is still CopyPending.
+add_executable(f7_c03_lease_retire_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_lease_retirement_cases.cpp")
+target_compile_features(f7_c03_lease_retire_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_c03_lease_retire_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_c03_lease_retire_test PROPERTY MSVC_RUNTIME_LIBRARY
+  "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 # C03 queued GPU consumer requires producer + return marker on one queue.
 add_executable(f7_gpu_ordered_test
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_gpu_ordered_cases.cpp")
