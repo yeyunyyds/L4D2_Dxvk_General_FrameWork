@@ -33,6 +33,7 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_async_gpu_capture.h"
 #include "fsr_c03_prehud_color.h"
+#include "fsr_c03_display_gpu_host.h"
 #include "fsr_f7_stream_converter_host.h"
 #include "fsr_c01_ticket_observer.h"
 #include "fsr_gpu_pair.h"
@@ -108,6 +109,17 @@ struct State {
  ldgf_fsr_snapshot::Snapshot* f7PrivateSnapshot=nullptr;
  ldgf_f7_async_gpu::Capture* f7AsyncGpu=nullptr;
  ldgf_c03_prehud::Capture* f7PreHud=nullptr;
+ ldgf_c03_display_gpu::Converter* f7DisplayGpu=nullptr;
+ struct F7ResidualFrame{
+  ldgf_fsr_snapshot::Snapshot* snapshot=nullptr;
+  ldgf_c03_prehud::Receipt receipt{};
+  ldgf_c03_display_gpu::Source source{};
+  std::uint32_t converterSlot=UINT32_MAX;
+  bool submitted=false,quarantined=false;
+ };
+ std::array<F7ResidualFrame,ldgf_c03_display_gpu::Slots>
+    f7ResidualFrames{};
+ bool f7DisplayGpuDisabled=false;
  ldgf_f7_stream_convert::Converter* f7StreamConverter=nullptr;
  struct F7StreamPending {
   bool copying=false;
@@ -222,6 +234,7 @@ bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool f7GpuOrderedPilot=false,f7PreHudPilot=false;
+bool f7DisplayResidualPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -2750,6 +2763,8 @@ bool openLog(){
     requestedF7StreamConvertPilot(L"F7GpuOrderedFast");
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
+ f7DisplayResidualPilot=f7PreHudPilot&&
+    requestedF7StreamConvertPilot(L"F7DisplayResidual");
  std::fprintf(logFile,
   "LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=%u source_slots=3 output_slots=3 camera_motion_certified=0 world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
   unsigned(f7StreamConvertPilot));
@@ -2764,6 +2779,9 @@ bool openLog(){
  std::fprintf(logFile,
    "LDGF_C03_PREHUD_CONFIG schema=1 enabled=%u source_serial_required=1 host_d3d9_stretchrect=1 format=display_candidate boundary_certified=0 ui_certified=0 native_present=0 sdk_dispatch=0\n",
    unsigned(f7PreHudPilot));
+ std::fprintf(logFile,
+   "LDGF_C03_DISPLAY_RESIDUAL_CONFIG schema=1 enabled=%u dual_d3d9_colors=1 private_vulkan_copy=1 private_compute_slots=3 changed_mask=1 signed_rgb_delta=1 ui_alpha_certified=0 native_layer_submit=0 generated_present=0\n",
+   unsigned(f7DisplayResidualPilot));
  f7GpuSnapshotPilot=f7StagePilot&&!f7AsyncGpuPilot&&
     requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
  std::fprintf(logFile,
