@@ -2735,8 +2735,8 @@ bool openLog(){
    unsigned(f7CameraAuditPilot));
 #endif
  std::fprintf(logFile,
-  "LDGF_F7_CONTINUOUS_CONFIG schema=1 compiled=1 enabled=%u max_source_observations=%u metadata_slots=3 gpu_copies_still_max=3 world_verified=0 prehud_verified=0 native_present=0 sdk_dispatch=0\n",
-  unsigned(f7ContinuousWire),ldgf_f7_continuous::MaxReports);
+  "LDGF_F7_CONTINUOUS_CONFIG schema=2 compiled=1 enabled=%u max_source_observations=0 cap_zero_unbounded=1 diagnostic_checkpoint=%u metadata_slots=3 gpu_copies_still_max=3 world_verified=0 prehud_verified=0 native_present=0 sdk_dispatch=0\n",
+  unsigned(f7ContinuousWire),ldgf_f7_continuous::DiagnosticCheckpoint);
  std::fprintf(logFile,
   "LDGF_F7_STAGE_CONFIG schema=1 compiled=1 enabled=%u cap=24 postscene_claim_only=1 gpu_lease=0 sdk_dispatch=0\n",
   unsigned(f7StagePilot));

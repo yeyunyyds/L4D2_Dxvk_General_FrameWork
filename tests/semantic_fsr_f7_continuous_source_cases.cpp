@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "../tools/host_extension/fsr_f7_continuous_source.h"
+#if defined(NDEBUG)
+#undef NDEBUG // Make Windows Release test assertions executable.
+#endif
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -93,5 +96,35 @@ int main(){
   g.stop();
   assert(g.offer(3,50,stage(5))==Result::Stopped);
  }
- std::puts("LDGF_F7_CONTINUOUS_SOURCE_PASS consecutive=1 source_gap_history_reset=1 present_failure=1 backpressure_slots=3 stale_rejected=1 reset_safe=1 metadata_only=1");
+ // A continuous session MUST NOT silently stop on historical 16K,
+ // nor may its in-memory source ledger expand beyond three receipts.
+ {Gate g;assert(g.reset(3));
+  constexpr uint64_t Count=uint64_t(ldgf_bridge::F7ContinuousCap)*4u+17u;
+  for(uint64_t i=1;i<=Count;++i){
+   const auto r=paired(g,i,1000000000ull+16667000ull*i);
+   assert(r.slot<Slots);
+   if(i==1)assert(r.result==Result::Warmup);
+   else assert(r.result==Result::Accepted&&!r.resetHistory);
+   Receipt entry{};
+   assert(g.acquire(r.slot,entry));
+   assert(entry.serial==i&&entry.sourceThread==90);
+   assert(!entry.worldVerified&&!entry.preHudVerified&&!entry.gpuLease);
+   assert(g.retire(r.slot,3,i));
+   assert(g.liveSlots()==0);
+  }
+  const auto counts=g.counts();
+  assert(counts.offered==Count&&counts.accepted==Count&&
+         counts.released==Count&&counts.backpressure==0);
+  // Still working AFTER checkpoint * 4. Strict replay protection remains.
+  assert(g.offer(3,uint32_t(Count*10+2),stage(Count))==Result::OutOfOrder);
+  assert(g.offer(3,uint32_t((Count+1)*10),stage(Count+1))==Result::Accepted);
+  assert(g.before(3,uint32_t((Count+1)*10+1)));
+  const auto r=g.after(3,uint32_t((Count+1)*10+1),true,
+                       1000000000ull+16667000ull*(Count+1));
+  assert(r.result==Result::Accepted);
+  Receipt entry{};assert(g.acquire(r.slot,entry));
+  assert(g.retire(r.slot,3,Count+1));
+  assert(g.liveSlots()==0);
+ }
+ std::puts("LDGF_F7_CONTINUOUS_SOURCE_PASS consecutive=1 source_gap_history_reset=1 present_failure=1 backpressure_slots=3 stale_rejected=1 reset_safe=1 metadata_only=1 beyond_16k=1 fixed_slots=3");
 }
