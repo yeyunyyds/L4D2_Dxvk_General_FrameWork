@@ -12,6 +12,9 @@
 #include "../../integration/host_extension/f7_prehud_witness.h"
 #include "fsr_c03_blackwhite_contract.h"
 #include "fsr_c03_shadow_draw_core.h"
+#include "fsr_c03_shadow_mutation_gate.h"
+#include "fsr_c03_query_lifecycle_gate.h"
+#include "fsr_c03_texture_feedback.h"
 #include <cstddef>
 #include <windows.h>
 #include <d3d9.h>
@@ -62,6 +65,9 @@ class Capture {
  std::array<Frame,Slots> entries_{};
  std::uint32_t active_=UINT32_MAX;
  std::uint64_t lastSerial_=0;
+ ldgf_c03_shadow_mutation::Guard mutations_{};
+ std::uint64_t mutationRefusals_=0;
+ ldgf_c03_query::Tracker* queryTracker_=nullptr; // borrowed only until detach
  bool disabled_=false;
  static void release(Frame& f)noexcept{
   if(f.black)f.black->Release();
@@ -69,6 +75,7 @@ class Capture {
   f={};
  }
  void reject(Frame& f)noexcept{
+  mutations_.close();
   // A normal unsupported HUD draw MUST NOT permanently consume one
   // of three native source slots. Only an outstanding Vulkan consumer
   // is quarantined; ordinary failures release their private COM RTs.
@@ -156,6 +163,38 @@ public:
  }
  bool armed()const noexcept{return active_<Slots;}
  bool disabled()const noexcept{return disabled_;}
+ void bindQueryTracker(ldgf_c03_query::Tracker* tracker)noexcept{
+  queryTracker_=tracker;
+ }
+ bool querySafe()const noexcept{
+  return queryTracker_&&queryTracker_->safeForShadow();
+ }
+ // Borrow the same gate held across an ORIGINAL Query::Issue.
+ ldgf_c03_query::Tracker::Operation tryShadowGate()const{
+  return queryTracker_?queryTracker_->tryShadowOperation():
+    ldgf_c03_query::Tracker::Operation{};
+ }
+ ldgf_c03_query::Tracker::Operation originalGate()const{
+  return queryTracker_?queryTracker_->originalOperation():
+    ldgf_c03_query::Tracker::Operation{};
+ }
+ std::uint64_t mutationRefusals()const noexcept{return mutationRefusals_;}
+ ldgf_c03_shadow_mutation::Status mutationStatus()const noexcept{
+  return mutations_.status();
+ }
+ // Called only by observed ORIGINAL Host D3D9 methods. Never called for
+ // the private passes themselves (one shared TLS detour guard).
+ bool originalMutation(ldgf_c03_shadow_mutation::Reason reason)noexcept{
+  if(active_>=Slots||disabled_)return false;
+  // Foreign-thread observed native mutations must invalidate this
+  // source, never silently leave it eligible.
+  if(mutations_.observe(reason)){
+   ++mutationRefusals_;
+   reject(entries_[active_]); // frees only unowned native shadow RTs
+   return true;
+  }
+  return false;
+ }
  bool idle()const noexcept{
   if(active_<Slots)return false;
   for(const auto& f:entries_)if(f.gpuReaders)return false;
@@ -163,6 +202,8 @@ public:
  }
  void stop(bool liveDevice)noexcept{
   active_=UINT32_MAX;disabled_=true;
+  mutations_.reset();
+  queryTracker_=nullptr;
   for(auto& f:entries_){
    if(liveDevice&&!f.gpuReaders)release(f);
    else f.stage=Stage::Quarantined;
@@ -172,7 +213,10 @@ public:
  bool arm(IDirect3DDevice9* d,std::uint32_t generation,
           std::uint32_t stageUid,std::uint32_t candidateUid,
           const ldgf_bridge::F7PreHudWitness& witness)noexcept{
-  if(!d||disabled_||active_<Slots||!generation||!stageUid||
+  auto gate=tryShadowGate();
+  if(!gate.owns_lock())return false;
+  if(!d||disabled_||!querySafe()||active_<Slots||
+     !generation||!stageUid||
      !candidateUid||candidateUid<=stageUid||!witness.serial||
      witness.serial<=lastSerial_||!witness.epoch||
      !ldgf_bridge::f7DisplayColor(witness.format))return false;
@@ -197,7 +241,9 @@ public:
   f.receipt.format=witness.format;
   f.receipt.originalHash=f.receipt.blackHash=
     f.receipt.whiteHash=1469598103934665603ull;
-  lastSerial_=witness.serial;active_=free;device_=d;return true;
+  lastSerial_=witness.serial;active_=free;device_=d;
+  mutations_.arm(generation,witness.serial);
+  return true;
  }
  template<class Draw>
  HRESULT perform(IDirect3DDevice9* d,std::uint32_t kind,
@@ -207,16 +253,26 @@ public:
    return original();
   Frame& f=entries_[active_];
   if((f.stage!=Stage::Armed&&f.stage!=Stage::Recording)||
+     !querySafe()||!mutations_.canSeal()||
      f.thread!=GetCurrentThreadId()||
      f.receipt.originalDraws>=MaxTailDraws){
    reject(f);return original();
   }
   IDirect3DSurface9* rt=nullptr;
   D3DVIEWPORT9 viewport{};
+  const auto previousQuery=queryTracker_?
+      queryTracker_->report():ldgf_c03_query::Report{};
   const bool acceptable=safeState(d,f.receipt,rt,viewport);
   if(!acceptable){
    if(rt)rt->Release();
    reject(f);return original();
+  }
+  // A texture may refer to a mip/face surface that aliases the ORIGINAL
+  // active backbuffer. That would render against a different source in
+  // the private black/white target, breaking the alpha equation.
+  ldgf_c03_texture_feedback::Bindings bound;
+  if(!bound.capture(d,rt)){
+   rt->Release();reject(f);return original();
   }
   if(f.stage==Stage::Armed&&!make(d,f)){
    rt->Release();reject(f);return original();
@@ -230,7 +286,13 @@ public:
       FAILED(d->SetViewport(&viewport)))return false;
    if(f.needsClear&&FAILED(d->Clear(0,nullptr,
        D3DCLEAR_TARGET,clearColor,1.0f,0)))return false;
-   return SUCCEEDED(original());
+   if(!bound.matches(d))return bound.restore(d)&&false;
+   const HRESULT result=original();
+   // A COM driver call must not leave a different bound source for
+   // the next private pass. On mismatch, restore the original texture
+   // state but reject this entire replay candidate.
+   if(!bound.matches(d))return bound.restore(d)&&false;
+   return SUCCEEDED(result);
   };
   const auto execution=ldgf_c03_shadow_core::execute(
      [&]()noexcept{return pass(f.black,0x00000000u);},
@@ -239,8 +301,9 @@ public:
       // Attempt BOTH restorations even if restoring RT0 fails.
       const bool rtRestored=SUCCEEDED(d->SetRenderTarget(0,rt));
       const bool vpRestored=SUCCEEDED(d->SetViewport(&viewport));
+      const bool textureRestored=bound.matches(d)||bound.restore(d);
       rt->Release();
-      return rtRestored&&vpRestored;
+      return rtRestored&&vpRestored&&textureRestored;
      },
      [&]()noexcept{return static_cast<std::int32_t>(original());});
   if(!execution.restored){
@@ -252,9 +315,22 @@ public:
   if(!execution.bothShadows()||FAILED(gameResult)){
    reject(f);return gameResult;
   }
+  // A synchronous same-thread COM callback can recursively enter the
+  // query hook while our own recursive gate is held. Such a shadow
+  // cannot be regarded as query-safe even after BEGIN+END closes.
+  const auto newQuery=queryTracker_?
+      queryTracker_->report():ldgf_c03_query::Report{};
+  if(!querySafe()||
+     newQuery.issued!=previousQuery.issued||
+     newQuery.created!=previousQuery.created){
+   reject(f);return gameResult;
+  }
   f.needsClear=false;f.stage=Stage::Recording;
-  const auto h=fnv(fnv(1469598103934665603ull,
-      kind),parameters);
+  // This fingerprint now includes real bound public COM sources,
+  // not just a tautological kind+argument signature. It remains
+  // evidence, NOT certification of target-independent pixel shaders.
+  const auto h=fnv(fnv(fnv(1469598103934665603ull,
+      kind),parameters),bound.result().identityHash);
   f.receipt.blackHash=fnv(f.receipt.blackHash,h);
   f.receipt.whiteHash=fnv(f.receipt.whiteHash,h);
   f.receipt.originalHash=fnv(f.receipt.originalHash,h);
@@ -266,10 +342,13 @@ public:
  bool beforePresent(IDirect3DDevice9* d,std::uint32_t generation,
                     std::uint32_t uid,
                     bool sourceBeforePresentAccepted)noexcept{
+  auto gate=tryShadowGate();
+  if(!gate.owns_lock())return false;
   if(active_>=Slots||d!=device_)return false;
   Frame& f=entries_[active_];
   const Receipt& r=f.receipt;
   const bool okay=sourceBeforePresentAccepted&&
+      querySafe()&&mutations_.canSeal()&&
       f.stage==Stage::Recording&&
       r.generation==generation&&uid>r.candidateUid&&
       r.originalDraws&&r.originalDraws==r.blackDraws&&
@@ -278,7 +357,9 @@ public:
       r.originalHash==r.whiteHash&&f.black&&f.white;
   if(!okay){reject(f);return false;}
   f.receipt.presentUid=uid;
-  f.stage=Stage::AwaitPresent;active_=UINT32_MAX;return true;
+  f.stage=Stage::AwaitPresent;active_=UINT32_MAX;
+  mutations_.close();
+  return true;
  }
  Receipt afterPresent(std::uint32_t generation,
                       std::uint32_t uid,bool succeeded)noexcept{
@@ -352,6 +433,18 @@ struct Hook {
                  F&& original)noexcept{
   // Reentrant D3D9 callback from the side pass can never shadow itself.
   if(g_shadowReentrant||!installed||device!=d||!capture)return original();
+  // Try to reserve the WHOLE native Draw triple, not a detached
+  // "safeForShadow()" snapshot which another thread could invalidate.
+  auto gate=capture->tryShadowGate();
+  if(!gate.owns_lock()){
+   // Extra black/white Draws are skipped immediately. Ordinary game
+   // Draw still uses the SAME original ordering gate: no foreign game
+   // Draw may interleave with another ongoing shadow replay.
+   auto ordinary=capture->originalGate();
+   capture->originalMutation(
+      ldgf_c03_shadow_mutation::Reason::UnsupportedDraw);
+   return capture->disabled()?D3DERR_DEVICELOST:original();
+  }
   g_shadowReentrant=true;
   const auto result=capture->perform(d,kind,signature(args,n),
                                     std::forward<F>(original));
