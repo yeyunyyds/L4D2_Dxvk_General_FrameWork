@@ -87,6 +87,22 @@ int main(){
  assert(raced.retained.load()==1&&raced.released.load()==1);
  assert(raceOutstanding->load()==0&&raceBad->load()==1);
  assert(!raced.complete()&&raced.pending());
+ // Race a real producer retain against a release on another thread
+ // as soon as the published retain becomes observable. Outstanding must
+ // have been incremented BEFORE that observation, or it could underflow.
+ for(int i=0;i<128;++i){
+  auto count=std::make_shared<std::atomic<std::uint32_t>>(0);
+  auto badCallbacks=std::make_shared<std::atomic<std::uint32_t>>(0);
+  CallbackLease parallel{};
+  parallel.outstanding=count;parallel.violations=badCallbacks;
+  std::thread producer([&]{CallbackLease::retain(&parallel);});
+  while(parallel.retained.load(std::memory_order_acquire)==0)
+   std::this_thread::yield();
+  CallbackLease::release(&parallel);
+  producer.join();
+  assert(count->load()==0&&badCallbacks->load()==0);
+  assert(parallel.complete()&&!parallel.pending());
+ }
  Provider good({reg,unreg,query,goodSubmit});
  assert(good.registerProvider(11,22));
  Ticket ticket{};assert(good.query(7,8,160,90,ticket));
