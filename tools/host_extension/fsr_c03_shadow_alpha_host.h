@@ -36,7 +36,8 @@ inline ldgf_c03_shadow_join::Frame frame(const Scene& x)noexcept{
  return {x.generation,x.epoch,x.width,x.height,x.format,
          x.stageUid,x.candidateUid,x.presentUid,x.serial,
          x.originalPresentSucceeded,
-         x.d3d9CopyIssued&&x.finalDisplayColorCopied};
+         x.d3d9CopyIssued&&x.finalDisplayColorCopied&&
+         x.gpuCopiesComplete};
 }
 inline ldgf_c03_shadow_join::Native native(const Images& x)noexcept{
  return {token(x.device),token(x.physical),token(x.queue),
