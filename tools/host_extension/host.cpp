@@ -2315,52 +2315,38 @@ void WINAPI onEvent(const ldb_host::Event* e){
      reinterpret_cast<uintptr_t>(live.device),ticket);
    if(f7DepthTicket)s->f7AsyncGpu->attachObservedTicket(
      s->generation,e->uid,ticket,s->ticketObserver.reason,exact);
-   // Native Asteria V1 reports device-scoped graphics and async-compute
-   // consumers. Compare the real DXVK producer family in THIS exact
-   // BeforePresent, not at a later poll of a potentially new swapchain.
-   // Even when families match, no Vulkan memory barrier, final-use fence,
-   // UI truth or Layer submit has been authenticated by this observation.
-   // Query takes a Layer global state mutex. Sample rather than
-   // synchronously querying every game's render Present.
-   if(f7ColorTicketPilot&&(e->uid<=8u||e->uid%128u==0u)){
+   // V1 consumer information is device-scoped and may refer to the WRONG
+   // native swapchain. Only the optional V2 query, revalidated for THIS
+   // exact Acquire before the source Present returns, can inform clone
+   // VkImage sharing mode. Even this is NOT execution/memory sync proof.
+   // Clone research opts into each native ticket's lookup; color-only
+   // diagnostics keep low-frequency sampling to avoid extra Layer locks.
+   if((f7ClonePilot&&f7DepthTicket)||
+      (f7ColorTicketPilot&&(e->uid<=8u||e->uid%128u==0u))){
     ldgf_c03_consumer_family::Observation consumer{};
-    const bool observed=exact&&s->ticketObserver.queryConsumer(
-       reinterpret_cast<uintptr_t>(live.device),consumer);
+    const bool observed=exact&&s->ticketObserver.queryConsumerExact(
+       ticket,consumer);
     const auto topology=ldgf_c03_consumer_family::assess(
        consumer,reinterpret_cast<uintptr_t>(live.device),live.family);
-    // The Asteria V1 family response alone is NOT a valid Vulkan
-    // VkImageCreateInfo. Read the PHYSICAL device's actual family count
-    // using the current DXVK VkInstance and the already loaded loader.
-    // No queue submit, image creation or game-state mutation occurs.
-    std::uint32_t physicalQueueFamilies=0;
-    if(observed&&live.instance&&live.physical){
-     const auto loader=GetModuleHandleW(L"vulkan-1.dll");
-     const auto gipa=loader?
-       reinterpret_cast<PFN_vkGetInstanceProcAddr>(
-         GetProcAddress(loader,"vkGetInstanceProcAddr")):nullptr;
-     const auto queryFamilies=gipa?
-       reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
-         gipa(live.instance,"vkGetPhysicalDeviceQueueFamilyProperties")):
-       nullptr;
-     if(queryFamilies)
-      queryFamilies(live.physical,&physicalQueueFamilies,nullptr);
-    }
+    const std::uint32_t physicalQueueFamilies=
+      observed?ldgf_f7_stream_host::physicalQueueFamilyCount(live):0u;
     const auto sharing=ldgf_c03_queue_sharing::derive(
        consumer,reinterpret_cast<uintptr_t>(live.device),live.family,
        physicalQueueFamilies);
-    std::fprintf(logFile,
-      "LDGF_C03_LAYER_QUEUE_SHARING schema=1 device=%u before_uid=%u ticket_exact=%u physical_queue_family_count=%u native_consumer_observed=%u decision=%u clone_plan_valid=%u clone_concurrent_required=%u family_count=%u producer_family=%u clone_family_1=%u clone_family_2=%u clone_created=0 interqueue_memory_sync_proven=0 native_layer_final_gpu_use_fence=0 native_submit=0 generated_present=0\n",
-      s->id,e->uid,unsigned(exact),physicalQueueFamilies,
-      unsigned(observed),unsigned(sharing.decision),
+    const bool attached=f7DepthTicket&&sharing.valid()&&
+      s->f7AsyncGpu->attachExactConsumerQueue(
+        s->generation,e->uid,ticket,sharing);
+    if(e->uid<=8u||e->uid%128u==0u){
+     std::fprintf(logFile,
+      "LDGF_C03_LAYER_QUEUE_SHARING schema=2 device=%u before_uid=%u ticket_exact=%u consumer_exact_acquire_observed=%u source_scope_attached=%u physical_queue_family_count=%u decision=%u clone_plan_valid=%u clone_concurrent_required=%u family_count=%u producer_family=%u clone_family_1=%u clone_family_2=%u interqueue_memory_sync_proven=0 native_layer_final_gpu_use_fence=0 native_submit=0 generated_present=0\n",
+      s->id,e->uid,unsigned(exact),unsigned(observed),unsigned(attached),
+      physicalQueueFamilies,unsigned(sharing.decision),
       unsigned(sharing.valid()),unsigned(sharing.concurrent()),
       sharing.count,sharing.producerFamily,
       sharing.count>1?sharing.families[1]:UINT32_MAX,
       sharing.count>2?sharing.families[2]:UINT32_MAX);
-    if(e->uid<=8u||e->uid%128u==0u||
-       (exact&&topology!=
-           ldgf_c03_consumer_family::Decision::SameFamilyCandidate))
      std::fprintf(logFile,
-      "LDGF_C03_LAYER_CONSUMER schema=1 device=%u generation=%u before_uid=%u ticket_exact=%u consumer_observed=%u native_device=%llu producer_family=%u graphics_family=%u async_family=%u async_enabled=%u topology_decision=%u same_family_candidate=%u interfamily_ownership_transfer_required=%u ownership_barrier_verified=0 final_gpu_use_fence_verified=0 same_swapchain_consumer_proven=0 scene_ui_certified=0 submit_attempted=0 generated_present=0\n",
+      "LDGF_C03_LAYER_CONSUMER schema=2 device=%u generation=%u before_uid=%u ticket_exact=%u consumer_observed=%u native_device=%llu producer_family=%u graphics_family=%u async_family=%u async_enabled=%u topology_decision=%u same_family_candidate=%u cross_family_clone_required=%u ownership_barrier_verified=0 final_gpu_use_fence_verified=0 same_swapchain_consumer_proven=%u scene_ui_certified=0 submit_attempted=0 generated_present=0\n",
       s->id,s->generation,e->uid,unsigned(exact),unsigned(observed),
       static_cast<unsigned long long>(
         reinterpret_cast<uintptr_t>(live.device)),
@@ -2369,8 +2355,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
       unsigned(topology),
       unsigned(topology==
         ldgf_c03_consumer_family::Decision::SameFamilyCandidate),
-      unsigned(topology==
-        ldgf_c03_consumer_family::Decision::ExplicitOwnershipTransferRequired));
+      unsigned(sharing.concurrent()),unsigned(observed));
+    }
    }
    if(c03ColorTicket){
     c03TicketBound=s->f7PreHud->attachNativeTicket(
