@@ -293,7 +293,8 @@ jobs:
           $ErrorActionPreference='Stop'
           python adapter/scripts/prepare_bridge.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:L4D2_BRIDGE_BUILD_ID='ldgf-c03-deferred-verified'
+          # C07Process.cs passes the pinned Host build ID as its second argument.
+          $env:L4D2_BRIDGE_BUILD_ID='ldgf-c07-adapter'
           Set-Location adapter/.deps/dxvk-remix/bridge
           . .\build_common.ps1
           SetupVS -Platform x64 -VcVarsVer 14.29
