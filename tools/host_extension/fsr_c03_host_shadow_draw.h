@@ -11,6 +11,8 @@
 // to feed FFX/Layer or claim a proven HUD alpha until fully audited.
 #include "../../integration/host_extension/f7_prehud_witness.h"
 #include "fsr_c03_blackwhite_contract.h"
+#include "fsr_c03_shadow_draw_core.h"
+#include <cstddef>
 #include <windows.h>
 #include <d3d9.h>
 #include <MinHook.h>
@@ -219,7 +221,6 @@ public:
   // This detour invokes exactly the SAME typed original function with
   // unchanged arguments for black, white and the original game draw.
   // The recursion guard lives in Hook below; no reserialization.
-  bool ok=true;
   const auto pass=[&](IDirect3DSurface9* shadow,
                       D3DCOLOR clearColor)noexcept{
    if(FAILED(d->SetRenderTarget(0,shadow))||
@@ -228,21 +229,24 @@ public:
        D3DCLEAR_TARGET,clearColor,1.0f,0)))return false;
    return SUCCEEDED(original());
   };
-  const bool black=pass(f.black,0x00000000u);
-  const bool white=pass(f.white,0xffffffffu);
-  const bool restored=SUCCEEDED(d->SetRenderTarget(0,rt))&&
-      SUCCEEDED(d->SetViewport(&viewport));
-  rt->Release();
-  if(!restored){
-   // Cannot promise original rendering if native state restoration
-   // itself failed. Quarantine; never treat outputs as UI sources.
+  const auto execution=ldgf_c03_shadow_core::execute(
+     [&]()noexcept{return pass(f.black,0x00000000u);},
+     [&]()noexcept{return pass(f.white,0xffffffffu);},
+     [&]()noexcept{
+      // Attempt BOTH restorations even if restoring RT0 fails.
+      const bool rtRestored=SUCCEEDED(d->SetRenderTarget(0,rt));
+      const bool vpRestored=SUCCEEDED(d->SetViewport(&viewport));
+      rt->Release();
+      return rtRestored&&vpRestored;
+     },
+     [&]()noexcept{return static_cast<std::int32_t>(original());});
+  if(!execution.restored){
+   // The actual original draw is never invoked against a bad RT.
    disabled_=true;f.stage=Stage::Quarantined;active_=UINT32_MAX;
    return D3DERR_DEVICELOST;
   }
-  // Original game draw is still invoked exactly once in its normal RT.
-  const HRESULT gameResult=original();
-  const bool game=SUCCEEDED(gameResult);
-  if(!(black&&white&&game)){
+  const auto gameResult=static_cast<HRESULT>(execution.originalResult);
+  if(!execution.bothShadows()||FAILED(gameResult)){
    reject(f);return gameResult;
   }
   f.needsClear=false;f.stage=Stage::Recording;
