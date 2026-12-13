@@ -19,6 +19,8 @@ on:
       - 'tests/semantic_fsr_c03_texture_feedback_windows.cpp'
       - 'tools/host_extension/fsr_c03_deferred_handoff.h'
       - 'tools/host_extension/fsr_c03_consumer_family_gate.h'
+      - 'tools/f7_stage/**'
+      - 'scripts/c03-unified/**'
       - 'tools/host_extension/fsr_asteria_v2_ticket.h'
       - 'tools/host_extension/fsr_c01_ticket_observer.h'
       - 'tests/semantic_fsr_c03_native_consumer_cases.cpp'
@@ -148,6 +150,7 @@ jobs:
             "/tmp/ldgf-${test}"
           done
           python3 tools/offline/c03/test_eligibility.py -v
+          python3 scripts/c03-unified/test_package.py
   embed-validated-display-shader:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -289,6 +292,28 @@ jobs:
             build/c03-integrated-x64/Release/LDGFHost.log
           if-no-files-found: error
 
+  x86-producer-windows:
+    name: Exact-commit native x86 F7 producer
+    needs: portable-gates
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile real x86 F7 producer
+        shell: pwsh
+        run: |
+          cmake -S tools/f7_stage -B build/c03-f7-x86 -A Win32
+          if($LASTEXITCODE -ne 0){throw 'C03 Win32 F7 configure failed'}
+          cmake --build build/c03-f7-x86 --config Release --target LDGFF7Stage --parallel
+          if($LASTEXITCODE -ne 0){throw 'C03 Win32 F7 build failed'}
+          python -c "from pathlib import Path; import struct; p=Path('build/c03-f7-x86/Release/LDGFF7Stage.dll'); d=p.read_bytes(); o=struct.unpack_from('<I',d,0x3c)[0]; assert d[o:o+4]==bytes.fromhex('50450000') and struct.unpack_from('<H',d,o+4)[0]==0x14c; print('C03_PRODUCER_PE32_X86_OK',len(d))"
+          if($LASTEXITCODE -ne 0){throw 'C03 x86 PE validation failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C03-F7Stage-x86-EXACT-COMMIT-NOT-GAME
+          path: build/c03-f7-x86/Release/LDGFF7Stage.dll
+          if-no-files-found: error
+
   host-real-process:
     name: Real pinned x64 Bridge Host and this exact C03 extension
     needs: host-native-windows-x64
@@ -383,4 +408,36 @@ jobs:
             c03-enabled/HostPlugins/LDBHostExtension.dll
             c03-enabled/HostPlugins/hostplugin.ini
             c03-enabled/L4D2Bridge64.exe
+          if-no-files-found: error
+
+  unified-research-bundle:
+    name: Strict same-commit x86 F7 + x64 Host research archive
+    needs: [x86-producer-windows,host-real-process]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: LDGF-C03-F7Stage-x86-EXACT-COMMIT-NOT-GAME
+          path: build/c03-bundle-x86
+      - uses: actions/download-artifact@v4
+        with:
+          name: LDGF-C03-ShadowAlphaTripleHost-x64-COMPILE-PROOF-NOT-GAME
+          path: build/c03-bundle-x64
+      - name: Assert binary provenance and produce one default-off research ZIP
+        run: |
+          set -euo pipefail
+          python3 scripts/c03-unified/test_package.py
+          python3 scripts/c03-unified/package.py \
+            --f7 build/c03-bundle-x86/LDGFF7Stage.dll \
+            --host build/c03-bundle-x64/LDBHostExtension.dll \
+            --ini tools/host_extension/hostplugin.ini \
+            --source-sha "$GITHUB_SHA" \
+            --bridge-sha 84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee \
+            --out build/LDGF-C03-F7-x86-Host-x64-RESEARCH-ONE-ZIP.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C03-F7-x86-Host-x64-RESEARCH-ONE-ZIP
+          path: build/LDGF-C03-F7-x86-Host-x64-RESEARCH-ONE-ZIP.zip
           if-no-files-found: error
