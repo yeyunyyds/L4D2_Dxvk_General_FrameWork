@@ -330,9 +330,18 @@ jobs:
             Get-ChildItem -Recurse $dir -File | Get-FileHash |
               ForEach-Object { Write-Host "C03_HOST_INPUT mode=$mode file=$([IO.Path]::GetFileName($_.Path)) sha256=$($_.Hash)" }
             & "$dir/C07Process.exe" $mode | Tee-Object -FilePath "c03-$mode-receipt.txt"
-            if ($LASTEXITCODE) { throw "C03 native Host process failed: $mode" }
+            if ($LASTEXITCODE) {
+              Write-Host "C03_PROCESS_FAILURE mode=$mode parent_exit=$LASTEXITCODE"
+              Get-ChildItem "$dir/L4D2BridgeLogs" -Recurse -File -ErrorAction SilentlyContinue |
+                ForEach-Object {
+                  Write-Host "C03_HOST_LOG_PATH=$($_.FullName)"
+                  Get-Content $_.FullName -Tail 120 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "C03_HOST_LOG $_" }
+                }
+              throw "C03 native Host process failed: $mode"
+            }
           }
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: LDGF-C03-RealHost-3Mode-Process-Proof-NOT-GAME
           path: |
