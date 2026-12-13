@@ -65,6 +65,27 @@ int main(){
  assert(watermark.claim(8,20,1,8,20)); // Host device generation changed
  watermark.reset();
  assert(watermark.claim(8,20,1,8,20));
+ // A bounded three-slot ring may still own previous-epoch color GPU
+ // sources when the next producer epoch begins with serial=1.
+ using ldgf_c03_deferred::preferReusable;
+ assert(preferReusable(7,20,7,19,65541,7,20,1));
+ assert(!preferReusable(7,20,7,20,1,7,19,65541));
+ assert(preferReusable(7,20,7,20,1,7,20,2));
+ assert(!preferReusable(7,20,7,20,4,7,20,2));
+ assert(preferReusable(7,20,6,20,300,7,20,1)); // previous Host generation
+ assert(preferReusable(7,20,7,18,10,7,19,1)); // both old epochs
+ assert(!preferReusable(7,20,7,19,1,7,18,10));
+ // A new epoch resets the serial watermark while ordinary replay is
+ // denied. Captures commit only after actual private copy enqueue.
+ ldgf_c03_deferred::SourceWatermark source{};
+ assert(source.canClaim(7,19,65540,7,19));
+ assert(source.claim(7,19,65540,7,19));
+ assert(!source.canClaim(7,19,65539,7,19));
+ assert(source.canClaim(7,20,1,7,20));
+ assert(source.claim(7,20,1,7,20));
+ assert(!source.canClaim(7,20,1,7,20));
+ assert(source.claim(7,20,2,7,20));
+ assert(source.claim(8,1,1,8,1));
  // Avoid overflow / wraparound tricking the scheduler into retention.
  assert(!retainShadow(gen,gen,epoch,epoch,UINT64_MAX-1,1,true));
  return 0;
