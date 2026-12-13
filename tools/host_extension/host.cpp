@@ -3322,6 +3322,12 @@ bool openLog(){
 #else
  f7ShadowPilot=false;
 #endif
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+ f7ShadowAlphaJoinPilot=f7ShadowPilot&&
+    requestedF7StreamConvertPilot(L"F7ShadowAlphaJoin");
+#else
+ f7ShadowAlphaJoinPilot=false;
+#endif
  f7DisplayResidualPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7DisplayResidual");
 #if !defined(LDGF_HOST_C03_DISPLAY_GPU)
@@ -3344,6 +3350,9 @@ bool openLog(){
  std::fprintf(logFile,
    "LDGF_C03_HOST_SHADOW_DRAW_CONFIG schema=1 enabled=%u four_actual_host_draw_detours=1 black_white_d3d9_rt=1 bounded_slots=3 exact_source_serial=1 query_idle_certified=0 feedback_certified=0 alpha_certified=0 sdk_dispatch=0 generated_present=0\n",
    unsigned(f7ShadowPilot));
+ std::fprintf(logFile,
+   "LDGF_C03_SHADOW_ALPHA_JOIN_CONFIG schema=1 enabled=%u real_shadow_copies=2 original_prehud_scene=1 native_gpu_images=3 source_copy_fences=4 independent_compute_fence=1 gpu_alpha_replay_proven=0 source_generated=0 alpha_authorized=0 native_present=0\n",
+   unsigned(f7ShadowAlphaJoinPilot));
  std::fprintf(logFile,
    "LDGF_C03_DISPLAY_RESIDUAL_CONFIG schema=1 enabled=%u dual_d3d9_colors=1 private_vulkan_copy=1 private_compute_slots=3 changed_mask=1 signed_rgb_delta=1 ui_alpha_certified=0 native_layer_submit=0 generated_present=0\n",
    unsigned(f7DisplayResidualPilot));
