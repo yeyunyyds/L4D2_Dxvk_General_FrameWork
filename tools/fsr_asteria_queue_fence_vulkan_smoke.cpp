@@ -49,7 +49,19 @@ int main(){
   auto dispatch=Dispatch::load(d.device,vkGetDeviceProcAddr);
   Fanout gate;
   const QueueLane lane{d.queue,d.family};
-  gate.arm(d.device,dispatch,d.queue,plan,exact,lane,lane,true);
+  gate.arm(d.device,dispatch,d.queue,plan,observed,exact,lane,lane,true);
+  // A plan that includes a queue family does NOT make it the correct
+  // Layer graphics/async role. Exact V2 consumer metadata must agree.
+  auto inconsistent=observed;
+  inconsistent.graphics=UINT32_MAX;
+  bool mismatchedRoleRejected=false;
+  try{
+   Fanout wrongRole;
+   wrongRole.arm(d.device,dispatch,d.queue,plan,inconsistent,exact,
+                 lane,lane,true);
+  }catch(const std::runtime_error&){mismatchedRoleRejected=true;}
+  if(!mismatchedRoleRejected)
+   throw std::runtime_error("wrong exact Layer graphics family accepted");
   if(gate.consumerCount()!=2u||!gate.producerCopyFence()||
      !gate.finalUseFence()||gate.submitFinalMarker(exact))
    throw std::runtime_error("invalid Vulkan semaphore fanout initial state");
@@ -129,6 +141,7 @@ int main(){
    <<" independent_consumer_submissions=2 consumer_done_semaphores=2"
    <<" gpu_read_pixels="<<pixels<<" exact_match=1"
    <<" final_gpu_read_fence=1 stale_ticket_refused=1"
+   <<" wrong_consumer_role_refused=1"
    <<" queue_family_switch_tested=0 real_layer_ffx_wait_hooked=0"
    <<" validation_errors=0 generated_present=0\n";
   return 0;
