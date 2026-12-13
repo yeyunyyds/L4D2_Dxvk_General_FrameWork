@@ -6,6 +6,7 @@
 // No native Vulkan/FFX Submit; only D3D9's own queued copy.
 #include "../../integration/host_extension/f7_prehud_witness.h"
 #include "fsr_c03_dual_color_contract.h"
+#include "fsr_asteria_v2_ticket.h"
 #include <windows.h>
 #include <d3d9.h>
 #include <array>
@@ -23,6 +24,8 @@ struct Receipt {
  std::uint32_t beforePresentUid=0;
  bool finalDisplayColorCopied=false;
  bool gpuCopiesComplete=false; // EVENT query was signaled after BOTH copies
+ ldgf_asteria_v2::Ticket nativeTicket{};
+ bool nativeTicketExactlyRequeried=false;
 };
 class Capture {
  struct Entry {
@@ -253,6 +256,29 @@ public:
   item.finalSnapshot=copy;
   r.beforePresentUid=beforePresentUid;
   r.finalDisplayColorCopied=true;
+  return true;
+ }
+ bool attachNativeTicket(std::uint32_t gen,std::uint32_t beforeUid,
+                         const ldgf_asteria_v2::Ticket& ticket,
+                         bool exactlyRequeried,
+                         Receipt* bound=nullptr)noexcept{
+  if(bound)*bound={};
+  if(!exactlyRequeried||pending_>=Slots||!beforeUid)return false;
+  auto& entry=entries_[pending_];
+  auto& r=entry.receipt;
+  if(entry.stage!=Stage::Pending||gen!=r.generation||
+     beforeUid!=r.beforePresentUid||
+     !r.finalDisplayColorCopied||!entry.finalSnapshot||
+     r.nativeTicketExactlyRequeried||!ticket.acquireId||
+     ticket.width!=r.width||ticket.height!=r.height)return false;
+  ldgf_live_handoff::NativeTicket native{};
+  if(!ldgf_asteria_v2::validateTicket(
+      ticket,ticket.registration,ticket.device,
+      ticket.swapchain,ticket.generation,ticket.frame,
+      ticket.width,ticket.height,native))return false;
+  r.nativeTicket=ticket;
+  r.nativeTicketExactlyRequeried=true;
+  if(bound)*bound=r;
   return true;
  }
  Receipt afterPresent(std::uint32_t gen,std::uint32_t uid,
