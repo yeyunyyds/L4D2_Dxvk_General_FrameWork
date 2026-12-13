@@ -55,6 +55,10 @@ if(LDGF_HOST_C03_SHADOW_DRAW)
     GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
     GIT_TAG c3fcafdc10146beb5919319d0683e44e3c30d537)
   FetchContent_MakeAvailable(minhook)
+  # The Host DLL and its exact-layout MinHook helper must use one CRT,
+  # matching the already-working x86 producer build configuration.
+  set_property(TARGET minhook PROPERTY MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 add_library(LDBHostExtension SHARED host.cpp)
 if(LDGF_HOST_C03_SHADOW_DRAW)
