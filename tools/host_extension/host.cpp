@@ -2925,6 +2925,9 @@ bool openLog(){
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
  f7DisplayResidualPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7DisplayResidual");
+#if !defined(LDGF_HOST_C03_DISPLAY_GPU)
+ f7DisplayResidualPilot=false; // ordinary Host has no embedded SPIR-V
+#endif
  std::fprintf(logFile,
   "LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=%u source_slots=3 output_slots=3 camera_motion_certified=0 world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
   unsigned(f7StreamConvertPilot));
