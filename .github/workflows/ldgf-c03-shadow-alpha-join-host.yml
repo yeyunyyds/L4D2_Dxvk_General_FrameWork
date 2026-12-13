@@ -22,6 +22,7 @@ on:
       - 'tools/host_extension/fsr_c03_queue_sharing_plan.h'
       - 'tools/host_extension/fsr_asteria_source_copy.h'
       - 'tools/fsr_asteria_source_copy_vulkan_smoke.cpp'
+      - '.github/workflows/ldgf-fsr3-asteria-source-lease.yml'
       - 'tools/host_extension/fsr_asteria_source_handoff.h'
       - 'tests/semantic_fsr_c03_queue_sharing_plan_cases.cpp'
       - 'tools/f7_stage/**'
@@ -174,6 +175,13 @@ jobs:
           done
           python3 tools/offline/c03/test_eligibility.py -v
           python3 scripts/c03-unified/test_package.py
+  native-vulkan-lease:
+    # Use exactly one Lavapipe + validation-layer proof per C03 M
+    # commit. Its actual VkQueueSubmit fences and clone sharing must
+    # pass BEFORE any matched x86/x64 game research ZIP is published.
+    needs: portable-gates
+    uses: ./.github/workflows/ldgf-fsr3-asteria-source-lease.yml
+
   embed-validated-display-shader:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -437,7 +445,7 @@ jobs:
 
   unified-research-bundle:
     name: Strict same-commit x86 F7 + x64 Host research archive
-    needs: [x86-producer-windows,host-real-process]
+    needs: [x86-producer-windows,host-real-process,native-vulkan-lease]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
