@@ -320,11 +320,23 @@ void c03CloseResidual(State& s,IDirect3DDevice9* d)noexcept{
  for(auto& item:s.f7ResidualFrames){
   if(!item.snapshot)continue;
   const bool safe=converterClosed&&!item.quarantined&&
-    !item.submitted&&item.snapshot->asyncReady()&&
-    item.snapshot->nativeMatches(d);
-  if(safe)delete item.snapshot;
-  item={};
+    item.snapshot->asyncReady()&&item.snapshot->nativeMatches(d);
+  if(safe){
+   if(s.f7PreHud)
+    s.f7PreHud->releaseColors(item.receipt.slot,
+      item.receipt.generation,item.receipt.serial,true);
+   delete item.snapshot;
+  }
+  item={}; // Unknown native resources intentionally quarantined.
  }
+ s.f7DisplayGpuDisabled=true;
+}
+void c03AbandonResidual(State& s)noexcept{
+ // DeviceDestroy is too late to call vkGetFenceStatus or vkDestroy*.
+ // Leave submitted native owners COM pinned, never release them into
+ // an active/unknown Vulkan queue. Process teardown owns their lifetime.
+ s.f7DisplayGpu=nullptr;
+ for(auto& item:s.f7ResidualFrames)item={};
  s.f7DisplayGpuDisabled=true;
 }
 #endif
@@ -1607,6 +1619,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+  c03AbandonResidual(*s);
   if(s->f7PreHud){
    s->f7PreHud->clear();
    delete s->f7PreHud;s->f7PreHud=nullptr;
@@ -1704,6 +1717,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+  c03CloseResidual(*s,e->device);
   if(s->f7PreHud){
    s->f7PreHud->clear();
    delete s->f7PreHud;s->f7PreHud=nullptr;
