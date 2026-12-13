@@ -47,6 +47,28 @@ struct SourceWatermark {
  }
 };
 
+// Prefer retiring a completed owner from an older stream when a new
+// F7 epoch restarts serial=1. Numeric serial alone is NOT a global
+// chronology across epochs; keep same-epoch images whenever possible.
+constexpr bool preferReusable(std::uint32_t activeGeneration,
+                              std::uint32_t activeEpoch,
+                              std::uint32_t candidateGeneration,
+                              std::uint32_t candidateEpoch,
+                              std::uint64_t candidateSerial,
+                              std::uint32_t selectedGeneration,
+                              std::uint32_t selectedEpoch,
+                              std::uint64_t selectedSerial) noexcept {
+ const bool candidateStale=candidateGeneration!=activeGeneration||
+                           candidateEpoch!=activeEpoch;
+ const bool selectedStale=selectedGeneration!=activeGeneration||
+                          selectedEpoch!=activeEpoch;
+ if(candidateStale!=selectedStale)return candidateStale;
+ if(candidateGeneration!=selectedGeneration)
+  return candidateGeneration<selectedGeneration;
+ if(candidateEpoch!=selectedEpoch)return candidateEpoch<selectedEpoch;
+ return candidateSerial<selectedSerial;
+}
+
 constexpr bool retainShadow(std::uint32_t sourceGeneration,
                             std::uint32_t activeGeneration,
                             std::uint32_t sourceEpoch,
