@@ -1,0 +1,63 @@
+name: LDGF C03 exact pinned Asteria full x64 link proof (research only)
+on:
+  push:
+    branches: [research/ldgf-c03-asteria-x64-link-m]
+    paths:
+      - 'scripts/c03-unified/build_asteria_layer_x64.ps1'
+      - 'tests/native_c03_asteria_layer_load_windows.cpp'
+      - 'integration/fg/asteria-x64.patch'
+      - '.github/workflows/ldgf-c03-asteria-full-x64-link.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ldgf-c03-asteria-x64-link-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  full-native-x64-link:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Anokianx/L4D2-Asteria-Graphics-Enhancement
+          ref: 5c78e76b08171cfa1e797e4eece0b4a42bf9018b
+          path: pinned-asteria
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Patch exact upstream source, no L4D2 game source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          git -C pinned-asteria apply --check "$env:GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 source patch failed'}
+          git -C pinned-asteria apply "$env:GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 patch application failed'}
+      - name: Compile and LINK exact pinned native Asteria x64 DLL with official FFX SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./scripts/c03-unified/build_asteria_layer_x64.ps1 -SourceRoot pinned-asteria -Output build/asteria-c03-x64
+          if($LASTEXITCODE -ne 0){throw "Asteria native x64 full link failed: $LASTEXITCODE"}
+      - name: Load actual linked x64 Layer DLL and reject invalid Acquire
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX /DUNICODE /D_UNICODE /Fe:build/asteria-c03-x64/LayerLoadProof.exe tests/native_c03_asteria_layer_load_windows.cpp
+          if($LASTEXITCODE -ne 0){throw "Asteria native load proof compile failed"}
+          $dll=(Resolve-Path 'build/asteria-c03-x64/AsteriaFrameGenerationLayer64.dll').Path
+          & ./build/asteria-c03-x64/LayerLoadProof.exe $dll
+          if($LASTEXITCODE -ne 0){throw "Asteria x64 native LoadLibrary + exact consumer export proof failed"}
+      - name: Upload only the isolated native x64 research binary and link evidence
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C03-RealAsteria-x64-LINK-ONLY-NOT-INSTALLED-NOT-GAME
+          path: |
+            build/asteria-c03-x64/AsteriaFrameGenerationLayer64.dll
+            build/asteria-c03-x64/AsteriaFrameGenerationLayer64.lib
+            build/asteria-c03-x64/AsteriaFrameGenerationLayer64.exp
+          if-no-files-found: error
