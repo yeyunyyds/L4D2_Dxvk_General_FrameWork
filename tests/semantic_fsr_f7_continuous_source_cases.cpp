@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "../tools/host_extension/fsr_f7_continuous_source.h"
+#if defined(NDEBUG)
+#undef NDEBUG // Make Windows Release test assertions executable.
+#endif
 #include <cassert>
 #include <cmath>
 #include <cstdint>
