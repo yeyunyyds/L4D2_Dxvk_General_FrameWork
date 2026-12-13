@@ -110,6 +110,7 @@ class Hooks {
   return hr;
  }
 public:
+ Hooks()=default;
  Hooks(const Hooks&)=delete;
  Hooks& operator=(const Hooks&)=delete;
  static Hooks& get()noexcept{return self();}
