@@ -1,0 +1,42 @@
+name: LDGF C03 real GPU display residual and source-replay proof
+on:
+  push:
+    branches: [research/ldgf-c03-ui-residual-gpu-s]
+    paths:
+      - 'shaders/fsr_c03_display_residual.comp'
+      - 'tools/host_extension/fsr_c03_display_gpu.h'
+      - 'tools/fsr_c03_display_residual_vulkan_smoke.cpp'
+      - '.github/workflows/ldgf-c03-display-residual-vulkan.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  software-vulkan-private-residual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned-independent open Vulkan validation toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools spirv-tools
+      - name: Compile and validate private residual compute SPIR-V
+        run: |
+          set -euo pipefail
+          mkdir -p build/c03-display-residual
+          glslangValidator -V -S comp shaders/fsr_c03_display_residual.comp -o build/c03-display-residual/c03-residual.spv
+          spirv-val build/c03-display-residual/c03-residual.spv
+      - name: Run actual Vulkan compute and full GPU output readback
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Itools \
+             tools/fsr_c03_display_residual_vulkan_smoke.cpp -lvulkan \
+             -o build/c03-display-residual/gpu-test
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          timeout 100s build/c03-display-residual/gpu-test \
+             build/c03-display-residual/c03-residual.spv \
+             | tee build/c03-display-residual/result.log
+          grep -q 'LDGF_C03_DISPLAY_RESIDUAL_GPU_PASS gpu_dispatches=6 retired=6 private_slots=3 reused=3' build/c03-display-residual/result.log
+          grep -q 'signed_residual=1 hud_alpha_certified=0 native_layer_present=0 validation_errors=0' build/c03-display-residual/result.log

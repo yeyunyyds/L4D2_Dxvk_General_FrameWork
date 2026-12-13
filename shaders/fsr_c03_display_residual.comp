@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT
+// C03 private GPU display residual, NOT a certified UI alpha layer.
+// The two source textures are real display-color copies from the SAME
+// primary backbuffer (first suspected screen-alpha Draw; BeforePresent).
+// Signed RGB delta is retained so a *source replay* reconstructs the
+// final original color, but additive use over a generated scene is NOT
+// correct for translucent UI. We do not infer HUD alpha from two images.
+#version 450
+layout(local_size_x=8,local_size_y=8,local_size_z=1) in;
+layout(binding=0) uniform sampler2D preAlpha;
+layout(binding=1) uniform sampler2D finalDisplay;
+layout(rgba16f,binding=2) uniform writeonly image2D signedResidual;
+layout(rgba8,binding=3) uniform writeonly image2D sourceReplay;
+layout(r8,binding=4) uniform writeonly image2D changedMask;
+layout(push_constant) uniform Params { float changedThreshold; uint mode; } p;
+void main(){
+ ivec2 q=ivec2(gl_GlobalInvocationID.xy);
+ ivec2 size=imageSize(sourceReplay);
+ if(any(greaterThanEqual(q,size)))return;
+ vec4 before=texelFetch(preAlpha,q,0);
+ vec4 after=texelFetch(finalDisplay,q,0);
+ // Explicitly keep alpha of the source display image, do not pretend
+ // that a color difference can recover independent compositing opacity.
+ vec3 delta=after.rgb-before.rgb;
+ float changed=float(any(greaterThan(abs(delta),vec3(max(p.changedThreshold,0.0)))));
+ imageStore(signedResidual,q,vec4(delta,0.0));
+ imageStore(changedMask,q,vec4(changed,0.0,0.0,1.0));
+ // This is an identity/reference image for validating the residual,
+ // not an output which may be fed to FSR3 or presented as generated.
+ imageStore(sourceReplay,q,vec4(
+   clamp(before.rgb+delta,0.0,1.0),after.a));
+}

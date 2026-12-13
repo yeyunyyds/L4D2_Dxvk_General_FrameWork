@@ -33,6 +33,7 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_async_gpu_capture.h"
 #include "fsr_c03_prehud_color.h"
+#include "fsr_c03_display_gpu_host.h"
 #include "fsr_f7_stream_converter_host.h"
 #include "fsr_c01_ticket_observer.h"
 #include "fsr_gpu_pair.h"
@@ -108,6 +109,17 @@ struct State {
  ldgf_fsr_snapshot::Snapshot* f7PrivateSnapshot=nullptr;
  ldgf_f7_async_gpu::Capture* f7AsyncGpu=nullptr;
  ldgf_c03_prehud::Capture* f7PreHud=nullptr;
+ ldgf_c03_display_gpu::Converter* f7DisplayGpu=nullptr;
+ struct F7ResidualFrame{
+  ldgf_fsr_snapshot::Snapshot* snapshot=nullptr;
+  ldgf_c03_prehud::Receipt receipt{};
+  ldgf_c03_display_gpu::Source source{};
+  std::uint32_t converterSlot=UINT32_MAX;
+  bool submitted=false,quarantined=false;
+ };
+ std::array<F7ResidualFrame,ldgf_c03_display_gpu::Slots>
+    f7ResidualFrames{};
+ bool f7DisplayGpuDisabled=false;
  ldgf_f7_stream_convert::Converter* f7StreamConverter=nullptr;
  struct F7StreamPending {
   bool copying=false;
@@ -175,6 +187,160 @@ struct State {
 #endif
 };
 std::array<State,8> states{};
+// C03 display source pixels are copied by D3D9 on the owning Host thread.
+// Two follow-up Vulkan phases run without blocking Present: first a
+// borrowed-color native copy into fenced private VkImages, then a compute
+// dispatch which only reads those private images and produces an OFFSCREEN
+// source replay, signed RGB residual and changed-region mask.
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE) && defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+void c03StartResidual(State& s,IDirect3DDevice9* d,
+                      const ldgf_c03_prehud::Receipt& receipt)noexcept{
+ if(s.f7DisplayGpuDisabled||!s.f7PreHud||!d||
+    !receipt.originalPresentSucceeded||!receipt.finalDisplayColorCopied)
+  return;
+ State::F7ResidualFrame* free=nullptr;
+ for(auto& item:s.f7ResidualFrames)
+  if(!item.snapshot&&!item.quarantined){free=&item;break;}
+ if(!free)return; // fail closed under GPU backpressure
+ auto* snapshot=new(std::nothrow) ldgf_fsr_snapshot::Snapshot;
+ if(!snapshot){s.f7DisplayGpuDisabled=true;return;}
+ IDirect3DSurface9 *pre=nullptr,*final=nullptr;
+ if(!s.f7PreHud->acquireColors(receipt.slot,receipt.generation,
+                                receipt.serial,&pre,&final)){
+  delete snapshot;return;
+ }
+ try {
+  snapshot->beginColorPairAsync(d,pre,final,
+                               receipt.width,receipt.height);
+  free->snapshot=snapshot;
+  free->receipt=receipt;
+  // No image leases escape to FFX or native Layer.
+  std::fprintf(logFile,
+   "LDGF_C03_RESIDUAL_NATIVE_COPY schema=1 device=%u generation=%u serial=%llu pre_uid=%u present_uid=%u slot=%u queued=1 gpu_fenced=0 independent_com_owner=1 sdk_dispatch=0 generated_present=0\n",
+   s.id,receipt.generation,
+   static_cast<unsigned long long>(receipt.serial),
+   receipt.candidateUid,receipt.presentUid,receipt.slot);
+ }catch(...){
+  // An interrupted DXVK QueueSubmit/layout restoration may have
+  // submitted work: keep the native Snapshot and both source color
+  // leases quarantined, never free a possibly GPU-owned VkImage.
+  free->snapshot=snapshot;free->receipt=receipt;
+  free->quarantined=true;
+  s.f7DisplayGpuDisabled=true;
+  std::fprintf(logFile,
+   "LDGF_C03_RESIDUAL_QUARANTINE stage=native_color_copy generation=%u serial=%llu native_gpu_state=unknown sdk_dispatch=0\n",
+   receipt.generation,static_cast<unsigned long long>(receipt.serial));
+ }
+ if(final)final->Release();
+ if(pre)pre->Release();
+}
+void c03ServiceResidual(State& s,IDirect3DDevice9* d)noexcept{
+ if(s.f7DisplayGpuDisabled||!d||!s.f7PreHud)return;
+ for(auto& item:s.f7ResidualFrames){
+  if(!item.snapshot||item.quarantined)continue;
+  if(!item.submitted){
+   if(!item.snapshot->pollAsync(d)){
+    if(item.snapshot->asyncPoisoned()){
+     item.quarantined=true;s.f7DisplayGpuDisabled=true;
+    }
+    continue;
+   }
+   if(!item.snapshot->asyncReady()){
+    item.quarantined=true;s.f7DisplayGpuDisabled=true;continue;
+   }
+   const auto resources=item.snapshot->colorPairResources();
+   auto source=ldgf_c03_display_host::source(item.receipt,resources);
+   if(!source.valid()){
+    item.quarantined=true;s.f7DisplayGpuDisabled=true;continue;
+   }
+   if(!s.f7DisplayGpu)
+    s.f7DisplayGpu=new(std::nothrow) ldgf_c03_display_gpu::Converter;
+   if(!s.f7DisplayGpu){
+    item.quarantined=true;s.f7DisplayGpuDisabled=true;continue;
+   }
+   std::uint32_t slot=UINT32_MAX;
+   const auto result=ldgf_c03_display_host::submit(
+     *s.f7DisplayGpu,d,source,slot);
+   if(result==ldgf_c03_display_gpu::Result::Backpressure)
+    continue;
+   if(result!=ldgf_c03_display_gpu::Result::Submitted){
+    item.quarantined=true;s.f7DisplayGpuDisabled=true;
+    std::fprintf(logFile,
+     "LDGF_C03_RESIDUAL_QUARANTINE stage=compute_submit generation=%u serial=%llu result=%u sdk_dispatch=0\n",
+     item.receipt.generation,
+     static_cast<unsigned long long>(item.receipt.serial),
+     unsigned(result));
+    continue;
+   }
+   item.source=source;item.converterSlot=slot;item.submitted=true;
+   std::fprintf(logFile,
+    "LDGF_C03_RESIDUAL_GPU_SUBMIT schema=1 device=%u generation=%u serial=%llu native_source_copy_fenced=1 output_slot=%u private_compute=1 native_layer_submit=0 generated_present=0\n",
+    s.id,item.receipt.generation,
+    static_cast<unsigned long long>(item.receipt.serial),slot);
+   continue;
+  }
+  if(!s.f7DisplayGpu||
+     !s.f7DisplayGpu->poll(item.converterSlot,item.source))
+   continue;
+  ldgf_c03_display_gpu::Output out{};
+  const bool observed=s.f7DisplayGpu->inspect(item.converterSlot,out);
+  const bool retired=observed&&out.fenceComplete&&
+     !out.hudCertified&&!out.overlayAlphaCertified&&
+     !out.generatedPresent&&s.f7DisplayGpu->retire(
+       item.converterSlot,item.source);
+  const bool released=retired&&s.f7PreHud->releaseColors(
+       item.receipt.slot,item.receipt.generation,
+       item.receipt.serial,true);
+  if(!released){
+   item.quarantined=true;s.f7DisplayGpuDisabled=true;continue;
+  }
+  const auto serial=item.receipt.serial;
+  const auto generation=item.receipt.generation;
+  const auto slot=item.converterSlot;
+  // Both DXVK return fences and the downstream compute fence have
+  // independently signaled: no GPU reader remains on this owner.
+  delete item.snapshot;
+  item={};
+  std::fprintf(logFile,
+   "LDGF_C03_RESIDUAL_GPU_RETIRED schema=1 device=%u generation=%u serial=%llu output_slot=%u source_copy_fenced=1 compute_fenced=1 source_leases_released=1 signed_residual=1 gpu_mask=1 exact_alpha_certified=0 sdk_dispatch=0 generated_present=0\n",
+   s.id,generation,static_cast<unsigned long long>(serial),slot);
+ }
+}
+void c03CloseResidual(State& s,IDirect3DDevice9* d)noexcept{
+ bool converterClosed=true;
+ if(s.f7DisplayGpu){
+  const auto live=ldgf_f7_stream_host::native(d);
+  const bool same=s.f7DisplayGpu->matchesNative(live.device,live.queue);
+  converterClosed=s.f7DisplayGpu->closeOnLiveDevice(same);
+  if(converterClosed)delete s.f7DisplayGpu;
+  // On an unknown or pending VkDevice all native allocations stay
+  // quarantined until its destruction. Never call a stale vkDestroy*.
+  s.f7DisplayGpu=nullptr;
+ }
+ for(auto& item:s.f7ResidualFrames){
+  if(!item.snapshot)continue;
+  const bool safe=converterClosed&&!item.quarantined&&
+    item.snapshot->asyncReady()&&item.snapshot->nativeMatches(d);
+  if(safe){
+   if(s.f7PreHud)
+    s.f7PreHud->releaseColors(item.receipt.slot,
+      item.receipt.generation,item.receipt.serial,true);
+   delete item.snapshot;
+  }
+  item={}; // Unknown native resources intentionally quarantined.
+ }
+ s.f7DisplayGpuDisabled=true;
+}
+void c03AbandonResidual(State& s)noexcept{
+ // DeviceDestroy is too late to call vkGetFenceStatus or vkDestroy*.
+ // Leave submitted native owners COM pinned, never release them into
+ // an active/unknown Vulkan queue. Process teardown owns their lifetime.
+ s.f7DisplayGpu=nullptr;
+ for(auto& item:s.f7ResidualFrames)item={};
+ s.f7DisplayGpuDisabled=true;
+}
+#endif
+
 // The previous GPU depth diagnostic waits synchronously for Vulkan/D3D9
 // fences. It can be enabled explicitly for controlled profiling, but
 // must not contaminate the next baseline-vs-semantic FG comparison.
@@ -222,6 +388,7 @@ bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool f7GpuOrderedPilot=false,f7PreHudPilot=false;
+bool f7DisplayResidualPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -1452,6 +1619,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+  c03AbandonResidual(*s);
   if(s->f7PreHud){
    s->f7PreHud->clear();
    delete s->f7PreHud;s->f7PreHud=nullptr;
@@ -1549,6 +1717,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+  c03CloseResidual(*s,e->device);
   if(s->f7PreHud){
    s->f7PreHud->clear();
    delete s->f7PreHud;s->f7PreHud=nullptr;
@@ -2093,7 +2262,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
        unsigned(observed.finalDisplayColorCopied),
        unsigned(observed.originalPresentSucceeded),unsigned(matches),
        s->f7PreHud->kept(),unsigned(pair));
+     if(f7DisplayResidualPilot&&observed.originalPresentSucceeded&&
+        matches&&!s->f7DisplayGpuDisabled)
+      c03StartResidual(*s,e->device,observed);
     }
+    if(f7DisplayResidualPilot)c03ServiceResidual(*s,e->device);
    }
 #endif
    if(entry.slot!=UINT32_MAX){
@@ -2750,6 +2923,11 @@ bool openLog(){
     requestedF7StreamConvertPilot(L"F7GpuOrderedFast");
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
+ f7DisplayResidualPilot=f7PreHudPilot&&
+    requestedF7StreamConvertPilot(L"F7DisplayResidual");
+#if !defined(LDGF_HOST_C03_DISPLAY_GPU)
+ f7DisplayResidualPilot=false; // ordinary Host has no embedded SPIR-V
+#endif
  std::fprintf(logFile,
   "LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=%u source_slots=3 output_slots=3 camera_motion_certified=0 world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
   unsigned(f7StreamConvertPilot));
@@ -2764,6 +2942,9 @@ bool openLog(){
  std::fprintf(logFile,
    "LDGF_C03_PREHUD_CONFIG schema=1 enabled=%u source_serial_required=1 host_d3d9_stretchrect=1 format=display_candidate boundary_certified=0 ui_certified=0 native_present=0 sdk_dispatch=0\n",
    unsigned(f7PreHudPilot));
+ std::fprintf(logFile,
+   "LDGF_C03_DISPLAY_RESIDUAL_CONFIG schema=1 enabled=%u dual_d3d9_colors=1 private_vulkan_copy=1 private_compute_slots=3 changed_mask=1 signed_rgb_delta=1 ui_alpha_certified=0 native_layer_submit=0 generated_present=0\n",
+   unsigned(f7DisplayResidualPilot));
  f7GpuSnapshotPilot=f7StagePilot&&!f7AsyncGpuPilot&&
     requestedF7GpuSnapshotPilot()&&!gpuSnapshotPilot;
  std::fprintf(logFile,
