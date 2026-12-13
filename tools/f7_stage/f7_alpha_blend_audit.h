@@ -4,7 +4,7 @@
 // shadow UI replay. Does not duplicate draws or authorize UI alpha.
 // All state comes from generic D3D9 Draw* render-state observations;
 // it never exports engine structures, camera offsets, or game pointers.
-#include "fsr_c03_blackwhite_contract.h"
+#include "../host_extension/fsr_c03_blackwhite_contract.h"
 #include <cstdint>
 namespace ldgf_c03_blend_audit {
 inline constexpr std::uint32_t MaxDrawsPerFrame=512;
