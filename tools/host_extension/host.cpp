@@ -37,6 +37,7 @@
 #include "fsr_c03_host_shadow_draw.h"
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
 #include "fsr_c03_shadow_alpha_host.h"
+#include "fsr_c03_deferred_handoff.h"
 #endif
 #endif
 #include "fsr_c03_display_gpu_host.h"
@@ -434,13 +435,15 @@ void c03PollShadowNative(State& s,IDirect3DDevice9* device)noexcept{
    // A matching real scene may still be completing its D3D9 copies.
    // Retain shadow VkImages briefly so a LATER Host Present can attach
    // the exact source. Two newer serials bound this wait to three slots.
-   const bool recent=item.receipt.epoch==s.f7ShadowLatestEpoch&&
-     s.f7ShadowLatestPresentSerial>=item.receipt.serial&&
-     s.f7ShadowLatestPresentSerial-item.receipt.serial<2u;
-   if(recent&&s.f7PreHud&&s.f7PreHud->hasLiveSource(
+   const bool exact=s.f7PreHud&&s.f7PreHud->hasLiveSource(
         item.receipt.generation,item.receipt.epoch,item.receipt.serial,
         item.receipt.stageUid,item.receipt.candidateUid,
-        item.receipt.presentUid))continue;
+        item.receipt.presentUid);
+   if(ldgf_c03_deferred::retainShadow(
+        item.receipt.generation,s.generation,
+        item.receipt.epoch,s.f7ShadowLatestEpoch,
+        item.receipt.serial,s.f7ShadowLatestPresentSerial,exact))
+    continue;
   }
 #endif
   if(!item.snapshot->pollAsync(device)){
