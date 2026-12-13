@@ -3035,6 +3035,12 @@ bool openLog(){
     requestedF7StreamConvertPilot(L"F7GpuOrderedFast");
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+ f7ShadowPilot=f7PreHudPilot&&
+    requestedF7StreamConvertPilot(L"F7ShadowDraw");
+#else
+ f7ShadowPilot=false;
+#endif
  f7DisplayResidualPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7DisplayResidual");
 #if !defined(LDGF_HOST_C03_DISPLAY_GPU)
@@ -3054,6 +3060,9 @@ bool openLog(){
  std::fprintf(logFile,
    "LDGF_C03_PREHUD_CONFIG schema=1 enabled=%u source_serial_required=1 host_d3d9_stretchrect=1 format=display_candidate boundary_certified=0 ui_certified=0 native_present=0 sdk_dispatch=0\n",
    unsigned(f7PreHudPilot));
+ std::fprintf(logFile,
+   "LDGF_C03_HOST_SHADOW_DRAW_CONFIG schema=1 enabled=%u four_actual_host_draw_detours=1 black_white_d3d9_rt=1 bounded_slots=3 exact_source_serial=1 query_idle_certified=0 feedback_certified=0 alpha_certified=0 sdk_dispatch=0 generated_present=0\n",
+   unsigned(f7ShadowPilot));
  std::fprintf(logFile,
    "LDGF_C03_DISPLAY_RESIDUAL_CONFIG schema=1 enabled=%u dual_d3d9_colors=1 private_vulkan_copy=1 private_compute_slots=3 changed_mask=1 signed_rgb_delta=1 ui_alpha_certified=0 native_layer_submit=0 generated_present=0\n",
    unsigned(f7DisplayResidualPilot));
