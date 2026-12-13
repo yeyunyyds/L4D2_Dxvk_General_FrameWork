@@ -125,6 +125,7 @@ struct State {
   ldgf_c03_host_shadow::Receipt receipt{};
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
   ldgf_fsr_snapshot::Snapshot* sceneSnapshot=nullptr;
+  std::uint64_t colorToken=0;
   ldgf_c03_prehud::Receipt sceneReceipt{};
   ldgf_c03_blackwhite_gpu::Source alphaSource{};
   std::uint32_t alphaSlot=UINT32_MAX;
@@ -142,6 +143,7 @@ struct State {
 #endif
  ldgf_c03_display_gpu::Converter* f7DisplayGpu=nullptr;
  struct F7ResidualFrame{
+  std::uint64_t colorToken=0;
   ldgf_fsr_snapshot::Snapshot* snapshot=nullptr;
   ldgf_c03_prehud::Receipt receipt{};
   ldgf_c03_display_gpu::Source source{};
@@ -248,7 +250,7 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
  if(!snapshot){s.f7DisplayGpuDisabled=true;return;}
  IDirect3DSurface9 *pre=nullptr,*final=nullptr;
  if(!s.f7PreHud->acquireColors(receipt.slot,receipt.generation,
-                                receipt.serial,&pre,&final)){
+                                receipt.serial,&pre,&final,free->colorToken)){
   delete snapshot;return;
  }
  // Admission happens only after the real D3D9 fence, and no later
@@ -259,8 +261,8 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
   if(final)final->Release();
   if(pre)pre->Release();
   delete snapshot;
-  s.f7PreHud->releaseColors(receipt.slot,receipt.generation,
-                             receipt.serial,true);
+  s.f7PreHud->releaseColors(free->colorToken,true);
+  free->colorToken=0;
   return;
  }
  try {
@@ -342,9 +344,7 @@ void c03ServiceResidual(State& s,IDirect3DDevice9* d)noexcept{
      !out.hudCertified&&!out.overlayAlphaCertified&&
      !out.generatedPresent&&s.f7DisplayGpu->retire(
        item.converterSlot,item.source);
-  const bool released=retired&&s.f7PreHud->releaseColors(
-       item.receipt.slot,item.receipt.generation,
-       item.receipt.serial,true);
+  const bool released=retired&&s.f7PreHud->releaseColors(item.colorToken,true);
   if(!released){
    item.quarantined=true;s.f7DisplayGpuDisabled=true;continue;
   }
@@ -377,8 +377,7 @@ void c03CloseResidual(State& s,IDirect3DDevice9* d)noexcept{
     item.snapshot->asyncReady()&&item.snapshot->nativeMatches(d);
   if(safe){
    if(s.f7PreHud)
-    s.f7PreHud->releaseColors(item.receipt.slot,
-      item.receipt.generation,item.receipt.serial,true);
+    s.f7PreHud->releaseColors(item.colorToken,true);
    delete item.snapshot;
   }
   item={}; // Unknown native resources intentionally quarantined.
@@ -535,11 +534,11 @@ void c03AttachShadowScene(State& s,IDirect3DDevice9* d,
  IDirect3DSurface9* pre=nullptr;
  IDirect3DSurface9* final=nullptr;
  if(!s.f7PreHud->acquireColors(scene.slot,scene.generation,
-        scene.serial,&pre,&final))return;
+        scene.serial,&pre,&final,item->colorToken))return;
  auto* capture=new(std::nothrow) ldgf_fsr_snapshot::Snapshot;
  if(!capture){
-  s.f7PreHud->releaseColors(scene.slot,scene.generation,
-       scene.serial,true); // no GPU copy was submitted
+  s.f7PreHud->releaseColors(item->colorToken,true);
+  item->colorToken=0; // no GPU copy was submitted
   if(pre)pre->Release();
   if(final)final->Release();
   return;
@@ -640,8 +639,7 @@ void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
       s.f7ShadowAlphaGpu->retire(item.alphaSlot,item.alphaSource);
   const bool released=retired&&
       s.f7Shadow->releaseGpu(item.receipt,true)&&
-      s.f7PreHud->releaseColors(item.sceneReceipt.slot,
-         item.sceneReceipt.generation,item.sceneReceipt.serial,true);
+      s.f7PreHud->releaseColors(item.colorToken,true);
   if(!released){
    item.quarantined=true;s.f7ShadowAlphaDisabled=true;
    continue;
@@ -688,8 +686,7 @@ void c03CloseShadowAlpha(State& s,IDirect3DDevice9* d,
        item.sceneSnapshot->asyncReady()&&
        item.sceneSnapshot->nativeMatches(d);
   if(safe){
-   s.f7PreHud->releaseColors(item.sceneReceipt.slot,
-      item.sceneReceipt.generation,item.sceneReceipt.serial,true);
+   s.f7PreHud->releaseColors(item.colorToken,true);
    delete item.sceneSnapshot;
    item.sceneSnapshot=nullptr;
   }else item.quarantined=true;
@@ -2142,7 +2139,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->f7ShadowLatestEpoch=0;
   if(s->f7PreHud){
    s->f7PreHud->clear();
-   delete s->f7PreHud;s->f7PreHud=nullptr;
+   // Keep the retirement ledger across Reset on this device.
   }
   if(s->f7StreamConverter){
    const auto live=ldgf_f7_stream_host::native(e->device);
