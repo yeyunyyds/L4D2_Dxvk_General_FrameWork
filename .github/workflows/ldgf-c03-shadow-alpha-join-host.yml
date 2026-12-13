@@ -58,6 +58,8 @@ on:
       - 'tools/host_extension/fsr_c03_gpu_ordered_contract.h'
       - 'tools/host_extension/fsr_gpu_snapshot.h'
       - 'tools/host_extension/fsr_f7_stream_converter.h'
+      - 'tools/host_extension/fsr_f7_stream_history_contract.h'
+      - 'tests/semantic_fsr_f7_stream_history_cases.cpp'
       - 'tools/host_extension/hostplugin.ini'
       - 'tools/host_extension/fsr_f7_early_fence_contract.h'
       - 'tools/host_extension/fsr_c03_exact_ticket_contract.h'
@@ -145,6 +147,10 @@ jobs:
             tests/semantic_fsr_c03_layer_callback_cases.cpp \
             -o /tmp/ldgf-c03-layer-callback
           /tmp/ldgf-c03-layer-callback
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_f7_stream_history_cases.cpp \
+            -o /tmp/ldgf-f7-stream-history
+          /tmp/ldgf-f7-stream-history
           for name in shadow_mutation query_lifecycle query_atomic; do
             g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread \
               "tests/semantic_fsr_c03_${name}_cases.cpp" -o "/tmp/ldgf-c03-${name}"
