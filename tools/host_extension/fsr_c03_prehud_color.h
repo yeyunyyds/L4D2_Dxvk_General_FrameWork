@@ -27,6 +27,7 @@ class Capture {
  struct Entry {
   IDirect3DSurface9* snapshot=nullptr;
   IDirect3DSurface9* finalSnapshot=nullptr;
+  IDirect3DSurface9* sourceBackbuffer=nullptr;
   Stage stage=Stage::Free;
   Receipt receipt{};
  };
@@ -37,6 +38,7 @@ class Capture {
  static void release(Entry& e)noexcept{
   if(e.snapshot)e.snapshot->Release();
   if(e.finalSnapshot)e.finalSnapshot->Release();
+  if(e.sourceBackbuffer)e.sourceBackbuffer->Release();
   e={};
  }
  static bool sameComIdentity(IDirect3DSurface9* a,
@@ -121,6 +123,7 @@ public:
   if(FAILED(copied)){done();return false;}
   auto& item=entries_[slot];
   item.snapshot=copy;copy=nullptr;
+  item.sourceBackbuffer=back;back=nullptr; // exact COM origin
   item.stage=Stage::Pending;
   item.receipt={generation,stageUid,candidateUid,0,w.epoch,
        w.width,w.height,w.format,slot,w.serial,true,true,false,
@@ -146,7 +149,9 @@ public:
   const bool backReady=SUCCEEDED(d->GetBackBuffer(
       0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back;
   D3DSURFACE_DESC desc{};
-  const bool format=backReady&&SUCCEEDED(back->GetDesc(&desc))&&
+  const bool format=backReady&&item.sourceBackbuffer&&
+     sameComIdentity(item.sourceBackbuffer,back)&&
+     SUCCEEDED(back->GetDesc(&desc))&&
      desc.Width==r.width&&desc.Height==r.height&&
      std::uint32_t(desc.Format)==r.format&&
      desc.MultiSampleType==D3DMULTISAMPLE_NONE;
@@ -179,6 +184,10 @@ public:
   }
   item.receipt.presentUid=uid;
   item.receipt.originalPresentSucceeded=true;
+  // Do not hold the original swapchain backbuffer across another frame.
+  if(item.sourceBackbuffer){
+   item.sourceBackbuffer->Release();item.sourceBackbuffer=nullptr;
+  }
   item.stage=Stage::Ready;
   ++kept_;result=item.receipt;return result;
  }
