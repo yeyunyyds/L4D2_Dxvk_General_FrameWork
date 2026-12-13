@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "fsr_f7_stream_history_contract.h"
 // Vulkan-only, nonblocking OFFSCREEN F7 depth/motion converter.
 // Reuses the existing shaders/fsr_camera_inputs.comp ABI. No native
 // Present, no SDK dispatch, no world/HUD/motion semantic certification.
@@ -403,8 +404,13 @@ public:
    slots_[i].descriptors[1]=sets[i*2+1];
   }
  }
- bool resetHistoryIfDrained()noexcept{
-  if(!initialized()||poisoned_||occupied())return false;
+ bool resetHistoryIfDrained(const Source& next)noexcept{
+  if(!initialized()||poisoned_||!next.valid()||
+     !sameNative(next)||
+     !ldgf_f7_history::rebase(
+       lastGeneration_,lastEpoch_,lastSerial_,
+       next.generation,next.epoch,next.oldSerial,next.newSerial,
+       occupied()==0))return false;
   lastSerial_=0;lastGeneration_=lastEpoch_=0;return true;
  }
  bool sameNative(const Source& s)const noexcept{
