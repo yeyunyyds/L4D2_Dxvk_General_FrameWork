@@ -71,7 +71,9 @@ class Snapshot {
 #undef SNAP_FN
  static bool isColor(VkFormat f) noexcept {
   return f==VK_FORMAT_B8G8R8A8_UNORM||f==VK_FORMAT_R8G8B8A8_UNORM||
-         f==VK_FORMAT_R16G16B16A16_SFLOAT;
+         f==VK_FORMAT_R16G16B16A16_SFLOAT||
+         f==VK_FORMAT_A2B10G10R10_UNORM_PACK32||
+         f==VK_FORMAT_A2R10G10B10_UNORM_PACK32;
  }
  static bool isDepth(VkFormat f) noexcept {
   return f==VK_FORMAT_D24_UNORM_S8_UINT||
