@@ -80,7 +80,15 @@ public:
  Capture& operator=(const Capture&)=delete;
  ~Capture(){clear();}
  void clear()noexcept{
-  for(auto& item:entries_)release(item);
+  for(auto& item:entries_){
+   if(item.gpuReaders){
+    // One or more downstream native Vulkan readers still hold source
+    // ownership. Reset/device teardown cannot prove their final fence.
+    // Deliberately quarantine COM refs + EVENT rather than releasing
+    // resources still in use on an unknown GPU device.
+    item={};
+   }else release(item);
+  }
   pending_=UINT32_MAX;kept_=0;lastSerial_=0;blocked_=false;
  }
  bool blocked()const noexcept{return blocked_;}
