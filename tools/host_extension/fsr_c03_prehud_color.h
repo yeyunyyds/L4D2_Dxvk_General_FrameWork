@@ -58,6 +58,14 @@ public:
  }
  bool blocked()const noexcept{return blocked_;}
  std::uint32_t kept()const noexcept{return kept_;}
+ bool pendingMatches(std::uint32_t generation,
+                     std::uint32_t candidateUid,
+                     std::uint64_t serial)const noexcept{
+  return pending_<Slots&&entries_[pending_].stage==Stage::Pending&&
+    entries_[pending_].receipt.generation==generation&&
+    entries_[pending_].receipt.candidateUid==candidateUid&&
+    entries_[pending_].receipt.serial==serial;
+ }
  bool capture(IDirect3DDevice9* device,std::uint32_t generation,
               std::uint32_t stageUid,std::uint32_t candidateUid,
               const ldgf_bridge::F7PreHudWitness& w)noexcept{
