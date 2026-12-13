@@ -27,7 +27,8 @@ inline Source source(const Receipt& receipt,
     !pixels.preAlpha||!pixels.finalDisplay||
     receipt.width!=pixels.width||receipt.height!=pixels.height||
     !receipt.d3d9CopyIssued||!receipt.finalDisplayColorCopied||
-    !receipt.originalPresentSucceeded||!receipt.stageUid||
+    !receipt.originalPresentSucceeded||!receipt.gpuCopiesComplete||
+    !receipt.stageUid||
     !(receipt.stageUid<receipt.candidateUid&&
       receipt.candidateUid<receipt.beforePresentUid&&
       receipt.beforePresentUid==receipt.presentUid))
