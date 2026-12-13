@@ -150,6 +150,13 @@ set_property(TARGET f7_camera_push_test PROPERTY MSVC_RUNTIME_LIBRARY
 
 # Strict independent UI alpha path. No GPU/game runtime required here:
 # verify the three-input Vulkan class and replay source refusal compile.
+add_executable(f7_c03_shadow_join_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_shadow_join_cases.cpp")
+target_compile_features(f7_c03_shadow_join_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_c03_shadow_join_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_c03_shadow_join_test PROPERTY MSVC_RUNTIME_LIBRARY
+  "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 add_executable(f7_c03_blackwhite_native_test
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_blackwhite_native_cases.cpp")
 target_include_directories(f7_c03_blackwhite_native_test PRIVATE
