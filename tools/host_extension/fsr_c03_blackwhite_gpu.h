@@ -8,6 +8,7 @@
 // The source replay witness is not yet available in live game code.
 // No FFX/Layer Submit, no generated Present, no opaque fallback.
 #include "fsr_f7_stream_converter.h"
+#include "fsr_c03_deferred_handoff.h"
 #include "fsr_c03_blackwhite_contract.h"
 #include <array>
 #include <cstdint>
@@ -350,9 +351,14 @@ public:
   if(poisoned_)return Result::Poisoned;
   if(!(src.valid()||src.privateResearchValid())||
      !same(src)||spread<0.f||spread>.1f||
-     tolerance<0.f||tolerance>.1f||
-     (lastSerial_&&(src.generation!=lastGeneration_||
-                    src.epoch!=lastEpoch_||src.serial<=lastSerial_)))
+     tolerance<0.f||tolerance>.1f)
+   return Result::Invalid;
+  const auto epochDecision=ldgf_c03_deferred::admitConverterEpoch(
+    lastGeneration_,lastEpoch_,lastSerial_,
+    src.generation,src.epoch,src.serial,occupied());
+  if(epochDecision==ldgf_c03_deferred::ConverterEpoch::WaitForDrain)
+   return Result::Backpressure;
+  if(epochDecision!=ldgf_c03_deferred::ConverterEpoch::Eligible)
    return Result::Invalid;
   std::uint32_t index=UINT32_MAX;
   for(std::uint32_t i=0;i<Slots;++i)
