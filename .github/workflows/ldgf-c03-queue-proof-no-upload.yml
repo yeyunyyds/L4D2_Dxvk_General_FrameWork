@@ -1,0 +1,38 @@
+name: LDGF C03 queue proof without artifact service dependency
+on:
+  push:
+    branches: [research/ldgf-c03-gpu-ordered-fastpath-s]
+    paths:
+      - 'tools/fsr_f7_stream_converter_vulkan_smoke.cpp'
+      - 'tools/host_extension/fsr_f7_stream_converter.h'
+      - 'shaders/fsr_camera_inputs.comp'
+      - '.github/workflows/ldgf-c03-queue-proof-no-upload.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-software-vulkan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Vulkan validation, lavapipe and shader toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers vulkan-tools glslang-tools spirv-tools
+      - name: Execute real sequential queue submits with zero CPU source-fence waits
+        run: |
+          set -euo pipefail
+          mkdir -p build/c03-early-vulkan
+          glslangValidator -V -S comp shaders/fsr_camera_inputs.comp -o build/c03-early-vulkan/f7-camera.spv
+          spirv-val build/c03-early-vulkan/f7-camera.spv
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Itools \
+            tools/fsr_f7_stream_converter_vulkan_smoke.cpp -lvulkan \
+            -o build/c03-early-vulkan/stream-gpu-test
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          timeout 90s build/c03-early-vulkan/stream-gpu-test \
+            build/c03-early-vulkan/f7-camera.spv | tee build/c03-early-vulkan/gpu-results.log
+          grep -q 'LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6' build/c03-early-vulkan/gpu-results.log
+          grep -q 'early_private_pairs=1 queued_without_cpu_wait=1 no_present=1 validation_errors=0' build/c03-early-vulkan/gpu-results.log
