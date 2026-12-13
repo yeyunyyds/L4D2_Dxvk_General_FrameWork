@@ -41,10 +41,13 @@ D3DRESOURCETYPE STDMETHODCALLTYPE getType(IDirect3DBaseTexture9* t)noexcept;
 DWORD STDMETHODCALLTYPE levels(IDirect3DBaseTexture9* t)noexcept;
 HRESULT STDMETHODCALLTYPE getSurface(IDirect3DTexture9* t,
  UINT level,IDirect3DSurface9** out)noexcept;
+HRESULT STDMETHODCALLTYPE getCube(IDirect3DCubeTexture9* t,
+ D3DCUBEMAP_FACES face,UINT level,IDirect3DSurface9** out)noexcept;
 struct Texture{
  void** vtable=nullptr;
  std::array<void*,22> methods{};
  Surface* surface=nullptr;
+ Surface* aliasOnCubeFace=nullptr;
  DWORD count=1;
  D3DRESOURCETYPE type=D3DRTYPE_TEXTURE;
  Texture(Surface* a):surface(a){
@@ -74,6 +77,15 @@ HRESULT STDMETHODCALLTYPE getSurface(IDirect3DTexture9* t,
  add(reinterpret_cast<IUnknown*>(*out));
  return S_OK;
 }
+HRESULT STDMETHODCALLTYPE getCube(IDirect3DCubeTexture9* t,
+ D3DCUBEMAP_FACES face,UINT level,IDirect3DSurface9** out)noexcept{
+ auto* obj=reinterpret_cast<Texture*>(t);
+ if(!out||level>=obj->count||!obj->surface)return E_FAIL;
+ Surface* surface=(std::uint32_t(face)==5u&&obj->aliasOnCubeFace)?
+    obj->aliasOnCubeFace:obj->surface;
+ *out=surface->ptr();add(reinterpret_cast<IUnknown*>(*out));
+ return S_OK;
+}
 struct Device;
 HRESULT STDMETHODCALLTYPE getTexture(IDirect3DDevice9* d,
  DWORD stage,IDirect3DBaseTexture9** output)noexcept;
@@ -83,6 +95,7 @@ struct Device{
  void** vtable=nullptr;
  std::array<void*,119> methods{};
  IDirect3DBaseTexture9* bound=nullptr;
+ IDirect3DBaseTexture9* vertexBound=nullptr;
  bool readFailure=false;
  std::uint32_t writes=0;
  Device(){
@@ -100,10 +113,9 @@ HRESULT STDMETHODCALLTYPE getTexture(IDirect3DDevice9* d,
  if(!output)return E_POINTER;
  *output=nullptr;
  if(self->readFailure&&stage==3)return E_FAIL;
- if(stage==0){
-  *output=self->bound;
-  if(*output)add(reinterpret_cast<IUnknown*>(*output));
- }
+ if(stage==0)*output=self->bound;
+ if(stage==D3DVERTEXTEXTURESAMPLER3)*output=self->vertexBound;
+ if(*output)add(reinterpret_cast<IUnknown*>(*output));
  return S_OK;
 }
 HRESULT STDMETHODCALLTYPE setTexture(IDirect3DDevice9* d,
@@ -117,6 +129,9 @@ HRESULT STDMETHODCALLTYPE setTexture(IDirect3DDevice9* d,
 int main(){
  Surface target,independent;
  Texture a(&independent),b(&independent),aliased(&target);
+ Texture cube(&independent);
+ cube.type=D3DRTYPE_CUBETEXTURE;
+ cube.methods[18]=reinterpret_cast<void*>(&getCube);
  Device d{};
  Bindings empty;
  assert(!empty.capture(nullptr,target.ptr()));
@@ -142,6 +157,21 @@ int main(){
  Bindings blocked;
  assert(!blocked.capture(d.ptr(),target.ptr()));
  assert(blocked.result().failure==Failure::TargetAlias);
+ // A cube map alias hidden in face 5 must also be rejected.
+ cube.aliasOnCubeFace=&target;d.bound=cube.ptr();
+ Bindings cubeAlias;
+ assert(!cubeAlias.capture(d.ptr(),target.ptr()));
+ assert(cubeAlias.result().failure==Failure::TargetAlias);
+ assert(cubeAlias.result().surfacesProbed==6);
+ cube.aliasOnCubeFace=nullptr;
+ assert(cubeAlias.capture(d.ptr(),target.ptr()));
+ assert(cubeAlias.result().surfacesProbed==6);
+ // Vertex texture stage 3 is just as important as pixel samplers.
+ d.bound=nullptr;d.vertexBound=aliased.ptr();
+ Bindings vertexAlias;
+ assert(!vertexAlias.capture(d.ptr(),target.ptr()));
+ assert(vertexAlias.result().failure==Failure::TargetAlias);
+ d.vertexBound=nullptr;
  d.bound=a.ptr();d.readFailure=true;
  Bindings fail;
  assert(!fail.capture(d.ptr(),target.ptr()));
