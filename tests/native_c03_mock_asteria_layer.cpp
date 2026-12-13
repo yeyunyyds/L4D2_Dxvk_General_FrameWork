@@ -7,6 +7,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "../tools/host_extension/fsr_asteria_v2_provider.h"
+#include "../tools/host_extension/fsr_c03_consumer_family_gate.h"
 #include <atomic>
 #include <cstdint>
 
