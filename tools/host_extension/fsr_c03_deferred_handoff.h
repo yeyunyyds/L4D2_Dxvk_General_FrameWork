@@ -5,6 +5,32 @@
 #include <cstdint>
 namespace ldgf_c03_deferred {
 inline constexpr std::uint64_t ShadowHoldSerials=2;
+
+// A live frame stream may restart its serial after an epoch change.
+// Only an authoritative currently observed generation+epoch may advance
+// admission; older arrivals are refused rather than mistaken for fresh.
+struct SourceWatermark {
+ std::uint32_t generation=0,epoch=0;
+ std::uint64_t serial=0;
+ constexpr bool canClaim(std::uint32_t gen,std::uint32_t ep,
+                         std::uint64_t nextSerial,
+                         std::uint32_t activeGen,
+                         std::uint32_t activeEpoch)const noexcept{
+  return gen&&ep&&nextSerial&&gen==activeGen&&ep==activeEpoch&&
+     ((generation!=gen||epoch!=ep)||nextSerial>serial);
+ }
+ constexpr bool claim(std::uint32_t gen,std::uint32_t ep,
+                      std::uint64_t nextSerial,
+                      std::uint32_t activeGen,
+                      std::uint32_t activeEpoch)noexcept{
+  if(!canClaim(gen,ep,nextSerial,activeGen,activeEpoch))return false;
+  generation=gen;epoch=ep;serial=nextSerial;return true;
+ }
+ constexpr void reset()noexcept{
+  generation=epoch=0;serial=0;
+ }
+};
+
 constexpr bool retainShadow(std::uint32_t sourceGeneration,
                             std::uint32_t activeGeneration,
                             std::uint32_t sourceEpoch,
