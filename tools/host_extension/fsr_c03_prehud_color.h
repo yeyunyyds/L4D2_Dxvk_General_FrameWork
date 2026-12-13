@@ -6,6 +6,7 @@
 // No native Vulkan/FFX Submit; only D3D9's own queued copy.
 #include "../../integration/host_extension/f7_prehud_witness.h"
 #include "fsr_c03_dual_color_contract.h"
+#include "fsr_c03_deferred_handoff.h"
 #include "fsr_asteria_v2_ticket.h"
 #include <windows.h>
 #include <d3d9.h>
@@ -40,7 +41,7 @@ class Capture {
  };
  std::array<Entry,Slots> entries_{};
  std::uint32_t pending_=UINT32_MAX,kept_=0;
- std::uint64_t lastSerial_=0;
+ ldgf_c03_deferred::SourceWatermark lastSource_{};
  bool blocked_=false;
  static void release(Entry& e)noexcept{
   if(e.snapshot)e.snapshot->Release();
@@ -92,7 +93,7 @@ public:
     item={};
    }else release(item);
   }
-  pending_=UINT32_MAX;kept_=0;lastSerial_=0;blocked_=false;
+  pending_=UINT32_MAX;kept_=0;lastSource_.reset();blocked_=false;
  }
  bool blocked()const noexcept{return blocked_;}
  std::uint32_t kept()const noexcept{return kept_;}
@@ -160,7 +161,7 @@ public:
               const ldgf_bridge::F7PreHudWitness& w)noexcept{
   if(blocked_||!device||!generation||!stageUid||
      !candidateUid||candidateUid<=stageUid||pending_!=UINT32_MAX||
-     !w.epoch||!w.serial||w.serial<=lastSerial_||
+     !lastSource_.canClaim(generation,w.epoch,w.serial,generation,w.epoch)||
      !ldgf_bridge::f7DisplayColor(w.format))return false;
   IDirect3DSurface9 *rt=nullptr,*back=nullptr,*copy=nullptr;
   const auto done=[&](){if(copy)copy->Release();if(back)back->Release();
@@ -192,7 +193,12 @@ public:
     if(entries_[i].stage==Stage::Ready&&!entries_[i].gpuReaders&&
        gpuReady(entries_[i])&&
        (slot==UINT32_MAX||
-        entries_[i].receipt.serial<entries_[slot].receipt.serial))slot=i;
+        ldgf_c03_deferred::preferReusable(
+         generation,w.epoch,
+         entries_[i].receipt.generation,entries_[i].receipt.epoch,
+         entries_[i].receipt.serial,
+         entries_[slot].receipt.generation,entries_[slot].receipt.epoch,
+         entries_[slot].receipt.serial)))slot=i;
    if(slot==UINT32_MAX){done();return false;}
    release(entries_[slot]);
    --kept_;
@@ -211,7 +217,15 @@ public:
   item.receipt={generation,stageUid,candidateUid,0,w.epoch,
        w.width,w.height,w.format,slot,w.serial,true,true,false,
        false,false,false,false,false};
-  pending_=slot;lastSerial_=w.serial;
+  pending_=slot;
+  // Commit only after the real D3D9 private-copy command was queued.
+  // The upstream F7 continuity gate determines the active epoch; a
+  // legal source epoch rollover must not be mistaken for serial replay.
+  if(!lastSource_.claim(generation,w.epoch,w.serial,generation,w.epoch)){
+   // A successful copy cannot be unsubmitted. Fail closed, retaining
+   // its private owner rather than permitting a false new source.
+   blocked_=true;return false;
+  }
   done();return true;
  }
  // A second independently queued D3D9 copy in the SAME original
