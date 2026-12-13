@@ -1670,9 +1670,19 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(s->before){++s->orphan;clearHistory(*s);}
   s->before=true;s->lastBefore=e->uid;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
-  if(f7ContinuousWire&&s->phaseDevice==e->device)
-   s->f7Continuous.before(s->generation,e->uid);
+  const bool f7SourceBefore=f7ContinuousWire&&
+    s->phaseDevice==e->device&&
+    s->f7Continuous.before(s->generation,e->uid);
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  if(f7PreHudPilot&&s->f7PreHud){
+   const bool finalCopied=f7SourceBefore&&
+     s->f7PreHud->captureFinal(e->device,s->generation,e->uid);
+   if(!finalCopied||e->uid<=8u||e->uid%128u==0u)
+    std::fprintf(logFile,
+     "LDGF_C03_FINAL_DISPLAY_COPY schema=1 device=%u generation=%u before_present_uid=%u f7_stage_before=%u host_d3d9_stretchrect_submitted=%u source_present_returned=0 scene_ui_separation_certified=0 final_tonemap_verified=0 native_layer_lease=0 sdk_dispatch=0 generated_present=0\n",
+     s->id,s->generation,e->uid,unsigned(f7SourceBefore),
+     unsigned(finalCopied));
+  }
   if(f7AsyncGpuPilot&&s->f7AsyncGpu&&
      !s->f7AsyncGpu->beforePresent(s->generation,e->uid))
    std::fprintf(logFile,
@@ -2074,10 +2084,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
      if(observed.serial<=8u||observed.serial%128u==0u||
         !observed.originalPresentSucceeded||!pair)
       std::fprintf(logFile,
-       "LDGF_C03_PREHUD_PRESENT schema=1 device=%u generation=%u epoch=%u candidate_uid=%u present_uid=%u serial=%llu snapshot_slot=%u d3d9_copy_issued=%u original_present_ok=%u ledger_matched=%u resident_color_copies=%u adjacent_color_candidate=%u ui_certified=0 independent_overlay_verified=0 final_tonemap_verified=0 native_layer_lease=0 generated_present=0\n",
+       "LDGF_C03_PREHUD_PRESENT schema=2 device=%u generation=%u epoch=%u candidate_uid=%u final_copy_before_present_uid=%u present_uid=%u serial=%llu snapshot_slot=%u d3d9_pre_copy=%u d3d9_final_copy=%u original_present_ok=%u ledger_matched=%u resident_color_pairs=%u adjacent_color_candidate=%u ui_certified=0 independent_overlay_verified=0 final_tonemap_verified=0 native_layer_lease=0 generated_present=0\n",
        s->id,s->generation,observed.epoch,observed.candidateUid,
-       observed.presentUid,static_cast<unsigned long long>(observed.serial),
-       observed.slot,unsigned(observed.d3d9CopyIssued),
+       observed.beforePresentUid,observed.presentUid,
+       static_cast<unsigned long long>(observed.serial),observed.slot,
+       unsigned(observed.d3d9CopyIssued),
+       unsigned(observed.finalDisplayColorCopied),
        unsigned(observed.originalPresentSucceeded),unsigned(matches),
        s->f7PreHud->kept(),unsigned(pair));
     }
