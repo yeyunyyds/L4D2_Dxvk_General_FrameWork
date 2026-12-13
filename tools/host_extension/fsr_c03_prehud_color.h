@@ -85,6 +85,19 @@ public:
  }
  bool blocked()const noexcept{return blocked_;}
  std::uint32_t kept()const noexcept{return kept_;}
+ struct GpuCopyStatus {
+  std::uint32_t completed=0,pending=0,failed=0;
+ };
+ GpuCopyStatus copyStatus()const noexcept{
+  GpuCopyStatus status{};
+  for(const auto& e:entries_){
+   if(e.stage!=Stage::Ready)continue;
+   if(e.receipt.gpuCopiesComplete)++status.completed;
+   else if(e.completionFailed)++status.failed;
+   else ++status.pending;
+  }
+  return status;
+ }
  bool pendingMatches(std::uint32_t generation,
                      std::uint32_t candidateUid,
                      std::uint64_t serial)const noexcept{
