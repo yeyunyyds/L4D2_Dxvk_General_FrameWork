@@ -16,6 +16,7 @@ option(LDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP "Research only: wait for 6 existing s
 option(LDGF_HOST_FSR_WORLD_PHASE_AUDIT "Research only: correlate producer Main/Depth/BeforeHUD claims to Present without GPU/scene authority" OFF)
 option(LDGF_HOST_C03_DISPLAY_GPU "Research only: private GPU residual from F7 D3D9 dual colors" OFF)
 option(LDGF_HOST_C03_SHADOW_DRAW "Unsafe opt-in: real x64 D3D9 Draw shadow black/white private RTs, no UI certification" OFF)
+option(LDGF_HOST_C03_SHADOW_ALPHA_JOIN "Research only: copy a third original pre-HUD GPU image into unproven alpha shader, output masked to zero" OFF)
 option(LDGF_HOST_FSR_PHASE_SURFACE "Research only: read native bound DXVK Color/Depth image identities at claimed phase markers" OFF)
 if(LDGF_HOST_FSR_PHASE_SURFACE AND NOT LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   message(FATAL_ERROR "Native surface identity observation requires phase-message audit")
@@ -45,6 +46,10 @@ if(LDGF_HOST_C03_DISPLAY_GPU AND
    (NOT LDGF_HOST_FSR_GPU_SNAPSHOT OR NOT LDGF_HOST_FSR_PHASE_SURFACE))
   message(FATAL_ERROR "C03 display residual needs both F7 GPU snapshot and phase-surface research")
 endif()
+if(LDGF_HOST_C03_SHADOW_ALPHA_JOIN AND
+    (NOT LDGF_HOST_C03_SHADOW_DRAW OR NOT LDGF_HOST_C03_DISPLAY_GPU))
+  message(FATAL_ERROR "C03 private triple-image join requires shadow Draw and display GPU build")
+endif()
 if(LDGF_HOST_C03_SHADOW_DRAW AND
    (NOT LDGF_HOST_FSR_GPU_SNAPSHOT OR NOT LDGF_HOST_FSR_PHASE_SURFACE))
   message(FATAL_ERROR "Host black/white shadow replay needs GPU snapshot + F7 phase surface")
@@ -61,6 +66,22 @@ if(LDGF_HOST_C03_SHADOW_DRAW)
     "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 add_library(LDBHostExtension SHARED host.cpp)
+if(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+  target_compile_definitions(LDBHostExtension PRIVATE LDGF_HOST_C03_SHADOW_ALPHA_JOIN=1)
+endif()
+if(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+  add_executable(f7_c03_shadow_alpha_host_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_shadow_alpha_host_cases.cpp")
+  target_include_directories(f7_c03_shadow_alpha_host_test PRIVATE
+    "${VULKAN_HEADERS}/include" "${HOST_GENERATED}")
+  target_compile_features(f7_c03_shadow_alpha_host_test PRIVATE cxx_std_17)
+  target_compile_definitions(f7_c03_shadow_alpha_host_test PRIVATE
+    NOMINMAX WIN32_LEAN_AND_MEAN LDGF_HOST_C03_SHADOW_ALPHA_JOIN=1)
+  target_link_libraries(f7_c03_shadow_alpha_host_test PRIVATE minhook d3d9)
+  set_property(TARGET f7_c03_shadow_alpha_host_test PROPERTY MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 if(LDGF_HOST_C03_SHADOW_DRAW)
   target_compile_definitions(LDBHostExtension PRIVATE LDGF_HOST_C03_SHADOW_DRAW=1)
   target_link_libraries(LDBHostExtension PRIVATE minhook d3d9)
@@ -142,6 +163,13 @@ set_property(TARGET f7_camera_push_test PROPERTY MSVC_RUNTIME_LIBRARY
 
 # Strict independent UI alpha path. No GPU/game runtime required here:
 # verify the three-input Vulkan class and replay source refusal compile.
+add_executable(f7_c03_shadow_join_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_shadow_join_cases.cpp")
+target_compile_features(f7_c03_shadow_join_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_c03_shadow_join_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_c03_shadow_join_test PROPERTY MSVC_RUNTIME_LIBRARY
+  "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 add_executable(f7_c03_blackwhite_native_test
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_blackwhite_native_cases.cpp")
 target_include_directories(f7_c03_blackwhite_native_test PRIVATE

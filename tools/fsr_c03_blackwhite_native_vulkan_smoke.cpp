@@ -92,8 +92,21 @@ int main(int argc,char** argv){
   gpu.init(s,Ops::load(d.device,vkGetDeviceProcAddr),
            memory,code.data(),code.size());
   Buffer read(d,bytes*3);
-  std::uint32_t accepted=0,retired=0;
-  for(std::uint32_t batch=0;batch<2;++batch){
+  Buffer masks(d,size_t(W)*H*3u);
+  std::uint32_t accepted=0,retired=0,deniedMaskPixels=0;
+  for(std::uint32_t batch=0;batch<3;++batch){
+   if(batch==2){
+    // REAL game shadow Draws remain query/feedback-unverified.
+    // Force compute replayProven=0 despite GPU source availability.
+    s.researchOnlyUnproven=true;
+    s.thirdIsOriginalPreHud=true;
+    s.nativeShadowDrawsIssued=true;
+    s.witness.feedbackRead=true;
+    s.witness.shaderChangesByTarget=true;
+    s.witness.originalSourcePreserved=false;
+    if(s.valid()||!s.privateResearchValid())
+     throw std::runtime_error("unverified native sources bypassed gate");
+   }
    std::array<std::uint32_t,3> slots{};
    for(std::uint32_t i=0;i<3;++i){
     auto frame=batch*3u+i;
@@ -120,12 +133,19 @@ int main(int argc,char** argv){
      throw std::runtime_error("GPU fence missed");
     Output out{};
     if(!gpu.inspect(slots[i],out)||!out.fenceComplete||
-       !out.privateAlphaCandidateOnly||out.generatedPresent||
+       out.privateAlphaCandidateOnly!=(batch!=2)||
+       out.generatedPresent||
        out.nativeLayerSubmitted||out.gameDrawsVerified||
        out.layout!=VK_IMAGE_LAYOUT_GENERAL||
        !out.premultipliedUi||!out.validMask||!out.composite)
      throw std::runtime_error("GPU output invalid");
+    if(out.researchPreviewOnly!=(batch==2)||
+       out.alphaAuthorized||out.generatedPresent||
+       out.thirdInputIsOriginalPreHud!=(batch==2))
+     throw std::runtime_error("native provenance output flags mismatch");
     toReadable(d.cmd,out.composite,read.buffer,bytes*i);
+    if(batch==2)
+     toReadable(d.cmd,out.validMask,masks.buffer,size_t(W)*H*i);
    }
    d.submit();
    const auto* values=static_cast<const std::uint8_t*>(read.mapped);
@@ -133,6 +153,14 @@ int main(int argc,char** argv){
     if(values[k]!=97||values[k+1]!=97||values[k+2]!=97||
        values[k+3]!=255)
      throw std::runtime_error("transparent UI changed generated pixels");
+   }
+   if(batch==2){
+    const auto* mask=static_cast<const std::uint8_t*>(masks.mapped);
+    for(size_t k=0;k<size_t(W)*H*3u;++k){
+     if(mask[k])throw std::runtime_error(
+       "unproven native GPU preview exposed UI alpha");
+     ++deniedMaskPixels;
+    }
    }
    for(std::uint32_t i=0;i<3;++i){
     Source item=s;item.serial=batch*3u+i+1;
@@ -142,12 +170,14 @@ int main(int argc,char** argv){
    }
   }
   const auto reused=gpu.reused();
-  if(accepted!=6||retired!=6||reused!=3||gpu.occupied()||
+  if(accepted!=9||retired!=9||reused!=6||
+     deniedMaskPixels!=size_t(W)*H*3u||gpu.occupied()||
      !gpu.closeOnLiveDevice(true)||validationErrors.load())
    throw std::runtime_error("native alpha GPU lifecycle failed");
   std::cout<<"LDGF_C03_ALPHA_NATIVE_CONVERTER_PASS"
-           <<" gpu_dispatches=6 retired=6 resident_slots=3 reused=3"
-           <<" pixels_checked="<<3u*W*H*2u
+           <<" gpu_dispatches=9 retired=9 resident_slots=3 reused=6"
+           <<" pixels_checked="<<3u*W*H*3u
+           <<" unproven_alpha_mask_zero_pixels="<<deniedMaskPixels
            <<" input_replay_proof_required=1"
            <<" no_generated_present=1 validation_errors=0\n";
   return 0;
