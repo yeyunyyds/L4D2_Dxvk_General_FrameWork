@@ -221,14 +221,15 @@ public:
  bool pair(Receipt& older,Receipt& newer)noexcept{
   older={};newer={};
   Entry *a=nullptr,*b=nullptr;
+  // Select by frame identity FIRST. Never silently fall back to older
+  // completed snapshots while the newest source is still in flight.
   for(auto& item:entries_){
-   if(item.stage!=Stage::Ready||!item.snapshot||!item.finalSnapshot||
-      !gpuReady(item))continue;
+   if(item.stage!=Stage::Ready||!item.snapshot||!item.finalSnapshot)continue;
    if(!b||item.receipt.serial>b->receipt.serial){
     a=b;b=&item;
    }else if(!a||item.receipt.serial>a->receipt.serial)a=&item;
   }
-  if(!a||!b)return false;
+  if(!a||!b||!gpuReady(*a)||!gpuReady(*b))return false;
   const auto toContract=[](const Receipt& r){
    ldgf_c03_dual_color::Source x{};
    x.generation=r.generation;x.epoch=r.epoch;
