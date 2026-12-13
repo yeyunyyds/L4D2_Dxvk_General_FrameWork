@@ -24,6 +24,7 @@ inline bool submit(ldgf_asteria_copy::Lease& gpu,
  // ordering, actual consumer fence or game-world input provenance.
  if(gpu.stage()!=ldgf_asteria_copy::Stage::Ready||
     !gpu.nativeQueueTopologyBound()||
+    !gpu.gpuCopyFenceVerified()||
     !gpu.depthImage()||!gpu.motionImage()||
     submission.ticket.generation!=gpu.generation()||
     submission.depthImage!=nativeImage(gpu.depthImage())||
