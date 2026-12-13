@@ -169,7 +169,6 @@ struct State {
  std::array<ldgf_f7_async_gpu::Receipt,ldgf_f7_async_gpu::Slots> loggedSources{};
  uint64_t f7StreamLastSubmittedSerial=0;
  bool f7StreamDisabled=false;
- bool f7CloneUnavailable=false; // lack of live native Layer queue plan is clone-only
  ldgf_c01::TicketObserver ticketObserver{};
  ldgf_fsr_snapshot::Snapshot* f7PreviousGpuSnapshot=nullptr;
  ldgf_fsr_convert::Converter* f7SceneConverter=nullptr;
@@ -2604,31 +2603,29 @@ void WINAPI onEvent(const ldb_host::Event* e){
          output.previousSerial==item.sources.previous.serial&&
          output.epoch==item.sources.current.sourceEpoch&&
          output.generation==item.sources.current.generation;
-      if((f7ClonePilot&&!s->f7CloneUnavailable&&converted)||item.copying){
+      if((f7ClonePilot&&converted)||item.copying){
        if(!item.copying){
-        // Private clone allocation must name the REAL Layer's device-
-        // scoped graphics and async queue families. This is not evidence
-        // of image content, a specific swapchain consumer, or a valid
-        // Asteria FFX submit. Missing Layer topology only disables C01
-        // cloning; ordinary F7 GPU motion conversion may still finish.
+        // A source's exact Layer V2 consumer plan was captured WHILE
+        // its original BeforePresent owned the live native Acquire.
+        // Never re-query device-only V1 families after its Present.
         const auto& prior=item.sources.current;
         const auto& ticket=prior.observedTicket;
-        const bool sameDevice=prior.exactTicketRequeried&&
+        const bool exactSourcePlan=prior.exactTicketRequeried&&
+          prior.exactConsumerQueueObserved&&ticket.acquireId&&
           ticket.device==reinterpret_cast<uintptr_t>(live.device)&&
-          ticket.swapchain&&ticket.acquireId;
-        ldgf_c03_consumer_family::Observation consumer{};
-        const bool observed=sameDevice&&s->ticketObserver.queryConsumer(
-          reinterpret_cast<uintptr_t>(live.device),consumer);
-        const auto sharing=ldgf_c03_queue_sharing::derive(
-          consumer,reinterpret_cast<uintptr_t>(live.device),live.family,
-          observed?ldgf_f7_stream_host::physicalQueueFamilyCount(live):0u);
-        if(!sharing.valid()){
-         s->f7CloneUnavailable=true;
-         std::fprintf(logFile,
-           "LDGF_C01_CLONE_REFUSED schema=1 device=%u epoch=%u generation=%u serial=%llu exact_prior_ticket=%u layer_consumer_observed=%u queue_plan_decision=%u native_clone_submitted=0 ordinary_stream_disabled=0 generated_present=0\n",
+          prior.exactConsumerQueuePlan.valid()&&
+          prior.exactConsumerQueuePlan.device==ticket.device&&
+          prior.exactConsumerQueuePlan.producerFamily==live.family;
+        const auto& sharing=prior.exactConsumerQueuePlan;
+        if(!exactSourcePlan){
+         if(output.currentSerial<=8u||output.currentSerial%128u==0u)
+          std::fprintf(logFile,
+           "LDGF_C01_CLONE_REFUSED schema=2 device=%u epoch=%u generation=%u serial=%llu exact_prior_ticket=%u exact_consumer_scope=%u queue_plan_decision=%u native_clone_submitted=0 ordinary_stream_disabled=0 generated_present=0\n",
            s->id,output.epoch,output.generation,
            static_cast<unsigned long long>(output.currentSerial),
-           unsigned(sameDevice),unsigned(observed),unsigned(sharing.decision));
+           unsigned(prior.exactTicketRequeried),
+           unsigned(prior.exactConsumerQueueObserved),
+           unsigned(sharing.decision));
         }else{
          item.copying=s->f7StreamConverter->startClone(output,sharing,
            &ldgf_f7_stream_host::queueLock,
