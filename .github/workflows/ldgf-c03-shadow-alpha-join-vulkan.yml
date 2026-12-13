@@ -1,0 +1,69 @@
+name: LDGF C03 real Vulkan three-source shadow/pre-HUD unproven-alpha gate
+on:
+  push:
+    branches: [research/ldgf-c03-shadow-alpha-join-s]
+    paths:
+      - 'shaders/fsr_c03_dual_background_alpha.comp'
+      - 'tools/fsr_c03_blackwhite_alpha_vulkan_smoke.cpp'
+      - 'tools/fsr_c03_blackwhite_native_vulkan_smoke.cpp'
+      - 'tools/host_extension/fsr_c03_shadow_join_contract.h'
+      - 'tests/semantic_fsr_c03_shadow_join_cases.cpp'
+      - 'tools/host_extension/fsr_c03_blackwhite_gpu.h'
+      - 'tools/host_extension/fsr_c03_blackwhite_contract.h'
+      - 'tests/semantic_fsr_c03_blackwhite_contract_cases.cpp'
+      - '.github/workflows/ldgf-c03-shadow-alpha-join-vulkan.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-alpha-lavapipe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Vulkan validation and SPIR-V toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools spirv-tools
+      - name: Compile and validate GPU alpha recovery SPIR-V
+        run: |
+          set -euo pipefail
+          mkdir -p build/c03-dual-background
+          glslangValidator -V -S comp shaders/fsr_c03_dual_background_alpha.comp -o build/c03-dual-background/alpha.spv
+          spirv-val build/c03-dual-background/alpha.spv
+      - name: Validate black-white identical-draw replay admission
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+             tests/semantic_fsr_c03_blackwhite_contract_cases.cpp -o /tmp/blackwhite-contract
+          /tmp/blackwhite-contract
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_shadow_join_cases.cpp \
+            -o /tmp/shadow-join-contract
+          /tmp/shadow-join-contract
+      - name: Execute actual Vulkan black-white alpha and composite test
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -Wno-missing-field-initializers -Itools \
+             tools/fsr_c03_blackwhite_alpha_vulkan_smoke.cpp -lvulkan \
+             -o build/c03-dual-background/alpha-gpu-smoke
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          timeout 100s build/c03-dual-background/alpha-gpu-smoke \
+             build/c03-dual-background/alpha.spv \
+             | tee build/c03-dual-background/result.log
+          grep -q 'LDGF_C03_BLACK_WHITE_ALPHA_GPU_PASS gpu_dispatches=2' build/c03-dual-background/result.log
+          grep -q 'translucent_overlap=1 independent_ui_alpha_provenance_required=1 no_generated_present=1 validation_errors=0' build/c03-dual-background/result.log
+      - name: Execute actual native 3-slot Vulkan compositor, fence and source ownership proof
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -Wno-missing-field-initializers -Itools \
+            tools/fsr_c03_blackwhite_native_vulkan_smoke.cpp -lvulkan \
+            -o build/c03-dual-background/native-alpha
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          export VK_DRIVER_FILES="$icd"
+          timeout 100s build/c03-dual-background/native-alpha \
+            build/c03-dual-background/alpha.spv | tee build/c03-dual-background/native.log
+          grep -q 'LDGF_C03_ALPHA_NATIVE_CONVERTER_PASS gpu_dispatches=9 retired=9 resident_slots=3 reused=6' build/c03-dual-background/native.log
+          grep -q 'unproven_alpha_mask_zero_pixels=36864 input_replay_proof_required=1 no_generated_present=1 validation_errors=0' build/c03-dual-background/native.log
