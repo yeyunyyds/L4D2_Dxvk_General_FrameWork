@@ -9,6 +9,7 @@
 // release callback. No implicit cross-queue ownership transfer.
 #include <vulkan/vulkan.h>
 #include "fsr_asteria_v2_provider.h"
+#include "fsr_c03_queue_sharing_plan.h"
 #include <cstdint>
 #include <initializer_list>
 #include <stdexcept>
@@ -66,6 +67,9 @@ class Lease {
  Dispatch f_{};
  VkPhysicalDeviceMemoryProperties memory_{};
  Source depth_{},motion_{};
+ // Bound to the exact native VkDevice and verified physical queue-family
+ // indices. The original DXVK Source images are never recreated.
+ ldgf_c03_queue_sharing::Plan queuePlan_{};
  struct Image {VkImage handle{};VkDeviceMemory memory{};};
  Image depthCopy_{},motionCopy_{};
  Stage stage_=Stage::Empty;
@@ -95,7 +99,16 @@ class Lease {
   ci.extent={width_,height_,1};ci.mipLevels=ci.arrayLayers=1;
   ci.samples=VK_SAMPLE_COUNT_1_BIT;
   ci.tiling=VK_IMAGE_TILING_OPTIMAL;
-  ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  // Sharing is a creation-time property, not a late ownership barrier.
+  // If Asteria graphics or async compute differs from DXVK producer,
+  // create PRIVATE clone images as CONCURRENT across the unique set.
+  require(queuePlan_.valid(),"Asteria clone queue topology missing");
+  ci.sharingMode=queuePlan_.concurrent()?
+     VK_SHARING_MODE_CONCURRENT:VK_SHARING_MODE_EXCLUSIVE;
+  if(queuePlan_.concurrent()){
+   ci.queueFamilyIndexCount=queuePlan_.count;
+   ci.pQueueFamilyIndices=queuePlan_.families.data();
+  }
   ci.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|
            VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_STORAGE_BIT;
   Image image{};
@@ -173,6 +186,12 @@ public:
  }
  Stage stage()const noexcept{return stage_;}
  std::uint64_t generation()const noexcept{return generation_;}
+ bool nativeQueueTopologyBound()const noexcept{
+  return queuePlan_.valid()&&stage_!=Stage::Empty&&stage_!=Stage::Quarantined;
+ }
+ const ldgf_c03_queue_sharing::Plan& queuePlan()const noexcept{
+  return queuePlan_;
+ }
  VkImage depthImage()const noexcept {
   return (stage_==Stage::Ready||stage_==Stage::Leased)?depthCopy_.handle:VK_NULL_HANDLE;
  }
@@ -182,8 +201,13 @@ public:
  // Record on the SAME Vulkan queue family as both original F7 sources.
  void init(VkDevice device,const Dispatch& functions,
            const VkPhysicalDeviceMemoryProperties& properties,
-           const Source& depth,const Source& motion){
+           const Source& depth,const Source& motion,
+           const ldgf_c03_queue_sharing::Plan& sharing){
   require(stage_==Stage::Empty&&device&&functions.complete()&&
+    sharing.valid()&&
+    sharing.device==static_cast<std::uint64_t>(
+      reinterpret_cast<std::uintptr_t>(device))&&
+    sharing.producerFamily==depth.queueFamily&&
     valid(depth,VK_FORMAT_R32_SFLOAT)&&
     valid(motion,VK_FORMAT_R32G32_SFLOAT)&&
     depth.image!=motion.image&&
@@ -192,6 +216,7 @@ public:
     depth.queueFamily==motion.queueFamily,
     "Asteria source lease invalid private fenced images or queue generation");
   device_=device;f_=functions;memory_=properties;
+  queuePlan_=sharing;
   depth_=depth;motion_=motion;width_=depth.width;height_=depth.height;
   generation_=depth.generation;
   stage_=Stage::Allocated;
@@ -252,6 +277,7 @@ public:
   if(stage_!=Stage::Ready&&stage_!=Stage::Retired)return false;
   releaseResources();
   presenterReceipt_=nullptr;lastUseFence_=VK_NULL_HANDLE;
+  queuePlan_={};
   stage_=Stage::Empty;
   return true;
  }
