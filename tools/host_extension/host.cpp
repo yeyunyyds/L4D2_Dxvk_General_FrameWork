@@ -354,6 +354,104 @@ void c03AbandonResidual(State& s)noexcept{
  s.f7DisplayGpuDisabled=true;
 }
 #endif
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+// Real Host x64 Draw* shadow render targets are D3D9 images, not
+// serialized x86 pointers. Reuse the existing two-source DXVK Vulkan
+// copy with its OWN native queue/return-marker fences. These private
+// sources do NOT imply that active occlusion queries or all feedback
+// and non-Draw backbuffer mutations have been ruled out.
+void c03StartShadowNative(State& s,IDirect3DDevice9* device,
+                          const ldgf_c03_host_shadow::Receipt& receipt)noexcept{
+ if(s.f7ShadowDisabled||!s.f7Shadow||!device||
+    !receipt.originalPresentSucceeded||
+    !receipt.d3d9ShadowDrawsActuallyIssued)return;
+ State::F7ShadowGpuCopy* frame=nullptr;
+ for(auto& item:s.f7ShadowGpuCopies)
+  if(!item.snapshot&&!item.quarantined){frame=&item;break;}
+ if(!frame)return; // explicit bounded backpressure
+ auto* owner=new(std::nothrow) ldgf_fsr_snapshot::Snapshot;
+ if(!owner){s.f7ShadowDisabled=true;return;}
+ IDirect3DSurface9* black=nullptr;
+ IDirect3DSurface9* white=nullptr;
+ if(!s.f7Shadow->acquire(receipt,&black,&white)){
+  delete owner;return;
+ }
+ frame->snapshot=owner;frame->receipt=receipt;
+ try{
+  owner->beginColorPairAsync(device,black,white,
+                            receipt.width,receipt.height);
+  if(receipt.serial<=8u||receipt.serial%128u==0u)
+   std::fprintf(logFile,
+     "LDGF_C03_SHADOW_NATIVE_COPY schema=1 device=%u generation=%u epoch=%u source_serial=%llu draw_replay_count=%u black_render_target=1 white_render_target=1 private_dxvk_copy_submitted=1 return_fences_observed=0 occlusion_queries_certified=0 feedback_read_certified=0 alpha_authorized=0 generated_present=0\n",
+     s.id,receipt.generation,receipt.epoch,
+     static_cast<unsigned long long>(receipt.serial),
+     receipt.originalDraws);
+ }catch(...){
+  // Unknown native submission status: never drop the Snapshot pins.
+  frame->quarantined=true;s.f7ShadowDisabled=true;
+  std::fprintf(logFile,
+     "LDGF_C03_SHADOW_NATIVE_COPY_QUARANTINE schema=1 generation=%u serial=%llu source_fences_unknown=1 native_gpu_owner_retained=1\n",
+     receipt.generation,static_cast<unsigned long long>(receipt.serial));
+ }
+ if(white)white->Release();
+ if(black)black->Release();
+}
+void c03PollShadowNative(State& s,IDirect3DDevice9* device)noexcept{
+ if(!device||!s.f7Shadow)return;
+ for(auto& item:s.f7ShadowGpuCopies){
+  if(!item.snapshot||item.quarantined)continue;
+  if(!item.snapshot->pollAsync(device)){
+   if(item.snapshot->asyncPoisoned()){
+    item.quarantined=true;s.f7ShadowDisabled=true;
+   }
+   continue;
+  }
+  if(!item.snapshot->asyncReady()){
+   item.quarantined=true;s.f7ShadowDisabled=true;continue;
+  }
+  const auto pixels=item.snapshot->colorPairResources();
+  const bool nativeProof=pixels.fullyFenced&&pixels.preAlpha&&
+      pixels.finalDisplay&&pixels.preAlpha!=pixels.finalDisplay&&
+      pixels.width==item.receipt.width&&
+      pixels.height==item.receipt.height;
+  const bool released=nativeProof&&s.f7Shadow->releaseGpu(
+      item.receipt,true);
+  if(!released){
+   item.quarantined=true;s.f7ShadowDisabled=true;
+   continue;
+  }
+  if(item.receipt.serial<=8u||item.receipt.serial%128u==0u)
+   std::fprintf(logFile,
+      "LDGF_C03_SHADOW_NATIVE_FENCED schema=1 device=%u generation=%u epoch=%u serial=%llu black_white_vk_images_distinct=%u real_gpu_copy_fenced=%u source_owners_released=%u native_alpha_inputs_candidate=1 occlusion_query_safety_unproved=1 feedback_safety_unproved=1 exact_ui_alpha_certified=0 sdk_dispatch=0 generated_present=0\n",
+      s.id,item.receipt.generation,item.receipt.epoch,
+      static_cast<unsigned long long>(item.receipt.serial),
+      unsigned(pixels.preAlpha!=pixels.finalDisplay),
+      unsigned(nativeProof),unsigned(released));
+  delete item.snapshot;item={};
+ }
+}
+void c03CloseShadowNative(State& s,IDirect3DDevice9* device,
+                          bool live)noexcept{
+ s.f7ShadowDisabled=true;
+ if(!live||!device){
+  for(auto& item:s.f7ShadowGpuCopies)item={}; // deliberate quarantine
+  return;
+ }
+ c03PollShadowNative(s,device);
+ for(auto& item:s.f7ShadowGpuCopies){
+  if(!item.snapshot)continue;
+  const bool safe=!item.quarantined&&
+      item.snapshot->asyncReady()&&
+      item.snapshot->nativeMatches(device);
+  if(safe){
+   if(s.f7Shadow)s.f7Shadow->releaseGpu(item.receipt,true);
+   delete item.snapshot;
+  }
+  item={}; // quarantined owners are intentionally NOT vkDestroyed
+ }
+}
+#endif
+
 
 // The previous GPU depth diagnostic waits synchronously for Vulkan/D3D9
 // fences. It can be enabled explicitly for controlled profiling, but
