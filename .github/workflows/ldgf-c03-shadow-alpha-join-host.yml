@@ -28,6 +28,9 @@ on:
       - 'tools/f7_stage/**'
       - 'scripts/c03-unified/**'
       - 'tools/host_extension/fsr_asteria_v2_ticket.h'
+      - 'integration/fg/asteria-x64.patch'
+      - 'integration/fg/asteria-source.json'
+      - 'tests/semantic_fsr_c03_exact_layer_consumer_abi.cpp'
       - 'tools/host_extension/fsr_c01_ticket_observer.h'
       - 'tests/semantic_fsr_c03_native_consumer_cases.cpp'
       - 'tests/native_c03_mock_asteria_layer.cpp'
@@ -175,6 +178,37 @@ jobs:
           done
           python3 tools/offline/c03/test_eligibility.py -v
           python3 scripts/c03-unified/test_package.py
+  layer-exact-consumer-abi:
+    # Treat a syntactically valid mock ABI as insufficient. Verify the
+    # real pinned upstream Asteria patch applies, and compile its newly
+    # exported exact Acquire V2 header against the matching Host mirror.
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Anokianx/L4D2-Asteria-Graphics-Enhancement
+          ref: 5c78e76b08171cfa1e797e4eece0b4a42bf9018b
+          path: pinned-asteria
+          persist-credentials: false
+      - name: Verify pinned Layer patch and exact V2 native header ABI
+        run: |
+          set -euo pipefail
+          git -C pinned-asteria apply --check "$GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          git -C pinned-asteria apply "$GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          g++ -std=c++17 -D__stdcall= -O2 -Wall -Wextra -Werror -pedantic \
+            -Ipinned-asteria \
+            tests/semantic_fsr_c03_exact_layer_consumer_abi.cpp \
+            -o /tmp/ldgf-c03-exact-layer-abi
+          /tmp/ldgf-c03-exact-layer-abi
+          grep -q 'AsteriaQueryFrameInputConsumerExactV2' \
+            pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.cpp
+          grep -q 'AsteriaQueryFrameInputConsumerExactV2' \
+            pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.def
+          grep -q 'ASTERIA_FG_CONSUMER_EXACT_API_V2 2u' \
+            pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h
+          echo 'LDGF_C03_PINNED_LAYER_EXACT_CONSUMER_ABI_PASS patch_apply=1 mirror_compile=1 generated_present=0'
   native-vulkan-lease:
     # Use exactly one Lavapipe + validation-layer proof per C03 M
     # commit. Its actual VkQueueSubmit fences and clone sharing must
@@ -445,7 +479,7 @@ jobs:
 
   unified-research-bundle:
     name: Strict same-commit x86 F7 + x64 Host research archive
-    needs: [x86-producer-windows,host-real-process,native-vulkan-lease]
+    needs: [x86-producer-windows,host-real-process,native-vulkan-lease,layer-exact-consumer-abi]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
