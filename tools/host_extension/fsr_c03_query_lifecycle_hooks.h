@@ -83,6 +83,10 @@ class Hooks {
  static HRESULT STDMETHODCALLTYPE onCreate(IDirect3DDevice9* d,
     D3DQUERYTYPE type,IDirect3DQuery9** output)noexcept{
   auto& h=self();
+  // This serializes the actual ORIGINAL COM CreateQuery call, its
+  // dynamic Issue-hook installation, and registry update against all
+  // black/white shadow GPU Draws on this Host Device.
+  auto nativeGate=h.tracker_.originalOperation();
   if(h.capture_&&h.device_==d&&
      !ldgf_c03_host_shadow::g_shadowReentrant)
     h.capture_->originalMutation(
@@ -100,6 +104,7 @@ class Hooks {
  static HRESULT STDMETHODCALLTYPE onIssue(IDirect3DQuery9* q,
                                           DWORD flags)noexcept{
   auto& h=self();
+  auto nativeGate=h.tracker_.originalOperation();
   // An ORIGINAL Issue during the selected UI tail always invalidates
   // it, even when Issue(END) closes an otherwise safe query.
   if(h.capture_&&!ldgf_c03_host_shadow::g_shadowReentrant)
