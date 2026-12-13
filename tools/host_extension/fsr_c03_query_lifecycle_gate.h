@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <mutex>
+#include <utility>
 namespace ldgf_c03_query {
 inline constexpr std::uint32_t MaxQueries=256;
 inline constexpr std::uint32_t IssueBegin=2u,IssueEnd=1u;
@@ -26,7 +27,10 @@ class Tracker{
   std::uint32_t type=0;
   bool open=false;
  };
- mutable std::mutex lock_;
+ // Recursive because a native D3D9 Draw can synchronously reenter its
+ // own COM method hooks on the SAME thread. Query Issue and all observed
+ // Draw/mutator calls share this exact ordering gate.
+ mutable std::recursive_mutex lock_;
  std::array<Slot,MaxQueries> slots_{};
  std::uint32_t created_=0,issued_=0,began_=0,ended_=0,open_=0;
  Refusal error_=Refusal::None;
@@ -39,21 +43,34 @@ public:
  Tracker()=default;
  Tracker(const Tracker&)=delete;
  Tracker& operator=(const Tracker&)=delete;
+ using Operation=std::unique_lock<std::recursive_mutex>;
+ // Native ORIGINAL calls (Draw, SetRT, Clear, Query Issue/Create) hold
+ // this lock through their actual D3D9 trampoline, not just bookkeeping.
+ // Thus an original query BEGIN cannot interleave between two private
+ // shadow Draws. This affects scheduling only in an OPT-IN Host build.
+ [[nodiscard]] Operation originalOperation()const{
+  return Operation(lock_);
+ }
+ // Shadow admission is nonblocking; do not begin extra GPU Draws if
+ // another native query/mutator already holds the original gate.
+ [[nodiscard]] Operation tryShadowOperation()const{
+  return Operation(lock_,std::try_to_lock);
+ }
  void enable()noexcept{
-  const std::lock_guard<std::mutex> lock(lock_);
+  const std::lock_guard<std::recursive_mutex> lock(lock_);
   slots_={};created_=issued_=began_=ended_=open_=0;
   error_=Refusal::None;poisoned_=false;installed_=true;
  }
  void disable()noexcept{
-  const std::lock_guard<std::mutex> lock(lock_);
+  const std::lock_guard<std::recursive_mutex> lock(lock_);
   installed_=false;
  }
  void poison(Refusal why)noexcept{
-  const std::lock_guard<std::mutex> lock(lock_);
+  const std::lock_guard<std::recursive_mutex> lock(lock_);
   poisonUnsafe(why);
  }
  bool registerQuery(void* identity,std::uint32_t type)noexcept{
-  const std::lock_guard<std::mutex> lock(lock_);
+  const std::lock_guard<std::recursive_mutex> lock(lock_);
   if(!installed_||poisoned_)return false;
   if(!identity){poisonUnsafe(Refusal::UnknownQuery);return false;}
   Slot* available=nullptr;
@@ -79,7 +96,7 @@ public:
   return true;
  }
  bool issue(void* identity,std::uint32_t flags,bool succeeded)noexcept{
-  const std::lock_guard<std::mutex> lock(lock_);
+  const std::lock_guard<std::recursive_mutex> lock(lock_);
   if(!installed_||poisoned_)return false;
   ++issued_;
   if(!succeeded){poisonUnsafe(Refusal::FailedIssue);return false;}
@@ -102,11 +119,11 @@ public:
   return true;
  }
  bool safeForShadow()const noexcept{
-  const std::lock_guard<std::mutex> lock(lock_);
+  const std::lock_guard<std::recursive_mutex> lock(lock_);
   return installed_&&!poisoned_&&open_==0;
  }
  Report report()const noexcept{
-  const std::lock_guard<std::mutex> lock(lock_);
+  const std::lock_guard<std::recursive_mutex> lock(lock_);
   Report r{};
   r.created=created_;r.issued=issued_;r.began=began_;
   r.ended=ended_;r.open=open_;
