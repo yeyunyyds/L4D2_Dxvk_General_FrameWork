@@ -48,7 +48,7 @@ int main(){
         gpu.nativeShadowDrawsIssued);
  assert(gpu.witness.feedbackRead&&gpu.witness.shaderChangesByTarget&&
         !gpu.witness.originalSourcePreserved);
- assert(!gpu.witness.privateWhiteFenced==false);
+ assert(gpu.witness.privateWhiteFenced);
  auto broken=t;broken.serial++;
  assert(!source(s,broken,shadow,scene).privateResearchValid());
  broken=t;broken.candidateUid++;
