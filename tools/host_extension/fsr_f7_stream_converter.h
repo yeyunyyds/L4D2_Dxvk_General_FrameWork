@@ -38,6 +38,9 @@ struct Source {
  // This alternative is ONLY for a fenced private conversion in the
  // owning BeforePresent callback; it does not grant native FG admission.
  bool currentPrePresentQualified=false;
+ // Current native GPU copy and DXVK return marker are on this EXACT
+ // queue, but their VkFences have NOT completed on the CPU.
+ bool currentGpuOrderedQueued=false;
  bool privateSourceOwnership=true;
  bool valid()const noexcept {
   return device&&physical&&queue&&oldDepth&&newDepth&&
@@ -47,9 +50,12 @@ struct Source {
    newLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
    family!=UINT32_MAX&&width>=64&&height>=64&&width<=2560&&height<=1440&&
    generation&&epoch&&oldSerial&&newSerial==oldSerial+1&&
-   priorCopyFenced&&currentCopyFenced&&priorReturnFenced&&
-   currentReturnFenced&&priorPresented&&
+   priorCopyFenced&&priorReturnFenced&&priorPresented&&
    (currentPresented!=currentPrePresentQualified)&&
+   (currentGpuOrderedQueued?
+      (currentPrePresentQualified&&
+       !currentCopyFenced&&!currentReturnFenced):
+      (currentCopyFenced&&currentReturnFenced))&&
    privateSourceOwnership;
  }
 };
@@ -242,12 +248,27 @@ class Converter {
    v_.UpdateDescriptorSets(device_,4,writes,0,nullptr);
   }
  }
- void record(Slot& slot,const Push& camera){
+ void record(Slot& slot,const Push& camera,const Source& source){
   auto cmd=slot.command;
   checked(v_.ResetCommandBuffer(cmd,0),"stream cmd reset");
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   checked(v_.BeginCommandBuffer(cmd,&begin),"stream cmd begin");
+  if(source.currentGpuOrderedQueued){
+   // GPU submission order is only sufficient when paired with an
+   // explicit transfer-write -> compute-read memory dependency on the
+   // SAME queue. Snapshot's private depth layout is scheduled by its
+   // earlier copy command; do not perform a speculative layout change.
+   VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+   b.image=source.newDepth;
+   b.oldLayout=b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+   b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+   b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   b.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
+   v_.CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
+  }
   // Discard previous output contents only when the external lease and
   // previous GPU fence have retired. VkImages remain persistent.
   for(VkImage image:{slot.previous.image,slot.current.image,slot.motion.image})
@@ -422,7 +443,7 @@ public:
    s.oldSource=view(src.oldDepth,src.format,VK_IMAGE_ASPECT_DEPTH_BIT);
    s.newSource=view(src.newDepth,src.format,VK_IMAGE_ASPECT_DEPTH_BIT);
    descriptors(s);
-   record(s,camera);
+   record(s,camera,src);
    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    submit.commandBufferCount=1;
    submit.pCommandBuffers=&s.command;

@@ -11,6 +11,7 @@
 #include "fsr_f7_early_fence_contract.h"
 #include "fsr_c03_exact_ticket_contract.h"
 #include "fsr_c03_private_convert_contract.h"
+#include "fsr_c03_gpu_ordered_contract.h"
 #include <cstring>
 #include <array>
 #include <cmath>
@@ -25,13 +26,14 @@ enum class Result:std::uint8_t {
  Captured,Dropped,Refused,AlreadyPending,NotReady,Ready,Quarantined
 };
 enum class EarlyStatus:std::uint8_t {
- NoWaiting,WrongIdentity,CopyPending,Fenced,Quarantined
+ NoWaiting,WrongIdentity,CopyPending,Fenced,Quarantined,Queued
 };
 struct EarlyProbe {
  EarlyStatus status=EarlyStatus::NoWaiting;
  std::uint32_t generation=0,epoch=0,stageUid=0,presentUid=0,slot=UINT32_MAX;
  std::uint64_t serial=0,previousSerial=0;
  bool previousFenced=false,adjacentPairCandidate=false;
+ bool gpuOrderedPairCandidate=false;
  bool ticketPairCandidate=false;
  ldgf_c03_exact_ticket::Decision ticketReason=ldgf_c03_exact_ticket::Decision::Missing;
  std::uint64_t nativePreviousFrame=0,nativeCurrentFrame=0;
@@ -44,6 +46,7 @@ struct Receipt {
  std::uint64_t serial=0;
  std::uint32_t width=0,height=0;
  bool gpuFenced=false,sourceReturnFenced=false,presentConfirmed=false;
+ bool gpuCopyQueued=false,sourceReturnMarkerQueued=false;
  bool authenticWorld=false,preHud=false,dynamicMotion=false;
  bool nativeAcquire=false,generatedPresent=false;
  // Exact F7 source-serial candidate only, not real shader-camera proof.
@@ -70,6 +73,7 @@ struct Pair {
  // True ONLY for an offscreen converter pair whose current source has
  // not yet returned from the owning Host BeforePresent callback.
  bool currentPrePresentQualified=false,privateEarlyConversion=false;
+ bool currentGpuOrderedQueued=false;
 };
 class Capture {
  struct Item {
@@ -234,8 +238,8 @@ public:
  // restoration both completed, NOT that a world/HUD frame or Layer
  // Acquire was authenticated. Do not promote the Item to Ready here.
  EarlyProbe probeBeforePresent(IDirect3DDevice9* d,
-                              std::uint32_t gen,
-                              std::uint32_t uid)noexcept{
+                              std::uint32_t gen,std::uint32_t uid,
+                              bool allowGpuOrdered=false)noexcept{
   EarlyProbe out{};
   if(waitingSlot_==UINT32_MAX)return out;
   auto& current=entries_[waitingSlot_];
@@ -248,22 +252,22 @@ public:
    disabled_=true;quarantine(current);
    out.status=EarlyStatus::WrongIdentity;return out;
   }
-  // pollAsync only tests real VkFence status; no CPU stall, fake
-  // completion, fence reset or native Submit is permitted here.
+  // Real VkFence completion remains first choice. Only a separately
+  // enabled queue-order pilot may consume an uncompleted private copy.
   const bool done=current.owner->pollAsync(d)&&current.owner->asyncReady();
   if(current.owner->asyncPoisoned()||!current.owner->nativeMatches(d)){
    disabled_=true;quarantine(current);
    out.status=EarlyStatus::Quarantined;return out;
   }
-  if(!done){out.status=EarlyStatus::CopyPending;return out;}
-  current.receipt.gpuFenced=true;
-  current.receipt.sourceReturnFenced=true;
-  out.status=EarlyStatus::Fenced;
-  const auto gpu=current.owner->resources();
-  // The previous source must ALREADY have an independently confirmed
-  // successful Present; the current source MUST still be pre-Present.
-  // Candidate says only that two private source images could be read
-  // at this Host boundary. It cannot become a Presenter lease.
+  const bool queued=!done&&allowGpuOrdered&&current.owner->asyncQueued(d);
+  if(!done&&!queued){out.status=EarlyStatus::CopyPending;return out;}
+  current.receipt.gpuFenced=done;
+  current.receipt.sourceReturnFenced=done;
+  current.receipt.gpuCopyQueued=queued;
+  current.receipt.sourceReturnMarkerQueued=queued;
+  out.status=done?EarlyStatus::Fenced:EarlyStatus::Queued;
+  const auto gpu=done?current.owner->resources():
+                      current.owner->orderedResources(d);
   const auto source=[](const Receipt& v){
    ldgf_f7_early_fence::Source x{};
    x.generation=v.generation;x.epoch=v.sourceEpoch;
@@ -272,36 +276,64 @@ public:
    x.copyFenced=v.gpuFenced;x.returnFenced=v.sourceReturnFenced;
    x.presentConfirmed=v.presentConfirmed;return x;
   };
+  const auto claim=[](const Receipt& v){
+   ldgf_c03_gpu_ordered::Claim x{};
+   x.generation=v.generation;x.epoch=v.sourceEpoch;
+   x.stageUid=v.stageUid;x.presentUid=v.presentUid;
+   x.serial=v.serial;x.presented=v.presentConfirmed;
+   x.copyFenced=v.gpuFenced;x.returnFenced=v.sourceReturnFenced;
+   x.copySubmitted=v.gpuCopyQueued;
+   x.returnMarkerSubmitted=v.sourceReturnMarkerQueued;return x;
+  };
+  const auto ticketSource=[](const Receipt& v){
+   ldgf_c03_exact_ticket::Source x{};
+   x.generation=v.generation;x.epoch=v.sourceEpoch;
+   x.stageUid=v.stageUid;x.presentUid=v.presentUid;
+   x.serial=v.serial;x.sourcePresentConfirmed=v.presentConfirmed;
+   x.exactlyRequeried=v.exactTicketRequeried;
+   x.ticket=v.observedTicket;return x;
+  };
   for(std::uint32_t i=0;i<Slots;++i){
    const auto& previous=entries_[i];
    if(i==waitingSlot_||previous.stage!=Stage::Ready||
       !previous.owner||!previous.owner->nativeMatches(d))continue;
-   if(ldgf_f7_early_fence::assess(
-        source(previous.receipt),source(current.receipt),uid)!=
-      ldgf_f7_early_fence::Decision::EvidenceOnly)continue;
    const auto old=previous.owner->resources();
-   if(!gpu.complete||!old.complete||
-      gpu.device!=old.device||gpu.queue!=old.queue||
-      gpu.width!=old.width||gpu.height!=old.height||
-      gpu.colorFormat!=old.colorFormat||
-      gpu.depthFormat!=old.depthFormat||
-      !gpu.color||!gpu.depth||!old.color||!old.depth||
-      gpu.color==old.color||gpu.depth==old.depth||
-      gpu.color==old.depth||gpu.depth==old.color)continue;
+   const bool same=old.device&&old.device==gpu.device&&
+      old.physical==gpu.physical&&old.queue==gpu.queue&&
+      old.family==gpu.family&&old.width==gpu.width&&
+      old.height==gpu.height&&old.colorFormat==gpu.colorFormat&&
+      old.depthFormat==gpu.depthFormat;
+   const bool privateImages=old.color&&old.depth&&gpu.color&&gpu.depth&&
+      old.color!=old.depth&&gpu.color!=gpu.depth&&
+      old.color!=gpu.color&&old.depth!=gpu.depth&&
+      old.color!=gpu.depth&&old.depth!=gpu.color;
+   if(!same||!privateImages)continue;
+   const bool sourceLayouts=
+      old.complete&&old.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+      old.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+      gpu.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+      gpu.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   if(!sourceLayouts)continue;
+   const bool ordered=queued&&
+      ldgf_c03_gpu_ordered::assess(
+       claim(previous.receipt),claim(current.receipt),
+       ticketSource(previous.receipt),ticketSource(current.receipt),
+       uid,same,privateImages,sourceLayouts)==
+         ldgf_c03_gpu_ordered::Decision::PrivateQueueOnly;
+   const bool fenced=done&&gpu.complete&&
+      ldgf_f7_early_fence::assess(
+       source(previous.receipt),source(current.receipt),uid)==
+        ldgf_f7_early_fence::Decision::EvidenceOnly;
+   if(!ordered&&!fenced)continue;
    out.previousSerial=previous.receipt.serial;
-   out.previousFenced=true;out.adjacentPairCandidate=true;
-   const auto ticketSource=[](const Receipt& v){
-    ldgf_c03_exact_ticket::Source s{};
-    s.generation=v.generation;s.epoch=v.sourceEpoch;
-    s.stageUid=v.stageUid;s.presentUid=v.presentUid;
-    s.serial=v.serial;s.sourcePresentConfirmed=v.presentConfirmed;
-    s.exactlyRequeried=v.exactTicketRequeried;
-    s.ticket=v.observedTicket;return s;
-   };
+   out.previousFenced=previous.receipt.gpuFenced&&
+                      previous.receipt.sourceReturnFenced;
+   out.adjacentPairCandidate=fenced;
+   out.gpuOrderedPairCandidate=ordered;
    out.ticketReason=ldgf_c03_exact_ticket::assess(
-     ticketSource(previous.receipt),ticketSource(current.receipt),uid);
-   out.ticketPairCandidate=
-     out.ticketReason==ldgf_c03_exact_ticket::Decision::EvidenceOnly;
+      ticketSource(previous.receipt),ticketSource(current.receipt),uid);
+   out.ticketPairCandidate=out.ticketReason==
+       ldgf_c03_exact_ticket::Decision::EvidenceOnly;
    if(out.ticketPairCandidate){
     out.nativePreviousFrame=previous.receipt.observedTicket.frame;
     out.nativeCurrentFrame=current.receipt.observedTicket.frame;
@@ -315,21 +347,29 @@ public:
  // Full private, same-device source pair while the CURRENT Host
  // Present is still pending. Preserve its false presentConfirmed bit;
  // neither this receipt nor a converter output is an FFX submission.
- bool pairBeforePresent(const EarlyProbe& probe,Pair& out)const noexcept{
+ bool pairBeforePresent(const EarlyProbe& probe,IDirect3DDevice9* d,
+                        Pair& out)const noexcept{
   out={};
-  if(disabled_||!probe.adjacentPairCandidate||!probe.ticketPairCandidate||
+  const bool queued=probe.status==EarlyStatus::Queued&&
+     probe.gpuOrderedPairCandidate;
+  const bool fenced=probe.status==EarlyStatus::Fenced&&
+     probe.adjacentPairCandidate;
+  if(disabled_||(!queued&&!fenced)||!probe.ticketPairCandidate||
      waitingSlot_>=Slots||waitingSlot_!=probe.slot||
-     waitingUid_!=probe.presentUid)return false;
+     waitingUid_!=probe.presentUid||!d)return false;
   const auto& current=entries_[waitingSlot_];
   if(current.stage!=Stage::AwaitPresent||!current.owner||
      current.receipt.serial!=probe.serial||
      current.receipt.presentConfirmed||
-     !current.receipt.gpuFenced||!current.receipt.sourceReturnFenced)
-   return false;
-  const auto gpu=current.owner->resources();
+     (queued&&!current.owner->asyncQueued(d))||
+     (fenced&&(!current.receipt.gpuFenced||
+               !current.receipt.sourceReturnFenced)))return false;
+  const auto gpu=queued?current.owner->orderedResources(d):
+                          current.owner->resources();
   for(uint32_t i=0;i<Slots;++i){
    const auto& prior=entries_[i];
    if(i==waitingSlot_||prior.stage!=Stage::Ready||!prior.owner||
+      !prior.owner->nativeMatches(d)||
       prior.receipt.serial!=probe.previousSerial)continue;
    const auto old=prior.owner->resources();
    const bool same=old.device&&old.device==gpu.device&&
@@ -340,9 +380,10 @@ public:
    const bool readyOld=old.complete&&old.color&&old.depth&&
       old.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
       old.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-   const bool readyCurrent=gpu.complete&&gpu.color&&gpu.depth&&
+   const bool readyCurrent=gpu.color&&gpu.depth&&
       gpu.colorLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
-      gpu.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+      gpu.depthLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+      (queued?!gpu.complete:gpu.complete);
    const bool distinct=old.color!=old.depth&&
       gpu.color!=gpu.depth&&old.color!=gpu.color&&
       old.depth!=gpu.depth&&old.color!=gpu.depth&&
@@ -363,16 +404,32 @@ public:
     z.exactlyRequeried=x.exactTicketRequeried;
     z.ticket=x.observedTicket;return z;
    };
-   if(ldgf_c03_private_convert::assess(
-      toFenced(prior.receipt),toFenced(current.receipt),
-      toTicket(prior.receipt),toTicket(current.receipt),
-      probe.presentUid,readyOld,readyCurrent,same,distinct)!=
-       ldgf_c03_private_convert::Decision::PrivateOnly)continue;
+   const auto toClaim=[](const Receipt& x){
+    ldgf_c03_gpu_ordered::Claim z{};
+    z.generation=x.generation;z.epoch=x.sourceEpoch;
+    z.stageUid=x.stageUid;z.presentUid=x.presentUid;
+    z.serial=x.serial;z.presented=x.presentConfirmed;
+    z.copyFenced=x.gpuFenced;z.returnFenced=x.sourceReturnFenced;
+    z.copySubmitted=x.gpuCopyQueued;
+    z.returnMarkerSubmitted=x.sourceReturnMarkerQueued;return z;
+   };
+   const bool evidence=queued?
+      ldgf_c03_gpu_ordered::assess(
+       toClaim(prior.receipt),toClaim(current.receipt),
+       toTicket(prior.receipt),toTicket(current.receipt),
+       probe.presentUid,same,distinct,readyOld&&readyCurrent)==
+        ldgf_c03_gpu_ordered::Decision::PrivateQueueOnly:
+      ldgf_c03_private_convert::assess(
+       toFenced(prior.receipt),toFenced(current.receipt),
+       toTicket(prior.receipt),toTicket(current.receipt),
+       probe.presentUid,readyOld,readyCurrent,same,distinct)==
+        ldgf_c03_private_convert::Decision::PrivateOnly;
+   if(!evidence)continue;
    out.previous=prior.receipt;out.current=current.receipt;
    out.previousGpu=old;out.currentGpu=gpu;
    out.currentPrePresentQualified=true;
    out.privateEarlyConversion=true;
-   // The ordinary after-Present GPU-pair decision remains Missing.
+   out.currentGpuOrderedQueued=queued;
    return true;
   }
   return false;
@@ -396,8 +453,11 @@ public:
      c.receipt.serial!=p.current.serial||
      a.receipt.generation!=p.previous.generation||
      c.receipt.generation!=p.current.generation||
-     !a.receipt.gpuFenced||!c.receipt.gpuFenced||
-     !a.receipt.sourceReturnFenced||!c.receipt.sourceReturnFenced||
+     !a.receipt.gpuFenced||!a.receipt.sourceReturnFenced||
+     !(p.currentGpuOrderedQueued?
+       (c.receipt.gpuCopyQueued&&c.receipt.sourceReturnMarkerQueued&&
+        !c.receipt.gpuFenced&&!c.receipt.sourceReturnFenced):
+       (c.receipt.gpuFenced&&c.receipt.sourceReturnFenced))||
      a.gpuConsumers==UINT32_MAX)return false;
   ++a.gpuConsumers;++c.gpuConsumers;return true;
  }

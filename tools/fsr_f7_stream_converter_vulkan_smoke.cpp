@@ -102,7 +102,8 @@ int main(int argc,char** argv){
   const size_t motionBytes=size_t(W)*H*8u;
   Buffer depthRead(d,depthBytes*3),motionRead(d,motionBytes*3);
   uint32_t accepted=0,retired=0,zeroMotion=0,depthOk=0;
-  uint32_t earlyPrivatePairs=0;
+  uint32_t earlyPrivatePairs=0,orderedWithoutCpuWait=0;
+  VkFence queuedCopyFence=VK_NULL_HANDLE,queuedReturnFence=VK_NULL_HANDLE;
   for(uint32_t batch=0;batch<2;++batch){
    std::array<uint32_t,3> slots{};
    for(uint32_t i=0;i<3;++i){
@@ -110,18 +111,54 @@ int main(int argc,char** argv){
     sample.oldDepth=sources[frame].image;
     sample.newDepth=sources[frame+1u].image;
     sample.oldSerial=frame+1u;sample.newSerial=frame+2u;
-    // One actual Vulkan GPU conversion while the current source is
-    // pre-Present; no native Layer, FFX, or game Present is synthesized.
+    // Frame 0: enqueue a NEW source-depth GPU write and an independent
+    // return-marker submission on the same queue. Do NOT wait/poll
+    // either fence before the private converter's native VkQueueSubmit.
     const bool earlyPrivate=frame==0;
+    if(earlyPrivate){
+     d.begin();
+     barrier(d.cmd,sources[1].image,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_IMAGE_ASPECT_DEPTH_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        VK_PIPELINE_STAGE_TRANSFER_BIT);
+     VkClearDepthStencilValue value{};value.depth=0.613f;
+     VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
+     vkCmdClearDepthStencilImage(d.cmd,sources[1].image,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&value,1,&range);
+     barrier(d.cmd,sources[1].image,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,
+        VK_IMAGE_ASPECT_DEPTH_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+     vkcheck(vkEndCommandBuffer(d.cmd),"end queued private copy");
+     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+     vkcheck(vkCreateFence(d.device,&fi,nullptr,&queuedCopyFence),
+             "make copy fence");
+     vkcheck(vkCreateFence(d.device,&fi,nullptr,&queuedReturnFence),
+             "make return marker fence");
+     VkSubmitInfo copy{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+     copy.commandBufferCount=1;copy.pCommandBuffers=&d.cmd;
+     vkcheck(vkQueueSubmit(d.queue,1,&copy,queuedCopyFence),
+             "queue source copy without waiting");
+     VkSubmitInfo marker{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+     vkcheck(vkQueueSubmit(d.queue,1,&marker,queuedReturnFence),
+             "queue source return marker without waiting");
+     ++orderedWithoutCpuWait;
+    }
     sample.currentPresented=!earlyPrivate;
     sample.currentPrePresentQualified=earlyPrivate;
+    sample.currentGpuOrderedQueued=earlyPrivate;
+    sample.currentCopyFenced=sample.currentReturnFenced=!earlyPrivate;
     if(earlyPrivate){
-     if(!sample.valid())throw std::runtime_error("early private source refused");
+     if(!sample.valid())throw std::runtime_error("queued source refused");
      Source invalid=sample;
-     invalid.currentPrePresentQualified=false;
-     if(invalid.valid())throw std::runtime_error("unqualified early source accepted");
+     invalid.currentGpuOrderedQueued=false;
+     if(invalid.valid())throw std::runtime_error("unqualified queued source");
      invalid=sample;invalid.currentPresented=true;
-     if(invalid.valid())throw std::runtime_error("ambiguous double present-state");
+     if(invalid.valid())throw std::runtime_error("ambiguous present-state");
      ++earlyPrivatePairs;
     }
     // Identity reprojection: depth buffers differ on some frames but
@@ -140,6 +177,14 @@ int main(int argc,char** argv){
        !=Result::Invalid)
     throw std::runtime_error("stream accepted duplicate serial");
    vkcheck(vkQueueWaitIdle(d.queue),"fixture batch GPU wait only");
+   if(batch==0){
+    if(vkGetFenceStatus(d.device,queuedCopyFence)!=VK_SUCCESS||
+       vkGetFenceStatus(d.device,queuedReturnFence)!=VK_SUCCESS)
+     throw std::runtime_error("queued source producer fences never retired");
+    vkDestroyFence(d.device,queuedCopyFence,nullptr);
+    vkDestroyFence(d.device,queuedReturnFence,nullptr);
+    queuedCopyFence=queuedReturnFence=VK_NULL_HANDLE;
+   }
    d.begin();
    for(uint32_t i=0;i<3;++i){
     const uint32_t slot=slots[i];
@@ -181,7 +226,8 @@ int main(int argc,char** argv){
     const float* motion=reinterpret_cast<const float*>(
        static_cast<const uint8_t*>(motionRead.mapped)+motionBytes*i);
     const uint32_t frame=batch*3u+i;
-    const float expected=0.3f+float((frame+1u)/2u)*0.05f;
+    const float expected=frame==0?0.613f:
+      0.3f+float((frame+1u)/2u)*0.05f;
     if(std::fabs(depth[W*H/2]-expected)<.001f)++depthOk;
     if(std::fabs(motion[W*H]-0.f)<.0001f&&
        std::fabs(motion[W*H+1]-0.f)<.0001f)++zeroMotion;
@@ -221,13 +267,14 @@ int main(int argc,char** argv){
    vkDestroyImage(d.device,x.image,nullptr);
    vkFreeMemory(d.device,x.memory,nullptr);
   }
-  if(earlyPrivatePairs!=1)
-   throw std::runtime_error("missing early private GPU conversion");
+  if(earlyPrivatePairs!=1||orderedWithoutCpuWait!=1)
+   throw std::runtime_error("missing queued private GPU conversion");
   if(validationErrors.load())
    throw std::runtime_error("F7 stream Vulkan synchronization validation");
   std::cout<<"LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6"
            <<" resident_slots=3 reused=3 depth_readback=6"
            <<" motion_checked=6 early_private_pairs="<<earlyPrivatePairs
+           <<" queued_without_cpu_wait="<<orderedWithoutCpuWait
            <<" no_present=1 validation_errors=0\n";
   return 0;
  }catch(const std::exception& e){

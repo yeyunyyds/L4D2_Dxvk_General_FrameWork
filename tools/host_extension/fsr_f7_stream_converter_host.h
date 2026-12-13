@@ -40,6 +40,7 @@ inline Source source(const Pair& pair)noexcept{
  s.priorPresented=pair.previous.presentConfirmed;
  s.currentPresented=pair.current.presentConfirmed;
  s.currentPrePresentQualified=early;
+ s.currentGpuOrderedQueued=pair.currentGpuOrderedQueued;
  return s;
 }
 inline void queueLock(void* interop)noexcept{
