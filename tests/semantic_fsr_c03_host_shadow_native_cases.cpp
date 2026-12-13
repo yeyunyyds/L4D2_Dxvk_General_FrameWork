@@ -23,6 +23,10 @@ int main(){
  assert(!capture.beforePresent(nullptr,1,12));
  assert(!capture.afterPresent(1,13,true).serial);
  assert(!Hook::get().install(nullptr,&capture));
+ // The real Host load harness deliberately passes device=(void*)1.
+ // Invalid yet non-null pointers must be rejected before dereference.
+ assert(!Hook::get().install(
+   reinterpret_cast<IDirect3DDevice9*>(1),&capture));
  capture.stop(false);
  assert(capture.disabled()&&!capture.armed());
  return 0;
