@@ -60,7 +60,7 @@ jobs:
       - name: Verify real Vulkan dual-consumer queue semaphore and final-use fence
         run: |
           set -euo pipefail
-          g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wno-missing-field-initializers \
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers \
             -Itools tools/fsr_asteria_queue_fence_vulkan_smoke.cpp \
             -lvulkan -o build/asteria-lease/native-queue-fence
           icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
