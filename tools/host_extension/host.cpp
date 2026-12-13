@@ -1947,6 +1947,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+  c03CloseShadowAlpha(*s,e->device,
+      e->kind==ldb_host::BeforeReset);
+#endif
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(s->f7Shadow){
    ldgf_c03_host_shadow::Hook::get().detach(e->device);
@@ -2055,6 +2059,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+  c03CloseShadowAlpha(*s,e->device,
+      e->kind==ldb_host::BeforeReset);
+#endif
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(s->f7Shadow){
    ldgf_c03_host_shadow::Hook::get().detach(e->device);
@@ -2609,7 +2617,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
     if(shadow.serial&&shadow.originalPresentSucceeded)
       c03StartShadowNative(*s,e->device,shadow);
    }
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+   if(f7ShadowPilot&&!f7ShadowAlphaJoinPilot)
+    c03PollShadowNative(*s,e->device);
+#else
    if(f7ShadowPilot)c03PollShadowNative(*s,e->device);
+#endif
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
    if(f7PreHudPilot&&s->f7PreHud){
@@ -2636,9 +2649,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
      if(f7DisplayResidualPilot&&observed.originalPresentSucceeded&&
         matches&&!s->f7DisplayGpuDisabled)
       c03StartResidual(*s,e->device,observed);
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+     if(f7ShadowAlphaJoinPilot&&matches&&
+        observed.originalPresentSucceeded)
+      c03AttachShadowScene(*s,e->device,observed);
+#endif
     }
     if(f7DisplayResidualPilot)c03ServiceResidual(*s,e->device);
    }
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+   if(f7ShadowAlphaJoinPilot)
+    c03ServiceShadowAlpha(*s,e->device);
+#endif
 #endif
    if(entry.slot!=UINT32_MAX){
     ldgf_f7_continuous::Receipt owned{};
