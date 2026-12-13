@@ -2431,7 +2431,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
       result=ldgf_f7_stream_host::submit(
         *s->f7StreamConverter,e->device,early,outputSlot);
       if(result==ldgf_f7_stream_convert::Result::Invalid&&
-         s->f7StreamConverter->resetHistoryIfDrained())
+         s->f7StreamConverter->resetHistoryIfDrained(
+           ldgf_f7_stream_host::source(early)))
        result=ldgf_f7_stream_host::submit(
          *s->f7StreamConverter,e->device,early,outputSlot);
       submitted=result==ldgf_f7_stream_convert::Result::Submitted&&
@@ -2696,7 +2697,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
        auto result=ldgf_f7_stream_host::submit(
          *s->f7StreamConverter,e->device,pair,slot);
        if(result==ldgf_f7_stream_convert::Result::Invalid&&
-          s->f7StreamConverter->resetHistoryIfDrained())
+          s->f7StreamConverter->resetHistoryIfDrained(
+           ldgf_f7_stream_host::source(pair)))
         result=ldgf_f7_stream_host::submit(
           *s->f7StreamConverter,e->device,pair,slot);
        status=unsigned(result);
