@@ -98,6 +98,44 @@ public:
   }
   return status;
  }
+ // Poll all successfully presented sources, preserving their original
+ // GPU-copy fences and exact serial/epoch/UID identities. The list is
+ // sorted oldest first so native backpressure never silently pairs a
+ // newer source with an unrelated older frame.
+ std::uint32_t collectReady(std::array<Receipt,Slots>& result)noexcept{
+  result={};
+  std::uint32_t count=0;
+  for(auto& item:entries_){
+   if(item.stage!=Stage::Ready||!item.snapshot||!item.finalSnapshot||
+      !item.receipt.originalPresentSucceeded||!gpuReady(item))continue;
+   auto i=count++;
+   while(i&&result[i-1].serial>item.receipt.serial){
+    result[i]=result[i-1];--i;
+   }
+   result[i]=item.receipt;
+  }
+  return count;
+ }
+ // The shadow branch must not recycle its private black/white images
+ // while an EXACT pre-HUD scene exists but is still waiting on the
+ // original D3D9 GPU. A failed/cancelled/evicted source cannot hold it.
+ bool hasLiveSource(std::uint32_t generation,std::uint32_t epoch,
+                    std::uint64_t serial,std::uint32_t stageUid,
+                    std::uint32_t candidateUid,
+                    std::uint32_t presentUid)const noexcept{
+  for(const auto& item:entries_)
+   if(item.stage==Stage::Ready&&!item.completionFailed&&
+      item.snapshot&&item.finalSnapshot&&
+      item.receipt.originalPresentSucceeded&&
+      item.receipt.generation==generation&&
+      item.receipt.epoch==epoch&&
+      item.receipt.serial==serial&&
+      item.receipt.stageUid==stageUid&&
+      item.receipt.candidateUid==candidateUid&&
+      item.receipt.presentUid==presentUid)
+    return true;
+  return false;
+ }
  bool pendingMatches(std::uint32_t generation,
                      std::uint32_t candidateUid,
                      std::uint64_t serial)const noexcept{
