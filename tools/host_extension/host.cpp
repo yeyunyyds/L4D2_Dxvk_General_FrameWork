@@ -1936,8 +1936,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
       }
       const bool outputRetired=converted&&
         s->f7StreamConverter->retire(item.outputSlot,output.currentSerial);
+      // Successful native converter fence is independent of whether
+      // the producer's copy/return fences were CPU-polled this callback.
+      // This releases only the GPU consumer counts. Original Snapshot
+      // recycling still requires its own asyncReady() in Capture.
       const bool sourceReleased=outputRetired&&
-        s->f7AsyncGpu->releasePair(item.sources);
+        s->f7AsyncGpu->releaseCompletedPair(
+           item.sources,output.fenceComplete);
       const uint32_t oldOwnersRetired=sourceReleased?
         s->f7AsyncGpu->retireUnreferencedBefore(
            s->f7StreamLastSubmittedSerial):0u;
