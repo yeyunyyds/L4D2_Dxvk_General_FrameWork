@@ -251,6 +251,15 @@ int main(){
   vkcheck(vkCreateFence(d.device,&finfo,nullptr,&lastUse),"fixture last-use fence");
   ldgf_asteria_v2::CallbackLease other{};
   other.retained.store(1);other.released.store(1);
+  // A pre-signaled unrelated fence MUST NOT prove a future final read.
+  VkFenceCreateInfo staleFinalInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  staleFinalInfo.flags=VK_FENCE_CREATE_SIGNALED_BIT;
+  VkFence staleFinal{};
+  vkcheck(vkCreateFence(d.device,&staleFinalInfo,nullptr,&staleFinal),
+          "stale final-use fence");
+  if(owner.bindLastUse(callback,d.device,staleFinal))
+   throw std::runtime_error("already signaled last-use fence accepted");
+  vkDestroyFence(d.device,staleFinal,nullptr);
   // Previously a pre-signaled, unrelated last-use fence could be bound
   // after a successful mock Layer retain and bypass the final GPU read.
   VkFenceCreateInfo preSignaled{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
