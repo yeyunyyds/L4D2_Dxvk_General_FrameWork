@@ -51,8 +51,9 @@ inline Decision assess(const Trace& x)noexcept{
       x.firstAlphaUid<=x.lastDrawUid&&
       x.lastDrawUid<x.presentUid)||!x.originalPresentSucceeded)
   return Decision::WrongWindow;
- if(!x.blendEnabled||x.srcBlend!=BlendSrcAlpha&&
-       x.srcBlend!=BlendOne||x.dstBlend!=BlendInvSrcAlpha||
+ if(!x.blendEnabled||
+    (x.srcBlend!=BlendSrcAlpha&&x.srcBlend!=BlendOne)||
+    x.dstBlend!=BlendInvSrcAlpha||
     x.blendOp!=BlendAdd||x.colorWriteMask!=AllChannels)
   return Decision::UnsafeBlend;
  if(x.depthEnabled||x.stencilEnabled||x.separateAlphaBlend||
