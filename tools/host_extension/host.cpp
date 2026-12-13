@@ -33,6 +33,9 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_async_gpu_capture.h"
 #include "fsr_c03_prehud_color.h"
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+#include "fsr_c03_host_shadow_draw.h"
+#endif
 #include "fsr_c03_display_gpu_host.h"
 #include "fsr_f7_stream_converter_host.h"
 #include "fsr_c01_ticket_observer.h"
@@ -109,6 +112,17 @@ struct State {
  ldgf_fsr_snapshot::Snapshot* f7PrivateSnapshot=nullptr;
  ldgf_f7_async_gpu::Capture* f7AsyncGpu=nullptr;
  ldgf_c03_prehud::Capture* f7PreHud=nullptr;
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+ ldgf_c03_host_shadow::Capture* f7Shadow=nullptr;
+ struct F7ShadowGpuCopy{
+  ldgf_fsr_snapshot::Snapshot* snapshot=nullptr;
+  ldgf_c03_host_shadow::Receipt receipt{};
+  bool quarantined=false;
+ };
+ std::array<F7ShadowGpuCopy,ldgf_c03_host_shadow::Slots>
+   f7ShadowGpuCopies{};
+ bool f7ShadowDisabled=false;
+#endif
  ldgf_c03_display_gpu::Converter* f7DisplayGpu=nullptr;
  struct F7ResidualFrame{
   ldgf_fsr_snapshot::Snapshot* snapshot=nullptr;
@@ -340,6 +354,104 @@ void c03AbandonResidual(State& s)noexcept{
  s.f7DisplayGpuDisabled=true;
 }
 #endif
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+// Real Host x64 Draw* shadow render targets are D3D9 images, not
+// serialized x86 pointers. Reuse the existing two-source DXVK Vulkan
+// copy with its OWN native queue/return-marker fences. These private
+// sources do NOT imply that active occlusion queries or all feedback
+// and non-Draw backbuffer mutations have been ruled out.
+void c03StartShadowNative(State& s,IDirect3DDevice9* device,
+                          const ldgf_c03_host_shadow::Receipt& receipt)noexcept{
+ if(s.f7ShadowDisabled||!s.f7Shadow||!device||
+    !receipt.originalPresentSucceeded||
+    !receipt.d3d9ShadowDrawsActuallyIssued)return;
+ State::F7ShadowGpuCopy* frame=nullptr;
+ for(auto& item:s.f7ShadowGpuCopies)
+  if(!item.snapshot&&!item.quarantined){frame=&item;break;}
+ if(!frame)return; // explicit bounded backpressure
+ auto* owner=new(std::nothrow) ldgf_fsr_snapshot::Snapshot;
+ if(!owner){s.f7ShadowDisabled=true;return;}
+ IDirect3DSurface9* black=nullptr;
+ IDirect3DSurface9* white=nullptr;
+ if(!s.f7Shadow->acquire(receipt,&black,&white)){
+  delete owner;return;
+ }
+ frame->snapshot=owner;frame->receipt=receipt;
+ try{
+  owner->beginColorPairAsync(device,black,white,
+                            receipt.width,receipt.height);
+  if(receipt.serial<=8u||receipt.serial%128u==0u)
+   std::fprintf(logFile,
+     "LDGF_C03_SHADOW_NATIVE_COPY schema=1 device=%u generation=%u epoch=%u source_serial=%llu draw_replay_count=%u black_render_target=1 white_render_target=1 private_dxvk_copy_submitted=1 return_fences_observed=0 occlusion_queries_certified=0 feedback_read_certified=0 alpha_authorized=0 generated_present=0\n",
+     s.id,receipt.generation,receipt.epoch,
+     static_cast<unsigned long long>(receipt.serial),
+     receipt.originalDraws);
+ }catch(...){
+  // Unknown native submission status: never drop the Snapshot pins.
+  frame->quarantined=true;s.f7ShadowDisabled=true;
+  std::fprintf(logFile,
+     "LDGF_C03_SHADOW_NATIVE_COPY_QUARANTINE schema=1 generation=%u serial=%llu source_fences_unknown=1 native_gpu_owner_retained=1\n",
+     receipt.generation,static_cast<unsigned long long>(receipt.serial));
+ }
+ if(white)white->Release();
+ if(black)black->Release();
+}
+void c03PollShadowNative(State& s,IDirect3DDevice9* device)noexcept{
+ if(!device||!s.f7Shadow)return;
+ for(auto& item:s.f7ShadowGpuCopies){
+  if(!item.snapshot||item.quarantined)continue;
+  if(!item.snapshot->pollAsync(device)){
+   if(item.snapshot->asyncPoisoned()){
+    item.quarantined=true;s.f7ShadowDisabled=true;
+   }
+   continue;
+  }
+  if(!item.snapshot->asyncReady()){
+   item.quarantined=true;s.f7ShadowDisabled=true;continue;
+  }
+  const auto pixels=item.snapshot->colorPairResources();
+  const bool nativeProof=pixels.fullyFenced&&pixels.preAlpha&&
+      pixels.finalDisplay&&pixels.preAlpha!=pixels.finalDisplay&&
+      pixels.width==item.receipt.width&&
+      pixels.height==item.receipt.height;
+  const bool released=nativeProof&&s.f7Shadow->releaseGpu(
+      item.receipt,true);
+  if(!released){
+   item.quarantined=true;s.f7ShadowDisabled=true;
+   continue;
+  }
+  if(item.receipt.serial<=8u||item.receipt.serial%128u==0u)
+   std::fprintf(logFile,
+      "LDGF_C03_SHADOW_NATIVE_FENCED schema=1 device=%u generation=%u epoch=%u serial=%llu black_white_vk_images_distinct=%u real_gpu_copy_fenced=%u source_owners_released=%u native_alpha_inputs_candidate=1 occlusion_query_safety_unproved=1 feedback_safety_unproved=1 exact_ui_alpha_certified=0 sdk_dispatch=0 generated_present=0\n",
+      s.id,item.receipt.generation,item.receipt.epoch,
+      static_cast<unsigned long long>(item.receipt.serial),
+      unsigned(pixels.preAlpha!=pixels.finalDisplay),
+      unsigned(nativeProof),unsigned(released));
+  delete item.snapshot;item={};
+ }
+}
+void c03CloseShadowNative(State& s,IDirect3DDevice9* device,
+                          bool live)noexcept{
+ s.f7ShadowDisabled=true;
+ if(!live||!device){
+  for(auto& item:s.f7ShadowGpuCopies)item={}; // deliberate quarantine
+  return;
+ }
+ c03PollShadowNative(s,device);
+ for(auto& item:s.f7ShadowGpuCopies){
+  if(!item.snapshot)continue;
+  const bool safe=!item.quarantined&&
+      item.snapshot->asyncReady()&&
+      item.snapshot->nativeMatches(device);
+  if(safe){
+   if(s.f7Shadow)s.f7Shadow->releaseGpu(item.receipt,true);
+   delete item.snapshot;
+  }
+  item={}; // quarantined owners are intentionally NOT vkDestroyed
+ }
+}
+#endif
+
 
 // The previous GPU depth diagnostic waits synchronously for Vulkan/D3D9
 // fences. It can be enabled explicitly for controlled profiling, but
@@ -387,7 +499,7 @@ bool f7CameraAuditPilot=false;
 bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
-bool f7GpuOrderedPilot=false,f7PreHudPilot=false;
+bool f7GpuOrderedPilot=false,f7PreHudPilot=false,f7ShadowPilot=false;
 bool f7DisplayResidualPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
@@ -1606,6 +1718,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
  auto* s=find(e->deviceId,e->kind==ldb_host::DeviceCreated);if(!s)return;
  switch(e->kind){
  case ldb_host::DeviceCreated:
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+  if(f7ShadowPilot){
+   s->f7Shadow=new(std::nothrow) ldgf_c03_host_shadow::Capture;
+   const bool installed=s->f7Shadow&&
+      ldgf_c03_host_shadow::Hook::get().install(e->device,s->f7Shadow);
+   s->f7ShadowDisabled=!installed;
+   if(!installed){delete s->f7Shadow;s->f7Shadow=nullptr;}
+   std::fprintf(logFile,
+     "LDGF_C03_SHADOW_HOOK schema=1 device=%u installed=%u four_real_d3d9_methods=1 original_draw_once=1 shadow_offscreen_only=1 ui_alpha_certified=0 native_present=0\n",
+     s->id,unsigned(installed));
+  }
+#endif
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
   s->phaseDevice=e->device;
 #endif
@@ -1619,6 +1743,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+  if(s->f7Shadow){
+   ldgf_c03_host_shadow::Hook::get().detach(e->device);
+   c03CloseShadowNative(*s,e->device,false);
+   // DeviceDestroy has no trustworthy pending VkFence; preserve any
+   // unresolved native owners, do not destroy a live COM device.
+   s->f7Shadow->stop(false);
+   s->f7Shadow=nullptr; // intentionally process-lifetime quarantine
+  }
+#endif
   c03AbandonResidual(*s);
   if(s->f7PreHud){
    s->f7PreHud->clear();
@@ -1717,6 +1851,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   s->ticketObserver.close();
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+  if(s->f7Shadow){
+   ldgf_c03_host_shadow::Hook::get().detach(e->device);
+   c03CloseShadowNative(*s,e->device,true);
+   s->f7Shadow->stop(true);
+   if(s->f7Shadow->idle())delete s->f7Shadow;
+   s->f7Shadow=nullptr;
+   s->f7ShadowDisabled=true;
+  }
+#endif
   c03CloseResidual(*s,e->device);
   if(s->f7PreHud){
    s->f7PreHud->clear();
@@ -1843,6 +1987,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
     s->phaseDevice==e->device&&
     s->f7Continuous.before(s->generation,e->uid);
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+  if(f7ShadowPilot&&s->f7Shadow&&!s->f7ShadowDisabled){
+   // Always close the shadow candidate even when the F7 source
+   // window was rejected; otherwise a failed frame remains armed.
+   const bool sealed=s->f7Shadow->beforePresent(
+       e->device,s->generation,e->uid,f7SourceBefore);
+   if(!sealed&&e->uid<=8u)
+    std::fprintf(logFile,
+      "LDGF_C03_SHADOW_BEFORE_PRESENT schema=1 uid=%u sealed=0 shadow_frame_incomplete_or_unmatched=1 original_present_unchanged=1\n",
+      e->uid);
+  }
+#endif
   if(f7PreHudPilot&&s->f7PreHud){
    const bool finalCopied=f7SourceBefore&&
      s->f7PreHud->captureFinal(e->device,s->generation,e->uid);
@@ -2240,6 +2396,17 @@ void WINAPI onEvent(const ldb_host::Event* e){
       Clock::now().time_since_epoch()).count());
    const auto entry=s->f7Continuous.after(
     s->generation,e->uid,e->result==S_OK&&ordered,nanos);
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+   if(f7ShadowPilot&&s->f7Shadow&&!s->f7ShadowDisabled){
+    const auto shadow=s->f7Shadow->afterPresent(
+       s->generation,e->uid,
+       e->result==S_OK&&ordered&&entry.preHudCandidate&&
+       entry.preHudCandidateUid);
+    if(shadow.serial&&shadow.originalPresentSucceeded)
+      c03StartShadowNative(*s,e->device,shadow);
+   }
+   if(f7ShadowPilot)c03PollShadowNative(*s,e->device);
+#endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
    if(f7PreHudPilot&&s->f7PreHud){
     const bool matches=entry.preHudCandidate&&
@@ -2923,6 +3090,12 @@ bool openLog(){
     requestedF7StreamConvertPilot(L"F7GpuOrderedFast");
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+ f7ShadowPilot=f7PreHudPilot&&
+    requestedF7StreamConvertPilot(L"F7ShadowDraw");
+#else
+ f7ShadowPilot=false;
+#endif
  f7DisplayResidualPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7DisplayResidual");
 #if !defined(LDGF_HOST_C03_DISPLAY_GPU)
@@ -2942,6 +3115,9 @@ bool openLog(){
  std::fprintf(logFile,
    "LDGF_C03_PREHUD_CONFIG schema=1 enabled=%u source_serial_required=1 host_d3d9_stretchrect=1 format=display_candidate boundary_certified=0 ui_certified=0 native_present=0 sdk_dispatch=0\n",
    unsigned(f7PreHudPilot));
+ std::fprintf(logFile,
+   "LDGF_C03_HOST_SHADOW_DRAW_CONFIG schema=1 enabled=%u four_actual_host_draw_detours=1 black_white_d3d9_rt=1 bounded_slots=3 exact_source_serial=1 query_idle_certified=0 feedback_certified=0 alpha_certified=0 sdk_dispatch=0 generated_present=0\n",
+   unsigned(f7ShadowPilot));
  std::fprintf(logFile,
    "LDGF_C03_DISPLAY_RESIDUAL_CONFIG schema=1 enabled=%u dual_d3d9_colors=1 private_vulkan_copy=1 private_compute_slots=3 changed_mask=1 signed_rgb_delta=1 ui_alpha_certified=0 native_layer_submit=0 generated_present=0\n",
    unsigned(f7DisplayResidualPilot));
@@ -3106,6 +3282,18 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      // Use the actual ledger Type8 UID: commands can interleave.
      acceptedStageUid,m->uid,candidate);
   }
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+  if(f7ShadowPilot&&matched&&copied&&s->f7Shadow&&
+     !s->f7ShadowDisabled){
+   const bool armed=s->f7Shadow->arm(
+      m->device,s->generation,acceptedStageUid,m->uid,candidate);
+   if(!armed&&candidate.serial<=8u)
+    std::fprintf(logFile,
+      "LDGF_C03_SHADOW_ARM_REFUSED schema=1 device=%u generation=%u serial=%llu candidate_uid=%u reason=source_backpressure_or_identity game_draw_unchanged=1\n",
+      s->id,s->generation,
+      static_cast<unsigned long long>(candidate.serial),m->uid);
+  }
+#endif
   // Matching alone is insufficient: Host independently checks current
   // D3D9 backbuffer identity, viewport, blend/Z state and display format
   // before StretchRect submits one real nonblocking D3D9 color copy.

@@ -15,6 +15,7 @@ option(LDGF_HOST_FSR_ASYNC_FAST_MARKER "Research only: skip DXVK busy query afte
 option(LDGF_HOST_FSR_ASYNC_OBSERVED_WARMUP "Research only: wait for 6 existing successful paired Presents before native color borrowing" OFF)
 option(LDGF_HOST_FSR_WORLD_PHASE_AUDIT "Research only: correlate producer Main/Depth/BeforeHUD claims to Present without GPU/scene authority" OFF)
 option(LDGF_HOST_C03_DISPLAY_GPU "Research only: private GPU residual from F7 D3D9 dual colors" OFF)
+option(LDGF_HOST_C03_SHADOW_DRAW "Unsafe opt-in: real x64 D3D9 Draw shadow black/white private RTs, no UI certification" OFF)
 option(LDGF_HOST_FSR_PHASE_SURFACE "Research only: read native bound DXVK Color/Depth image identities at claimed phase markers" OFF)
 if(LDGF_HOST_FSR_PHASE_SURFACE AND NOT LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
   message(FATAL_ERROR "Native surface identity observation requires phase-message audit")
@@ -44,7 +45,36 @@ if(LDGF_HOST_C03_DISPLAY_GPU AND
    (NOT LDGF_HOST_FSR_GPU_SNAPSHOT OR NOT LDGF_HOST_FSR_PHASE_SURFACE))
   message(FATAL_ERROR "C03 display residual needs both F7 GPU snapshot and phase-surface research")
 endif()
+if(LDGF_HOST_C03_SHADOW_DRAW AND
+   (NOT LDGF_HOST_FSR_GPU_SNAPSHOT OR NOT LDGF_HOST_FSR_PHASE_SURFACE))
+  message(FATAL_ERROR "Host black/white shadow replay needs GPU snapshot + F7 phase surface")
+endif()
+if(LDGF_HOST_C03_SHADOW_DRAW)
+  include(FetchContent)
+  FetchContent_Declare(minhook
+    GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git
+    GIT_TAG c3fcafdc10146beb5919319d0683e44e3c30d537)
+  FetchContent_MakeAvailable(minhook)
+  # The Host DLL and its exact-layout MinHook helper must use one CRT,
+  # matching the already-working x86 producer build configuration.
+  set_property(TARGET minhook PROPERTY MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 add_library(LDBHostExtension SHARED host.cpp)
+if(LDGF_HOST_C03_SHADOW_DRAW)
+  target_compile_definitions(LDBHostExtension PRIVATE LDGF_HOST_C03_SHADOW_DRAW=1)
+  target_link_libraries(LDBHostExtension PRIVATE minhook d3d9)
+endif()
+if(LDGF_HOST_C03_SHADOW_DRAW)
+  add_executable(f7_c03_shadow_native_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_c03_host_shadow_native_cases.cpp")
+  target_compile_features(f7_c03_shadow_native_test PRIVATE cxx_std_17)
+  target_compile_definitions(f7_c03_shadow_native_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_link_libraries(f7_c03_shadow_native_test PRIVATE minhook d3d9)
+  set_property(TARGET f7_c03_shadow_native_test PROPERTY MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 if(LDGF_HOST_C03_DISPLAY_GPU)
   target_compile_definitions(LDBHostExtension PRIVATE LDGF_HOST_C03_DISPLAY_GPU=1)
 endif()
