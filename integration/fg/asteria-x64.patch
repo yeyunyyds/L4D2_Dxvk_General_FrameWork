@@ -303,68 +303,68 @@ index 0476bc7..8e5ba19 100644
 +    return ASTERIA_FG_INPUT_UNAVAILABLE;
 +}
 +
-++// V2 answers only for the EXACT native swapchain/Acquire ticket;
-++// device-only V1 remains diagnostic and cannot authorize a clone.
-++extern "C" int32_t __stdcall AsteriaQueryFrameInputConsumerExactV2(
-++    AsteriaFrameInputConsumerExactV2 *consumer)
-++{
-++    if (!consumer || consumer->struct_size != sizeof(*consumer) ||
-++        consumer->api_version != ASTERIA_FG_CONSUMER_EXACT_API_V2)
-++        return ASTERIA_FG_INPUT_INVALID_ARGUMENT;
-++    const auto ticket = consumer->ticket;
-++    if (ticket.struct_size != sizeof(ticket) ||
-++        ticket.api_version != ASTERIA_FG_INPUT_API_V1 ||
-++        ticket.reserved || !ticket.registration || !ticket.device ||
-++        !ticket.swapchain || !ticket.generation || !ticket.frame_id ||
-++        !ticket.acquire_id || !ticket.width || !ticket.height ||
-++        ticket.image_index == UINT32_MAX)
-++        return ASTERIA_FG_INPUT_INVALID_ARGUMENT;
-++    try
-++    {
-++        AsteriaFrameInputTicketV1 first{sizeof(ticket), ASTERIA_FG_INPUT_API_V1};
-++        const auto result = asteria_fg_runtime::input_bridge::Query(
-++            ticket.registration, ticket.device, ticket.swapchain, first);
-++        if (result != ASTERIA_FG_INPUT_OK) return result;
-++        if (!asteria_fg_runtime::input_bridge::TicketMatches(first, ticket))
-++            return ASTERIA_FG_INPUT_STALE_TICKET;
-++        uint32_t graphics = UINT32_MAX, compute = UINT32_MAX, flags = 0;
-++        uint32_t matches = 0;
-++        {
-++            const std::lock_guard<std::mutex> lock(StateMutex);
-++            for (const auto &entry : FgSwapchains)
-++            {
-++                const auto &state = entry.second;
-++                if (!state || !state->nativeProviderBound ||
-++                    state->retiredForAcquisition ||
-++                    asteria_vk::Bits(state->device) != ticket.device ||
-++                    asteria_vk::Bits(state->proxySwapchain) != ticket.swapchain)
-++                    continue;
-++                graphics = state->graphicsFamily;
-++                compute = state->asyncComputeFamily;
-++                flags = state->asyncWorkloadsEnabled ? 1u : 0u;
-++                ++matches;
-++            }
-++        }
-++        if (matches != 1 || graphics == UINT32_MAX ||
-++            ((flags & 1u) && compute == UINT32_MAX))
-++            return ASTERIA_FG_INPUT_UNAVAILABLE;
-++        // Session Query uses a different mutex; never call it while
-++        // holding StateMutex. Recheck the entire live Acquire after lookup.
-++        AsteriaFrameInputTicketV1 last{sizeof(ticket), ASTERIA_FG_INPUT_API_V1};
-++        if (asteria_fg_runtime::input_bridge::Query(
-++                ticket.registration, ticket.device, ticket.swapchain, last)
-++                != ASTERIA_FG_INPUT_OK)
-++            return ASTERIA_FG_INPUT_UNAVAILABLE;
-++        if (!asteria_fg_runtime::input_bridge::TicketMatches(last, first))
-++            return ASTERIA_FG_INPUT_STALE_TICKET;
-++        consumer->graphics_family = graphics;
-++        consumer->async_compute_family = compute;
-++        consumer->flags = flags;
-++        consumer->reserved = 0;
-++        return ASTERIA_FG_INPUT_OK;
-++    }
-++    catch (...) { return ASTERIA_FG_INPUT_INTERNAL_ERROR; }
-++}
++// V2 answers only for the EXACT native swapchain/Acquire ticket;
++// device-only V1 remains diagnostic and cannot authorize a clone.
++extern "C" int32_t __stdcall AsteriaQueryFrameInputConsumerExactV2(
++    AsteriaFrameInputConsumerExactV2 *consumer)
++{
++    if (!consumer || consumer->struct_size != sizeof(*consumer) ||
++        consumer->api_version != ASTERIA_FG_CONSUMER_EXACT_API_V2)
++        return ASTERIA_FG_INPUT_INVALID_ARGUMENT;
++    const auto ticket = consumer->ticket;
++    if (ticket.struct_size != sizeof(ticket) ||
++        ticket.api_version != ASTERIA_FG_INPUT_API_V1 ||
++        ticket.reserved || !ticket.registration || !ticket.device ||
++        !ticket.swapchain || !ticket.generation || !ticket.frame_id ||
++        !ticket.acquire_id || !ticket.width || !ticket.height ||
++        ticket.image_index == UINT32_MAX)
++        return ASTERIA_FG_INPUT_INVALID_ARGUMENT;
++    try
++    {
++        AsteriaFrameInputTicketV1 first{sizeof(ticket), ASTERIA_FG_INPUT_API_V1};
++        const auto result = asteria_fg_runtime::input_bridge::Query(
++            ticket.registration, ticket.device, ticket.swapchain, first);
++        if (result != ASTERIA_FG_INPUT_OK) return result;
++        if (!asteria_fg_runtime::input_bridge::TicketMatches(first, ticket))
++            return ASTERIA_FG_INPUT_STALE_TICKET;
++        uint32_t graphics = UINT32_MAX, compute = UINT32_MAX, flags = 0;
++        uint32_t matches = 0;
++        {
++            const std::lock_guard<std::mutex> lock(StateMutex);
++            for (const auto &entry : FgSwapchains)
++            {
++                const auto &state = entry.second;
++                if (!state || !state->nativeProviderBound ||
++                    state->retiredForAcquisition ||
++                    asteria_vk::Bits(state->device) != ticket.device ||
++                    asteria_vk::Bits(state->proxySwapchain) != ticket.swapchain)
++                    continue;
++                graphics = state->graphicsFamily;
++                compute = state->asyncComputeFamily;
++                flags = state->asyncWorkloadsEnabled ? 1u : 0u;
++                ++matches;
++            }
++        }
++        if (matches != 1 || graphics == UINT32_MAX ||
++            ((flags & 1u) && compute == UINT32_MAX))
++            return ASTERIA_FG_INPUT_UNAVAILABLE;
++        // Session Query uses a different mutex; never call it while
++        // holding StateMutex. Recheck the entire live Acquire after lookup.
++        AsteriaFrameInputTicketV1 last{sizeof(ticket), ASTERIA_FG_INPUT_API_V1};
++        if (asteria_fg_runtime::input_bridge::Query(
++                ticket.registration, ticket.device, ticket.swapchain, last)
++                != ASTERIA_FG_INPUT_OK)
++            return ASTERIA_FG_INPUT_UNAVAILABLE;
++        if (!asteria_fg_runtime::input_bridge::TicketMatches(last, first))
++            return ASTERIA_FG_INPUT_STALE_TICKET;
++        consumer->graphics_family = graphics;
++        consumer->async_compute_family = compute;
++        consumer->flags = flags;
++        consumer->reserved = 0;
++        return ASTERIA_FG_INPUT_OK;
++    }
++    catch (...) { return ASTERIA_FG_INPUT_INTERNAL_ERROR; }
++}
 +
  static bool IsFgSwapchainHandle(VkSwapchainKHR swapchain)
  {
