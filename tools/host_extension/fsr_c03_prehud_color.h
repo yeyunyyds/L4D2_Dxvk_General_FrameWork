@@ -19,10 +19,13 @@ struct Receipt {
  bool candidateOnly=true,d3d9CopyIssued=false,originalPresentSucceeded=false;
  bool hudCertified=false,overlayCertified=false,toneMappedCertified=false;
  bool sdkDispatched=false,generatedPresent=false;
+ std::uint32_t beforePresentUid=0;
+ bool finalDisplayColorCopied=false;
 };
 class Capture {
  struct Entry {
   IDirect3DSurface9* snapshot=nullptr;
+  IDirect3DSurface9* finalSnapshot=nullptr;
   Stage stage=Stage::Free;
   Receipt receipt{};
  };
@@ -32,6 +35,7 @@ class Capture {
  bool blocked_=false;
  static void release(Entry& e)noexcept{
   if(e.snapshot)e.snapshot->Release();
+  if(e.finalSnapshot)e.finalSnapshot->Release();
   e={};
  }
  static bool sameComIdentity(IDirect3DSurface9* a,
@@ -123,6 +127,42 @@ public:
   pending_=slot;lastSerial_=w.serial;
   done();return true;
  }
+ // A second independently queued D3D9 copy in the SAME original
+ // Host BeforePresent callback preserves the FINAL, already-composited
+ // display backbuffer before the actual primary Present is invoked.
+ // The earlier alpha-boundary and this final color remain distinct
+ // private IDirect3DSurface9 COM owners until retirement.
+ bool captureFinal(IDirect3DDevice9* d,std::uint32_t gen,
+                   std::uint32_t beforePresentUid)noexcept{
+  if(blocked_||!d||pending_>=Slots)return false;
+  auto& item=entries_[pending_];
+  auto& r=item.receipt;
+  if(item.stage!=Stage::Pending||!item.snapshot||
+     gen!=r.generation||!beforePresentUid||
+     beforePresentUid<=r.candidateUid||item.finalSnapshot||
+     r.finalDisplayColorCopied)return false;
+  IDirect3DSurface9 *back=nullptr,*copy=nullptr;
+  const bool backReady=SUCCEEDED(d->GetBackBuffer(
+      0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back;
+  D3DSURFACE_DESC desc{};
+  const bool format=backReady&&SUCCEEDED(back->GetDesc(&desc))&&
+     desc.Width==r.width&&desc.Height==r.height&&
+     std::uint32_t(desc.Format)==r.format&&
+     desc.MultiSampleType==D3DMULTISAMPLE_NONE;
+  bool done=false;
+  if(format&&SUCCEEDED(d->CreateRenderTarget(
+       r.width,r.height,desc.Format,D3DMULTISAMPLE_NONE,0,
+       FALSE,&copy,nullptr))&&copy){
+   done=SUCCEEDED(d->StretchRect(
+      back,nullptr,copy,nullptr,D3DTEXF_NONE));
+  }
+  if(back)back->Release();
+  if(!done){if(copy)copy->Release();return false;}
+  item.finalSnapshot=copy;
+  r.beforePresentUid=beforePresentUid;
+  r.finalDisplayColorCopied=true;
+  return true;
+ }
  Receipt afterPresent(std::uint32_t gen,std::uint32_t uid,
                       bool success)noexcept{
   Receipt result{};
@@ -131,7 +171,9 @@ public:
   result=item.receipt;
   pending_=UINT32_MAX;
   if(item.stage!=Stage::Pending||gen!=result.generation||
-     uid<=result.candidateUid||!success){
+     uid<=result.candidateUid||
+     !result.beforePresentUid||uid!=result.beforePresentUid||
+     !result.finalDisplayColorCopied||!item.finalSnapshot||!success){
    release(item);blocked_=true;return result;
   }
   item.receipt.presentUid=uid;
@@ -143,7 +185,7 @@ public:
   older={};newer={};
   const Entry *a=nullptr,*b=nullptr;
   for(const auto& item:entries_){
-   if(item.stage!=Stage::Ready||!item.snapshot)continue;
+   if(item.stage!=Stage::Ready||!item.snapshot||!item.finalSnapshot)continue;
    if(!b||item.receipt.serial>b->receipt.serial){
     a=b;b=&item;
    }else if(!a||item.receipt.serial>a->receipt.serial)a=&item;
@@ -170,6 +212,25 @@ public:
      !x.receipt.originalPresentSucceeded||
      x.receipt.generation!=gen||x.receipt.serial!=serial)return false;
   x.snapshot->AddRef();*out=x.snapshot;return true;
+ }
+ // Acquire both private real D3D9 colors for a future GPU converter.
+ // Returned AddRef owners MUST be Released by the caller. No raw COM
+ // pointer crosses IPC or grants a Layer/FFX frame-generation lease.
+ bool acquireColors(std::uint32_t slot,std::uint32_t gen,
+                    std::uint64_t serial,
+                    IDirect3DSurface9** preHud,
+                    IDirect3DSurface9** finalDisplay)const noexcept{
+  if(!preHud||!finalDisplay)return false;
+  *preHud=nullptr;*finalDisplay=nullptr;
+  if(slot>=Slots)return false;
+  const auto& item=entries_[slot];
+  if(item.stage!=Stage::Ready||!item.snapshot||
+     !item.finalSnapshot||!item.receipt.originalPresentSucceeded||
+     !item.receipt.finalDisplayColorCopied||
+     item.receipt.generation!=gen||item.receipt.serial!=serial)return false;
+  item.snapshot->AddRef();item.finalSnapshot->AddRef();
+  *preHud=item.snapshot;*finalDisplay=item.finalSnapshot;
+  return true;
  }
 };
 } // namespace ldgf_c03_prehud
