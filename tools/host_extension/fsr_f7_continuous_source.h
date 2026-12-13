@@ -7,6 +7,7 @@
 // The Host must explicitly retire its own metadata slot; it may never
 // treat one of these slots as an image or GPU fence.
 #include "../../integration/host_extension/f7_stage_witness.h"
+#include "../../integration/host_extension/f7_prehud_witness.h"
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -21,7 +22,8 @@ struct Receipt {
  Result result=Result::Ignored;
  std::uint32_t slot=UINT32_MAX,hostGeneration=0,producerEpoch=0;
  std::uint32_t sourceThread=0,sourceWidth=0,sourceHeight=0;
- std::uint32_t stageUid=0,presentUid=0;
+ std::uint32_t stageUid=0,presentUid=0,preHudCandidateUid=0;
+ bool preHudCandidate=false;
  std::uint64_t serial=0;
  float presentIntervalMs=0.f;
  bool resetHistory=true;
@@ -42,13 +44,15 @@ class Gate {
  std::uint32_t lastEpoch_=0,lastThread_=0,lastWidth_=0,lastHeight_=0;
  std::uint64_t lastSerial_=0,lastNowNs_=0;
  bool waiting_=false,before_=false,history_=false,stopped_=false;
- bool gap_=true;
+ bool gap_=true,preHudSeen_=false;
+ std::uint32_t preHudUid_=0;
  Counters counters_{};
  static void bump(std::uint32_t& counter) noexcept {
   if(counter!=UINT32_MAX)++counter; // telemetry saturates, stream does not
  }
  void invalidate() noexcept {
-  waiting_=before_=false;pending_={};pendingUid_=beforeUid_=0;
+  waiting_=before_=preHudSeen_=false;pending_={};
+  pendingUid_=beforeUid_=preHudUid_=0;
   history_=false;gap_=true;lastNowNs_=0;
  }
 public:
@@ -102,9 +106,27 @@ public:
   lastEpoch_=f.epoch;lastThread_=f.thread;
   lastWidth_=f.width;lastHeight_=f.height;
   lastSerial_=f.serial;
-  pending_=f;pendingUid_=uid;waiting_=true;before_=false;
+  pending_=f;pendingUid_=uid;waiting_=true;
+  before_=preHudSeen_=false;preHudUid_=0;
   bump(counters_.offered);
   return Result::Accepted;
+ }
+ // A Type10 producer callback was observed before its Draw*.
+ // This is NOT a certified UI classifier nor a completed GPU copy.
+ // Only the FIRST candidate after the exact accepted Type8 may bind.
+ bool preHudCandidate(std::uint32_t gen,std::uint32_t uid,
+                      const ldgf_bridge::F7PreHudWitness& f)noexcept{
+  if(!waiting_||before_||preHudSeen_||gen!=generation_||
+     !pendingUid_||uid<=pendingUid_||
+     f.version!=ldgf_bridge::F7PreHudVersion||
+     f.flags!=ldgf_bridge::F7PreHudCandidateFlags||
+     !ldgf_bridge::f7DisplayColor(f.format)||
+     f.drawKind<1||f.drawKind>4||
+     f.epoch!=pending_.epoch||f.thread!=pending_.thread||
+     f.serial!=pending_.serial||f.width!=pending_.width||
+     f.height!=pending_.height)return false;
+  preHudSeen_=true;preHudUid_=uid;
+  return true;
  }
  bool before(std::uint32_t gen,std::uint32_t uid)noexcept {
   if(!waiting_||before_||gen!=generation_||
@@ -123,6 +145,7 @@ public:
   r.sourceThread=pending_.thread;
   r.sourceWidth=pending_.width;r.sourceHeight=pending_.height;
   r.serial=pending_.serial;r.stageUid=pendingUid_;r.presentUid=uid;
+  r.preHudCandidate=preHudSeen_;r.preHudCandidateUid=preHudUid_;
   if(!before_||gen!=generation_||uid!=beforeUid_||
      !actualPrimaryPresentSucceeded||!monotonicNowNs){
    r.result=Result::BadPresent;
@@ -154,7 +177,8 @@ public:
   entries_[freeSlot]={true,false,r};
   bump(counters_.accepted);
   history_=true;gap_=false;lastNowNs_=monotonicNowNs;
-  waiting_=before_=false;pending_={};pendingUid_=beforeUid_=0;
+  waiting_=before_=preHudSeen_=false;pending_={};
+  pendingUid_=beforeUid_=preHudUid_=0;
   return r;
  }
  bool acquire(std::uint32_t slot,Receipt& out)noexcept {
