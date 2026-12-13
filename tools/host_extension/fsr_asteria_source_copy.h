@@ -29,9 +29,12 @@ struct Dispatch {
  PFN_vkBindImageMemory bind{};
  PFN_vkCmdPipelineBarrier barrier{};
  PFN_vkCmdCopyImage copy{};
+ PFN_vkCreateFence createFence{};
+ PFN_vkDestroyFence destroyFence{};
  PFN_vkGetFenceStatus fenceStatus{};
  bool complete()const noexcept {
-  return createImage&&destroyImage&&imageMemory&&allocate&&free&&bind&&barrier&&copy&&fenceStatus;
+  return createImage&&destroyImage&&imageMemory&&allocate&&free&&bind&&
+         barrier&&copy&&createFence&&destroyFence&&fenceStatus;
  }
  static Dispatch fromDevice(VkDevice device,PFN_vkGetDeviceProcAddr get){
   require(device&&get,"Asteria copy Vulkan dispatch unavailable");
@@ -42,6 +45,7 @@ struct Dispatch {
   GET(allocate,vkAllocateMemory);GET(free,vkFreeMemory);
   GET(bind,vkBindImageMemory);
   GET(barrier,vkCmdPipelineBarrier);GET(copy,vkCmdCopyImage);
+  GET(createFence,vkCreateFence);GET(destroyFence,vkDestroyFence);
   GET(fenceStatus,vkGetFenceStatus);
 #undef GET
   require(f.complete(),"Asteria source copy Vulkan functions missing");
@@ -79,6 +83,7 @@ class Lease {
  // Borrowed producer fence: MUST be the actual vkQueueSubmit fence for
  // THIS copy command buffer, never reset/destroyed until Lease retires.
  VkFence copyCompletionFence_{};
+ bool copyFenceOwned_=false;
  bool copyFenceObserved_=false;
  const ldgf_asteria_v2::CallbackLease* presenterReceipt_=nullptr;
  VkFence lastUseFence_{};
@@ -91,6 +96,11 @@ class Lease {
     (s.originalUsage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0;
  }
  void releaseResources()noexcept {
+  // A dedicated clone fence belongs to this Lease, NOT to the converter
+  // three-slot ring, and stays alive through all presenter GPU readers.
+  if(copyFenceOwned_&&copyCompletionFence_&&f_.destroyFence)
+   f_.destroyFence(device_,copyCompletionFence_,nullptr);
+  copyCompletionFence_=VK_NULL_HANDLE;copyFenceOwned_=false;
   for(auto* image:{&motionCopy_,&depthCopy_}){
    if(image->handle&&f_.destroyImage)f_.destroyImage(device_,image->handle,nullptr);
    if(image->memory&&f_.free)f_.free(device_,image->memory,nullptr);
@@ -261,6 +271,29 @@ public:
   submittedValue_=completionValue;
   stage_=Stage::Submitted;
  }
+ // Called only after recording the PRIVATE copy; gives the Lease an
+ // unsignaled, never-reused VkFence. This is the correct path when the
+ // converter's command-buffer slot can be recycled while the Layer
+ // retains independent image owners.
+ void armOwnedCopyFence(std::uint64_t completionValue){
+  require(stage_==Stage::Recorded&&!copyCompletionFence_&&
+          f_.createFence&&f_.destroyFence,
+          "Asteria clone cannot own a new copy fence");
+  VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  VkFence fence{};
+  check(f_.createFence(device_,&info,nullptr,&fence),
+        "Asteria clone dedicated GPU fence create");
+  try{
+   submitted(device_,fence,completionValue);
+  }catch(...){
+   if(fence)f_.destroyFence(device_,fence,nullptr);
+   throw;
+  }
+  copyFenceOwned_=true;
+ }
+ VkFence nativeCopyFence()const noexcept{
+  return stage_==Stage::Submitted?copyCompletionFence_:VK_NULL_HANDLE;
+ }
  // Numeric sequence alone is NEVER a source completion proof. A
  // successfully signaled REAL Vulkan fence is mandatory even if a
  // separate owner's monotonically increasing serial appears complete.
@@ -300,8 +333,8 @@ public:
   if(stage_!=Stage::Ready&&stage_!=Stage::Retired)return false;
   releaseResources();
   presenterReceipt_=nullptr;lastUseFence_=VK_NULL_HANDLE;
-  copyCompletionFence_=VK_NULL_HANDLE;submittedValue_=0;
-  copyFenceObserved_=false;queuePlan_={};
+  copyCompletionFence_=VK_NULL_HANDLE;copyFenceOwned_=false;
+  submittedValue_=0;copyFenceObserved_=false;queuePlan_={};
   stage_=Stage::Empty;
   return true;
  }
