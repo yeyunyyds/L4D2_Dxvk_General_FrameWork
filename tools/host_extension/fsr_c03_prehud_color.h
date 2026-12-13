@@ -30,6 +30,7 @@ class Capture {
   IDirect3DSurface9* sourceBackbuffer=nullptr;
   Stage stage=Stage::Free;
   Receipt receipt{};
+  std::uint32_t gpuReaders=0;
  };
  std::array<Entry,Slots> entries_{};
  std::uint32_t pending_=UINT32_MAX,kept_=0;
@@ -107,7 +108,7 @@ public:
    // No outstanding external native leases exist in this experiment.
    // Keep only TWO newest successful candidates; retire the oldest.
    for(std::uint32_t i=0;i<Slots;++i)
-    if(entries_[i].stage==Stage::Ready&&
+    if(entries_[i].stage==Stage::Ready&&!entries_[i].gpuReaders&&
        (slot==UINT32_MAX||
         entries_[i].receipt.serial<entries_[slot].receipt.serial))slot=i;
    if(slot==UINT32_MAX){done();return false;}
@@ -218,38 +219,40 @@ public:
   older=a->receipt;newer=b->receipt;
   return true;
  }
- // Borrow a copied, post-Present-confirmed native D3D9 resource solely
- // to an explicit on-stack Host caller. The returned AddRef owner must
- // Release on the same live device, never cross IPC as a pointer.
- bool acquire(std::uint32_t slot,std::uint32_t gen,
-              std::uint64_t serial,IDirect3DSurface9** out)const noexcept{
-  if(!out)return false;
-  *out=nullptr;
-  if(slot>=Slots)return false;
-  const auto& x=entries_[slot];
-  if(x.stage!=Stage::Ready||!x.snapshot||
-     !x.receipt.originalPresentSucceeded||
-     x.receipt.generation!=gen||x.receipt.serial!=serial)return false;
-  x.snapshot->AddRef();*out=x.snapshot;return true;
- }
  // Acquire both private real D3D9 colors for a future GPU converter.
  // Returned AddRef owners MUST be Released by the caller. No raw COM
  // pointer crosses IPC or grants a Layer/FFX frame-generation lease.
  bool acquireColors(std::uint32_t slot,std::uint32_t gen,
                     std::uint64_t serial,
                     IDirect3DSurface9** preHud,
-                    IDirect3DSurface9** finalDisplay)const noexcept{
+                    IDirect3DSurface9** finalDisplay)noexcept{
   if(!preHud||!finalDisplay)return false;
   *preHud=nullptr;*finalDisplay=nullptr;
   if(slot>=Slots)return false;
-  const auto& item=entries_[slot];
-  if(item.stage!=Stage::Ready||!item.snapshot||
+  auto& item=entries_[slot];
+  if(item.stage!=Stage::Ready||item.gpuReaders==UINT32_MAX||
+     !item.snapshot||
      !item.finalSnapshot||!item.receipt.originalPresentSucceeded||
      !item.receipt.finalDisplayColorCopied||
      item.receipt.generation!=gen||item.receipt.serial!=serial)return false;
+  // Keep BOTH source slots unavailable for reuse until the caller
+  // verifies its own GPU consumption fence and returns the lease.
+  ++item.gpuReaders;
   item.snapshot->AddRef();item.finalSnapshot->AddRef();
   *preHud=item.snapshot;*finalDisplay=item.finalSnapshot;
   return true;
+ }
+ // Call this ONLY after the downstream conversion fence has retired.
+ // The caller separately Release()s both AddRef COM pointers.
+ bool releaseColors(std::uint32_t slot,std::uint32_t gen,
+                    std::uint64_t serial,
+                    bool consumerGpuFenceComplete)noexcept{
+  if(!consumerGpuFenceComplete||slot>=Slots)return false;
+  auto& item=entries_[slot];
+  if(item.stage!=Stage::Ready||!item.gpuReaders||
+     item.receipt.generation!=gen||item.receipt.serial!=serial)
+   return false;
+  --item.gpuReaders;return true;
  }
 };
 } // namespace ldgf_c03_prehud
