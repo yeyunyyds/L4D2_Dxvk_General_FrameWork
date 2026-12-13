@@ -526,8 +526,13 @@ void c03AttachShadowScene(State& s,IDirect3DDevice9* d,
  if(final)final->Release();
 }
 void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
- if(!f7ShadowAlphaJoinPilot||!d||!s.f7Shadow||
-    !s.f7PreHud)return;
+ if(!f7ShadowAlphaJoinPilot||!d||!s.f7Shadow)return;
+ if(!s.f7PreHud){
+  // A rejected/missing Type10 pre-HUD capture must not permanently
+  // occupy 3 real black/white slots. They still retire on both fences.
+  c03PollShadowNative(s,d);
+  return;
+ }
  for(auto& item:s.f7ShadowGpuCopies){
   if(!item.snapshot||!item.sceneSnapshot||item.quarantined)continue;
   if(!item.alphaSubmitted){
