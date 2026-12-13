@@ -60,6 +60,45 @@ int main(){
  Observation wrong{};
  assert(!observer.queryConsumer(Device+1,wrong));
  assert(!wrong.queried);
+ // NEW V2 is actually resolved from a different Win64 export. Unlike V1,
+ // it is bound to the whole verified native Acquire and exact swapchain.
+ Observation exactConsumer{};
+ assert(observer.queryConsumerExact(acquired,exactConsumer));
+ assert(exactConsumer.queried&&exactConsumer.graphics==3&&
+        exactConsumer.asyncCompute==4);
+ auto invalid=acquired;
+ ++invalid.acquireId;
+ assert(!observer.queryConsumerExact(invalid,wrong)&&!wrong.queried);
+ invalid=acquired;++invalid.imageIndex;
+ assert(!observer.queryConsumerExact(invalid,wrong));
+ invalid=acquired;++invalid.frame;
+ assert(!observer.queryConsumerExact(invalid,wrong));
+ invalid=acquired;++invalid.swapchain;
+ assert(!observer.queryConsumerExact(invalid,wrong));
+ invalid=acquired;++invalid.device;
+ assert(!observer.queryConsumerExact(invalid,wrong));
+ invalid=acquired;invalid.reserved=1;
+ assert(!observer.queryConsumerExact(invalid,wrong));
+ // With two swapchains on the SAME VkDevice, the device-only V1 API
+ // reports primary family 3/4. Exact V2 MUST return 7/8 for the second
+ // swapchain. Ambiguous device-wide ticket discovery correctly fails.
+ setMode(6);
+ Ticket alternate{};
+ assert(!observer.queryExact(Device,alternate));
+ assert(observer.query(Device,0x44,alternate));
+ assert(alternate.swapchain==0x44);
+ assert(observer.queryConsumerExact(alternate,exactConsumer));
+ assert(exactConsumer.graphics==7&&exactConsumer.asyncCompute==8);
+ assert(observer.queryConsumer(Device,consumer));
+ assert(consumer.graphics==3&&consumer.asyncCompute==4);
+ // Provider/Layer can lose a previously valid Acquire without a crash.
+ setMode(7);
+ assert(!observer.queryConsumerExact(acquired,wrong));
+ setMode(8);
+ assert(!observer.queryConsumerExact(acquired,wrong));
+ assert(std::strcmp(observer.reason,"consumer_exact_ticket_changed")==0);
+ setMode(0);
+ assert(observer.queryConsumerExact(acquired,exactConsumer));
  // The pinned layer has exactly one active provider registration.
  ldgf_c01::TicketObserver competing{};
  Ticket other{};
