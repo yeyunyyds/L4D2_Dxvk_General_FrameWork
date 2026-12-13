@@ -109,10 +109,17 @@ $layerIncludes=@((Join-Path $layer "ThirdParty/Vulkan-Headers/include"),
 NativeCompile (Join-Path $layer "AsteriaFrameGenerationLayer.cpp") "AsteriaFrameGenerationLayer.obj" $layerIncludes
 NativeCompile (Join-Path $port "sources/VulkanShim.cpp") "VulkanShim.obj" $layerIncludes
 $dll=Join-Path $out "AsteriaFrameGenerationLayer64.dll"
-Run 'link.exe' @('/NOLOGO','/DLL','/MACHINE:X64','/INCREMENTAL:NO',
- '/OUT:'+$dll,'/DEF:'+(Join-Path $layer "AsteriaFrameGenerationLayer.def"),
- (Join-Path $out "AsteriaFrameGenerationLayer.obj"),(Join-Path $out "VulkanShim.obj"),
- $backendLib,$presenterLib,$shaderLib,$coreFI,$coreOF,'user32.lib')
+$nativeLinkArgs=@('/NOLOGO','/DLL','/MACHINE:X64','/INCREMENTAL:NO',
+                   ('/OUT:'+$dll),
+                   ('/DEF:'+(Join-Path $layer "AsteriaFrameGenerationLayer.def")),
+                   (Join-Path $out "AsteriaFrameGenerationLayer.obj"),
+                   (Join-Path $out "VulkanShim.obj"),
+                   $backendLib,$presenterLib,$shaderLib,$coreFI,$coreOF,'user32.lib')
+if($nativeLinkArgs.Count -ne 14 -or !$nativeLinkArgs[4].StartsWith('/OUT:')){
+ throw 'Native x64 Layer link arguments are malformed'
+}
+Write-Host "NATIVE_LINK_OUTPUT $dll args=$($nativeLinkArgs.Count)"
+Run 'link.exe' $nativeLinkArgs
 if(!(Test-Path $dll)){throw "No linked x64 Layer DLL"}
 $exportTable=(& dumpbin.exe /nologo /exports $dll | Out-String)
 if($LASTEXITCODE -ne 0){throw "Cannot inspect actual native DLL exports"}
