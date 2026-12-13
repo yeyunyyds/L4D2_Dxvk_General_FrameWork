@@ -454,6 +454,19 @@ DWORD WINAPI worker(void*) {
  const DWORD flagLength=GetEnvironmentVariableW(
    L"LDGF_F7_CONTINUOUS",continuousFlag,4);
  const bool continuous=flagLength==1&&continuousFlag[0]==L'1';
+ wchar_t preHudFlag[4]{};
+ const DWORD preHudLength=GetEnvironmentVariableW(
+   L"LDGF_F7_PREHUD",preHudFlag,4);
+ const bool preHudRequested=preHudLength==1&&preHudFlag[0]==L'1';
+ g_preHudWanted.store(continuous&&preHudRequested,std::memory_order_release);
+ static_assert(D3DFMT_A8R8G8B8==ldgf_bridge::F7BGRA8&&
+               D3DFMT_X8R8G8B8==ldgf_bridge::F7BGRX8&&
+               D3DFMT_A8B8G8R8==ldgf_bridge::F7ABGR8&&
+               D3DFMT_A2R10G10B10==ldgf_bridge::F7RGB10A2,
+               "Pinned D3D9 display format ABI mismatch");
+ std::fprintf(g_log,
+  "LDGF_F7_PREHUD_CONFIG schema=1 requested=%u enabled=%u continuous_required=1 draw_methods=4 native_color_copy_in_x86=0 hud_certified=0 generated_present=0\n",
+  unsigned(preHudRequested),unsigned(continuous&&preHudRequested));
  g_reportCap.store(ldgf_f7_camera_claim::cap(continuous),
                    std::memory_order_release);
  std::fprintf(g_log,
@@ -497,10 +510,25 @@ DWORD WINAPI worker(void*) {
                      "samples=%u postcall_rva=%08x\n",
                      g_reportCap.load(),unsigned(PostCallRva));
  std::fflush(g_log);
+ // Install the independent Draw* hooks only AFTER the original pinned
+ // F7 source hook is live and only when explicitly opted in.
+ bool preHudInstallAttempted=false;
  // Continuous mode keeps one sleeping diagnostic worker until process
  // exit. No growing RAM ledger, source cap, or six-minute logging expiry.
  for(uint64_t n=0;g_hooked.load(std::memory_order_acquire);++n){
   Sleep(5000);
+  if(g_preHudWanted.load(std::memory_order_acquire)&&
+     !preHudInstallAttempted){
+   auto* d=g_device.load(std::memory_order_acquire);
+   if(d){
+    preHudInstallAttempted=true;
+    const bool installed=installPreHudHooks(d);
+    std::fprintf(g_log,
+      "LDGF_F7_PREHUD_HOOK schema=1 installed=%u draws=4 owner_thread_only=1 first_alpha_candidate=1 classification=heuristic x86_gpu_copy=0 native_present=0\n",
+      unsigned(installed));
+    std::fflush(g_log);
+   }
+  }
   const bool finishedLegacy=!continuous&&
     !ldgf_f7_camera_claim::withinLimit(
         g_attempted.load(std::memory_order_relaxed),
@@ -515,6 +543,12 @@ DWORD WINAPI worker(void*) {
     static_cast<unsigned long long>(g_sent.load()),
     static_cast<unsigned long long>(g_failed.load()),g_epoch.load(),
     g_ownerThread.load());
+   if(g_preHudWanted.load(std::memory_order_acquire))
+    std::fprintf(g_log,
+      "LDGF_F7_PREHUD_STATS sent=%llu refused=%llu last_serial=%llu\n",
+      static_cast<unsigned long long>(g_preHudSent.load()),
+      static_cast<unsigned long long>(g_preHudFailed.load()),
+      static_cast<unsigned long long>(g_lastPreHudSerial.load()));
    std::fflush(g_log);
   }
   if(finishedLegacy||(!continuous&&n>=71u))break;
