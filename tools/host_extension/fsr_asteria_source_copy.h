@@ -67,6 +67,12 @@ struct Source {
  // Must originate from the source image create contract. Vulkan cannot
  // query creation usage flags from an arbitrary external VkImage.
  VkImageUsageFlags originalUsage=0;
+ // Explicit alternative for an independent *private converter output*:
+ // its real producer VkQueueSubmit has already been queued on the SAME
+ // queue before the private clone copy. No CPU fence completion is
+ // claimed; a producer-shader-write -> clone-transfer-read barrier in
+ // the clone command is required for GPU memory visibility.
+ bool producerQueuedEarlierSameQueue=false;
 };
 enum class Stage : std::uint8_t {
  Empty,Allocated,Recorded,Submitted,Ready,Leased,Retired,Quarantined
@@ -102,7 +108,7 @@ class Lease {
     s.layout==VK_IMAGE_LAYOUT_GENERAL&&
     s.width>=64&&s.height>=64&&s.width<=4096&&s.height<=4096&&
     s.queueFamily!=UINT32_MAX&&s.generation&&s.owner&&
-    s.producerFenceCompleted&&
+    (s.producerFenceCompleted||s.producerQueuedEarlierSameQueue)&&
     (s.originalUsage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0;
  }
  void releaseResources()noexcept {
@@ -230,6 +236,17 @@ public:
  }
  VkImage motionImage()const noexcept {
   return (stage_==Stage::Ready||stage_==Stage::Leased)?motionCopy_.handle:VK_NULL_HANDLE;
+ }
+ // Queue-ordered, NOT CPU-fenced: only valid after the real source
+ // clone VkQueueSubmit has been enqueued on the exact producer VkQueue.
+ // Exposing handles is NOT a native Layer admission or HUD proof.
+ VkImage queuedDepthImage()const noexcept{
+  return stage_==Stage::Submitted&&copyFenceOwned_&&
+    graphicsReady_&&interpolationReady_?depthCopy_.handle:VK_NULL_HANDLE;
+ }
+ VkImage queuedMotionImage()const noexcept{
+  return stage_==Stage::Submitted&&copyFenceOwned_&&
+    graphicsReady_&&interpolationReady_?motionCopy_.handle:VK_NULL_HANDLE;
  }
  // Record on the SAME Vulkan queue family as both original F7 sources.
  void init(VkDevice device,const Dispatch& functions,

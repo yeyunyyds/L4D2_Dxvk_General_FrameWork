@@ -124,7 +124,7 @@ class Converter {
  struct Slot {
   Image previous{},current{},motion{};
   VkImageView oldSource{},newSource{};
-  VkCommandBuffer command{};
+  VkCommandBuffer command{},cloneCommand{};
   VkFence fence{};
   VkDescriptorSet descriptors[2]{};
   Source source{};
@@ -337,13 +337,16 @@ public:
           "stream command pool");
   VkCommandBufferAllocateInfo cmds{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   cmds.commandPool=commandPool_;cmds.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-  cmds.commandBufferCount=Slots;
-  VkCommandBuffer out[Slots]{};
+  // Each converter slot owns a SECOND command buffer. An early clone
+  // can be recorded and submitted while the first converter command
+  // buffer is STILL EXECUTING on the same queue; never reset it.
+  cmds.commandBufferCount=Slots*2;
+  VkCommandBuffer out[Slots*2]{};
   checked(v_.AllocateCommandBuffers(device_,&cmds,out),
-          "stream command allocation");
+          "stream converter + early clone command allocation");
   VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   for(uint32_t i=0;i<Slots;++i){
-   auto& s=slots_[i];s.command=out[i];
+   auto& s=slots_[i];s.command=out[i];s.cloneCommand=out[i+Slots];
    checked(v_.CreateFence(device_,&fenceInfo,nullptr,&s.fence),
            "stream output fence");
    s.previous=create(VK_FORMAT_R32_SFLOAT);
@@ -558,6 +561,111 @@ public:
    }
    slot.poisoned=poisoned_=true;return false;
   }
+ }
+ // EARLY GPU-ORDERED private clone, exclusively for an actual
+ // same-BeforePresent source whose converter was ALREADY submitted on
+ // this exact Vulkan queue. Never wait for or reset the in-flight
+ // converter's command buffer; use the dedicated per-slot cloneCommand.
+ // This still does NOT create Layer/FX source truth, final GPU-use
+ // receipt, or an FFX Submit permission.
+ bool startCloneQueued(uint32_t index,const Source& current,
+                       const ldgf_c03_queue_sharing::Plan& queuePlan,
+                       void (*lock)(void*),void (*unlock)(void*),
+                       void* queueOwner)noexcept {
+  if(index>=Slots||poisoned_||!sameNative(current)||!current.valid()||
+     !current.currentPrePresentQualified||
+     !current.currentGpuOrderedQueued||current.currentPresented||
+     bool(lock)!=bool(unlock)||
+     !queuePlan.valid()||queuePlan.producerFamily!=family_||
+     queuePlan.device!=static_cast<std::uint64_t>(
+       reinterpret_cast<std::uintptr_t>(device_)))
+   return false;
+  auto& slot=slots_[index];
+  if(!slot.pending||slot.ready||slot.leased||slot.clone||slot.poisoned||
+     !slot.cloneCommand||!slot.source.currentGpuOrderedQueued||
+     !slot.source.currentPrePresentQualified||
+     slot.source.generation!=current.generation||
+     slot.source.epoch!=current.epoch||
+     slot.source.oldSerial!=current.oldSerial||
+     slot.source.newSerial!=current.newSerial||
+     slot.source.newDepth!=current.newDepth||
+     slot.source.oldDepth!=current.oldDepth)
+   return false;
+  try{
+   slot.clone=new ldgf_asteria_copy::Lease;
+   // No fake "producerFenceCompleted". The converter's shader-write
+   // submission is already queued before this clone submission on the
+   // SAME VkQueue, with explicit shader-write -> transfer-read barriers.
+   const auto input=[&](VkImage image,VkFormat format){
+    ldgf_asteria_copy::Source src{image,format,VK_IMAGE_LAYOUT_GENERAL,
+      width_,height_,family_,current.generation,current.newSerial,
+      false,VK_IMAGE_USAGE_TRANSFER_SRC_BIT};
+    src.producerQueuedEarlierSameQueue=true;
+    return src;
+   };
+   slot.clone->init(device_,v_.copy,memory_,
+         input(slot.current.image,VK_FORMAT_R32_SFLOAT),
+         input(slot.motion.image,VK_FORMAT_R32G32_SFLOAT),queuePlan);
+   checked(v_.ResetCommandBuffer(slot.cloneCommand,0),
+           "reset independent early clone command");
+   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+   checked(v_.BeginCommandBuffer(slot.cloneCommand,&begin),
+           "record early clone without waiting for converter fence");
+   slot.clone->record(slot.cloneCommand);
+   checked(v_.EndCommandBuffer(slot.cloneCommand),
+           "end early queue-ordered clone command");
+   slot.clone->armOwnedCopyFence(current.newSerial);
+   const VkSemaphore ready[]{
+      slot.clone->nativeGraphicsReady(),
+      slot.clone->nativeInterpolationReady()};
+   checked(ready[0]&&ready[1]&&ready[0]!=ready[1]?
+         VK_SUCCESS:VK_ERROR_INITIALIZATION_FAILED,
+         "early clone requires two separate binary producer signals");
+   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   submit.commandBufferCount=1;
+   submit.pCommandBuffers=&slot.cloneCommand;
+   submit.signalSemaphoreCount=2;
+   submit.pSignalSemaphores=ready;
+   // Submits are ordered behind the in-flight shader conversion
+   // because the VkQueue is exactly the same. The matching DXVK queue
+   // lock prevents concurrent external Host submits from racing.
+   slot.leased=true;
+   if(lock)lock(queueOwner);
+   const VkResult result=v_.QueueSubmit(queue_,1,&submit,
+                     slot.clone->nativeCopyFence());
+   if(unlock)unlock(queueOwner);
+   checked(result,"native queued early clone GPU submit");
+   return true;
+  }catch(...){
+   if(slot.clone){
+    if(slot.leased)slot.clone->quarantine();
+    else {delete slot.clone;slot.clone=nullptr;}
+   }
+   poisoned_=slot.poisoned=true;
+   return false;
+  }
+ }
+ // Access ONLY while a genuine original BeforePresent is still open.
+ // This is a source candidate (the exact Layer Ticket + world/HUD/motion
+ // proof gate remains separate), not an unconditional V2 Submit license.
+ bool queuedCloneHandles(uint32_t index,const Source& exact,
+                         VkImage& depth,VkImage& motion,
+                         VkSemaphore& graphics,VkSemaphore& interpolation)const noexcept{
+  depth=motion=VK_NULL_HANDLE;graphics=interpolation=VK_NULL_HANDLE;
+  if(index>=Slots||!sameNative(exact)||!exact.currentPrePresentQualified||
+     !exact.currentGpuOrderedQueued||exact.currentPresented)return false;
+  const auto& slot=slots_[index];
+  if(!slot.leased||!slot.clone||!slot.pending||
+     slot.source.generation!=exact.generation||
+     slot.source.epoch!=exact.epoch||
+     slot.source.oldSerial!=exact.oldSerial||
+     slot.source.newSerial!=exact.newSerial)return false;
+  depth=slot.clone->queuedDepthImage();
+  motion=slot.clone->queuedMotionImage();
+  graphics=slot.clone->nativeGraphicsReady();
+  interpolation=slot.clone->nativeInterpolationReady();
+  return depth&&motion&&graphics&&interpolation&&
+         depth!=motion&&graphics!=interpolation;
  }
  // Transfer the independent image owner to the caller only after its exact fence.
  ldgf_asteria_copy::Lease* takeClone(uint32_t index,const Source& source)noexcept{

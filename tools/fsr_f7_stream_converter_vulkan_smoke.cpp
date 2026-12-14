@@ -119,6 +119,7 @@ int main(int argc,char** argv){
   Buffer depthRead(d,depthBytes*3),motionRead(d,motionBytes*3);
   uint32_t accepted=0,retired=0,zeroMotion=0,depthOk=0;
   uint32_t earlyPrivatePairs=0,orderedWithoutCpuWait=0;
+  uint32_t actualEarlyCloneQueued=0;
   VkFence queuedCopyFence=VK_NULL_HANDLE,queuedReturnFence=VK_NULL_HANDLE;
   for(uint32_t batch=0;batch<2;++batch){
    std::array<uint32_t,3> slots{};
@@ -185,6 +186,29 @@ int main(int argc,char** argv){
     auto result=stream.submit(sample,push,nullptr,nullptr,nullptr,slots[i]);
     if(result!=Result::Submitted)throw std::runtime_error("stream submit refused");
     ++accepted;
+    if(earlyPrivate){
+     // The GPU converter submit is still in-flight: append a SECOND
+     // independent command on the same queue, without a CPU fence poll.
+     if(!stream.startCloneQueued(slots[i],sample,clonePlan,
+                                 nullptr,nullptr,nullptr)||
+        stream.startCloneQueued(slots[i],sample,clonePlan,
+                                nullptr,nullptr,nullptr))
+      throw std::runtime_error("queued early clone admission failed");
+     VkImage earlyDepth{},earlyMotion{};
+     VkSemaphore readyGraphics{},readyInterpolation{};
+     if(!stream.queuedCloneHandles(slots[i],sample,
+           earlyDepth,earlyMotion,readyGraphics,readyInterpolation)||
+        !earlyDepth||!earlyMotion||earlyDepth==earlyMotion||
+        !readyGraphics||!readyInterpolation||
+        readyGraphics==readyInterpolation)
+      throw std::runtime_error("before-present real clone identity missing");
+     auto stale=sample;
+     stale.currentPresented=true;
+     VkImage d0{},m0{};VkSemaphore s0{},s1{};
+     if(stream.queuedCloneHandles(slots[i],stale,d0,m0,s0,s1))
+      throw std::runtime_error("expired source claimed early clone");
+     ++actualEarlyCloneQueued;
+    }
    }
    // Deliberately request a FOURTH conversion before any submitted
    // GPU fence/consumer retirement. It MUST be refused as backpressure.
@@ -253,7 +277,8 @@ int main(int argc,char** argv){
     Outputs stale=expectedOutput;
     ++stale.epoch;
     if(stream.startClone(stale,clonePlan,nullptr,nullptr,nullptr)||
-       !stream.startClone(expectedOutput,clonePlan,nullptr,nullptr,nullptr)||
+       (frame!=0u&&!stream.startClone(expectedOutput,clonePlan,
+                                       nullptr,nullptr,nullptr))||
        stream.retire(slots[i],frame+2u))
      throw std::runtime_error("invalid clone source lease transition");
     Source expectedSource=sample;
@@ -285,7 +310,8 @@ int main(int argc,char** argv){
    vkDestroyImage(d.device,x.image,nullptr);
    vkFreeMemory(d.device,x.memory,nullptr);
   }
-  if(earlyPrivatePairs!=1||orderedWithoutCpuWait!=1)
+  if(earlyPrivatePairs!=1||orderedWithoutCpuWait!=1||
+     actualEarlyCloneQueued!=1)
    throw std::runtime_error("missing queued private GPU conversion");
   if(validationErrors.load())
    throw std::runtime_error("F7 stream Vulkan synchronization validation");
@@ -293,6 +319,7 @@ int main(int argc,char** argv){
            <<" resident_slots=3 reused=3 depth_readback=6"
            <<" motion_checked=6 early_private_pairs="<<earlyPrivatePairs
            <<" queued_without_cpu_wait="<<orderedWithoutCpuWait
+           <<" real_early_clone_queued_without_cpu_fence="<<actualEarlyCloneQueued
            <<" producer_binary_signals=2"
            <<" no_present=1 validation_errors=0\n";
   return 0;
