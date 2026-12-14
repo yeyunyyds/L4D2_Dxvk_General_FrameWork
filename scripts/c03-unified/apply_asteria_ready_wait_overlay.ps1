@@ -112,7 +112,12 @@ bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
     const bool accepted =
         presentInfo.device != VK_NULL_HANDLE &&
         presentInfo.gameQueue.queue != VK_NULL_HANDLE &&
-        presentInfo.asyncComputeQueue.queue != VK_NULL_HANDLE &&
+        presentInfo.interpolationQueue.queue != VK_NULL_HANDLE &&
+        // The pinned Layer config uses GameQueue composition with
+        // allowAsyncWorkloads=false. Refuse the native ready pair if
+        // actual FFX interpolation silently switched onto an async
+        // queue after the exact V2 consumer topology was observed.
+        presentInfo.interpolationQueue.queue == presentInfo.gameQueue.queue &&
         !nativeProducerReady.armed && !nativeProducerReady.poisoned &&
         // The registered VkCommandBuffer branch skips Layer's dynamic
         // FrameGenerationCallback, hence it cannot consume this frame's
