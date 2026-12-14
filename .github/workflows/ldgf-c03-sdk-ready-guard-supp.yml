@@ -130,7 +130,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          & cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX "/Ipinned-asteria/Runtime/FrameGeneration/Port/Research/vulkan-headers-v1.3.250/include" /Fe:build/asteria-c03-x64/HostLifetimeProof.exe tests/native_c03_ready_transaction_compile_windows.cpp
+          & cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX "/Ipinned-asteria/Runtime/FrameGeneration/Research/vulkan-headers-v1.3.250/include" /Fe:build/asteria-c03-x64/HostLifetimeProof.exe tests/native_c03_ready_transaction_compile_windows.cpp
           if($LASTEXITCODE -ne 0){throw 'Host native Layer lifetime interface x64 compile failed'}
           & ./build/asteria-c03-x64/HostLifetimeProof.exe
           if($LASTEXITCODE -ne 0){throw 'Host native Layer lifetime default-OFF rejection failed'}
