@@ -33,6 +33,7 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_async_gpu_capture.h"
 #include "fsr_c03_prehud_color.h"
+#include "fsr_c15_preflight.h"
 #include "fsr_c03_deferred_handoff.h"
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
 #include "fsr_c03_host_shadow_draw.h"
@@ -749,7 +750,7 @@ bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool f7GpuOrderedPilot=false,f7PreHudPilot=false,f7ShadowPilot=false;
-bool f7ColorTicketPilot=false;
+bool f7ColorTicketPilot=false,c15Preflight=false;
 bool f7DisplayResidualPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
@@ -2307,11 +2308,17 @@ void WINAPI onEvent(const ldb_host::Event* e){
   const bool c03ColorTicket=f7ColorTicketPilot&&f7SourceBefore&&s->f7PreHud;
   ldgf_c03_prehud::Receipt c03TicketSource{};
   bool c03TicketBound=false;
+  ldgf_c15::Input c15{};
+
   if(f7DepthTicket||c03ColorTicket){
    const auto live=ldgf_f7_stream_host::native(e->device);
    ldgf_asteria_v2::Ticket ticket{};
    const bool exact=s->ticketObserver.queryExact(
      reinterpret_cast<uintptr_t>(live.device),ticket);
+   if(c15Preflight){
+    c15.device=reinterpret_cast<uintptr_t>(live.device);
+    c15.exact=exact;c15.acquired=ticket;
+   }
    if(f7DepthTicket)s->f7AsyncGpu->attachObservedTicket(
      s->generation,e->uid,ticket,s->ticketObserver.reason,exact);
    // V1 consumer information is device-scoped and may refer to the WRONG
@@ -2381,6 +2388,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(f7AsyncGpuPilot&&s->f7AsyncGpu){
    const auto probe=s->f7AsyncGpu->probeBeforePresent(
        e->device,s->generation,e->uid,f7GpuOrderedPilot);
+   if(c15Preflight){
+    c15.probePair=probe.ticketPairCandidate;
+    c15.probeGeneration=probe.generation;c15.probeUid=probe.presentUid;
+    c15.probeEpoch=probe.epoch;c15.previous=probe.previousSerial;
+    c15.current=probe.serial;c15.probeAcquire=probe.nativeCurrentAcquire;
+    c15.probeFrame=probe.nativeCurrentFrame;c15.probeChain=probe.nativeSwapchain;
+   }
    if(f7ColorTicketPilot&&c03TicketBound&&
       probe.status!=ldgf_f7_async_gpu::EarlyStatus::NoWaiting){
     const ldgf_c03_deferred::WindowIdentity f7Identity{
@@ -2458,6 +2472,18 @@ void WINAPI onEvent(const ldb_host::Event* e){
        entry.active=true;entry.copying=false;
        entry.outputSlot=outputSlot;entry.sources=early;
        entry.native=ldgf_f7_stream_host::source(early);
+       if(c15Preflight){
+        const auto& src=entry.native;
+        c15.slot=outputSlot;c15.pairTicket=early.current.observedTicket;
+        c15.pairMatches=early.current.exactTicketRequeried&&
+          early.expectedCurrentPresentUid==e->uid&&src.valid()&&
+          reinterpret_cast<uintptr_t>(src.device)==c15.device&&
+          src.generation==s->generation&&src.epoch==c15.probeEpoch&&
+          src.oldSerial==c15.previous&&src.newSerial==c15.current&&
+          src.currentPrePresentQualified&&!src.currentPresented;
+        c15.depthInput=early.currentGpu.depth!=VK_NULL_HANDLE;
+        c15.queued=src.currentGpuOrderedQueued;
+       }
        s->f7StreamLastSubmittedSerial=early.current.serial;
       }else if(result==ldgf_f7_stream_convert::Result::Poisoned||
                 result==ldgf_f7_stream_convert::Result::Submitted){
@@ -2483,6 +2509,21 @@ void WINAPI onEvent(const ldb_host::Event* e){
     }
    }
   }
+  ldgf_c15::inspect(c15Preflight,[&]{
+   c15.generation=s->generation;c15.uid=e->uid;c15.bound=c03TicketBound;
+   c15.color=c03TicketSource.nativeTicket;
+   c15.colorGeneration=c03TicketSource.generation;
+   c15.colorEpoch=c03TicketSource.epoch;c15.colorSerial=c03TicketSource.serial;
+   c15.colorUid=c03TicketSource.beforePresentUid;
+   c15.colorComplete=c03TicketSource.gpuCopiesComplete;
+   return c15;
+  },[&](const ldgf_c15::Input& i,const char* refusal){
+   std::fprintf(logFile,"LDGF_C15_PREFLIGHT schema=1 origin=host device_id=%u generation=%u epoch=%u uid=%u serial=%llu prior=%llu exact=%u color_bound=%u color_complete=%u f7_pair=%u slot=%u depth_input=%u gpu_ordered=%u authenticated_motion=unknown independent_ui=unknown clone_waits=unknown reason=%s native_fallback=1\n",
+    s->id,i.generation,i.colorEpoch,i.uid,static_cast<unsigned long long>(i.colorSerial),
+    static_cast<unsigned long long>(i.previous),unsigned(i.exact),unsigned(i.bound),
+    unsigned(i.colorComplete),unsigned(i.probePair),i.slot,unsigned(i.depthInput),
+    unsigned(i.queued),refusal);
+  });
 #endif
   if(f7StagePilot&&s->phaseDevice==e->device){
    BoundReadDiagnostic d{};
@@ -3528,6 +3569,7 @@ bool openLog(){
     requestedF7StreamConvertPilot(L"F7GpuOrderedFast");
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
+ c15Preflight=requestedF7StreamConvertPilot(L"C15InputPreflight");
  f7ColorTicketPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7C03TicketBind");
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
