@@ -152,6 +152,10 @@ public:
   return outstanding_->load(std::memory_order_acquire);
  }
  bool poisoned()const noexcept{return poisoned_;}
+ // A source was accepted by the real Layer but its exact ready-wait
+ // handshake failed or changed Acquire. There is no native undo API;
+ // prevent any further source submission or unregister on this session.
+ void quarantineNativeHandshake()noexcept{poisoned_=true;}
  bool registerProvider(uint64_t device,uint64_t swapchain)noexcept {
   if(!api_.complete()||registration_||poisoned_||!device||!swapchain)
    return false;
