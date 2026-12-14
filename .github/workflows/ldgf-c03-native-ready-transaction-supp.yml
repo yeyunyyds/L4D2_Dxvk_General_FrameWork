@@ -11,6 +11,8 @@ on:
       - 'tools/fsr_asteria_source_copy_vulkan_smoke.cpp'
       - 'tools/host_extension/fsr_asteria_v2_provider.h'
       - 'tests/semantic_fsr_c03_layer_callback_cases.cpp'
+      - 'tests/native_c03_ready_transaction_compile_windows.cpp'
+      - 'tools/host_extension/fsr_asteria_source_handoff.h'
       - 'tests/semantic_fsr_asteria_v2_provider_cases.cpp'
       - '.github/workflows/ldgf-fsr3-asteria-source-lease.yml'
       - '.github/workflows/ldgf-c03-native-ready-transaction-supp.yml'
@@ -86,3 +88,17 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Native x64 Layer mock ABI interop regression failed'}
           if(!(Test-Path 'build/sdk-ready-host-x64/Release/LDBHostExtension.dll')){throw 'No actual Host DLL'}
           Write-Host 'LDGF_C03_NATIVE_PRODUCER_HOST_X64_PASS real_host_dll=1 dual_clone_semaphores=2 opt_in_default_off=1 game=0 generated_present=0'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile and execute supplemental exact transaction ABI on Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -Force -ItemType Directory -Path build/c03-native-ready | Out-Null
+          & cl.exe /nologo /std:c++17 /EHsc /W3 "/I$env:GITHUB_WORKSPACE/vulkan-headers/include" "/Fe:build/c03-native-ready/native-ready-abi.exe" tests/native_c03_ready_transaction_compile_windows.cpp
+          if($LASTEXITCODE -ne 0){throw 'Native x64 exact consumer + ReadyWaits transaction compile failed'}
+          & build/c03-native-ready/native-ready-abi.exe
+          if($LASTEXITCODE -ne 0){throw 'Native x64 default-off transaction fail-closed ABI test failed'}
+          Write-Host 'LDGF_C03_NATIVE_READY_WIN64_PASS exact_v2_consumer_abi=1 two_phase_arm_abi=1 default_off=1 game=0 generated_present=0'
+
