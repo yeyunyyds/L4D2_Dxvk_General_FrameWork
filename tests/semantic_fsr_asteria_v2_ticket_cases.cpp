@@ -34,11 +34,15 @@ int main(){
  s.hudlessFormat=FormatRGBA8;s.uiFormat=FormatRGBA8;
  s.imageLayout=LayoutShaderReadOnly;
  s.motionSource=1;
- s.flags=DepthScene|GpuOrdered|HudAbsent;
+ s.flags=DepthScene|GpuOrdered|HudAbsent|UiPremultiplied;
  s.frameTimeMs=16.66f;s.nearPlane=.1f;s.farPlane=1000.f;
  s.verticalFov=1.2f;s.metersPerUnit=.0254f;
  s.leaseContext=&s;s.retain=retain;s.release=retain;
  assert(validateSubmission(s));
+ // A UI source must NEVER be interpreted without explicit premul
+ // semantics; the real FFX SDK selects a DIFFERENT shader pipeline.
+ auto unlabeled=s;unlabeled.flags&=~UiPremultiplied;
+ assert(!validateSubmission(unlabeled));
  auto bad=s;bad.hudlessImage=0;
  assert(!validateSubmission(bad));
  bad=s;bad.uiImage=0;
@@ -54,6 +58,8 @@ int main(){
  bad=s;bad.flags|=NoUiResources;
  bad.hudlessImage=bad.uiImage=0;
  bad.hudlessFormat=bad.uiFormat=0;
+ assert(!validateSubmission(bad)); // no UI may carry no premul marker
+ bad.flags&=~UiPremultiplied;
  assert(validateSubmission(bad));
  bad=s;bad.ticket.acquireId++;
  assert(validateSubmission(bad)); // structure alone cannot authenticate a ticket.
