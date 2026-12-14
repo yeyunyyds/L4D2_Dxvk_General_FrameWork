@@ -1,0 +1,47 @@
+name: Verify offline C16 result gate
+on:
+  push:
+    branches: [research/ldgf-c16-result-gate]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 2541b84319e349d0dd704255b5acbe5403ed5d1d
+          path: pinned-s-checker
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Exercise pinned C16 checker and field result controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B pinned-s-checker/tools/offline/c16/test_known.py
+          cp pinned-s-checker/tools/offline/c16/check.py tools/research/c16/check.py
+          python -B tools/research/c16/test_result_gate.py -v
+          code=0
+          python -B tools/research/c16/result_gate.py tools/research/c16/fixture/pair/manifest.jsonl > fixture-result.json || code=$?
+          test "$code" = 3
+          python -c 'import json; x=json.load(open("fixture-result.json")); assert x["verdict"] == "synthetic-pair" and x["verified_blobs"] == 2'
+          mkdir -p dist/c16-offline
+          cp tools/research/c16/{check.py,result_gate.py} LICENSE dist/c16-offline/
+          cat >dist/c16-offline/README.txt <<'DOC'
+          Optional read-only review tool: python result_gate.py C16-first/manifest.jsonl
+          Exit 0: both blobs are intact and compare spatially under one field-kit frame identity.
+          Exit 3: evidence is empty/partial, spatially unmatched, or marked synthetic.
+          Exit 2: invalid evidence. JSON explains the reason and source label.
+          Even exit 0 does not establish game provenance by itself, tone mapping, HUD or FSR3.
+          S checker pinned at 2541b84319e349d0dd704255b5acbe5403ed5d1d.
+          The original C16 game kit is not changed; there is no reason to rerun a capture.
+          DOC
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C16-OFFLINE-RESULT-GATE
+          path: dist/c16-offline/
+          if-no-files-found: error
