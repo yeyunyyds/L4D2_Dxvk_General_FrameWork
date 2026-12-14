@@ -223,6 +223,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
+          New-Item -Path 'build/asteria-c03-x64' -ItemType Directory -Force | Out-Null
           & cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX /Fe:build/asteria-c03-x64/NativeV2AlphaAbi.exe tests/semantic_fsr_asteria_v2_ticket_cases.cpp
           if($LASTEXITCODE -ne 0){throw 'Native V2 alpha ABI compile failed'}
           & ./build/asteria-c03-x64/NativeV2AlphaAbi.exe
