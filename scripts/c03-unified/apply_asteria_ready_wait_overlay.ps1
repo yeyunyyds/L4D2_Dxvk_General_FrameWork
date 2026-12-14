@@ -43,7 +43,9 @@ Edit $hdr {
 // both queue submissions. No Layer/game functionality is enabled by default.
 VkBool32 VKAPI_CALL asteriaStageNativeProducerReadyWaitsFFX(
     VkSwapchainKHR swapchain, uint64_t exactFrameId,
-    VkSemaphore graphicsReady, VkSemaphore interpolationReady);
+    VkSemaphore graphicsReady, VkSemaphore interpolationReady,
+    uint32_t expectedGraphicsFamily, uint32_t expectedInterpolationFamily,
+    VkBool32 expectedAsyncActive);
 
 // Returns TRUE ONLY if the real SDK Present/Compose queue's native
 // timeline semaphore has reached the exact final source-read ordinal.
@@ -59,7 +61,10 @@ VkBool32 VKAPI_CALL asteriaNativePresenterGpuReadsCompleteFFX(
     // synchronization discipline as QueuePresent. Does not submit GPU work.
     bool armNativeProducerReadyWaits(uint64_t frameId,
                                      VkSemaphore graphicsReady,
-                                     VkSemaphore interpolationReady);
+                                     VkSemaphore interpolationReady,
+                                     uint32_t expectedGraphicsFamily,
+                                     uint32_t expectedInterpolationFamily,
+                                     VkBool32 expectedAsyncActive);
 
     // Nonblocking query against the actual SDK Presenter timeline. This
     // must stay FALSE for a missing device, semaphore or unqueued ordinal.
@@ -103,16 +108,34 @@ bool FrameInterpolationSwapChainVK::nativePresenterGpuReadsComplete(
 }
 
 bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
-    uint64_t frameId, VkSemaphore graphicsReady, VkSemaphore interpolationReady)
+    uint64_t frameId, VkSemaphore graphicsReady, VkSemaphore interpolationReady,
+    uint32_t expectedGraphicsFamily, uint32_t expectedInterpolationFamily,
+    VkBool32 expectedAsyncActive)
 {
     if (!frameId || !graphicsReady || !interpolationReady ||
-        graphicsReady == interpolationReady)
+        graphicsReady == interpolationReady ||
+        expectedGraphicsFamily == UINT32_MAX ||
+        expectedInterpolationFamily == UINT32_MAX ||
+        (expectedAsyncActive != VK_TRUE && expectedAsyncActive != VK_FALSE))
         return false;
     EnterCriticalSection(&criticalSection);
     const bool accepted =
         presentInfo.device != VK_NULL_HANDLE &&
         presentInfo.gameQueue.queue != VK_NULL_HANDLE &&
-        presentInfo.asyncComputeQueue.queue != VK_NULL_HANDLE &&
+        presentInfo.interpolationQueue.queue != VK_NULL_HANDLE &&
+        // The PATCHED SDK allows actual async interpolation alongside
+        // GameQueue UI composition. Verify actual Vulkan queue FAMILY
+        // and identity, not only availability of an async queue.
+        presentInfo.gameQueue.familyIndex == expectedGraphicsFamily &&
+        presentInfo.interpolationQueue.familyIndex ==
+            expectedInterpolationFamily &&
+        ((expectedAsyncActive == VK_TRUE &&
+          presentInfo.asyncComputeQueue.queue != VK_NULL_HANDLE &&
+          presentInfo.interpolationQueue.queue ==
+            presentInfo.asyncComputeQueue.queue) ||
+         (expectedAsyncActive == VK_FALSE &&
+          presentInfo.interpolationQueue.queue ==
+            presentInfo.gameQueue.queue)) &&
         !nativeProducerReady.armed && !nativeProducerReady.poisoned &&
         // The registered VkCommandBuffer branch skips Layer's dynamic
         // FrameGenerationCallback, hence it cannot consume this frame's
@@ -262,12 +285,16 @@ VkBool32 VKAPI_CALL asteriaNativePresenterGpuReadsCompleteFFX(
 
 VkBool32 VKAPI_CALL asteriaStageNativeProducerReadyWaitsFFX(
     VkSwapchainKHR swapchain, uint64_t frameId,
-    VkSemaphore graphicsReady, VkSemaphore interpolationReady)
+    VkSemaphore graphicsReady, VkSemaphore interpolationReady,
+    uint32_t expectedGraphicsFamily, uint32_t expectedInterpolationFamily,
+    VkBool32 expectedAsyncActive)
 {
     auto *wrapper = static_cast<FrameInterpolationSwapChainVK *>(
         asteria_vk::ProxyObject(VK_NULL_HANDLE, swapchain));
     return wrapper && wrapper->armNativeProducerReadyWaits(
-        frameId, graphicsReady, interpolationReady) ? VK_TRUE : VK_FALSE;
+        frameId, graphicsReady, interpolationReady,
+        expectedGraphicsFamily, expectedInterpolationFamily,
+        expectedAsyncActive) ? VK_TRUE : VK_FALSE;
 }
 
 '@

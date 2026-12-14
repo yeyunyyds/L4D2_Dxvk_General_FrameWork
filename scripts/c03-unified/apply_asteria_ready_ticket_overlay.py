@@ -175,7 +175,11 @@ replacement="""    if (configuredInput && configuredInput->nativeGpuV2 &&
             std::memcpy(&interpolation, &configuredInput->interpolationReadySemaphore,
                 sizeof(interpolation));
             if (!asteriaStageNativeProducerReadyWaitsFFX(
-                    state.proxySwapchain, frame, graphics, interpolation))
+                    state.proxySwapchain, frame, graphics, interpolation,
+                    state.graphicsFamily,
+                    state.asyncWorkloadsActive ? state.asyncComputeFamily
+                                               : state.graphicsFamily,
+                    state.asyncWorkloadsActive ? VK_TRUE : VK_FALSE))
             {
                 state.historyReset.store(true);
                 config.frameGenerationEnabled = false;

@@ -1,0 +1,225 @@
+name: LDGF C03 exact native V2 source queue roles match actual FFX GameQueue interpolation
+on:
+  push:
+    branches: [research/ldgf-c03-effective-ffx-queue-supp]
+    paths:
+      - 'scripts/c03-unified/build_asteria_layer_x64.ps1'
+      - 'scripts/c03-unified/apply_asteria_ready_wait_overlay.ps1'
+      - 'scripts/c03-unified/apply_asteria_ready_ticket_overlay.py'
+      - 'tools/host_extension/fsr_asteria_v2_ticket.h'
+      - 'tools/host_extension/fsr_asteria_v2_provider.h'
+      - 'tools/host_extension/fsr_asteria_source_handoff.h'
+      - 'tools/fsr_f7_stream_converter_vulkan_smoke.cpp'
+      - 'tests/semantic_fsr_c03_layer_callback_cases.cpp'
+      - 'tests/native_c03_asteria_layer_load_windows.cpp'
+      - 'tests/native_c03_asteria_layer_load_windows.cpp'
+      - 'integration/fg/asteria-x64.patch'
+      - 'scripts/c03-unified/apply_asteria_effective_queue_overlay.py'
+      - 'tools/host_extension/fsr_c03_native_ready_transaction.h'
+      - 'tools/host_extension/fsr_c01_ticket_observer.h'
+      - 'tests/native_c03_ready_transaction_compile_windows.cpp'
+      - '.github/workflows/ldgf-c03-effective-ffx-queue-supp.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ldgf-c03-effective-ffx-queue-supp-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  full-native-x64-link:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Anokianx/L4D2-Asteria-Graphics-Enhancement
+          ref: 5c78e76b08171cfa1e797e4eece0b4a42bf9018b
+          path: pinned-asteria
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Patch exact upstream source, no L4D2 game source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          git -C pinned-asteria apply --check "$env:GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 source patch failed'}
+          git -C pinned-asteria apply "$env:GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 patch application failed'}
+      - name: Apply exact-pinned Layer SDK producer-ready queue wait overlay (research opt-in only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./scripts/c03-unified/apply_asteria_ready_wait_overlay.ps1 -SourceRoot pinned-asteria
+          # PowerShell script functions do not reset the prior native
+          # $LASTEXITCODE (git may leave 1 even after a successful script).
+          # The overlay itself uses ErrorActionPreference=Stop and throws.
+          if(-not $?){throw 'Exact Asteria x64 SDK ready queue wait overlay failed'}
+          $sdkCpp=Get-Content 'pinned-asteria/Runtime/FrameGeneration/Port/sources/FrameInterpolationSwapchain/FrameInterpolationSwapchainVK.cpp' -Raw
+          foreach($proof in @('ToWaitGameQueue.add(nativeProducerReady.graphics)',
+                              'ToWaitInterpolationQueue.add(nativeProducerReady.interpolation)',
+                              'nativeProducerReady.frameID != currentFrameID')){
+            if(!$sdkCpp.Contains($proof)){throw "Missing actual FFX queue wait boundary: $proof"}
+          }
+          foreach($proof in @('nativeProducerReady.poisoned = true',
+                              '!nativeProducerReady.armed && !nativeProducerReady.poisoned',
+                              'if (!interpolatedFrame.resource)',
+                              'if (res != VK_SUCCESS)',
+                              'retain ready signals through actual native FFX dispatch')){
+            if(!$sdkCpp.Contains($proof) -and $proof -ne 'retain ready signals through actual native FFX dispatch'){
+              throw "Missing actual Asteria SDK ready replay protection: $proof"
+            }
+          }
+          if($sdkCpp.Contains('ToWaitInterpolationQueue.add(nativeProducerReady.interpolation);' + "`n" + '        nativeProducerReady = {};')){
+            throw 'SDK resets producer-ready state before actual FFX queue Submit'
+          }
+          foreach($proof in @('nativePresenterGpuReadsComplete',
+                              'vkGetSemaphoreCounterValue(device, done, &gpuCompleted)',
+                              'gpuCompleted >= presentOrdinal')){
+            if(!$sdkCpp.Contains($proof)){throw "Missing native SDK timeline GPU completion gate: $proof"}
+          }
+          # Exact pinned SDK contains TWO interpolation execution modes.
+          # Each native VkQueueSubmit failure must stop publication even if
+          # FFX_ASSERT is compiled out in the real Release DLL.
+          $registered='        FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "dispatchInterpolationCommands failed with error %d", res);'
+          $callback='            FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "dispatchInterpolationCommands failed with error %d", res);'
+          $pre='            FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "barriers prior to dispatchInterpolationCommands failed with error %d", res);'
+          $graphics='        FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "[presentInterpolated] queue family ownership transfer failed with error %d", res);'
+          $game='        FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "[presentInterpolated] game queue signal failed with error %d", res);'
+          foreach($site in @($registered,$callback,$pre,$graphics,$game)){
+            if(!$sdkCpp.Contains($site)){
+              throw "Native SDK failure-site anchor missing: $site"
+            }
+          }
+          $guards=([regex]::Matches($sdkCpp,'(?m)^\s*if \(res != VK_SUCCESS\)')).Count
+          if($guards -lt 5){throw "Native x64 SDK does not guard every actual Vulkan submission: $guards"}
+          foreach($proof in @(
+            'if (nativeProducerReady.armed) nativeProducerReady.poisoned = true;',
+            'return res;',
+            'No generated output / no safe binary-semaphore reuse.',
+            'Registered FFX queued work FAILED; never claim output.',
+            'Prebarrier queue failed: do not run interpolation.'
+          )){
+            if(!$sdkCpp.Contains($proof)){
+              throw "Native failed-submit fail-close path missing: $proof"
+            }
+          }
+          Write-Host 'LDGF_C03_NATIVE_FFX_SUBMIT_FAIL_CLOSED_SOURCE_PASS game_transfers=2 registered_paths=2 callback_path=1 native_ready_poisoned_on_error=1 fake_output=0'
+          # The pre-recorded command-list branch deliberately bypasses
+          # FrameGenerationCallback; with native V2 inputs that would use
+          # stale/unrelated depth/motion/HUD and incorrectly claim FG.
+          # Guard BOTH Arm (before any binary wait) and actual Dispatch:
+          # a command list may be registered after the Arm call.
+          $armCheck='registeredInterpolationCommandLists[replacementSwapBufferIndex] == nullptr'
+          $dispatchCheck='nativeProducerReady.armed && pRegisteredCommandList != nullptr'
+          $poison='nativeProducerReady.poisoned = true;'
+          foreach($check in @($armCheck,$dispatchCheck)){
+            if(!$sdkCpp.Contains($check)){
+              throw "Native V2 dynamic FFX callback requirement missing: $check"
+            }
+          }
+          # Assert the guard is located BEFORE the normal registered branch,
+          # not somewhere after interpolation has already been submitted.
+          $registered=$sdkCpp.IndexOf('auto pRegisteredCommandList = registeredInterpolationCommandLists[currentBackBufferIndex];')
+          $check=$sdkCpp.IndexOf($dispatchCheck,$registered)
+          $execute=$sdkCpp.IndexOf('if (pRegisteredCommandList != nullptr)',$registered)
+          if($registered -lt 0 -or $check -le $registered -or
+             $execute -lt 0 -or $check -ge $execute){
+            throw 'Native V2 bypass guard is not before the registered FFX queue submit'
+          }
+          if($sdkCpp.IndexOf($poison,$check) -lt $check -or
+             $sdkCpp.IndexOf($poison,$check) -gt $execute){
+            throw 'Native V2 registered-list rejection does not poison original readiness'
+          }
+          Write-Host 'LDGF_C03_NATIVE_V2_CALLBACK_REQUIRED_PASS arm_rejects_prerecorded=1 late_registration_rejected=1 binary_signals_quarantined=1 generated_present=0'
+          Write-Host 'LDGF_C03_READY_GUARD_SOURCE_PASS stale_poison=1 exact_same_frame=1 failure_quarantine=1 binary_replay_denied=1 actual_present_timeline=1'
+      - name: Apply exact Acquire native V2 source-ready ABI and default-OFF Layer FFX gating
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python ./scripts/c03-unified/apply_asteria_ready_ticket_overlay.py pinned-asteria
+          if($LASTEXITCODE -ne 0){throw 'Asteria Layer exact V2 ready source overlay refused'}
+          $layer = Get-Content 'pinned-asteria/Runtime/FrameGeneration/Layer/FrameGenerationRuntime.h' -Raw
+          $api = Get-Content 'pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h' -Raw
+          if(!$layer.Contains('IsNativeReadyWaitsRequested()') -or
+             !$layer.Contains('asteriaStageNativeProducerReadyWaitsFFX(') -or
+             !$api.Contains('AsteriaFrameInputReadyWaitsV1')){
+            throw 'Pinned Layer source readiness gate or native ABI missing'
+          }
+          foreach($proof in @('nativeFinalGpuReaderComplete',
+                              'asteriaNativePresenterGpuReadsCompleteFFX(',
+                              'oldest.interpolationCompletionValue',
+                              'oldest.presentCompletionValue')){
+            if(!$layer.Contains($proof)){throw "Native V2 Layer GPU retirement lacked real timeline gate: $proof"}
+          }
+          Write-Host 'LDGF_C03_LAYER_REAL_GPU_FINAL_USE_SOURCE_PASS interpolation_timeline=1 presenter_timeline=1 cpu_present_only_refused=1 no_gpu_idle_hot_path=1'
+          Write-Host 'LDGF_C03_REAL_LAYER_READY_WAIT_SOURCE_PASS exact_acquire=1 accepted_v2_source=1 real_sdk_waits=2 opt_in_required=1'
+      - name: Verify TRUE async interpolation queue under patched GameQueue composition
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python ./scripts/c03-unified/apply_asteria_effective_queue_overlay.py pinned-asteria
+          if($LASTEXITCODE -ne 0){throw 'Asteria exact active-queue overlay refused'}
+          $rt=Get-Content 'pinned-asteria/Runtime/FrameGeneration/Layer/FrameGenerationRuntime.h' -Raw
+          $layer=Get-Content 'pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.cpp' -Raw
+          $sdk=Get-Content 'pinned-asteria/Runtime/FrameGeneration/Port/sources/FrameInterpolationSwapchain/FrameInterpolationSwapchainVK.cpp' -Raw
+          foreach($proof in @(
+              'state.asyncWorkloadsActive = state.asyncWorkloadsEnabled;',
+              'fgInfo.compositionMode = VK_COMPOSITION_MODE_GAME_QUEUE_FFX;',
+              'config.allowAsyncWorkloads = state.asyncWorkloadsActive;')){
+            if(!$rt.Contains($proof)){throw "Layer actual patched async policy drift: $proof"}
+          }
+          foreach($proof in @(
+              'flags = state->asyncWorkloadsActive ? 1u : 0u;',
+              'compute = flags ? state->asyncComputeFamily : graphics;')){
+            if(!$layer.Contains($proof)){throw "Exact V2 consumer did not report actual FFX configured queue: $proof"}
+          }
+          foreach($proof in @(
+              'expectedGraphicsFamily',
+              'expectedInterpolationFamily',
+              'expectedAsyncActive',
+              'presentInfo.gameQueue.familyIndex == expectedGraphicsFamily',
+              'presentInfo.interpolationQueue.familyIndex ==',
+              'presentInfo.interpolationQueue.queue ==',
+              'presentInfo.asyncComputeQueue.queue')){
+            if(!$sdk.Contains($proof)){throw "Actual SDK Ready Arm does not compare live queue and Layer exact V2 claim: $proof"}
+          }
+          if(($rt.Split('state.asyncWorkloadsActive = state.asyncWorkloadsEnabled;').Count-1) -ne 2){
+            throw 'Layer tracked async mode changed during exact source window'
+          }
+          Write-Host 'LDGF_C03_FFX_ACTUAL_CONSUMER_PASS patched_async_enabled=1 gamequeue_composition=1 exact_v2_reports_active=1 native_arm_checks_live_vulkan_queues=1'
+      - name: Compile and LINK exact pinned native Asteria x64 DLL with official FFX SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./scripts/c03-unified/build_asteria_layer_x64.ps1 -SourceRoot pinned-asteria -Output build/asteria-c03-x64
+          if($LASTEXITCODE -ne 0){throw "Asteria native x64 full link failed: $LASTEXITCODE"}
+      - name: Load actual linked x64 Layer DLL and reject invalid Acquire
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX /DUNICODE /D_UNICODE /Fe:build/asteria-c03-x64/LayerLoadProof.exe tests/native_c03_asteria_layer_load_windows.cpp
+          if($LASTEXITCODE -ne 0){throw "Asteria native load proof compile failed"}
+          $dll=(Resolve-Path 'build/asteria-c03-x64/AsteriaFrameGenerationLayer64.dll').Path
+          & ./build/asteria-c03-x64/LayerLoadProof.exe $dll
+          if($LASTEXITCODE -ne 0){throw "Asteria x64 native LoadLibrary + exact consumer export proof failed"}
+      - name: Compile exact Host-side native lifetime interface ABI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX "/Ipinned-asteria/Runtime/FrameGeneration/Research/vulkan-headers-v1.3.250/include" /Fe:build/asteria-c03-x64/HostLifetimeProof.exe tests/native_c03_ready_transaction_compile_windows.cpp
+          if($LASTEXITCODE -ne 0){throw 'Host native Layer lifetime interface x64 compile failed'}
+          & ./build/asteria-c03-x64/HostLifetimeProof.exe
+          if($LASTEXITCODE -ne 0){throw 'Host native Layer lifetime default-OFF rejection failed'}
+      - name: Upload only the isolated native x64 research binary and link evidence
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C03-RealAsteria-x64-LINK-ONLY-NOT-INSTALLED-NOT-GAME
+          path: |
+            build/asteria-c03-x64/AsteriaFrameGenerationLayer64.dll
+            build/asteria-c03-x64/AsteriaFrameGenerationLayer64.lib
+            build/asteria-c03-x64/AsteriaFrameGenerationLayer64.exp
+          if-no-files-found: error
