@@ -108,7 +108,9 @@ class Lease {
     s.layout==VK_IMAGE_LAYOUT_GENERAL&&
     s.width>=64&&s.height>=64&&s.width<=4096&&s.height<=4096&&
     s.queueFamily!=UINT32_MAX&&s.generation&&s.owner&&
-    (s.producerFenceCompleted||s.producerQueuedEarlierSameQueue)&&
+    // Claim exactly one: CPU-observed fence OR prior same-queue submit.
+    // Both simultaneously would falsify the native completion mode.
+    (s.producerFenceCompleted!=s.producerQueuedEarlierSameQueue)&&
     (s.originalUsage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0;
  }
  void releaseResources()noexcept {
@@ -263,6 +265,9 @@ public:
     depth.image!=motion.image&&
     depth.width==motion.width&&depth.height==motion.height&&
     depth.generation==motion.generation&&
+    depth.owner==motion.owner&&
+    depth.producerFenceCompleted==motion.producerFenceCompleted&&
+    depth.producerQueuedEarlierSameQueue==motion.producerQueuedEarlierSameQueue&&
     depth.queueFamily==motion.queueFamily,
     "Asteria source lease invalid private fenced images or queue generation");
   device_=device;f_=functions;memory_=properties;
