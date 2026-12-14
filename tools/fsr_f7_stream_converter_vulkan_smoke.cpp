@@ -513,7 +513,7 @@ int main(int argc,char** argv){
      if(!ldgf_asteria_handoff::retireQueued(
           *clone,mockProvider,earlyReceipt)||
         mockProvider.pendingNativeGpuReaders()!=0u||
-        mockProvider.confirmNativeGpuRetired(earlyReceipt)||
+        ldgf_asteria_handoff::retireQueued(*clone,mockProvider,earlyReceipt)||
         !mockProvider.unregisterWhenSafe())
       throw std::runtime_error("real final GPU read did not retire native Provider lease");
      const float* nativeClone=static_cast<const float*>(depthRead.mapped);
