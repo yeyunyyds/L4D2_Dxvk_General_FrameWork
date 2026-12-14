@@ -26,7 +26,7 @@ $hdr="Runtime/FrameGeneration/Port/sources/FrameInterpolationSwapchain/FrameInte
 $src="Runtime/FrameGeneration/Port/sources/FrameInterpolationSwapchain/FrameInterpolationSwapchainVK.cpp"
 Edit $hdr {
  param($s)
- $anchor="uint64_t getLastPresentCountFFX(VkSwapchainKHR swapchain);"
+ $anchor="uint64_t VKAPI_CALL getLastPresentCountFFX(VkSwapchainKHR swapchain);"
  $replacement=$anchor+@'
 
 // Readiness from a REAL producer VkQueueSubmit. Each binary semaphore may
