@@ -1,0 +1,61 @@
+name: Verify C16 write-destination preflight
+on:
+  push:
+    branches: [research/ldgf-c16-destination-guard]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  guard:
+    strategy:
+      matrix:
+        runner: [windows-2022, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Check real filesystem link controls
+        run: python -B tools/research/c16/test_preflight.py -v
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49290951112
+          artifact-ids: 16752387169
+          github-token: ${{ github.token }}
+          path: pinned-kit
+      - name: Dry-run the exact field kit on a clean test tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=tools/research/c16 python -B - <<'PY'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from zipfile import ZipFile
+          from preflight import check_kit, check_destinations
+          kits = list(Path('pinned-kit').rglob('LDGF-C16-FIRST-FIELD-KIT.zip'))
+          assert len(kits) == 1
+          with TemporaryDirectory() as tmp:
+              root=Path(tmp).resolve()
+              kit, lab = root/'kit', root/'lab'
+              lab.mkdir()
+              with ZipFile(kits[0]) as z:
+                  z.extractall(kit)
+              payload=check_kit(kit)
+              count=check_destinations(lab,payload)
+              assert count == sum(p.startswith('payload/') for p in payload) and count >= 8
+              for rel in ('bin/.l4d2bridge/bridge.conf','bin/.l4d2bridge/HostPlugins/hostplugin.ini','bin/neko/plugins/LDGFF7Stage.dll'):
+                  target=lab/rel
+                  target.parent.mkdir(parents=True,exist_ok=True)
+                  target.write_text('independent target')
+              assert check_destinations(lab,payload)==count
+              print('C16_WRITE_DESTINATIONS_CHECKED', count)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: matrix.runner == 'windows-2022'
+        with:
+          name: LDGF-C16-READONLY-DESTINATION-PREFLIGHT
+          path: tools/research/c16/preflight.py
+          if-no-files-found: error
