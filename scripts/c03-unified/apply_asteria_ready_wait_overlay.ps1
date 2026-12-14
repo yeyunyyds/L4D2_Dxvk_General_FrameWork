@@ -127,7 +127,7 @@ bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
     }
 '@
  $s=ReplaceOnce $s $anchor $replacement "native SDK interpolation semaphore wait"
- $anchor="    dispatchInterpolationCommands("+"`n"+'        currentBackBufferIndex, &interpolatedFrame, &realFrame, ToWaitInterpolationQueue);'
+ $anchor="        currentBackBufferIndex, &interpolatedFrame, &realFrame, ToWaitInterpolationQueue);"
  $replacement=$anchor+@'
 
     if (nativeProducerReady.armed)
