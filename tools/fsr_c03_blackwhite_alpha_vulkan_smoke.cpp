@@ -139,7 +139,8 @@ int main(int argc,char** argv){
   Image valid(d,VK_FORMAT_R8_UNORM,
       VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
   Image nativeUi(d,VK_FORMAT_R8G8B8A8_UNORM,
-      VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+      VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|
+      VK_IMAGE_USAGE_SAMPLED_BIT);
   Buffer alphaRead(d,Pixels*8),colorRead(d,Pixels*4),maskRead(d,Pixels);
   Buffer nativeUiRead(d,Pixels*4);
   d.begin();
