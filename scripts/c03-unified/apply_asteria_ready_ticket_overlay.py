@@ -108,6 +108,38 @@ insert="""inline int32_t ArmNativeReady(const AsteriaFrameInputReadyWaitsV1 &rea
 replace(bridge,anchor,insert+anchor,"unique source Session lookup")
 
 runtime="Runtime/FrameGeneration/Layer/FrameGenerationRuntime.h"
+# The original native lease-retirement path only checked
+# getLastPresentCountFFX(), a CPU count of issued vkQueuePresentKHR calls.
+# It is NOT proof the SDK/UI GPU queue finished sampling private VkImages.
+# Native-V2 sources additionally require a nonblocking query of the REAL
+# SDK present timeline (which is signaled after GPU composition) AND the
+# existing FFX interpolation completion before releasing any lease.
+anchor="        if (interpolationCompleted && presentationCompleted)"
+replace(runtime,anchor,
+"""        const bool nativeFinalGpuReaderComplete =
+            !oldest.input || !oldest.input->nativeGpuV2 ||
+            (oldest.interpolationCompletionValue &&
+             oldest.presentCompletionValue &&
+             asteriaNativePresenterGpuReadsCompleteFFX(
+                 state.proxySwapchain, oldest.presentCompletionValue) == VK_TRUE);
+        if (interpolationCompleted && presentationCompleted &&
+            nativeFinalGpuReaderComplete)""",
+"native V2 GPU final-reader poll, not CPU Present count")
+# Under source-ring pressure the existing forced drain calls actual
+# ffxWaitForPresents(); still refuse reclamation unless the same exact
+# native SDK timeline ordinal really signaled.
+anchor="""             getLastPresentCountFFX(state.proxySwapchain) < oldest.presentCompletionValue)) break;
+        ReadCompletedContentProbe(state, oldest.input->frameID);"""
+replace(runtime,anchor,
+"""             getLastPresentCountFFX(state.proxySwapchain) < oldest.presentCompletionValue)) break;
+        if (oldest.input && oldest.input->nativeGpuV2 &&
+            (!oldest.interpolationCompletionValue ||
+             !oldest.presentCompletionValue ||
+             asteriaNativePresenterGpuReadsCompleteFFX(
+                 state.proxySwapchain, oldest.presentCompletionValue) != VK_TRUE))
+            break;
+        ReadCompletedContentProbe(state, oldest.input->frameID);""",
+"native V2 exact final GPU readers after forced FFX presenter drain")
 anchor="inline bool IsSeparateUiCompositionRequested()"
 insert="""inline bool IsNativeReadyWaitsRequested()
 {

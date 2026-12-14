@@ -35,6 +35,12 @@ Edit $hdr {
 VkBool32 VKAPI_CALL asteriaStageNativeProducerReadyWaitsFFX(
     VkSwapchainKHR swapchain, uint64_t exactFrameId,
     VkSemaphore graphicsReady, VkSemaphore interpolationReady);
+
+// Returns TRUE ONLY if the real SDK Present/Compose queue's native
+// timeline semaphore has reached the exact final source-read ordinal.
+// This is a GPU observation, not getLastPresentCountFFX CPU Present count.
+VkBool32 VKAPI_CALL asteriaNativePresenterGpuReadsCompleteFFX(
+    VkSwapchainKHR swapchain, uint64_t sourcePresentOrdinal);
 '@
  $s=ReplaceOnce $s $anchor $replacement "sdk public C symbol"
  $anchor="    uint64_t getLastPresentCount();"
@@ -45,6 +51,10 @@ VkBool32 VKAPI_CALL asteriaStageNativeProducerReadyWaitsFFX(
     bool armNativeProducerReadyWaits(uint64_t frameId,
                                      VkSemaphore graphicsReady,
                                      VkSemaphore interpolationReady);
+
+    // Nonblocking query against the actual SDK Presenter timeline. This
+    // must stay FALSE for a missing device, semaphore or unqueued ordinal.
+    bool nativePresenterGpuReadsComplete(uint64_t presentOrdinal);
 '@
  $s=ReplaceOnce $s $anchor $replacement "sdk frame-scoped arm"
  $anchor="    UINT64        currentFrameID = 0;"
@@ -55,6 +65,10 @@ VkBool32 VKAPI_CALL asteriaStageNativeProducerReadyWaitsFFX(
         VkSemaphore graphics = VK_NULL_HANDLE;
         VkSemaphore interpolation = VK_NULL_HANDLE;
         bool armed = false;
+        // Once any GPU wait is ambiguously submitted or a frame drifts,
+        // quarantine this exact source. Never consume its binary signals
+        // on another Acquire. Reset requires destroying the swapchain.
+        bool poisoned = false;
     } nativeProducerReady;
 '@
  $s=ReplaceOnce $s $anchor $replacement "sdk private exact frame pending"
@@ -64,6 +78,21 @@ Edit $src {
  param($s)
  $anchor="void FrameInterpolationSwapChainVK::dispatchInterpolationCommands("
  $prepend=@'
+bool FrameInterpolationSwapChainVK::nativePresenterGpuReadsComplete(
+    uint64_t presentOrdinal)
+{
+    if (!presentOrdinal) return false;
+    EnterCriticalSection(&criticalSection);
+    const VkDevice device = presentInfo.device;
+    const VkSemaphore done = presentInfo.presentSemaphore;
+    uint64_t gpuCompleted = 0;
+    const bool ready = device && done &&
+        vkGetSemaphoreCounterValue(device, done, &gpuCompleted) == VK_SUCCESS &&
+        gpuCompleted >= presentOrdinal;
+    LeaveCriticalSection(&criticalSection);
+    return ready;
+}
+
 bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
     uint64_t frameId, VkSemaphore graphicsReady, VkSemaphore interpolationReady)
 {
@@ -75,7 +104,7 @@ bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
         presentInfo.device != VK_NULL_HANDLE &&
         presentInfo.gameQueue.queue != VK_NULL_HANDLE &&
         presentInfo.asyncComputeQueue.queue != VK_NULL_HANDLE &&
-        !nativeProducerReady.armed;
+        !nativeProducerReady.armed && !nativeProducerReady.poisoned;
     if (accepted)
     {
         nativeProducerReady.frameID = frameId;
@@ -96,7 +125,12 @@ bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
         // Wrong source window: FAIL CLOSED. Do not consume an Acquire's
         // semaphores on another frame or fabricate a source completion.
         if (nativeProducerReady.frameID != currentFrameID)
+        {
+            // The graphics wait might already have been placed on a
+            // different async path; its owner cannot safely be reused.
+            nativeProducerReady.poisoned = true;
             return VK_ERROR_INITIALIZATION_FAILED;
+        }
         // This wait occurs in the SDK's own first game-queue submission,
         // before HUD composition or scene usage. No external vkQueueSubmit.
         ToWaitGameQueue.add(nativeProducerReady.graphics);
@@ -112,13 +146,48 @@ bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
         // queue. Inserting at the existing SDK wait list means this GPU
         // dependency precedes the callback's actual recorded FFX work.
         ToWaitInterpolationQueue.add(nativeProducerReady.interpolation);
-        nativeProducerReady = {};
+        // DO NOT reset here: the FFX interpolation callback and queue
+        // submit have not yet run. Reset only after real SDK output exists.
+
     }
 '@
  $s=ReplaceOnce $s $anchor $replacement "native SDK interpolation semaphore wait"
+ $anchor="        currentBackBufferIndex, &interpolatedFrame, &realFrame, ToWaitInterpolationQueue);"
+ $replacement=$anchor+@'
+
+    if (nativeProducerReady.armed)
+    {
+        // Only a successfully recorded/submitted FFX generated resource
+        // allows the next exact Acquire to arm a new producer. On a
+        // dropped/failed FFX callback the first graphics wait may already
+        // have consumed one binary semaphore: permanently quarantine.
+        if (!interpolatedFrame.resource)
+        {
+            nativeProducerReady.poisoned = true;
+            return VK_ERROR_INITIALIZATION_FAILED;
+        }
+        nativeProducerReady = {};
+    }
+'@
+ $s=ReplaceOnce $s $anchor $replacement "retain ready signals through actual native FFX dispatch"
+ $anchor='            FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "dispatchInterpolationCommands failed with error %d", res);'
+ $replacement=$anchor+@'
+            if (res != VK_SUCCESS)
+                return; // No generated output / no safe binary-semaphore reuse.
+'@
+ $s=ReplaceOnce $s $anchor $replacement "do not publish a failed native interpolation dispatch"
  # The main pinned patch already extends the exported FFX helper region.
  $anchor="VkBool32 VKAPI_CALL waitForInterpolationCompletionFFX("
  $prepend=@'
+VkBool32 VKAPI_CALL asteriaNativePresenterGpuReadsCompleteFFX(
+    VkSwapchainKHR swapchain, uint64_t ordinal)
+{
+    auto *wrapper = static_cast<FrameInterpolationSwapChainVK *>(
+        asteria_vk::ProxyObject(VK_NULL_HANDLE, swapchain));
+    return wrapper && wrapper->nativePresenterGpuReadsComplete(ordinal)
+        ? VK_TRUE : VK_FALSE;
+}
+
 VkBool32 VKAPI_CALL asteriaStageNativeProducerReadyWaitsFFX(
     VkSwapchainKHR swapchain, uint64_t frameId,
     VkSemaphore graphicsReady, VkSemaphore interpolationReady)
