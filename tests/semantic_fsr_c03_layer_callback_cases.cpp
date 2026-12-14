@@ -48,7 +48,7 @@ Submission sample(const Ticket& t){
  s.depthFormat=FormatR32;s.motionFormat=FormatRG32;
  s.hudlessFormat=FormatRGBA8;s.uiFormat=FormatRGBA8;
  s.imageLayout=LayoutShaderReadOnly;s.motionSource=1;
- s.flags=DepthScene|HudAbsent|GpuOrdered;
+ s.flags=DepthScene|HudAbsent|GpuCompleted;
  s.frameTimeMs=16.66f;s.nearPlane=0.1f;s.farPlane=2048.f;
  s.verticalFov=1.2f;s.metersPerUnit=0.0254f;
  return s;
@@ -114,6 +114,54 @@ int main(){
  CallbackLease::release(&valid);
  assert(valid.complete()&&good.outstandingLeases()==0);
  assert(good.unregisterWhenSafe());
+ // Queued producer: the CPU fence has NOT completed. A real prior same-
+ // queue submit and TWO real semaphore signals are mandatory evidence.
+ // This is a mock Layer, not proof of actual Vulkan queue completion.
+ Provider queued({reg,unreg,query,goodSubmit});
+ assert(queued.registerProvider(11,22));
+ Ticket queuedTicket{};assert(queued.query(7,8,160,90,queuedTicket));
+ auto queuedFrame=sample(queuedTicket);
+ queuedFrame.flags=DepthScene|HudAbsent|GpuOrdered;
+ CallbackLease queuedOwner{};
+ auto early=fullSyntheticProof();
+ early.producerGpuFenceCompleted=false;
+ assert(!queued.submit(queuedFrame,queuedOwner,early));
+ early.producerGpuQueuedOnExactQueue=true;
+ early.producerReadySignalsSubmitted=true;
+ early.nativeReadyWaitsSupported=true;
+ assert(!queued.submit(queuedFrame,queuedOwner,early));
+ early.graphicsReadySemaphore=0x111;
+ early.interpolationReadySemaphore=0x111;
+ assert(!queued.submit(queuedFrame,queuedOwner,early));
+ early.interpolationReadySemaphore=0x222;
+ auto dual=queuedFrame;
+ dual.flags|=GpuCompleted;
+ assert(!queued.submit(dual,queuedOwner,early));
+ auto wrong=queuedFrame;
+ wrong.flags=(wrong.flags&~GpuOrdered)|GpuCompleted;
+ assert(!queued.submit(wrong,queuedOwner,early));
+ assert(early.gpuReadyForNativeSubmit()&&
+        early.matchesSubmissionSync(queuedFrame.flags));
+ assert(!early.matchesSubmissionSync(wrong.flags));
+ assert(queued.submit(queuedFrame,queuedOwner,early));
+ assert(queued.outstandingLeases()==1);
+ CallbackLease::release(&queuedOwner);
+ assert(queuedOwner.complete()&&queued.outstandingLeases()==0);
+ assert(queued.unregisterWhenSafe());
+ // A *completed-fence* source must not be submitted with GPU-ordered
+ // claims. Both bits at once must also fail.
+ Provider completed({reg,unreg,query,goodSubmit});
+ assert(completed.registerProvider(11,22));
+ Ticket t2{};assert(completed.query(7,8,160,90,t2));
+ auto s2=sample(t2);CallbackLease completedOwner{};
+ s2.flags=DepthScene|HudAbsent|GpuOrdered;
+ assert(!completed.submit(s2,completedOwner,fullSyntheticProof()));
+ s2.flags|=GpuCompleted;
+ assert(!completed.submit(s2,completedOwner,fullSyntheticProof()));
+ s2.flags=DepthScene|HudAbsent|GpuCompleted;
+ assert(completed.submit(s2,completedOwner,fullSyntheticProof()));
+ CallbackLease::release(&completedOwner);
+ assert(completed.unregisterWhenSafe());
  Provider bad({reg,unreg,query,badSubmit});
  assert(bad.registerProvider(11,22));
  Ticket badTicket{};assert(bad.query(7,8,160,90,badTicket));
