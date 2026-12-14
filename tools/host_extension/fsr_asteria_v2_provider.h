@@ -82,6 +82,10 @@ struct CallbackLease {
  // on another thread after an ambiguous submit or Host Reset.
  std::shared_ptr<std::atomic<uint32_t>> outstanding{};
  std::shared_ptr<std::atomic<uint32_t>> violations{};
+ // Separate from the CPU callback: SDK/UI/Present GPU readers may finish
+ // AFTER release(). Only a scoped native last-read fence may clear this.
+ std::shared_ptr<std::atomic<uint32_t>> nativeGpuReaders{};
+ std::atomic<bool> nativeGpuReaderPending{false};
  static void
 #if defined(_WIN32)
  __stdcall
@@ -142,6 +146,8 @@ class Provider {
  // Shared across all owners; detached callback invalidity is permanent.
  std::shared_ptr<std::atomic<uint32_t>> violations_=
    std::make_shared<std::atomic<uint32_t>>(0);
+ std::shared_ptr<std::atomic<uint32_t>> nativeGpuReaders_=
+   std::make_shared<std::atomic<uint32_t>>(0);
  bool poisoned_=false;
 public:
  explicit Provider(Functions api):api_(api){}
@@ -151,7 +157,26 @@ public:
  uint32_t outstandingLeases()const noexcept {
   return outstanding_->load(std::memory_order_acquire);
  }
+ uint32_t pendingNativeGpuReaders()const noexcept {
+  return nativeGpuReaders_->load(std::memory_order_acquire);
+ }
+ // Only call AFTER the exact Lease has observed its independent clone
+ // copy fence AND the true Layer final GPU use fence, and has retired its
+ // images. A release callback alone cannot provide that evidence.
+ bool confirmNativeGpuRetired(CallbackLease& owner)noexcept{
+  if(!owner.complete()||owner.nativeGpuReaders!=nativeGpuReaders_||
+     !owner.nativeGpuReaderPending.load(std::memory_order_acquire))
+    return false;
+  if(!owner.nativeGpuReaderPending.exchange(false,
+        std::memory_order_acq_rel))return false;
+  nativeGpuReaders_->fetch_sub(1u,std::memory_order_acq_rel);
+  return true;
+ }
  bool poisoned()const noexcept{return poisoned_;}
+ // A source was accepted by the real Layer but its exact ready-wait
+ // handshake failed or changed Acquire. There is no native undo API;
+ // prevent any further source submission or unregister on this session.
+ void quarantineNativeHandshake()noexcept{poisoned_=true;}
  bool registerProvider(uint64_t device,uint64_t swapchain)noexcept {
   if(!api_.complete()||registration_||poisoned_||!device||!swapchain)
    return false;
@@ -205,6 +230,15 @@ public:
   submission.retain=&CallbackLease::retain;
   submission.release=&CallbackLease::release;
   if(!validateSubmission(submission))return false;
+  // Reserve the GPU-reader liability BEFORE crossing the native Layer
+  // boundary. An asynchronously released callback does not remove it.
+  // Failure after touching the Layer is conservative quarantine.
+  const bool nativeQueued=(submission.flags&GpuOrdered)!=0u;
+  if(nativeQueued){
+   owner.nativeGpuReaders=nativeGpuReaders_;
+   nativeGpuReaders_->fetch_add(1u,std::memory_order_acq_rel);
+   owner.nativeGpuReaderPending.store(true,std::memory_order_release);
+  }
   const int32_t result=api_.submitFrameInputsV2(&submission);
   if(result==Ok&&
       (owner.retained.load(std::memory_order_acquire)!=1u||
@@ -213,9 +247,10 @@ public:
    poisoned_=true;return false;
   }
   if(result!=Ok){
-   // A failure after a retain callback is ambiguous: quarantine
-   // the owner rather than assuming the layer has released images.
-   if(owner.pending())poisoned_=true;
+   // Once the Layer was invoked the binary semaphore/read ownership
+   // might have escaped even without a synchronous retain callback.
+   // Never free a queued source or permit unregister based on guesses.
+   if(owner.pending()||nativeQueued)poisoned_=true;
    return false;
   }
   return true;
@@ -224,6 +259,7 @@ public:
  // callback owners have been released or quarantine the Layer module.
  bool unregisterWhenSafe()noexcept{
   if(!registration_||poisoned_||outstandingLeases()!=0||
+     pendingNativeGpuReaders()!=0u||
      violations_->load(std::memory_order_acquire)!=0u)return false;
   if(api_.unregisterProvider(registration_)!=Ok){
    poisoned_=true;return false;

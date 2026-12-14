@@ -50,4 +50,16 @@ inline bool retire(ldgf_asteria_copy::Lease& gpu,
  if(!gpu.releasedByPresenter(receipt))return false;
  return gpu.retire();
 }
+// GPU-QUEUED path only. Keep the Provider registered after callback
+// release until the real final read VkFence completes for the exact
+// owned images. Only this successful path clears the native GPU reader.
+// The legacy retire() above is not sufficient for a queued source.
+inline bool retireQueued(ldgf_asteria_copy::Lease& gpu,
+                         ldgf_asteria_v2::Provider& layer,
+                         ldgf_asteria_v2::CallbackLease& receipt)noexcept {
+ if(!receipt.nativeGpuReaderPending.load(std::memory_order_acquire)||
+    !gpu.releasedByPresenter(receipt)||!gpu.retire())
+   return false;
+ return layer.confirmNativeGpuRetired(receipt);
+}
 } // namespace ldgf_asteria_handoff

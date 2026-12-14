@@ -684,6 +684,23 @@ public:
  // Never detach a queued clone while its converter slot still has
  // unresolved source-GPU work. This prevents recycling its source VkImages
  // before the dependent copy has completed on the actual Vulkan queue.
+ // An accepted native Layer source cannot be undone if exact ready arm
+ // fails. Keep the independently owned VkImage/fence/semaphores alive,
+ // poison the converter, and prevent Reset/slot reuse. The Host owns a
+ // matching CallbackLease across any subsequent Layer callback.
+ void quarantineAcceptedQueuedClone(uint32_t index,
+                                    const Source& exact)noexcept {
+  if(index>=Slots||!sameNative(exact))return;
+  auto& slot=slots_[index];
+  if(slot.clone&&slot.leased&&
+     slot.source.generation==exact.generation&&
+     slot.source.epoch==exact.epoch&&
+     slot.source.oldSerial==exact.oldSerial&&
+     slot.source.newSerial==exact.newSerial){
+   slot.clone->quarantine();
+   poisoned_=slot.poisoned=true;
+  }
+ }
  // Transfer the independent image owner only after its exact copy fence.
  ldgf_asteria_copy::Lease* takeClone(uint32_t index,const Source& source)noexcept{
   if(index>=Slots||poisoned_||!sameNative(source))return nullptr;
