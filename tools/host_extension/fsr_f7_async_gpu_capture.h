@@ -10,6 +10,7 @@
 #include "fsr_f7_gpu_pair_contract.h"
 #include <cstring>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <new>
 namespace ldgf_f7_async_gpu {
@@ -27,6 +28,10 @@ struct Receipt {
  bool gpuFenced=false,sourceReturnFenced=false,presentConfirmed=false;
  bool authenticWorld=false,preHud=false,dynamicMotion=false;
  bool nativeAcquire=false,generatedPresent=false;
+ // Exact F7 source-serial candidate only, not real shader-camera proof.
+ // Keep the two matrices by value with the private source lease.
+ std::array<float,16> worldToScreen{},worldToView{};
+ bool cameraCandidate=false;
  ldgf_asteria_v2::Ticket observedTicket{};
  const char* ticketStatus="not_observed";
 };
@@ -148,6 +153,33 @@ public:
    }
    return Result::Refused;
   }
+ }
+ // Match the independent, immediately preceding F7 camera witness
+ // to the identical source generation/epoch/stage UID/serial. The Host
+ // must also verify producer thread and source extent before calling.
+ // Matrices are carried only for private GPU converter trials.
+ bool attachStageCamera(std::uint32_t gen,std::uint32_t stageUid,
+                        std::uint32_t epoch,std::uint64_t serial,
+                        const float* worldClip,const float* worldView)noexcept{
+  if(waitingSlot_==UINT32_MAX||!worldClip||!worldView)return false;
+  auto& item=entries_[waitingSlot_];
+  auto& r=item.receipt;
+  if(item.stage!=Stage::AwaitPresent||r.generation!=gen||
+     r.stageUid!=stageUid||r.sourceEpoch!=epoch||r.serial!=serial||
+     r.presentConfirmed||r.cameraCandidate)return false;
+  for(unsigned i=0;i<16;++i)
+   if(!std::isfinite(worldClip[i])||!std::isfinite(worldView[i])||
+      std::abs(worldClip[i])>1e8f||std::abs(worldView[i])>1e8f)
+     return false;
+  // Separate finite matrices are not enough: reject singular native
+  // witnesses before caching them. No motion flag is granted here.
+  float identity[16]{};
+  if(!ldgf_depth::transform(worldClip,worldClip,identity)||
+     !ldgf_depth::transform(worldView,worldView,identity))return false;
+  std::memcpy(r.worldToScreen.data(),worldClip,sizeof(float)*16);
+  std::memcpy(r.worldToView.data(),worldView,sizeof(float)*16);
+  r.cameraCandidate=true;
+  return true;
  }
  bool beforePresent(std::uint32_t gen,std::uint32_t uid)noexcept{
   if(waitingSlot_==UINT32_MAX)return true;
