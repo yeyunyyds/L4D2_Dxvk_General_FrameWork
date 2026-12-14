@@ -6,6 +6,7 @@
 #include "semantic_vulkan_fixture.h"
 #include "host_extension/fsr_f7_stream_converter.h"
 #include "host_extension/fsr_c03_native_ready_transaction.h"
+#include "host_extension/fsr_asteria_source_handoff.h"
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -342,7 +343,8 @@ int main(int argc,char** argv){
      if(submitQueued(stream,slots[i],sample,ready,exact,mockProvider,
                      input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::NativeLeaseArmed||
         mockLayer.sourceSubmits!=1u||mockLayer.readyArms!=1u||
-        mockLayer.queries<2u||mockProvider.outstandingLeases()!=1u)
+        mockLayer.queries<2u||mockProvider.outstandingLeases()!=1u||
+        mockProvider.pendingNativeGpuReaders()!=1u)
       throw std::runtime_error("native two-phase mock Layer handshake failed");
      if(submitQueued(stream,slots[i],sample,ready,exact,mockProvider,
                      input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::WrongProducerHandles||
@@ -454,8 +456,9 @@ int main(int argc,char** argv){
       throw std::runtime_error("unreleased native callback retired clone");
      ldgf_asteria_v2::CallbackLease::release(&earlyReceipt);
      if(mockProvider.outstandingLeases()!=0u||
-        !mockProvider.unregisterWhenSafe())
-      throw std::runtime_error("native mock Layer retained stale callback");
+        mockProvider.pendingNativeGpuReaders()!=1u||
+        mockProvider.unregisterWhenSafe())
+      throw std::runtime_error("released callback prematurely unregistered native GPU reader");
      // Callback finished, but the real final-use VkFence is still
      // UNSIGNALED. No CPU event alone authorizes image destruction.
      if(clone->releasedByPresenter(earlyReceipt)||clone->retire())
@@ -485,8 +488,12 @@ int main(int argc,char** argv){
              "native final GPU read queue submit");
      vkcheck(vkWaitForFences(d.device,1,&lastReadFence,VK_TRUE,
                             5'000'000'000ull),"native final GPU read completion");
-     if(!clone->releasedByPresenter(earlyReceipt)||!clone->retire())
-      throw std::runtime_error("real final GPU read did not retire lease");
+     if(!ldgf_asteria_handoff::retireQueued(
+          *clone,mockProvider,earlyReceipt)||
+        mockProvider.pendingNativeGpuReaders()!=0u||
+        mockProvider.confirmNativeGpuRetired(earlyReceipt)||
+        !mockProvider.unregisterWhenSafe())
+      throw std::runtime_error("real final GPU read did not retire native Provider lease");
      const float* nativeClone=static_cast<const float*>(depthRead.mapped);
      if(std::fabs(nativeClone[W*H/2]-expected)>.001f)
       throw std::runtime_error("queued clone GPU readback mismatch");
@@ -524,6 +531,7 @@ int main(int argc,char** argv){
            <<" queued_without_cpu_wait="<<orderedWithoutCpuWait
            <<" real_early_clone_queued_without_cpu_fence="<<actualEarlyCloneQueued
            <<" native_submit_and_ready_arm="<<mockLayer.readyArms
+           <<" gpu_reader_unreg_guard=1"
            <<" early_layer_callback_lease="<<earlyLeaseTransferred
            <<" real_final_gpu_reads="<<finalGpuReadsCompleted
            <<" producer_binary_signals=2"
