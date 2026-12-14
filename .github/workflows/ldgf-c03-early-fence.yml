@@ -1,0 +1,29 @@
+name: LDGF C03 early GPU-fence evidence gate
+on:
+  push:
+    branches: [research/ldgf-c03-early-fence-probe-s]
+    paths:
+      - 'tools/host_extension/fsr_f7_early_fence_contract.h'
+      - 'tools/host_extension/fsr_f7_async_gpu_capture.h'
+      - 'tools/host_extension/host.cpp'
+      - 'tests/semantic_fsr_f7_early_fence_cases.cpp'
+      - 'tools/offline/c03/**'
+      - '.github/workflows/ldgf-c03-early-fence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  c03-portable-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile strict pre-Present identity and fence regression
+        run: |
+          set -euo pipefail
+          c++ -std=c++17 -O2 -Wall -Wextra -Werror \
+            tests/semantic_fsr_f7_early_fence_cases.cpp \
+            -o /tmp/ldgf-c03-early-fence-test
+          /tmp/ldgf-c03-early-fence-test
+      - name: Retain independent C03 proof-gate regression
+        run: python3 tools/offline/c03/test_eligibility.py -v
