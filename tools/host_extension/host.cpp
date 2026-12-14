@@ -272,6 +272,15 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
   return;
  }
  try {
+  if(ldgf_c16::matches(s.id,receipt.generation,receipt.epoch,receipt.serial,receipt.stageUid)&&
+     receipt.presentUid==receipt.beforePresentUid&&receipt.presentUid){
+   auto* page=ldgf_c16::page;
+   if(!page->present){page->presentUid=receipt.presentUid;InterlockedExchange(&page->present,1);}
+   if(page->present==1&&page->presentUid==receipt.presentUid){
+    if(ldgf_c16::finalViewportUid!=receipt.presentUid)page->rows[1].viewportKnown=0;
+    snapshot->requestC16(&page->rows[1]);
+   }
+  }
   snapshot->beginColorPairAsync(d,pre,final,
                                receipt.width,receipt.height);
   free->snapshot=snapshot;
@@ -296,7 +305,7 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
  if(final)final->Release();
  if(pre)pre->Release();
 }
-void c03ServiceResidual(State& s,IDirect3DDevice9* d)noexcept{
+void c03ServiceResidual(State& s,IDirect3DDevice9* d,uint32_t uid)noexcept{
  if(s.f7DisplayGpuDisabled||!d||!s.f7PreHud)return;
  for(auto& item:s.f7ResidualFrames){
   if(!item.snapshot||item.quarantined)continue;
@@ -310,6 +319,8 @@ void c03ServiceResidual(State& s,IDirect3DDevice9* d)noexcept{
    if(!item.snapshot->asyncReady()){
     item.quarantined=true;s.f7DisplayGpuDisabled=true;continue;
    }
+   if(ldgf_c16::matches(s.id,item.receipt.generation,item.receipt.epoch,item.receipt.serial,item.receipt.stageUid)&&
+      ldgf_c16::page->presentUid==item.receipt.presentUid)item.snapshot->publishC16(uid);
    const auto resources=item.snapshot->colorPairResources();
    auto source=ldgf_c03_display_host::source(item.receipt,resources);
    if(!source.valid()){
@@ -2327,9 +2338,20 @@ void WINAPI onEvent(const ldb_host::Event* e){
       e->uid);
   }
 #endif
+  if(ldgf_c16::enabled&&!ldgf_c16::closed){
+   if(ldgf_c16::presents>=8)ldgf_c16::closed=true;
+   else ++ldgf_c16::presents;
+  }
   if(f7PreHudPilot&&s->f7PreHud){
    const bool finalCopied=f7SourceBefore&&
      s->f7PreHud->captureFinal(e->device,s->generation,e->uid);
+   if(finalCopied&&ldgf_c16::enabled&&!ldgf_c16::closed&&
+      ldgf_c16::page->device==s->id&&ldgf_c16::page->generation==s->generation&&
+      !ldgf_c16::page->present&&ldgf_c16::page->serial){
+    ldgf_c16::finalViewportUid=e->uid;
+    ldgf_c16::page->rows[1].viewportKnown=0;
+    ldgf_c16::viewport(ldgf_c16::page->rows[1],e->device);
+   }
    if(!finalCopied||e->uid<=8u||e->uid%128u==0u)
     std::fprintf(logFile,
      "LDGF_C03_FINAL_DISPLAY_COPY schema=1 device=%u generation=%u before_present_uid=%u f7_stage_before=%u host_d3d9_stretchrect_submitted=%u source_present_returned=0 scene_ui_separation_certified=0 final_tonemap_verified=0 native_layer_lease=0 sdk_dispatch=0 generated_present=0\n",
@@ -2737,6 +2759,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
      ldgf_f7_async_gpu::Receipt receipt{};
      ldgf_fsr_snapshot::Snapshot::Resources native{};
      if(!s->f7AsyncGpu->inspect(slot,receipt,native))continue;
+     if(ldgf_c16::matches(s->id,receipt.generation,receipt.sourceEpoch,receipt.serial,receipt.stageUid)){
+      auto* page=ldgf_c16::page;
+      if(!page->present){page->presentUid=receipt.presentUid;InterlockedExchange(&page->present,1);}
+      if(page->presentUid==receipt.presentUid)s->f7AsyncGpu->publishC16(slot,e->uid);
+     }
      auto& logged=s->loggedSources[slot];
      if(f7ClonePilot){
       if(logged.serial==receipt.serial&&logged.generation==receipt.generation&&
@@ -2984,6 +3011,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
       Clock::now().time_since_epoch()).count());
    const auto entry=s->f7Continuous.after(
     s->generation,e->uid,e->result==S_OK&&ordered,nanos);
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+   if(ldgf_c16::matches(s->id,entry.hostGeneration,entry.producerEpoch,entry.serial,entry.stageUid)&&
+      !ldgf_c16::page->present){
+    ldgf_c16::page->presentUid=e->uid;
+    InterlockedExchange(&ldgf_c16::page->present,e->result==S_OK&&ordered?1:-1);
+   }
+#endif
    if(entry.serial&&entry.producerEpoch){
     if(s->f7ShadowLatestEpoch!=entry.producerEpoch){
      s->f7ShadowLatestEpoch=entry.producerEpoch;
@@ -3047,7 +3081,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
       c03AttachShadowScene(*s,e->device,source);
 #endif
     }
-    if(f7DisplayResidualPilot)c03ServiceResidual(*s,e->device);
+    if(f7DisplayResidualPilot)c03ServiceResidual(*s,e->device,e->uid);
    }
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
    if(f7ShadowAlphaJoinPilot)
@@ -3715,6 +3749,7 @@ bool openLog(){
     requestedF7StreamConvertPilot(L"F7NativeV2Session");
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
+ ldgf_c16::open(requestedF7StreamConvertPilot(L"C16RegionEvidence"));
  f7ColorTicketPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7C03TicketBind");
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
@@ -3982,8 +4017,13 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
    if(f7AsyncGpuPilot&&result==ldgf_f7_continuous::Result::Accepted){
     if(!s->f7AsyncGpu)s->f7AsyncGpu=new(std::nothrow) ldgf_f7_async_gpu::Capture;
     if(s->f7AsyncGpu){
+     ldgf_c16::Row* roi=nullptr;
+     if(ldgf_c16::reserve(s->id,s->generation,f.epoch,f.serial,m->uid)){
+      roi=&ldgf_c16::page->rows[0];
+      ldgf_c16::viewport(*roi,m->device);
+     }
      const auto status=s->f7AsyncGpu->capture(
-        m->device,s->generation,m->uid,f.epoch,f.serial,f.width,f.height);
+        m->device,s->generation,m->uid,f.epoch,f.serial,f.width,f.height,roi);
      // The by-value producer Type 9 must immediately precede this Type 8
      // on the SAME producer thread, epoch, serial, and extent. Never borrow
      // a previous-frame camera or claim shader projection calibration.

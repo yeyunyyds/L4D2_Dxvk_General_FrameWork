@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <windows.h>
+#include <cstdint>
+#include <cstdio>
+namespace ldgf_c16 {
+// One immutable source group per session. No COM objects or GPU handles cross
+// this pagefile-backed mapping. Ready flags publish immutable CPU bytes last.
+struct Row {
+ LONG ready;
+ uint32_t width,height,format,completeUid,vx,vy,vw,vh,viewportKnown;
+ unsigned char bytes[512];
+};
+struct Page {
+ LONG present;
+ uint32_t device,generation,epoch,stageUid,presentUid;
+ uint64_t serial;
+ Row rows[2];
+};
+static_assert(sizeof(Row)==552 && sizeof(Page)==1136);
+inline Page* page=nullptr;
+inline bool enabled=false;
+inline unsigned presents=0;
+inline bool closed=false;
+inline LONG claimed=0;
+inline uint32_t finalViewportUid=0;
+inline void viewport(Row& row,IDirect3DDevice9* d){
+ D3DVIEWPORT9 v{};
+ if(d&&SUCCEEDED(d->GetViewport(&v))&&v.Width&&v.Height){
+  row.vx=v.X;row.vy=v.Y;row.vw=v.Width;row.vh=v.Height;row.viewportKnown=1;
+ }
+}
+inline void open(bool requested){
+ if(!requested||page)return;
+ wchar_t name[64]{};
+ swprintf_s(name,L"Local\\LDGF-C16-%lu",GetCurrentProcessId());
+ HANDLE h=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,sizeof(Page),name);
+ if(!h)return;
+ if(GetLastError()!=ERROR_ALREADY_EXISTS)
+  page=static_cast<Page*>(MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Page)));
+ CloseHandle(h);
+ enabled=page!=nullptr;
+}
+inline bool reserve(uint32_t device,uint32_t gen,uint32_t epoch,uint64_t serial,uint32_t stage){
+ if(!enabled||closed||presents>=8||page->serial||!device||!gen||!epoch||!serial||!stage)return false;
+ if(InterlockedCompareExchange(&claimed,1,0)!=0)return false;
+ page->device=device;page->generation=gen;page->epoch=epoch;
+ page->stageUid=stage;page->serial=serial;
+ return true;
+}
+inline bool matches(uint32_t device,uint32_t gen,uint32_t epoch,uint64_t serial,uint32_t stage){
+ return enabled&&!closed&&page->serial&&page->device==device&&page->generation==gen&&
+        page->epoch==epoch&&page->serial==serial&&page->stageUid==stage;
+}
+}

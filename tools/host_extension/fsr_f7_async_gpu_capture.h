@@ -128,7 +128,7 @@ public:
  Result capture(IDirect3DDevice9* d,std::uint32_t gen,
                 std::uint32_t stageUid,std::uint32_t sourceEpoch,
                 std::uint64_t serial,
-                std::uint32_t width,std::uint32_t height)noexcept {
+                std::uint32_t width,std::uint32_t height,ldgf_c16::Row* roi=nullptr)noexcept {
   if(disabled_)return Result::Refused;
   if(waitingSlot_!=UINT32_MAX)return Result::AlreadyPending;
   if(!d||!gen||!stageUid||!sourceEpoch||!serial||width<64||height<64||
@@ -172,6 +172,7 @@ public:
      cd.MultiSampleType==D3DMULTISAMPLE_NONE&&
      dd.MultiSampleType==D3DMULTISAMPLE_NONE,
      "F7 async D3D dimensions/multisampling refused");
+   s.owner->requestC16(roi);
    s.owner->beginAsync(d,color.p,depth.p,width,height);
    if(reused)++counts_.reused;
    s.stage=Stage::AwaitPresent;
@@ -532,6 +533,10 @@ public:
    }
   }
   return ready;
+ }
+ void publishC16(std::uint32_t slot,uint32_t uid)noexcept{
+  if(slot<Slots&&entries_[slot].stage==Stage::Ready&&entries_[slot].owner)
+   entries_[slot].owner->publishC16(uid);
  }
  bool inspect(std::uint32_t slot,Receipt& data,
               ldgf_fsr_snapshot::Snapshot::Resources& gpu)const noexcept{

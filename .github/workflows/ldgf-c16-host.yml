@@ -1,0 +1,64 @@
+name: C16 private ROI Host x64 link
+on:
+  push:
+    branches: [research/ldgf-c16-evidence]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  host:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+      - name: Reuse pinned Host depth/shader build inputs
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned private scene compositor SPIR-V header
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48922176308
+          name: f7-private-compositor-shader-header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Use exact validated C03 GPU shader in the native Host
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49097365141
+          github-token: ${{ github.token }}
+          name: LDGF-C03-Display-Validated-SPIRV-Header
+          path: build/host-deps
+      - name: Generate native Host includes using pinned shader inputs
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - name: Compile and link C16 x64 Host
+        shell: pwsh
+        run: |
+          cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
+          if($LASTEXITCODE -ne 0){throw 'C03 Host configure failed'}
+          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension --parallel
+          if($LASTEXITCODE -ne 0){throw 'Host link failed'}
+          Get-FileHash build/c03-integrated-x64/Release/*.dll
+      - name: Exercise pagefile mailbox limits and private export
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++17 /EHsc tests\c16_mailbox_limits.cpp /Fe:build\c16_limits.exe || exit /b 1
+          build\c16_limits.exe || exit /b 1
+          python -B tools/research/c16/test_export.py

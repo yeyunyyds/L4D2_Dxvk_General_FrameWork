@@ -3,6 +3,7 @@
 // Explicitly opt-in, single-shot same-device GPU color+depth snapshot.
 // The output remains private GPU memory and is NOT an FSR3 input lease.
 #include "depth_gpu.h"
+#include "c16_mailbox.h"
 #include "fsr_source_pin.h"
 #include "fsr_source_return_gate.h"
 #include "fsr_f7_depth_pixels.h"
@@ -50,6 +51,7 @@ class Snapshot {
  } privateColor,privateDepth;
  VkBuffer tinyDepthBuffer{};
  VkDeviceMemory tinyDepthMemory{};
+ ldgf_c16::Row* c16Row=nullptr;
  bool tinyDepthRequested=false,tinyDepthQueued=false;
  bool pending=false, completed=false, colorOnly=false;
  bool asyncStarted=false,asyncReturnSubmitted=false,asyncFaulted=false;
@@ -238,7 +240,7 @@ class Snapshot {
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                        VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
  }
- void copy(const Source& src,const Private& dst,bool depthTiles=false) {
+ void copy(const Source& src,const Private& dst,bool depthTiles=false,bool colorTile=false) {
   barrier(dst.image,dst.aspects);
   VkImageCopy imageCopy{};
   const VkImageAspectFlags copiedAspect=
@@ -253,18 +255,25 @@ class Snapshot {
   // Transfer write is visible to the SAME command buffer's depth-tile read.
   VkImageMemoryBarrier mid{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
   mid.oldLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-  mid.newLayout=depthTiles?VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
+  mid.newLayout=(depthTiles||colorTile)?VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL:
                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   mid.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-  mid.dstAccessMask=depthTiles?VK_ACCESS_TRANSFER_READ_BIT:
+  mid.dstAccessMask=(depthTiles||colorTile)?VK_ACCESS_TRANSFER_READ_BIT:
                                  VK_ACCESS_SHADER_READ_BIT;
   mid.srcQueueFamilyIndex=mid.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
   mid.image=dst.image;mid.subresourceRange={dst.aspects,0,1,0,1};
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
-                       depthTiles?VK_PIPELINE_STAGE_TRANSFER_BIT:
+                       (depthTiles||colorTile)?VK_PIPELINE_STAGE_TRANSFER_BIT:
                                   VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                        0,0,nullptr,0,nullptr,1,&mid);
-  if(!depthTiles)return;
+  if(!depthTiles&&!colorTile)return;
+  if(colorTile){
+   VkBufferImageCopy region{};
+   region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+   region.imageOffset={int32_t((src.info.extent.width-8)/2),int32_t((src.info.extent.height-8)/2),0};
+   region.imageExtent={8,8,1};
+   vkCmdCopyImageToBuffer(cmd,dst.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,tinyDepthBuffer,1,&region);
+  }else{
   ldgf_depth::require(tinyDepthBuffer!=VK_NULL_HANDLE&&
                      dst.format==VK_FORMAT_D24_UNORM_S8_UINT,
                      "F7 tile staging must be D24 depth");
@@ -283,6 +292,7 @@ class Snapshot {
   vkCmdCopyImageToBuffer(cmd,dst.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                          tinyDepthBuffer,uint32_t(regions.size()),regions.data());
   tinyDepthQueued=true;
+  }
   // Make buffer contents visible to Host after the same submission's fence.
   VkBufferMemoryBarrier bufferBar{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
   bufferBar.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -320,6 +330,17 @@ class Snapshot {
   p={};
  }
 public:
+ void requestC16(ldgf_c16::Row* row){c16Row=row;}
+ void publishC16(uint32_t uid)noexcept{
+  if(!c16Row||!asyncReady()||!tinyDepthMemory||!uid)return;
+  auto* row=c16Row;c16Row=nullptr;
+  const size_t bytes=row->format==VK_FORMAT_R16G16B16A16_SFLOAT?512:256;
+  void* mapped=nullptr;
+  if(vkMapMemory(device,tinyDepthMemory,0,bytes,0,&mapped)!=VK_SUCCESS)return;
+  std::memcpy(row->bytes,mapped,bytes);
+  vkUnmapMemory(device,tinyDepthMemory);
+  row->completeUid=uid;InterlockedExchange(&row->ready,1);
+ }
  struct ColorPairResources {
   VkDevice device{};VkPhysicalDevice physical{};VkQueue queue{};
   VkImage preAlpha{},finalDisplay{};
@@ -507,7 +528,19 @@ public:
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   ldgf_depth::check(vkBeginCommandBuffer(cmd,&bi),"F7 async record begin");
-  copy(a,privateColor);copy(b,privateDepth);
+  if(c16Row){
+   const auto fmt=secondIsDepth?a.info.format:b.info.format;
+   if(fmt!=(secondIsDepth?VK_FORMAT_R16G16B16A16_SFLOAT:VK_FORMAT_B8G8R8A8_UNORM))c16Row=nullptr;
+   else{
+    try{if(!tinyDepthBuffer)allocateTinyDepthBuffer();}
+    catch(...){c16Row=nullptr;} // Optional staging never disables the base copy.
+    if(c16Row){
+     c16Row->width=width;c16Row->height=height;c16Row->format=uint32_t(fmt);
+    }
+   }
+  }
+  copy(a,privateColor,false,c16Row&&secondIsDepth);
+  copy(b,privateDepth,false,c16Row&&!secondIsDepth);
   ldgf_depth::check(vkEndCommandBuffer(cmd),"F7 async record end");
   snapshotWidth=width;snapshotHeight=height;asyncStarted=true;
   try{
