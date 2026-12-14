@@ -327,25 +327,25 @@ int main(int argc,char** argv){
      input.metersPerUnit=0.0254f;
      auto expired=ready;expired.currentBeforePresentActive=false;
      if(submitQueued(stream,slots[i],sample,expired,exact,mockProvider,
-                     input,earlyReceipt,&mockArm)!=Result::RefusedPreflight)
+                     input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::RefusedPreflight)
       throw std::runtime_error("expired pre-Present window submitted source");
      auto wrongConsumer=exact;wrongConsumer.ticket.acquireId++;
      if(submitQueued(stream,slots[i],sample,ready,wrongConsumer,mockProvider,
-                     input,earlyReceipt,&mockArm)!=Result::WrongExactConsumer)
+                     input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::WrongExactConsumer)
       throw std::runtime_error("mismatched exact Layer consumer submitted source");
      auto wrongSem=ready;wrongSem.graphicsReadySemaphore++;
      if(submitQueued(stream,slots[i],sample,wrongSem,exact,mockProvider,
-                     input,earlyReceipt,&mockArm)!=Result::WrongProducerHandles)
+                     input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::WrongProducerHandles)
       throw std::runtime_error("non-owner GPU semaphore accepted");
      if(mockLayer.sourceSubmits||mockLayer.readyArms)
       throw std::runtime_error("invalid preflight mutated native Layer");
      if(submitQueued(stream,slots[i],sample,ready,exact,mockProvider,
-                     input,earlyReceipt,&mockArm)!=Result::NativeLeaseArmed||
+                     input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::NativeLeaseArmed||
         mockLayer.sourceSubmits!=1u||mockLayer.readyArms!=1u||
         mockLayer.queries<2u||mockProvider.outstandingLeases()!=1u)
       throw std::runtime_error("native two-phase mock Layer handshake failed");
      if(submitQueued(stream,slots[i],sample,ready,exact,mockProvider,
-                     input,earlyReceipt,&mockArm)!=Result::WrongProducerHandles||
+                     input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::WrongProducerHandles||
         mockLayer.sourceSubmits!=1u)
       throw std::runtime_error("duplicate Layer source was accepted");
      if(stream.takeClone(slots[i],sample))
