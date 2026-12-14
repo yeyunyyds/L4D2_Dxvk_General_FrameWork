@@ -42,7 +42,10 @@ jobs:
         run: |
           $ErrorActionPreference='Stop'
           & ./scripts/c03-unified/apply_asteria_ready_wait_overlay.ps1 -SourceRoot pinned-asteria
-          if($LASTEXITCODE -ne 0){throw 'Exact Asteria x64 SDK ready queue wait overlay failed'}
+          # PowerShell script functions do not reset the prior native
+          # $LASTEXITCODE (git may leave 1 even after a successful script).
+          # The overlay itself uses ErrorActionPreference=Stop and throws.
+          if(-not $?){throw 'Exact Asteria x64 SDK ready queue wait overlay failed'}
           $sdkCpp=Get-Content 'pinned-asteria/Runtime/FrameGeneration/Port/sources/FrameInterpolationSwapchain/FrameInterpolationSwapchainVK.cpp' -Raw
           foreach($proof in @('ToWaitGameQueue.add(nativeProducerReady.graphics)',
                               'ToWaitInterpolationQueue.add(nativeProducerReady.interpolation)',
