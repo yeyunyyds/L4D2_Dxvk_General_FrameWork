@@ -78,8 +78,9 @@ class Preflight(unittest.TestCase):
             stable.mkdir()
             linked = lab/'bin/neko'
             if os.name == 'nt':
-                cmd = f'mklink /J "{linked}" "{stable}"'
-                subprocess.run(['cmd.exe','/d','/c',cmd],check=True,capture_output=True)
+                made = subprocess.run(['cmd.exe','/d','/c','mklink','/J','neko',str(stable)],
+                                      cwd=linked.parent, capture_output=True, text=True)
+                self.assertEqual(made.returncode, 0, made.stdout + made.stderr)
             else:
                 linked.symlink_to(stable,target_is_directory=True)
             with self.assertRaisesRegex(ValueError, 'linked/reparse-point'):
