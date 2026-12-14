@@ -160,6 +160,8 @@ struct State {
  ldgf_f7_stream_convert::Converter* f7StreamConverter=nullptr;
  struct F7StreamPending {
   bool copying=false;
+  // Real early GPU clone was enqueued while BeforePresent was open.
+  bool cloneQueuedBeforePresent=false;
   bool active=false;
   uint32_t outputSlot=UINT32_MAX;
   ldgf_f7_async_gpu::Pair sources{};
@@ -748,7 +750,8 @@ bool f7CameraAuditPilot=false;
 bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
-bool f7GpuOrderedPilot=false,f7PreHudPilot=false,f7ShadowPilot=false;
+bool f7GpuOrderedPilot=false,f7EarlyQueuedClonePilot=false;
+bool f7PreHudPilot=false,f7ShadowPilot=false;
 bool f7ColorTicketPilot=false;
 bool f7DisplayResidualPilot=false;
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
@@ -2456,9 +2459,59 @@ void WINAPI onEvent(const ldb_host::Event* e){
       if(submitted){
        auto& entry=s->f7StreamPending[outputSlot];
        entry.active=true;entry.copying=false;
+       entry.cloneQueuedBeforePresent=false;
        entry.outputSlot=outputSlot;entry.sources=early;
        entry.native=ldgf_f7_stream_host::source(early);
        s->f7StreamLastSubmittedSerial=early.current.serial;
+       // The actual Host BEFORE source Present: the converter's real
+       // VkQueueSubmit was just issued. The second real clone submission
+       // is GPU-ordered on the SAME DXVK VkQueue, without a CPU fence wait.
+       // Only an authenticated exact V2 consumer FAMILY/Acquire plan
+       // authorizes the PRIVATE copy. Nothing here calls Layer Submit.
+       if(f7EarlyQueuedClonePilot&&early.currentGpuOrderedQueued){
+        const auto& current=early.current;
+        const auto& plan=current.exactConsumerQueuePlan;
+        const auto& ticket=current.observedTicket;
+        const auto live=ldgf_f7_stream_host::native(e->device);
+        const bool exact=current.exactTicketRequeried&&
+          current.exactConsumerQueueObserved&&
+          current.generation==s->generation&&
+          current.sourceEpoch==entry.native.epoch&&
+          current.serial==entry.native.newSerial&&
+          ticket.acquireId&&ticket.registration&&ticket.swapchain&&
+          ticket.device==reinterpret_cast<uintptr_t>(live.device)&&
+          plan.valid()&&plan.device==ticket.device&&
+          plan.producerFamily==live.family&&
+          live.match(entry.native)&&entry.native.valid()&&
+          entry.native.currentPrePresentQualified&&
+          entry.native.currentGpuOrderedQueued&&!entry.native.currentPresented;
+        bool queued=false;
+        if(exact)
+         queued=s->f7StreamConverter->startCloneQueued(
+          outputSlot,entry.native,plan,
+          &ldgf_f7_stream_host::queueLock,
+          &ldgf_f7_stream_host::queueUnlock,live.dxvk.p);
+        if(queued){
+         entry.copying=true;entry.cloneQueuedBeforePresent=true;
+         VkImage depth{},motion{};
+         VkSemaphore graphics{},interpolation{};
+         if(!s->f7StreamConverter->queuedCloneHandles(
+               outputSlot,entry.native,depth,motion,graphics,interpolation)||
+            !depth||!motion||depth==motion||
+            !graphics||!interpolation||graphics==interpolation)
+          s->f7StreamDisabled=true;
+        }else if(exact){
+         // A native QueueSubmit may already have begun. Quarantine the
+         // converter and its retained producers; never recycle a guess.
+         s->f7StreamDisabled=true;
+        }
+        if(e->uid<=8u||e->uid%128u==0u||s->f7StreamDisabled)
+         std::fprintf(logFile,
+           "LDGF_C03_HOST_EARLY_CLONE schema=1 device=%u uid=%u serial=%llu slot=%u exact=%u queue_clone_submitted=%u source_present_returned=0 private_only=1 native_submit=0 generated_present=0 quarantine=%u\n",
+           s->id,e->uid,static_cast<unsigned long long>(current.serial),
+           outputSlot,unsigned(exact),unsigned(queued),
+           unsigned(s->f7StreamDisabled));
+       }
       }else if(result==ldgf_f7_stream_convert::Result::Poisoned||
                 result==ldgf_f7_stream_convert::Result::Submitted){
        // A native QueueSubmit may have started. Never unpin its sources.
@@ -2589,11 +2642,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
     }else{
      for(auto& item:s->f7StreamPending){
       if(!item.active)continue;
-      if(!item.copying&&!s->f7StreamConverter->poll(item.outputSlot,item.native)){
+      // An early clone can exist while the converter slot is still
+      // GPU-pending. Always verify its actual fence before detach,
+      // even when item.copying was set in owning BeforePresent.
+      ldgf_f7_stream_convert::Outputs output{};
+      if(!s->f7StreamConverter->inspect(item.outputSlot,output)&&
+         !s->f7StreamConverter->poll(item.outputSlot,item.native)){
        if(s->f7StreamConverter->poisoned()){s->f7StreamDisabled=true;break;}
        continue;
       }
-      ldgf_f7_stream_convert::Outputs output{};
       const bool inspected=s->f7StreamConverter->inspect(
          item.outputSlot,output);
       const bool converted=inspected&&output.fenceComplete&&
@@ -3526,6 +3583,9 @@ bool openLog(){
  f7EarlyConvertPilot=f7EarlyConvertPilot&&f7TicketPilot;
  f7GpuOrderedPilot=f7EarlyConvertPilot&&
     requestedF7StreamConvertPilot(L"F7GpuOrderedFast");
+ // Separate default-OFF opt-in; ordinary F7 behavior remains untouched.
+ f7EarlyQueuedClonePilot=f7GpuOrderedPilot&&f7ClonePilot&&
+    requestedF7StreamConvertPilot(L"F7EarlyQueuedClone");
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
  f7ColorTicketPilot=f7PreHudPilot&&
@@ -3558,6 +3618,9 @@ bool openLog(){
  std::fprintf(logFile,
     "LDGF_C03_GPU_ORDERED_CONFIG schema=1 enabled=%u same_queue_only=1 source_copy_fence_not_required=1 explicit_transfer_to_compute_barrier=1 private_gpu_only=1 native_present=0 sdk_dispatch=0\n",
     unsigned(f7GpuOrderedPilot));
+ std::fprintf(logFile,
+   "LDGF_C03_HOST_EARLY_CLONE_CONFIG enabled=%u source_before_present=1 real_vk_queue_submit=1 gpu_fenced_clone_required=1 native_layer_submit=0 generated_present=0\n",
+   unsigned(f7EarlyQueuedClonePilot));
  std::fprintf(logFile,
    "LDGF_C03_COLOR_TICKET_CONFIG schema=1 enabled=%u source_before_present_only=1 exact_requery_required=1 native_submission=0 generated_present=0\n",
    unsigned(f7ColorTicketPilot));
