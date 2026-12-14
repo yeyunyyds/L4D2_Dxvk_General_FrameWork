@@ -125,10 +125,11 @@ public:
    n+=unsigned(s.stage!=Stage::Free);
   return n;
  }
+ template<class AdmittedRegion>
  Result capture(IDirect3DDevice9* d,std::uint32_t gen,
                 std::uint32_t stageUid,std::uint32_t sourceEpoch,
                 std::uint64_t serial,
-                std::uint32_t width,std::uint32_t height,ldgf_c16::Row* roi=nullptr)noexcept {
+                std::uint32_t width,std::uint32_t height,AdmittedRegion&& admittedRegion)noexcept {
   if(disabled_)return Result::Refused;
   if(waitingSlot_!=UINT32_MAX)return Result::AlreadyPending;
   if(!d||!gen||!stageUid||!sourceEpoch||!serial||width<64||height<64||
@@ -172,7 +173,10 @@ public:
      cd.MultiSampleType==D3DMULTISAMPLE_NONE&&
      dd.MultiSampleType==D3DMULTISAMPLE_NONE,
      "F7 async D3D dimensions/multisampling refused");
-   s.owner->requestC16(roi);
+   // Only claim the single diagnostic region after an actual slot and both
+   // source surfaces pass admission. A throttle/refusal above leaves the
+   // bounded C16 window available, with no writable mailbox pointer retained.
+   s.owner->requestC16(admittedRegion());
    s.owner->beginAsync(d,color.p,depth.p,width,height);
    if(reused)++counts_.reused;
    s.stage=Stage::AwaitPresent;
