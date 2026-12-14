@@ -8,8 +8,10 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_continuous_source.h"
 #include "fsr_f7_gpu_pair_contract.h"
+#include "fsr_f7_early_fence_contract.h"
 #include <cstring>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <new>
 namespace ldgf_f7_async_gpu {
@@ -20,6 +22,17 @@ enum class Stage:std::uint8_t {
 enum class Result:std::uint8_t {
  Captured,Dropped,Refused,AlreadyPending,NotReady,Ready,Quarantined
 };
+enum class EarlyStatus:std::uint8_t {
+ NoWaiting,WrongIdentity,CopyPending,Fenced,Quarantined
+};
+struct EarlyProbe {
+ EarlyStatus status=EarlyStatus::NoWaiting;
+ std::uint32_t generation=0,epoch=0,stageUid=0,presentUid=0,slot=UINT32_MAX;
+ std::uint64_t serial=0,previousSerial=0;
+ bool previousFenced=false,adjacentPairCandidate=false;
+ // This is never an authorization for native FFX Submit.
+ bool submitAuthorized=false;
+};
 struct Receipt {
  std::uint32_t slot=UINT32_MAX,generation=0,stageUid=0,presentUid=0,sourceEpoch=0;
  std::uint64_t serial=0;
@@ -27,6 +40,10 @@ struct Receipt {
  bool gpuFenced=false,sourceReturnFenced=false,presentConfirmed=false;
  bool authenticWorld=false,preHud=false,dynamicMotion=false;
  bool nativeAcquire=false,generatedPresent=false;
+ // Exact F7 source-serial candidate only, not real shader-camera proof.
+ // Keep the two matrices by value with the private source lease.
+ std::array<float,16> worldToScreen{},worldToView{};
+ bool cameraCandidate=false;
  ldgf_asteria_v2::Ticket observedTicket{};
  const char* ticketStatus="not_observed";
 };
@@ -149,6 +166,33 @@ public:
    return Result::Refused;
   }
  }
+ // Match the independent, immediately preceding F7 camera witness
+ // to the identical source generation/epoch/stage UID/serial. The Host
+ // must also verify producer thread and source extent before calling.
+ // Matrices are carried only for private GPU converter trials.
+ bool attachStageCamera(std::uint32_t gen,std::uint32_t stageUid,
+                        std::uint32_t epoch,std::uint64_t serial,
+                        const float* worldClip,const float* worldView)noexcept{
+  if(waitingSlot_==UINT32_MAX||!worldClip||!worldView)return false;
+  auto& item=entries_[waitingSlot_];
+  auto& r=item.receipt;
+  if(item.stage!=Stage::AwaitPresent||r.generation!=gen||
+     r.stageUid!=stageUid||r.sourceEpoch!=epoch||r.serial!=serial||
+     r.presentConfirmed||r.cameraCandidate)return false;
+  for(unsigned i=0;i<16;++i)
+   if(!std::isfinite(worldClip[i])||!std::isfinite(worldView[i])||
+      std::abs(worldClip[i])>1e8f||std::abs(worldView[i])>1e8f)
+     return false;
+  // Separate finite matrices are not enough: reject singular native
+  // witnesses before caching them. No motion flag is granted here.
+  float identity[16]{};
+  if(!ldgf_depth::transform(worldClip,worldClip,identity)||
+     !ldgf_depth::transform(worldView,worldView,identity))return false;
+  std::memcpy(r.worldToScreen.data(),worldClip,sizeof(float)*16);
+  std::memcpy(r.worldToView.data(),worldView,sizeof(float)*16);
+  r.cameraCandidate=true;
+  return true;
+ }
  bool beforePresent(std::uint32_t gen,std::uint32_t uid)noexcept{
   if(waitingSlot_==UINT32_MAX)return true;
   auto& s=entries_[waitingSlot_];
@@ -170,6 +214,71 @@ public:
   }
   item.receipt.observedTicket=ticket;
   return true;
+ }
+ // One nonblocking GPU-fence observation while the source Present has
+ // not returned. A true result means the PRIVATE copy and DXVK source
+ // restoration both completed, NOT that a world/HUD frame or Layer
+ // Acquire was authenticated. Do not promote the Item to Ready here.
+ EarlyProbe probeBeforePresent(IDirect3DDevice9* d,
+                              std::uint32_t gen,
+                              std::uint32_t uid)noexcept{
+  EarlyProbe out{};
+  if(waitingSlot_==UINT32_MAX)return out;
+  auto& current=entries_[waitingSlot_];
+  const auto& r=current.receipt;
+  out.generation=r.generation;out.epoch=r.sourceEpoch;
+  out.stageUid=r.stageUid;out.serial=r.serial;
+  out.presentUid=uid;out.slot=waitingSlot_;
+  if(!d||current.stage!=Stage::AwaitPresent||waitingUid_!=uid||
+     gen!=r.generation||uid<=r.stageUid||!current.owner){
+   disabled_=true;quarantine(current);
+   out.status=EarlyStatus::WrongIdentity;return out;
+  }
+  // pollAsync only tests real VkFence status; no CPU stall, fake
+  // completion, fence reset or native Submit is permitted here.
+  const bool done=current.owner->pollAsync(d)&&current.owner->asyncReady();
+  if(current.owner->asyncPoisoned()||!current.owner->nativeMatches(d)){
+   disabled_=true;quarantine(current);
+   out.status=EarlyStatus::Quarantined;return out;
+  }
+  if(!done){out.status=EarlyStatus::CopyPending;return out;}
+  current.receipt.gpuFenced=true;
+  current.receipt.sourceReturnFenced=true;
+  out.status=EarlyStatus::Fenced;
+  const auto gpu=current.owner->resources();
+  // The previous source must ALREADY have an independently confirmed
+  // successful Present; the current source MUST still be pre-Present.
+  // Candidate says only that two private source images could be read
+  // at this Host boundary. It cannot become a Presenter lease.
+  const auto source=[](const Receipt& v){
+   ldgf_f7_early_fence::Source x{};
+   x.generation=v.generation;x.epoch=v.sourceEpoch;
+   x.stageUid=v.stageUid;x.presentUid=v.presentUid;
+   x.width=v.width;x.height=v.height;x.serial=v.serial;
+   x.copyFenced=v.gpuFenced;x.returnFenced=v.sourceReturnFenced;
+   x.presentConfirmed=v.presentConfirmed;return x;
+  };
+  for(std::uint32_t i=0;i<Slots;++i){
+   const auto& previous=entries_[i];
+   if(i==waitingSlot_||previous.stage!=Stage::Ready||
+      !previous.owner||!previous.owner->nativeMatches(d))continue;
+   if(ldgf_f7_early_fence::assess(
+        source(previous.receipt),source(current.receipt),uid)!=
+      ldgf_f7_early_fence::Decision::EvidenceOnly)continue;
+   const auto old=previous.owner->resources();
+   if(!gpu.complete||!old.complete||
+      gpu.device!=old.device||gpu.queue!=old.queue||
+      gpu.width!=old.width||gpu.height!=old.height||
+      gpu.colorFormat!=old.colorFormat||
+      gpu.depthFormat!=old.depthFormat||
+      !gpu.color||!gpu.depth||!old.color||!old.depth||
+      gpu.color==old.color||gpu.depth==old.depth||
+      gpu.color==old.depth||gpu.depth==old.color)continue;
+   out.previousSerial=previous.receipt.serial;
+   out.previousFenced=true;out.adjacentPairCandidate=true;
+   break;
+  }
+  return out;
  }
  bool afterPresent(std::uint32_t gen,std::uint32_t uid,
                    bool successful)noexcept{

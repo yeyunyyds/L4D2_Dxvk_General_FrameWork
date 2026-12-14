@@ -94,6 +94,22 @@ if(LDGF_HOST_FSR_GPU_SNAPSHOT)
   set_property(TARGET fsr_trial_stage_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
+# Serial-attested continuous F7 rigid-camera push: portable CPU-only regression.
+add_executable(f7_camera_push_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_f7_camera_push_cases.cpp")
+target_compile_features(f7_camera_push_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_camera_push_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_camera_push_test PROPERTY MSVC_RUNTIME_LIBRARY
+  "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+# C03 early GPU fence observation: portable, non-authorizing pair gate.
+add_executable(f7_early_fence_test
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_f7_early_fence_cases.cpp")
+target_compile_features(f7_early_fence_test PRIVATE cxx_std_17)
+target_compile_definitions(f7_early_fence_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+set_property(TARGET f7_early_fence_test PROPERTY MSVC_RUNTIME_LIBRARY
+  "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
 # Narrow, portable, GPU-free F7 descriptor predicate test.
 add_executable(f7_metadata_gate_test
   "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/semantic_fsr_f7_metadata_cases.cpp")
