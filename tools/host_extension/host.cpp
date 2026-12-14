@@ -2338,16 +2338,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
       e->uid);
   }
 #endif
-  if(ldgf_c16::enabled&&!ldgf_c16::closed){
-   if(ldgf_c16::presents>=8)ldgf_c16::closed=true;
-   else ++ldgf_c16::presents;
-  }
+  ldgf_c16::observePrimaryBeforePresent();
   if(f7PreHudPilot&&s->f7PreHud){
    const bool finalCopied=f7SourceBefore&&
      s->f7PreHud->captureFinal(e->device,s->generation,e->uid);
-   if(finalCopied&&ldgf_c16::enabled&&!ldgf_c16::closed&&
-      ldgf_c16::page->device==s->id&&ldgf_c16::page->generation==s->generation&&
-      !ldgf_c16::page->present&&ldgf_c16::page->serial){
+   if(finalCopied&&ldgf_c16::wantsFinalViewport(s->id,s->generation)){
     ldgf_c16::finalViewportUid=e->uid;
     ldgf_c16::page->rows[1].viewportKnown=0;
     ldgf_c16::viewport(ldgf_c16::page->rows[1],e->device);

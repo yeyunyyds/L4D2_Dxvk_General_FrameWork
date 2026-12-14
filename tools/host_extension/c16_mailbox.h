@@ -21,7 +21,7 @@ static_assert(sizeof(Row)==552 && sizeof(Page)==1136);
 inline Page* page=nullptr;
 inline bool enabled=false;
 inline unsigned presents=0;
-inline bool closed=false;
+inline constexpr unsigned kPresentAdmissionLimit=8;
 inline LONG claimed=0;
 inline uint32_t finalViewportUid=0;
 inline void viewport(Row& row,IDirect3DDevice9* d){
@@ -41,15 +41,23 @@ inline void open(bool requested){
  CloseHandle(h);
  enabled=page!=nullptr;
 }
+// The window bounds admission only. The one claimed group can still
+// reach its exact Present and publish asynchronously completed CPU bytes.
+inline void observePrimaryBeforePresent(){
+ if(enabled&&presents<kPresentAdmissionLimit)++presents;
+}
+inline bool wantsFinalViewport(uint32_t device,uint32_t gen){
+ return enabled&&page->serial&&!page->present&&page->device==device&&page->generation==gen;
+}
 inline bool reserve(uint32_t device,uint32_t gen,uint32_t epoch,uint64_t serial,uint32_t stage){
- if(!enabled||closed||presents>=8||page->serial||!device||!gen||!epoch||!serial||!stage)return false;
+ if(!enabled||presents>=kPresentAdmissionLimit||page->serial||!device||!gen||!epoch||!serial||!stage)return false;
  if(InterlockedCompareExchange(&claimed,1,0)!=0)return false;
  page->device=device;page->generation=gen;page->epoch=epoch;
  page->stageUid=stage;page->serial=serial;
  return true;
 }
 inline bool matches(uint32_t device,uint32_t gen,uint32_t epoch,uint64_t serial,uint32_t stage){
- return enabled&&!closed&&page->serial&&page->device==device&&page->generation==gen&&
+ return enabled&&page->serial&&page->device==device&&page->generation==gen&&
         page->epoch==epoch&&page->serial==serial&&page->stageUid==stage;
 }
 }
