@@ -90,3 +90,97 @@ jobs:
           name: LDGF-C16-F7-warmup-x64-diagnostic-component
           path: dist/c16-host-component/
           if-no-files-found: error
+
+  producer-x86:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build exact-commit Win32 F7 producer
+        shell: pwsh
+        run: |
+          cmake -S tools/f7_stage -B build/c16-f7-x86 -A Win32
+          if ($LASTEXITCODE) { throw 'C16 Win32 F7 configure failed' }
+          cmake --build build/c16-f7-x86 --config Release --target LDGFF7Stage --parallel
+          if ($LASTEXITCODE) { throw 'C16 Win32 F7 build failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C16-exact-F7-producer-x86
+          path: build/c16-f7-x86/Release/LDGFF7Stage.dll
+          if-no-files-found: error
+
+  matched-overlay:
+    needs: [host, producer-x86]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: LDGF-C16-exact-F7-producer-x86
+          path: build/overlay/f7
+      - uses: actions/download-artifact@v4
+        with:
+          name: LDGF-C16-F7-warmup-x64-diagnostic-component
+          path: build/overlay/host
+      - name: Assemble default-off capture overlay and verify both binary receipts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/c03-unified/test_package.py
+          PYTHONPATH=scripts/c03-unified python3 - <<'PY'
+          import configparser, hashlib, json, os
+          from pathlib import Path
+          from package import TOGGLES, package, write_zip
+          base = Path('build/overlay')
+          host = base / 'host'
+          h = json.loads((host / 'build-manifest.json').read_text(encoding='utf-8-sig'))
+          sha = os.environ['GITHUB_SHA']
+          if h['git_commit'] != sha or h['default_enabled'] or h['standalone_game_package']:
+              raise ValueError('Wrong Host build or invalid package metadata')
+          for row in h['files']:
+              if hashlib.sha256((host / row['name']).read_bytes()).hexdigest() != row['sha256']:
+                  raise ValueError('Host artifact hash mismatch')
+          dll = (host / 'LDBHostExtension.dll').read_bytes()
+          if b'LDGF_C16_WINDOW_ARM' not in dll:
+              raise ValueError('C16 warm-up admission code missing')
+          bridge = json.loads(Path('integration/ldb/host-extension-adapter.lock.json').read_text())['commit']
+          dxvk = json.loads(Path('research/sources.lock.json').read_text())['sources']['dxvk']
+          capture = {'F7StageProbe','F7ContinuousWire','F7AsyncGpu','F7PreHudCapture','F7DisplayResidual','C16RegionEvidence'}
+          forbidden = {'F7GpuSnapshot','F7SceneSdkPrivate','F7NativeV2Session','F7AsteriaClone','F7AsteriaObserveTicket','F7ShadowDraw','F7ShadowAlphaJoin','F7EarlyQueuedClone','F7StreamConvert'}
+          keys = capture | forbidden | {t.decode().split('=')[0] for t in TOGGLES}
+          def profile(on):
+              result = '[LDGF]\n' + ''.join(f'{key}={int(key in on)}\n' for key in sorted(keys))
+              parsed = configparser.ConfigParser()
+              parsed.optionxform = str
+              parsed.read_string(result)
+              assert {k for k in parsed['LDGF'] if parsed.getboolean('LDGF', k)} == on
+              return result.encode('ascii')
+          files = package((base / 'f7/LDGFF7Stage.dll').read_bytes(), dll, profile(set()), sha, bridge)
+          files['tools/export.py'] = (host / 'export.py').read_bytes()
+          files['docs/C16.md'] = (host / 'README.md').read_bytes()
+          files['profiles/C16-capture-only.ini'] = profile(capture)
+          (m, _) = (json.loads(files.pop('MANIFEST.json')), files.pop('SHA256SUMS.txt'))
+          m.update(identity='LDGF-C16-same-commit-diagnostic-overlay',
+                   standalone_game_package=False, required_dxvk=dxvk,
+                   bridge_client_bundled=False, bridge_host_bundled=False,
+                   c16_default_enabled=False)
+          files['README.txt'] = (
+              'C16 capture overlay only. Not a standalone game package.\n'
+              'Matched F7 x86 producer and Host x64 plugin; no Bridge EXE/client, DXVK or Layer.\n'
+              'Use only with a separately verified pinned custom Bridge adapter and DXVK.\n'
+              'All packaged INI controls are off; the separate capture-only profile is not activated.\n'
+              'The capture-only profile also requires LDGF_F7_CONTINUOUS=1 and LDGF_F7_PREHUD=1 in the actual game process.\n'
+              'Do not enable native FFX submission. No real-game validation.\n'
+          ).encode()
+          m['bundled'] = {name:hashlib.sha256(data).hexdigest() for name,data in sorted(files.items())}
+          files['MANIFEST.json'] = (json.dumps(m, sort_keys=True, indent=2)+'\n').encode()
+          files['SHA256SUMS.txt'] = ''.join(f'{hashlib.sha256(data).hexdigest()}  {name}\n'
+                                           for name,data in sorted(files.items())).encode()
+          write_zip(Path('dist/LDGF-C16-MATCHED-DIAGNOSTIC-OVERLAY.zip'), files)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C16-MATCHED-DIAGNOSTIC-OVERLAY-NOT-STANDALONE
+          path: dist/LDGF-C16-MATCHED-DIAGNOSTIC-OVERLAY.zip
+          if-no-files-found: error
