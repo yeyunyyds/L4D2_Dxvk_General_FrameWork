@@ -119,7 +119,12 @@ int main(int argc,char** argv){
   Buffer depthRead(d,depthBytes*3),motionRead(d,motionBytes*3);
   uint32_t accepted=0,retired=0,zeroMotion=0,depthOk=0;
   uint32_t earlyPrivatePairs=0,orderedWithoutCpuWait=0;
-  uint32_t actualEarlyCloneQueued=0;
+  uint32_t actualEarlyCloneQueued=0,earlyLeaseTransferred=0;
+  uint32_t finalGpuReadsCompleted=0;
+  // Synthetic callback owner; never claims native Layer acceptance.
+  ldgf_asteria_v2::CallbackLease earlyReceipt{};
+  earlyReceipt.outstanding=std::make_shared<std::atomic<uint32_t>>(0);
+  earlyReceipt.violations=std::make_shared<std::atomic<uint32_t>>(0);
   VkFence queuedCopyFence=VK_NULL_HANDLE,queuedReturnFence=VK_NULL_HANDLE;
   for(uint32_t batch=0;batch<2;++batch){
    std::array<uint32_t,3> slots{};
@@ -207,6 +212,16 @@ int main(int argc,char** argv){
      VkImage d0{},m0{};VkSemaphore s0{},s1{};
      if(stream.queuedCloneHandles(slots[i],stale,d0,m0,s0,s1))
       throw std::runtime_error("expired source claimed early clone");
+     // Actual Host must perform exact Layer V2 Submit+Arm. This fixture
+     // exercises only the Vulkan lifetime using a mock callback owner.
+     if(stream.attachAcceptedQueuedPresenter(slots[i],sample,earlyReceipt))
+      throw std::runtime_error("early lease without retain admitted");
+     ldgf_asteria_v2::CallbackLease::retain(&earlyReceipt);
+     if(!stream.attachAcceptedQueuedPresenter(slots[i],sample,earlyReceipt)||
+        stream.attachAcceptedQueuedPresenter(slots[i],sample,earlyReceipt))
+      throw std::runtime_error("early clone callback attach/duplicate violation");
+     if(stream.takeClone(slots[i],sample))
+      throw std::runtime_error("GPU-pending clone detached before converter fence");
      ++actualEarlyCloneQueued;
     }
    }
@@ -293,8 +308,62 @@ int main(int argc,char** argv){
        !clone->nativeGraphicsReady()||!clone->nativeInterpolationReady()||
        clone->nativeGraphicsReady()==clone->nativeInterpolationReady()||
        clone->depthImage()==expectedOutput.currentDepth||
-       clone->motionImage()==expectedOutput.motion||!clone->retire())
+       clone->motionImage()==expectedOutput.motion)
      throw std::runtime_error("fenced independent clone missing");
+    if(frame==0u){
+     if(clone->stage()!=ldgf_asteria_copy::Stage::Leased||
+        !clone->gpuCopyFenceVerified()||clone->retire())
+      throw std::runtime_error("queued clone lost presenter ownership");
+     ++earlyLeaseTransferred;
+     VkFence lastReadFence{};
+     VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+     vkcheck(vkCreateFence(d.device,&fi,nullptr,&lastReadFence),
+             "create real final GPU read fence");
+     if(!clone->bindLastUse(earlyReceipt,d.device,lastReadFence)||
+        clone->bindLastUse(earlyReceipt,d.device,lastReadFence))
+      throw std::runtime_error("unscoped or duplicate last-use fence");
+     if(clone->releasedByPresenter(earlyReceipt))
+      throw std::runtime_error("unreleased native callback retired clone");
+     ldgf_asteria_v2::CallbackLease::release(&earlyReceipt);
+     // Callback finished, but the real final-use VkFence is still
+     // UNSIGNALED. No CPU event alone authorizes image destruction.
+     if(clone->releasedByPresenter(earlyReceipt)||clone->retire())
+      throw std::runtime_error("callback alone freed GPU-pending clone");
+     d.begin();
+     barrier(d.cmd,clone->depthImage(),
+       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+       VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_TRANSFER_READ_BIT,
+       VK_IMAGE_ASPECT_COLOR_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+       VK_PIPELINE_STAGE_TRANSFER_BIT);
+     VkBufferImageCopy region{};
+     region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+     region.imageExtent={W,H,1};
+     vkCmdCopyImageToBuffer(d.cmd,clone->depthImage(),
+       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,depthRead.buffer,1,&region);
+     barrier(d.cmd,clone->depthImage(),
+       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+       VK_ACCESS_TRANSFER_READ_BIT,VK_ACCESS_SHADER_READ_BIT,
+       VK_IMAGE_ASPECT_COLOR_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
+       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+     vkcheck(vkEndCommandBuffer(d.cmd),"end real final read");
+     VkSubmitInfo read{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+     read.commandBufferCount=1;read.pCommandBuffers=&d.cmd;
+     vkcheck(vkQueueSubmit(d.queue,1,&read,lastReadFence),
+             "native final GPU read queue submit");
+     vkcheck(vkWaitForFences(d.device,1,&lastReadFence,VK_TRUE,
+                            5'000'000'000ull),"native final GPU read completion");
+     if(!clone->releasedByPresenter(earlyReceipt)||!clone->retire())
+      throw std::runtime_error("real final GPU read did not retire lease");
+     const float* nativeClone=static_cast<const float*>(depthRead.mapped);
+     if(std::fabs(nativeClone[W*H/2]-expected)>.001f)
+      throw std::runtime_error("queued clone GPU readback mismatch");
+     ++finalGpuReadsCompleted;
+     vkDestroyFence(d.device,lastReadFence,nullptr);
+    }else if(!clone->retire()){
+     throw std::runtime_error("completed independent clone cannot retire");
+    }
     delete clone;
     if(!stream.retire(slots[i],frame+2u))
      throw std::runtime_error("converter image retired too early");
@@ -311,7 +380,9 @@ int main(int argc,char** argv){
    vkFreeMemory(d.device,x.memory,nullptr);
   }
   if(earlyPrivatePairs!=1||orderedWithoutCpuWait!=1||
-     actualEarlyCloneQueued!=1)
+     actualEarlyCloneQueued!=1||earlyLeaseTransferred!=1||
+     finalGpuReadsCompleted!=1||earlyReceipt.pending()||
+     earlyReceipt.outstanding->load()!=0u)
    throw std::runtime_error("missing queued private GPU conversion");
   if(validationErrors.load())
    throw std::runtime_error("F7 stream Vulkan synchronization validation");
@@ -320,6 +391,8 @@ int main(int argc,char** argv){
            <<" motion_checked=6 early_private_pairs="<<earlyPrivatePairs
            <<" queued_without_cpu_wait="<<orderedWithoutCpuWait
            <<" real_early_clone_queued_without_cpu_fence="<<actualEarlyCloneQueued
+           <<" early_layer_callback_lease="<<earlyLeaseTransferred
+           <<" real_final_gpu_reads="<<finalGpuReadsCompleted
            <<" producer_binary_signals=2"
            <<" no_present=1 validation_errors=0\n";
   return 0;

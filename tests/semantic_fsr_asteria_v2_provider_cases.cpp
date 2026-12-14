@@ -50,7 +50,7 @@ Submission make(Ticket t){
  x.depthFormat=FormatR32;x.motionFormat=FormatRG32;
  x.hudlessFormat=x.uiFormat=FormatRGBA8;
  x.imageLayout=LayoutShaderReadOnly;x.motionSource=1;
- x.flags=DepthScene|HudAbsent|GpuOrdered;
+ x.flags=DepthScene|HudAbsent|GpuCompleted;
  x.frameTimeMs=16.67f;x.nearPlane=.1f;x.farPlane=1000.f;
  x.verticalFov=1.2f;x.metersPerUnit=.0254f;
  return x;

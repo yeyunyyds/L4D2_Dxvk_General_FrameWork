@@ -229,8 +229,10 @@ int main(){
   sub.motionFormat=ldgf_asteria_v2::FormatRG32;
   sub.hudlessFormat=sub.uiFormat=ldgf_asteria_v2::FormatRGBA8;
   sub.imageLayout=ldgf_asteria_v2::LayoutShaderReadOnly;sub.motionSource=1;
+  // A fully observed VkFence uses GpuCompleted, NOT GpuOrdered. The
+  // early queued path has its own separate native Vulkan lifetime test.
   sub.flags=ldgf_asteria_v2::DepthScene|ldgf_asteria_v2::HudAbsent|
-            ldgf_asteria_v2::GpuOrdered;
+            ldgf_asteria_v2::GpuCompleted;
   sub.frameTimeMs=16.67f;sub.nearPlane=.1f;sub.farPlane=1000.f;
   sub.verticalFov=1.2f;sub.metersPerUnit=.0254f;
   ldgf_asteria_v2::CallbackLease callback{};
@@ -296,6 +298,13 @@ int main(){
   };
   auto bad=sm;bad.producerFenceCompleted=false;
   if(!negative(sd,bad))throw std::runtime_error("accepted unfinished source");
+  bad=sm;bad.producerQueuedEarlierSameQueue=true;
+  if(!negative(sd,bad))throw std::runtime_error("accepted simultaneous GPU ordered and CPU fence proof");
+  bad=sm;bad.owner++;
+  if(!negative(sd,bad))throw std::runtime_error("accepted different snapshot owners");
+  bad=sm;bad.producerFenceCompleted=false;
+  bad.producerQueuedEarlierSameQueue=true;
+  if(!negative(sd,bad))throw std::runtime_error("accepted mixed-source GPU ownership modes");
   bad=sm;bad.generation=2;
   if(!negative(sd,bad))throw std::runtime_error("accepted changed generation");
   bad=sm;bad.queueFamily++;

@@ -667,11 +667,29 @@ public:
   return depth&&motion&&graphics&&interpolation&&
          depth!=motion&&graphics!=interpolation;
  }
- // Transfer the independent image owner to the caller only after its exact fence.
+ // Called only AFTER real Layer V2 source acceptance and successful
+ // exact Acquire semaphore arming. The CallbackLease pointer must outlive
+ // this slot and the handed-out clone. No synthetic receipt is sufficient
+ // for production (this method does not make Layer calls).
+ bool attachAcceptedQueuedPresenter(uint32_t index,const Source& current,
+                 const ldgf_asteria_v2::CallbackLease& receipt)noexcept{
+  VkImage depth{},motion{};
+  VkSemaphore graphics{},interpolation{};
+  if(!queuedCloneHandles(index,current,depth,motion,graphics,interpolation)||
+     !current.currentPrePresentQualified||current.currentPresented)
+    return false;
+  auto& slot=slots_[index];
+  return slot.clone&&slot.clone->leaseQueuedToPresenter(receipt);
+ }
+ // Never detach a queued clone while its converter slot still has
+ // unresolved source-GPU work. This prevents recycling its source VkImages
+ // before the dependent copy has completed on the actual Vulkan queue.
+ // Transfer the independent image owner only after its exact copy fence.
  ldgf_asteria_copy::Lease* takeClone(uint32_t index,const Source& source)noexcept{
   if(index>=Slots||poisoned_||!sameNative(source))return nullptr;
   auto& slot=slots_[index];
-  if(!slot.leased||!slot.clone||slot.source.generation!=source.generation||
+  if(!slot.ready||slot.pending||!slot.leased||!slot.clone||
+     slot.source.generation!=source.generation||
      slot.source.epoch!=source.epoch||slot.source.oldSerial!=source.oldSerial||
      slot.source.newSerial!=source.newSerial)return nullptr;
   // Poll the CLONE's own real fence, never the reusable converter-slot
