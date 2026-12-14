@@ -4020,13 +4020,15 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
    if(f7AsyncGpuPilot&&result==ldgf_f7_continuous::Result::Accepted){
     if(!s->f7AsyncGpu)s->f7AsyncGpu=new(std::nothrow) ldgf_f7_async_gpu::Capture;
     if(s->f7AsyncGpu){
-     ldgf_c16::Row* roi=nullptr;
-     if(ldgf_c16::reserve(s->id,s->generation,f.epoch,f.serial,m->uid)){
-      roi=&ldgf_c16::page->rows[0];
-      ldgf_c16::viewport(*roi,m->device);
-     }
      const auto status=s->f7AsyncGpu->capture(
-        m->device,s->generation,m->uid,f.epoch,f.serial,f.width,f.height,roi);
+        m->device,s->generation,m->uid,f.epoch,f.serial,f.width,f.height,
+        [&]() noexcept -> ldgf_c16::Row* {
+         if(!ldgf_c16::reserve(s->id,s->generation,f.epoch,f.serial,m->uid))
+          return nullptr;
+         auto* roi=&ldgf_c16::page->rows[0];
+         ldgf_c16::viewport(*roi,m->device);
+         return roi;
+        });
      // The by-value producer Type 9 must immediately precede this Type 8
      // on the SAME producer thread, epoch, serial, and extent. Never borrow
      // a previous-frame camera or claim shader projection calibration.
