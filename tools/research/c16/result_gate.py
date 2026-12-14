@@ -1,6 +1,7 @@
 """Classify one exported C16 capture; does not attach to processes or launch a game.
 
 Keep the pinned independent frame checker as check.py beside this script.
+Optional --host-log cross-checks exact identifiers, not same-run authenticity.
 Exit 0 = pair-ready, 3 = valid but not a real comparable pair, 2 = invalid.
 """
 import argparse
@@ -9,12 +10,52 @@ from pathlib import Path
 import sys
 
 from check import KEY, STAGES, audit
+from trace_gate import ARM, PRESENT, READY, identity, number, read_log, records
 
 FIELD_BUILD = 'dae51fb199c28064dff6201b53b1d7939a0aee8f'
 ORIGINS = ('host-private-snapshot', 'synthetic')
 
 
-def classify(path):
+def corroborate(frame, lines, *, final_present):
+    """Only compare exact identifiers; sampled logs can omit a valid frame."""
+    rows = list(records(lines))
+    arms = [(line, fields) for tag, line, fields in rows if tag == ARM]
+    if not arms:
+        return 'arm-not-logged'
+    if len(arms) != 1:
+        return 'ambiguous-arm'
+    arm_line, arm = arms[0]
+    key = tuple(frame[k] for k in ('device', 'generation', 'epoch'))
+    serial, uid = frame['serial'], frame['present_uid']
+    if (identity(arm) != key or number(arm, 'after_serial') >= serial
+            or number(arm, 'allowance') != 8):
+        return 'arm-identity-conflict'
+    matched_ready = False
+    def bit(fields, name):
+        value = number(fields, name)
+        if value not in (0, 1):
+            raise ValueError(f'invalid Host log flag: {name}')
+        return value
+    for tag, line, fields in rows:
+        if (line <= arm_line or tag not in (PRESENT, READY)
+                or identity(fields) != key or number(fields, 'serial') != serial):
+            continue
+        if number(fields, 'present_uid') != uid:
+            return 'present-identity-conflict'
+        if tag == PRESENT:
+            if (not bit(fields, 'original_present_ok') or
+                    (final_present and not all(bit(fields, name) for name in
+                                              ('ledger_matched', 'd3d9_final_copy')))):
+                return 'present-evidence-conflict'
+        elif number(fields, 'stage_uid') != frame['stage_uid']:
+            return 'source-identity-conflict'
+        else:
+            matched_ready |= all(bit(fields, name) for name in
+                                ('copy_fenced', 'dxvk_return_fenced', 'original_present_ok'))
+    return 'source-receipt-matched' if matched_ready else 'arm-only'
+
+
+def classify(path, host_log=None):
     if path.stat().st_size > 65536:
         raise ValueError('manifest too large for one C16 capture group')
     rows = [json.loads(x) for x in path.read_text(encoding='utf-8-sig').splitlines() if x.strip()]
@@ -74,16 +115,23 @@ def classify(path):
         verdict = 'synthetic-pair'
     else:
         verdict = 'pair-ready'
+    log_status = 'not-checked'
+    if host_log is not None and origin == 'host-private-snapshot' and status == 'success':
+        log_status = corroborate(first, read_log(host_log), final_present=bool(last.get('raw')))
+        if log_status.endswith('-conflict') or log_status == 'ambiguous-arm':
+            verdict = 'host-log-conflict'
     return dict(verdict=verdict, verified_blobs=count, source_label=origin, details=evidence,
+                host_log_status=log_status, host_run_authenticated=False,
                 game_tonemap_verified=False, hud_verified=False, generated_present_verified=False)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('manifest', type=Path)
+    p.add_argument('--host-log', type=Path, help='existing Host log claimed for this export')
     args = p.parse_args()
     try:
-        result = classify(args.manifest)
+        result = classify(args.manifest, args.host_log)
     except (ValueError, OSError, KeyError, TypeError) as exc:
         print(json.dumps(dict(verdict='invalid', reason=str(exc)), ensure_ascii=False))
         return 2
