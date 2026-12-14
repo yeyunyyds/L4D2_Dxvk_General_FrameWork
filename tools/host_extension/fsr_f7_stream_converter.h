@@ -533,6 +533,17 @@ public:
    // reused. The exported Asteria clone must NOT borrow that fence:
    // give the PRIVATE copy an independently owned, exact-queue fence.
    slot.clone->armOwnedCopyFence(out.currentSerial);
+   // The REAL dedicated GPU copy submission signals BOTH distinct
+   // binary producer-ready semaphores. SDK graphics/interpolation
+   // queue waits may consume them after an exact V2 Acquire handshake.
+   const VkSemaphore ready[]{
+     slot.clone->nativeGraphicsReady(),
+     slot.clone->nativeInterpolationReady()};
+   checked(ready[0]&&ready[1]&&ready[0]!=ready[1]?
+      VK_SUCCESS:VK_ERROR_INITIALIZATION_FAILED,
+      "source clone ready binary semaphore identity");
+   submit.signalSemaphoreCount=2;
+   submit.pSignalSemaphores=ready;
    slot.leased=true;
    if(lock)lock(queueOwner);
    const auto result=v_.QueueSubmit(queue_,1,&submit,
