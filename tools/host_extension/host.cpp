@@ -45,6 +45,8 @@
 #include "fsr_c03_display_gpu_host.h"
 #include "fsr_f7_stream_converter_host.h"
 #include "fsr_c01_ticket_observer.h"
+#include "fsr_c03_layer_ready_window.h"
+#include "fsr_c03_native_ready_transaction.h"
 #include "fsr_c03_queue_sharing_plan.h"
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
@@ -172,6 +174,9 @@ struct State {
  uint64_t f7StreamLastSubmittedSerial=0;
  bool f7StreamDisabled=false;
  ldgf_c01::TicketObserver ticketObserver{};
+ // The Layer has a singleton registration: the exact V1 observer owns
+ // it until the native V2 Provider adopts it. Never double-register.
+ ldgf_asteria_v2::Provider* f7NativeV2Provider=nullptr;
  ldgf_fsr_snapshot::Snapshot* f7PreviousGpuSnapshot=nullptr;
  ldgf_fsr_convert::Converter* f7SceneConverter=nullptr;
  // Two independent GPU output owners; no consumer lease granted.
@@ -751,6 +756,7 @@ bool f7AdjacentMotionPilot=false,f7SceneGpuConvertPilot=false;
 bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool f7GpuOrderedPilot=false,f7EarlyQueuedClonePilot=false;
+bool f7NativeV2SessionPilot=false;
 bool f7PreHudPilot=false,f7ShadowPilot=false;
 bool f7ColorTicketPilot=false;
 bool f7DisplayResidualPilot=false;
@@ -2009,7 +2015,23 @@ void WINAPI onEvent(const ldb_host::Event* e){
  case ldb_host::DeviceDestroy:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
-  s->ticketObserver.close();
+  if(s->f7NativeV2Provider){
+   // DeviceDestroy is already too late to trust the GPU device/fence;
+   // only a real BeforeReset with live native objects can unregister.
+   const bool resetLive=e->kind==ldb_host::BeforeReset;
+   const bool closed=resetLive&&
+     s->ticketObserver.closeWithNativeProvider(*s->f7NativeV2Provider);
+   std::fprintf(logFile,
+     "LDGF_C03_NATIVE_V2_SINGLETON_RESET schema=1 device=%u generation=%u device_live=%u closed=%u pending_gpu_readers=%u outstanding_callbacks=%u quarantine=%u generated_present=0\n",
+     s->id,s->generation,unsigned(resetLive),unsigned(closed),
+     s->f7NativeV2Provider->pendingNativeGpuReaders(),
+     s->f7NativeV2Provider->outstandingLeases(),
+     unsigned(!closed));
+   if(closed)delete s->f7NativeV2Provider;
+   // A refusal preserves BOTH Provider and pinned Layer module through
+   // process reclamation; no stale VkDevice call or unsafe auto-cleanup.
+   s->f7NativeV2Provider=nullptr;
+  }else s->ticketObserver.close();
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
   c03CloseShadowAlpha(*s,e->device,
       e->kind==ldb_host::BeforeReset);
@@ -2123,7 +2145,23 @@ void WINAPI onEvent(const ldb_host::Event* e){
   dropAsyncPresent(*s,true,e->device);
 #endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
-  s->ticketObserver.close();
+  if(s->f7NativeV2Provider){
+   // DeviceDestroy is already too late to trust the GPU device/fence;
+   // only a real BeforeReset with live native objects can unregister.
+   const bool resetLive=e->kind==ldb_host::BeforeReset;
+   const bool closed=resetLive&&
+     s->ticketObserver.closeWithNativeProvider(*s->f7NativeV2Provider);
+   std::fprintf(logFile,
+     "LDGF_C03_NATIVE_V2_SINGLETON_RESET schema=1 device=%u generation=%u device_live=%u closed=%u pending_gpu_readers=%u outstanding_callbacks=%u quarantine=%u generated_present=0\n",
+     s->id,s->generation,unsigned(resetLive),unsigned(closed),
+     s->f7NativeV2Provider->pendingNativeGpuReaders(),
+     s->f7NativeV2Provider->outstandingLeases(),
+     unsigned(!closed));
+   if(closed)delete s->f7NativeV2Provider;
+   // A refusal preserves BOTH Provider and pinned Layer module through
+   // process reclamation; no stale VkDevice call or unsafe auto-cleanup.
+   s->f7NativeV2Provider=nullptr;
+  }else s->ticketObserver.close();
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
   c03CloseShadowAlpha(*s,e->device,
       e->kind==ldb_host::BeforeReset);
@@ -2317,6 +2355,37 @@ void WINAPI onEvent(const ldb_host::Event* e){
      reinterpret_cast<uintptr_t>(live.device),ticket);
    if(f7DepthTicket)s->f7AsyncGpu->attachObservedTicket(
      s->generation,e->uid,ticket,s->ticketObserver.reason,exact);
+   // Real already-loaded Asteria Layer: one singleton registration
+   // shared between the exact-Ticket observer and V2 callback owner.
+   // Ownership transfers ONLY after a native Acquire requery. There
+   // is NO V2 Submit here: world/HUD/dynamic MV are still uncertified.
+   if(f7NativeV2SessionPilot&&exact&&!s->f7NativeV2Provider){
+    const auto functions=s->ticketObserver.nativeFunctions();
+    if(functions.complete()){
+     auto* candidate=new(std::nothrow) ldgf_asteria_v2::Provider(functions);
+     if(candidate){
+      if(s->ticketObserver.attachNativeProvider(*candidate,ticket))
+       s->f7NativeV2Provider=candidate;
+      else delete candidate;
+     }
+    }
+   }
+   if(f7NativeV2SessionPilot&&
+      (exact||e->uid<=8u||e->uid%128u==0u)){
+    ldgf_asteria_v2::Ticket requery{};
+    const bool same=exact&&s->f7NativeV2Provider&&
+      s->f7NativeV2Provider->query(
+        ticket.generation,ticket.frame,
+        ticket.width,ticket.height,requery)&&
+      ldgf_c03_exact_ticket::equalIdentity(ticket,requery);
+    std::fprintf(logFile,
+     "LDGF_C03_HOST_NATIVE_V2_SINGLETON schema=1 device=%u generation=%u before_uid=%u exact_acquire=%u native_registration_adopted=%u registration=%llu same_acquire_requery=%u source_present_returned=0 real_layer_submit=0 sdk_dispatch=0 generated_present=0\n",
+     s->id,s->generation,e->uid,unsigned(exact),
+     unsigned(s->f7NativeV2Provider!=nullptr),
+     static_cast<unsigned long long>(
+       s->f7NativeV2Provider?s->f7NativeV2Provider->registration():0ull),
+     unsigned(same));
+   }
    // V1 consumer information is device-scoped and may refer to the WRONG
    // native swapchain. Only the optional V2 query, revalidated for THIS
    // exact Acquire before the source Present returns, can inform clone
@@ -2500,6 +2569,60 @@ void WINAPI onEvent(const ldb_host::Event* e){
             !depth||!motion||depth==motion||
             !graphics||!interpolation||graphics==interpolation)
           s->f7StreamDisabled=true;
+         // Native V2 PRE-SUBMIT gate in the actual Host BeforePresent.
+         // All GPU handles and exact Layer Acquire are independently
+         // observed. Missing game-world, tone-map, HUD and dynamic
+         // motion/camera evidence MUST remain FALSE. NO native Submit.
+         if(!s->f7StreamDisabled&&f7NativeV2SessionPilot&&
+            s->f7NativeV2Provider){
+          ldgf_asteria_v2::Ticket fresh{};
+          const bool same=s->f7NativeV2Provider->query(
+               ticket.generation,ticket.frame,ticket.width,
+               ticket.height,fresh)&&
+            ldgf_c03_exact_ticket::equalIdentity(fresh,ticket);
+          ldgf_c03_layer_ready_window::Input w{};
+          w.generation=current.generation;w.epoch=current.sourceEpoch;
+          w.serial=current.serial;w.sourceStageUid=current.stageUid;
+          w.beforePresentUid=e->uid;
+          w.observedLayerGeneration=ticket.generation<=UINT32_MAX?
+             static_cast<uint32_t>(ticket.generation):0u;
+          w.currentBeforePresentActive=s->before&&s->lastBefore==e->uid;
+          w.originalPresentReturned=current.presentConfirmed;
+          w.exactLayerV2Observed=current.exactTicketRequeried&&
+             current.exactConsumerQueueObserved&&same;
+          w.actualPrivateCopyQueued=queued;
+          w.captured=ticket;w.live=fresh;w.sharing=plan;
+          w.graphicsReadySemaphore=
+            ldgf_c03_native_ready::nativeHandle(graphics);
+          w.interpolationReadySemaphore=
+            ldgf_c03_native_ready::nativeHandle(interpolation);
+          auto& proof=w.proof;
+          proof.producerGpuQueuedOnExactQueue=queued;
+          proof.producerReadySignalsSubmitted=queued;
+          proof.nativeReadyWaitsSupported=
+            s->ticketObserver.module&&
+            GetProcAddress(s->ticketObserver.module,
+                           "AsteriaArmFrameInputReadyV1");
+          proof.graphicsReadySemaphore=w.graphicsReadySemaphore;
+          proof.interpolationReadySemaphore=w.interpolationReadySemaphore;
+          proof.queueOwnershipResolved=plan.valid();
+          proof.nativeAcquireAuthenticated=same;
+          proof.explicitUserOptIn=f7NativeV2SessionPilot;
+          // SourceProof{world,tonemap,preHud,ui,motion,camera,lease}
+          // defaults FALSE because no source provenance was certified.
+          const auto gate=
+             ldgf_c03_layer_ready_window::assessBeforeSubmit(w);
+          const bool unsafe=
+             gate==ldgf_c03_layer_ready_window::Decision::CandidateOnly;
+          if(unsafe)s->f7StreamDisabled=true; // regression guard
+          if(e->uid<=8u||e->uid%128u==0u||unsafe)
+           std::fprintf(logFile,
+            "LDGF_C03_NATIVE_V2_PREFLIGHT schema=1 device=%u before_uid=%u registration=%llu same_acquire=%u gpu_signals=2 layer_ready_export=%u gate=%u world_ui_motion_certified=0 native_submit_attempted=0 generated_present=0 quarantine=%u\n",
+            s->id,e->uid,static_cast<unsigned long long>(
+              s->f7NativeV2Provider->registration()),
+            unsigned(same),unsigned(proof.nativeReadyWaitsSupported),
+            unsigned(gate),unsigned(unsafe));
+         }
         }else if(exact){
          // A native QueueSubmit may already have begun. Quarantine the
          // converter and its retained producers; never recycle a guess.
@@ -3586,6 +3709,10 @@ bool openLog(){
  // Separate default-OFF opt-in; ordinary F7 behavior remains untouched.
  f7EarlyQueuedClonePilot=f7GpuOrderedPilot&&f7ClonePilot&&
     requestedF7StreamConvertPilot(L"F7EarlyQueuedClone");
+ // Additional independent opt-in. The pinned Asteria Layer accepts ONE
+ // registered Provider, shared with its V1 TicketObserver.
+ f7NativeV2SessionPilot=f7EarlyQueuedClonePilot&&
+    requestedF7StreamConvertPilot(L"F7NativeV2Session");
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
  f7ColorTicketPilot=f7PreHudPilot&&
@@ -3621,6 +3748,9 @@ bool openLog(){
  std::fprintf(logFile,
    "LDGF_C03_HOST_EARLY_CLONE_CONFIG enabled=%u source_before_present=1 real_vk_queue_submit=1 gpu_fenced_clone_required=1 native_layer_submit=0 generated_present=0\n",
    unsigned(f7EarlyQueuedClonePilot));
+ std::fprintf(logFile,
+   "LDGF_C03_NATIVE_V2_SINGLETON_CONFIG schema=1 enabled=%u one_native_registration=1 actual_layer_exports=1 no_duplicate_register=1 native_submit=0 generated_present=0\n",
+   unsigned(f7NativeV2SessionPilot));
  std::fprintf(logFile,
    "LDGF_C03_COLOR_TICKET_CONFIG schema=1 enabled=%u source_before_present_only=1 exact_requery_required=1 native_submission=0 generated_present=0\n",
    unsigned(f7ColorTicketPilot));

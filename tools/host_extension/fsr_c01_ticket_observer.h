@@ -16,6 +16,10 @@ struct TicketObserver {
  ldgf_asteria_v2::QueryConsumerFn queryConsumerFn{};
  ldgf_asteria_v2::QueryConsumerExactFn queryConsumerExactFn{};
  uint64_t registration{};
+ // The real Asteria Layer allows ONE provider registration per process.
+ // After an exact native V2 handoff, only Provider may unregister; this
+ // observer remains a read-only borrower of the same registration.
+ bool nativeProviderOwnsRegistration=false;
  bool attempted=false;
  const char* reason="unobserved";
 
@@ -143,7 +147,55 @@ struct TicketObserver {
   }
   out=observed;reason="consumer_observed";return true;
  }
+ // Export the actual loaded Layer's V2 function table without another
+ // Register call. Missing exports yield an intentionally incomplete table.
+ ldgf_asteria_v2::Functions nativeFunctions()const noexcept{
+  if(!module||!registration)return {};
+  return {
+   reinterpret_cast<ldgf_asteria_v2::RegisterFn>(
+     GetProcAddress(module,"AsteriaRegisterFrameInputProviderV1")),
+   unregisterProvider,queryTicket,
+   reinterpret_cast<ldgf_asteria_v2::SubmitFn>(
+     GetProcAddress(module,"AsteriaSubmitFrameInputsV2"))
+  };
+ }
+ // Transfer registration ownership only if the prospective Provider
+ // independently re-queries the SAME authoritative native Acquire.
+ // Do not fabricate a second native registration or lose the module pin.
+ bool attachNativeProvider(ldgf_asteria_v2::Provider& provider,
+                           const ldgf_asteria_v2::Ticket& exact)noexcept{
+  if(nativeProviderOwnsRegistration||!module||!registration||
+     !exact.registration||exact.registration!=registration||
+     !queryConsumerExactFn||!nativeFunctions().complete())
+   return false;
+  // An explicit exact-consumer query is required; device-only V1 is
+  // insufficient and may describe a DIFFERENT native swapchain.
+  ldgf_c03_consumer_family::Observation family{};
+  if(!queryConsumerExact(exact,family))return false;
+  if(!provider.adoptObservedRegistration(registration,exact.device,
+                                         exact.swapchain,exact))
+   return false;
+  nativeProviderOwnsRegistration=true;return true;
+ }
+ // Native Provider is sole unregister owner; never close its DLL while
+ // CPU retain callbacks or native GPU readers might still be executing.
+ bool closeWithNativeProvider(ldgf_asteria_v2::Provider& provider)noexcept{
+  if(!nativeProviderOwnsRegistration||!module||!registration||
+     provider.registration()!=registration)return false;
+  if(!provider.unregisterWhenSafe()){
+   reason="native_provider_pending_lease_or_gpu_reader";
+   return false;
+  }
+  registration=0;nativeProviderOwnsRegistration=false;
+  FreeLibrary(module);module=nullptr;
+  reason="native_provider_closed";
+  return true;
+ }
  void close() noexcept {
+  if(nativeProviderOwnsRegistration){
+   reason="native_provider_is_sole_unregister_owner";
+   return; // Critical: never unregister/FreeLibrary behind V2 callbacks.
+  }
   if(registration&&unregisterProvider(registration)==ldgf_asteria_v2::Ok){
    registration=0;FreeLibrary(module);module=nullptr;
   }
