@@ -5,6 +5,8 @@ on:
     paths:
       - 'tools/host_extension/fsr_asteria_source_copy.h'
       - 'tools/host_extension/fsr_asteria_source_handoff.h'
+      - 'tools/host_extension/fsr_c03_layer_ready_window.h'
+      - 'tests/semantic_fsr_c03_layer_ready_window_cases.cpp'
       - 'tools/host_extension/fsr_c03_queue_sharing_plan.h'
       - 'tools/host_extension/fsr_c03_consumer_family_gate.h'
       - 'tests/semantic_fsr_c03_queue_sharing_plan_cases.cpp'
@@ -43,6 +45,14 @@ jobs:
             tests/semantic_fsr_c03_queue_sharing_plan_cases.cpp \
             -o build/asteria-lease/queue-sharing-plan
           build/asteria-lease/queue-sharing-plan
+      - name: Fail closed on expired real Acquire and uncertified FFX V2 producer-ready window
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic \
+            tests/semantic_fsr_c03_layer_ready_window_cases.cpp \
+            -o build/asteria-lease/layer-ready-window
+          build/asteria-lease/layer-ready-window
+          echo 'LDGF_C03_LAYER_READY_WINDOW_PASS mock_pre_present_candidate_only=1 expired_after_present_refused=1 uncertified_world_ui_motion_refused=1 native_ffx_submit=0'
       - name: Validate exact-layout private Vulkan ownership and Asteria leases
         run: |
           set -euo pipefail
