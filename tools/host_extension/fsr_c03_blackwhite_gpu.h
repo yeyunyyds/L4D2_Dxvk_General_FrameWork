@@ -80,8 +80,11 @@ struct Source {
 };
 struct Output{
  VkImage premultipliedUi{},composite{},validMask{};
+ // Native V2 RGBA8 overlay, from the SAME exact FP16-quantized pixels.
+ VkImage premultipliedUiRgba8{};
  VkImageLayout layout=VK_IMAGE_LAYOUT_UNDEFINED;
  VkFormat uiFormat=VK_FORMAT_R16G16B16A16_SFLOAT;
+ VkFormat nativeUiFormat=VK_FORMAT_R8G8B8A8_UNORM;
  VkFormat compositeFormat=VK_FORMAT_R8G8B8A8_UNORM;
  VkFormat maskFormat=VK_FORMAT_R8_UNORM;
  std::uint32_t slot=UINT32_MAX,width=0,height=0,generation=0,epoch=0;
@@ -91,6 +94,8 @@ struct Output{
  bool generatedPresent=false;
  bool researchPreviewOnly=false,thirdInputIsOriginalPreHud=false;
  bool alphaAuthorized=false;
+ // Format+fence proof, not scene/HUD pixel semantic certification.
+ bool nativeUiQuantizedFromFp16=false;
 };
 enum class Result:std::uint8_t {Submitted,Backpressure,Invalid,Poisoned};
 inline void checked(VkResult r,const char* why){
@@ -99,7 +104,7 @@ inline void checked(VkResult r,const char* why){
 class Converter {
  struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};};
  struct Slot {
-  Image premultipliedUi{},composite{},validMask{};
+  Image premultipliedUi{},composite{},validMask{},nativeUiRgba8{};
   VkCommandBuffer command{};VkFence fence{};
   VkDescriptorSet set{};
   VkImageView blackView{},whiteView{},generatedView{};
@@ -184,16 +189,17 @@ class Converter {
     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
  }
  void configure(Slot& s){
-  const VkDescriptorImageInfo images[6]={
+  const VkDescriptorImageInfo images[7]={
    {sampler_,s.blackView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
    {sampler_,s.whiteView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
    {sampler_,s.generatedView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
    {VK_NULL_HANDLE,s.premultipliedUi.view,VK_IMAGE_LAYOUT_GENERAL},
    {VK_NULL_HANDLE,s.composite.view,VK_IMAGE_LAYOUT_GENERAL},
-   {VK_NULL_HANDLE,s.validMask.view,VK_IMAGE_LAYOUT_GENERAL}
+   {VK_NULL_HANDLE,s.validMask.view,VK_IMAGE_LAYOUT_GENERAL},
+   {VK_NULL_HANDLE,s.nativeUiRgba8.view,VK_IMAGE_LAYOUT_GENERAL}
   };
-  VkWriteDescriptorSet writes[6]{};
-  for(std::uint32_t i=0;i<6;++i){
+  VkWriteDescriptorSet writes[7]{};
+  for(std::uint32_t i=0;i<7;++i){
    writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
    writes[i].dstSet=s.set;writes[i].dstBinding=i;
    writes[i].descriptorCount=1;
@@ -202,7 +208,7 @@ class Converter {
      VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
    writes[i].pImageInfo=&images[i];
   }
-  v_.UpdateDescriptorSets(device_,6,writes,0,nullptr);
+  v_.UpdateDescriptorSets(device_,7,writes,0,nullptr);
  }
  void record(Slot& s,float spread,float tolerance,
              bool verifiedReplay){
@@ -210,7 +216,8 @@ class Converter {
   VkCommandBufferBeginInfo ci{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   ci.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   checked(v_.BeginCommandBuffer(s.command,&ci),"C03 cmd begin");
-  for(auto image:{s.premultipliedUi.image,s.composite.image,s.validMask.image})
+  for(auto image:{s.premultipliedUi.image,s.composite.image,
+                  s.validMask.image,s.nativeUiRgba8.image})
    outputTransition(s.command,image);
   v_.CmdBindPipeline(s.command,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_);
   v_.CmdBindDescriptorSets(s.command,VK_PIPELINE_BIND_POINT_COMPUTE,
@@ -221,9 +228,10 @@ class Converter {
   v_.CmdPushConstants(s.command,pipelineLayout_,VK_SHADER_STAGE_COMPUTE_BIT,
      0,sizeof(constants),&constants);
   v_.CmdDispatch(s.command,(width_+7u)/8u,(height_+7u)/8u,1u);
-  VkImageMemoryBarrier barriers[3]{};
-  VkImage images[]={s.premultipliedUi.image,s.composite.image,s.validMask.image};
-  for(std::uint32_t i=0;i<3;++i){
+  VkImageMemoryBarrier barriers[4]{};
+  VkImage images[]={s.premultipliedUi.image,s.composite.image,
+                    s.validMask.image,s.nativeUiRgba8.image};
+  for(std::uint32_t i=0;i<4;++i){
    auto& b=barriers[i];
    b.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
    b.image=images[i];b.oldLayout=b.newLayout=VK_IMAGE_LAYOUT_GENERAL;
@@ -233,7 +241,7 @@ class Converter {
    b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
   }
   v_.CmdPipelineBarrier(s.command,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,3,barriers);
+     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,4,barriers);
   checked(v_.EndCommandBuffer(s.command),"C03 cmd end");
  }
 public:
@@ -289,6 +297,7 @@ public:
    slot.premultipliedUi=create(VK_FORMAT_R16G16B16A16_SFLOAT);
    slot.composite=create(VK_FORMAT_R8G8B8A8_UNORM);
    slot.validMask=create(VK_FORMAT_R8_UNORM);
+   slot.nativeUiRgba8=create(VK_FORMAT_R8G8B8A8_UNORM);
   }
   VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
   sampler.magFilter=sampler.minFilter=VK_FILTER_NEAREST;
@@ -301,16 +310,17 @@ public:
   sm.codeSize=count*sizeof(std::uint32_t);sm.pCode=words;
   checked(v_.CreateShaderModule(device_,&sm,nullptr,&shader_),
           "C03 shader");
-  const VkDescriptorSetLayoutBinding binds[6]={
+  const VkDescriptorSetLayoutBinding binds[7]={
    {0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {2,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {3,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
-   {5,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}
+   {5,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
+   {6,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}
   };
   VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  dl.bindingCount=6;dl.pBindings=binds;
+  dl.bindingCount=7;dl.pBindings=binds;
   checked(v_.CreateDescriptorSetLayout(device_,&dl,nullptr,&layout_),
           "C03 descriptor layout");
   VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,16};
@@ -328,7 +338,7 @@ public:
       nullptr,&pipeline_),"C03 compute pipeline");
   VkDescriptorPoolSize sizes[]={
    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,Slots*3},
-   {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,Slots*3}
+   {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,Slots*4}
   };
   VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   pool.maxSets=Slots;pool.poolSizeCount=2;pool.pPoolSizes=sizes;
@@ -409,6 +419,8 @@ public:
    return false;
   const auto& s=slots_[index];
   out.premultipliedUi=s.premultipliedUi.image;
+  out.premultipliedUiRgba8=s.nativeUiRgba8.image;
+  out.nativeUiQuantizedFromFp16=true;
   out.composite=s.composite.image;out.validMask=s.validMask.image;out.layout=VK_IMAGE_LAYOUT_GENERAL;
   out.slot=index;out.width=width_;out.height=height_;
   out.generation=s.source.generation;out.epoch=s.source.epoch;
@@ -433,6 +445,7 @@ public:
   for(auto& s:slots_){
    dropSources(s);
    drop(s.premultipliedUi);drop(s.composite);drop(s.validMask);
+   drop(s.nativeUiRgba8);
    if(s.fence)v_.DestroyFence(device_,s.fence,nullptr);
    s={};
   }
