@@ -1,0 +1,141 @@
+name: C16 matched Bridge runtime and offline loader control
+on:
+  push:
+    branches: [research/ldgf-c16-matched-runtime]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  runtime:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: 84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee
+          path: adapter
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 708c5f598fd997d2c6939e704c19a94ff66d48da
+          path: loader-proof
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify locked adapter patch and shared HostExtension wire headers
+        run: python scripts/verify_ldgf_host_adapter.py --source adapter
+      - run: python -m pip install meson==1.3.2 ninja==1.11.1.1
+      - name: Download and verify official DXVK 2.6.1
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dxvk | Out-Null
+          curl.exe --fail --location --retry 3 --max-time 90 https://github.com/doitsujin/dxvk/releases/download/v2.6.1/dxvk-2.6.1.tar.gz --output dxvk/dxvk.tar.gz
+          if ($LASTEXITCODE) { throw 'DXVK download failed' }
+          if ((Get-FileHash dxvk/dxvk.tar.gz -Algorithm SHA256).Hash.ToLowerInvariant() -ne '7ee0bef415910c943d3bda47d9d6821b9c8ca7a74f1e9f6151707d268cf3ce7f') { throw 'Unexpected DXVK upstream archive' }
+          tar -xzf dxvk/dxvk.tar.gz -C dxvk
+          if ($LASTEXITCODE) { throw 'DXVK extraction failed' }
+      - name: Build custom Bridge x86 Client and x64 Host
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./adapter/scripts/build_bridge.ps1 -DxvkDll dxvk/dxvk-2.6.1/x64/d3d9.dll -Dxvk32Dll dxvk/dxvk-2.6.1/x32/d3d9.dll
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49280202812
+          name: LDGF-C16-MATCHED-DIAGNOSTIC-OVERLAY-NOT-STANDALONE
+          github-token: ${{ github.token }}
+          path: exact-overlay
+      - name: Join matched assets and verify provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHONPATH=scripts/c03-unified python - <<'PY'
+          from pathlib import Path
+          from package import write_zip
+          import hashlib, json, zipfile
+          def sha(data): return hashlib.sha256(data).hexdigest()
+          root = Path('adapter/dist/l4d2-bridge')
+          adapter_sha = '84784fada8eebb864a4a63d4cbc8df3e4a1dc2ee'
+          pair_sha = 'dae51fb199c28064dff6201b53b1d7939a0aee8f'
+          b = json.loads((root/'BUILD-INFO.json').read_bytes())
+          if b['source_commit'] != adapter_sha or b['kind'] != 'full':
+              raise ValueError('Wrong Bridge source or package kind')
+          files = {}
+          for name, digest in b['files'].items():
+              if not name.startswith('bin/'): raise ValueError('Unexpected Bridge member')
+              data = (root/name).read_bytes()
+              if sha(data) != digest: raise ValueError('Bridge hash mismatch: '+name)
+              files['payload/'+name] = data
+          for arch in ('x86','x64'):
+              dll = files[f'payload/bin/.l4d2bridge/d3d9vk_{arch}.dll']
+              up = Path('dxvk/dxvk-2.6.1', 'x32' if arch=='x86' else 'x64', 'd3d9.dll')
+              if dll != up.read_bytes(): raise ValueError('Wrong packaged DXVK '+arch)
+          bridge_cfg = (root/'bin/.l4d2bridge/bridge.conf').read_bytes()
+          if any(line.strip().lower().startswith(b'server.plugins') and b'true' in line.lower()
+                 for line in bridge_cfg.splitlines()):
+              raise ValueError('Default runtime must not load Host plugins')
+          files['payload/bin/.l4d2bridge/bridge.conf'] = bridge_cfg
+          for license in (root/'licenses').iterdir():
+              if license.is_file(): files['licenses/bridge/'+license.name] = license.read_bytes()
+          files['licenses/bridge/LICENSE'] = (root/'LICENSE').read_bytes()
+          with zipfile.ZipFile('exact-overlay/LDGF-C16-MATCHED-DIAGNOSTIC-OVERLAY.zip') as z:
+              m = json.loads(z.read('MANIFEST.json'))
+              if m['source_commit'] != pair_sha or m['pinned_bridge_adapter'] != adapter_sha or m['c16_default_enabled']:
+                  raise ValueError('Wrong C16 overlay identity')
+              for name, digest in m['bundled'].items():
+                  if name == 'README.txt':
+                      continue
+                  data = z.read(name)
+                  if sha(data) != digest or name in files: raise ValueError('Invalid overlay asset '+name)
+                  files['licenses/ldgf/LICENSE' if name=='LICENSE' else name] = data
+          meta = dict(schema=1, bridge_commit=adapter_sha, bridge_build_id=b['build_id'], overlay_commit=pair_sha,
+                      upstream_dxvk='2.6.1', official_dxvk_tar_sha256='7ee0bef415910c943d3bda47d9d6821b9c8ca7a74f1e9f6151707d268cf3ce7f',
+                      overlays_existing_l4n_loader=True, game_validated=False, capture_default_on=False, generated_present_proven=False)
+          files['README.txt'] = (
+              'LDGF C16 matched diagnostic runtime. Windows build/loader proof only.\n'
+              'Contains the pinned Bridge x86 Client/x64 Host, official DXVK, and matched F7/Host capture overlay.\n'
+              'Requires an existing compatible L4N loader for the F7 producer. No installer, game data or Asteria Layer.\n'
+              'Default is OFF. Do not overwrite a stable installation; a separate capture-only profile is included.\n'
+              'Do not activate native frame generation with this diagnostic runtime.\n'
+          ).encode()
+          meta['bundled'] = {name:sha(data) for name,data in sorted(files.items())}
+          files['MANIFEST.json'] = (json.dumps(meta, sort_keys=True, indent=2)+'\n').encode()
+          files['SHA256SUMS.txt'] = ''.join(f'{sha(data)}  {name}\n' for name,data in sorted(files.items())).encode()
+          write_zip(Path('dist/LDGF-C16-MATCHED-RUNTIME-RESEARCH.zip'), files)
+          Path('runtime-identity.txt').write_text(b['build_id'], encoding='ascii')
+          PY
+      - name: Verify actual x64 Host accepts the packaged extension and defaults off
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Expand-Archive dist/LDGF-C16-MATCHED-RUNTIME-RESEARCH.zip verified-archive
+          $base='verified-archive/payload/bin/.l4d2bridge'
+          $buildId=(Get-Content runtime-identity.txt -Raw).Trim()
+          if ($buildId -notmatch '^l4d2-[0-9a-z.\-]+\+[0-9a-f]{16}$') { throw 'Unexpected build identity' }
+          $src=(Get-Content loader-proof/tools/offline/c07/C07Process.cs -Raw).Replace('ldgf-c07-adapter',$buildId)
+          [IO.File]::WriteAllText((Join-Path $PWD 'C16Process.cs'),$src)
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /platform:x64 /out:C16Process.exe C16Process.cs
+          if ($LASTEXITCODE) { throw 'Native smoke harness build failed' }
+          foreach ($mode in 'enabled','disabled','missing') {
+            $root=New-Item -ItemType Directory -Path "smoke-$mode"
+            $plugins=New-Item -ItemType Directory -Path "$root/HostPlugins"
+            Copy-Item C16Process.exe,"$base/L4D2Bridge64.exe","$base/d3d9vk_x64.dll" $root
+            $cfg=if ($mode -eq 'disabled') {'server.plugins = False'} else {'server.plugins = True'}
+            Set-Content "$root/bridge.conf" $cfg -Encoding ascii
+            if ($mode -ne 'missing') { Copy-Item "$base/HostPlugins/LDBHostExtension.dll","$base/HostPlugins/hostplugin.ini" $plugins }
+            & "$root/C16Process.exe" $mode | Tee-Object -FilePath "$mode-loader-receipt.txt"
+            if ($LASTEXITCODE) { throw "Actual Host loader control failed: $mode" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C16-MATCHED-RUNTIME-RESEARCH
+          path: |
+            dist/LDGF-C16-MATCHED-RUNTIME-RESEARCH.zip
+            *-loader-receipt.txt
+          if-no-files-found: error
