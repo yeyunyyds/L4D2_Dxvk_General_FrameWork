@@ -35,6 +35,12 @@ Edit $hdr {
 VkBool32 VKAPI_CALL asteriaStageNativeProducerReadyWaitsFFX(
     VkSwapchainKHR swapchain, uint64_t exactFrameId,
     VkSemaphore graphicsReady, VkSemaphore interpolationReady);
+
+// Returns TRUE ONLY if the real SDK Present/Compose queue's native
+// timeline semaphore has reached the exact final source-read ordinal.
+// This is a GPU observation, not getLastPresentCountFFX CPU Present count.
+VkBool32 VKAPI_CALL asteriaNativePresenterGpuReadsCompleteFFX(
+    VkSwapchainKHR swapchain, uint64_t sourcePresentOrdinal);
 '@
  $s=ReplaceOnce $s $anchor $replacement "sdk public C symbol"
  $anchor="    uint64_t getLastPresentCount();"
@@ -45,6 +51,10 @@ VkBool32 VKAPI_CALL asteriaStageNativeProducerReadyWaitsFFX(
     bool armNativeProducerReadyWaits(uint64_t frameId,
                                      VkSemaphore graphicsReady,
                                      VkSemaphore interpolationReady);
+
+    // Nonblocking query against the actual SDK Presenter timeline. This
+    // must stay FALSE for a missing device, semaphore or unqueued ordinal.
+    bool nativePresenterGpuReadsComplete(uint64_t presentOrdinal);
 '@
  $s=ReplaceOnce $s $anchor $replacement "sdk frame-scoped arm"
  $anchor="    UINT64        currentFrameID = 0;"
@@ -68,6 +78,21 @@ Edit $src {
  param($s)
  $anchor="void FrameInterpolationSwapChainVK::dispatchInterpolationCommands("
  $prepend=@'
+bool FrameInterpolationSwapChainVK::nativePresenterGpuReadsComplete(
+    uint64_t presentOrdinal)
+{
+    if (!presentOrdinal) return false;
+    EnterCriticalSection(&criticalSection);
+    const VkDevice device = presentInfo.device;
+    const VkSemaphore done = presentInfo.presentSemaphore;
+    uint64_t gpuCompleted = 0;
+    const bool ready = device && done &&
+        vkGetSemaphoreCounterValue(device, done, &gpuCompleted) == VK_SUCCESS &&
+        gpuCompleted >= presentOrdinal;
+    LeaveCriticalSection(&criticalSection);
+    return ready;
+}
+
 bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
     uint64_t frameId, VkSemaphore graphicsReady, VkSemaphore interpolationReady)
 {
@@ -154,6 +179,15 @@ bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
  # The main pinned patch already extends the exported FFX helper region.
  $anchor="VkBool32 VKAPI_CALL waitForInterpolationCompletionFFX("
  $prepend=@'
+VkBool32 VKAPI_CALL asteriaNativePresenterGpuReadsCompleteFFX(
+    VkSwapchainKHR swapchain, uint64_t ordinal)
+{
+    auto *wrapper = static_cast<FrameInterpolationSwapChainVK *>(
+        asteria_vk::ProxyObject(VK_NULL_HANDLE, swapchain));
+    return wrapper && wrapper->nativePresenterGpuReadsComplete(ordinal)
+        ? VK_TRUE : VK_FALSE;
+}
+
 VkBool32 VKAPI_CALL asteriaStageNativeProducerReadyWaitsFFX(
     VkSwapchainKHR swapchain, uint64_t frameId,
     VkSemaphore graphicsReady, VkSemaphore interpolationReady)
