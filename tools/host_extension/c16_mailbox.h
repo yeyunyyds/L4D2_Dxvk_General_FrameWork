@@ -21,6 +21,8 @@ static_assert(sizeof(Row)==552 && sizeof(Page)==1136);
 inline Page* page=nullptr;
 inline bool enabled=false;
 inline unsigned presents=0;
+inline uint32_t armedDevice=0,armedGeneration=0,armedEpoch=0;
+inline uint64_t warmupSerial=0;
 inline constexpr unsigned kPresentAdmissionLimit=8;
 inline LONG claimed=0;
 inline uint32_t finalViewportUid=0;
@@ -43,14 +45,25 @@ inline void open(bool requested){
 }
 // The window bounds admission only. The one claimed group can still
 // reach its exact Present and publish asynchronously completed CPU bytes.
-inline void observePrimaryBeforePresent(){
- if(enabled&&presents<kPresentAdmissionLimit)++presents;
+inline bool armFromWarmup(uint32_t device,uint32_t gen,uint32_t epoch,uint64_t serial,
+                          bool exactPresent,bool finalCopyQueued){
+ // Use an existing F7/pre-HUD receipt; do not assert scene or HUD semantics.
+ if(!enabled||armedDevice||claimed||!device||!gen||!epoch||!serial||
+    !exactPresent||!finalCopyQueued)return false;
+ armedDevice=device;armedGeneration=gen;armedEpoch=epoch;warmupSerial=serial;
+ return true;
+}
+inline void observePrimaryBeforePresent(uint32_t device,uint32_t gen){
+ if(enabled&&armedDevice&&armedDevice==device&&armedGeneration==gen&&
+    presents<kPresentAdmissionLimit)++presents;
 }
 inline bool wantsFinalViewport(uint32_t device,uint32_t gen){
  return enabled&&page->serial&&!page->present&&page->device==device&&page->generation==gen;
 }
 inline bool reserve(uint32_t device,uint32_t gen,uint32_t epoch,uint64_t serial,uint32_t stage){
- if(!enabled||presents>=kPresentAdmissionLimit||page->serial||!device||!gen||!epoch||!serial||!stage)return false;
+ if(!enabled||!armedDevice||presents>=kPresentAdmissionLimit||page->serial||
+    armedDevice!=device||armedGeneration!=gen||armedEpoch!=epoch||
+    serial<=warmupSerial||!stage)return false;
  if(InterlockedCompareExchange(&claimed,1,0)!=0)return false;
  page->device=device;page->generation=gen;page->epoch=epoch;
  page->stageUid=stage;page->serial=serial;

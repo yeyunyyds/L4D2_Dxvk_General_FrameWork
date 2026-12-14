@@ -2338,7 +2338,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
       e->uid);
   }
 #endif
-  ldgf_c16::observePrimaryBeforePresent();
+  ldgf_c16::observePrimaryBeforePresent(s->id,s->generation);
   if(f7PreHudPilot&&s->f7PreHud){
    const bool finalCopied=f7SourceBefore&&
      s->f7PreHud->captureFinal(e->device,s->generation,e->uid);
@@ -3045,6 +3045,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
     const auto observed=s->f7PreHud->afterPresent(
         s->generation,e->uid,matches&&e->result==S_OK&&ordered);
     if(observed.serial){
+     if(f7AsyncGpuPilot&&f7DisplayResidualPilot&&!s->f7DisplayGpuDisabled&&
+        ldgf_c16::armFromWarmup(s->id,s->generation,observed.epoch,observed.serial,
+          matches&&e->result==S_OK&&ordered&&observed.originalPresentSucceeded&&
+          observed.presentUid==e->uid&&observed.beforePresentUid==e->uid,
+          observed.finalDisplayColorCopied))
+      std::fprintf(logFile,"LDGF_C16_WINDOW_ARM device=%u generation=%u epoch=%u after_serial=%llu present_uid=%u allowance=%u world_verified=0 ui_verified=0 generated_present=0\n",
+       s->id,s->generation,observed.epoch,static_cast<unsigned long long>(observed.serial),
+       e->uid,ldgf_c16::kPresentAdmissionLimit);
      ldgf_c03_prehud::Receipt older{},newer{};
      const bool pair=s->f7PreHud->pair(older,newer);
      const auto gpuCopy=s->f7PreHud->copyStatus();
