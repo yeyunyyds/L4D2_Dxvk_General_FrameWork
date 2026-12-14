@@ -130,7 +130,10 @@ int main(int argc,char** argv){
       VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
   Image valid(d,VK_FORMAT_R8_UNORM,
       VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+  Image nativeUi(d,VK_FORMAT_R8G8B8A8_UNORM,
+      VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
   Buffer alphaRead(d,Pixels*8),colorRead(d,Pixels*4),maskRead(d,Pixels);
+  Buffer nativeUiRead(d,Pixels*4);
   d.begin();
   for(size_t i=0;i<inputs.size();++i)
    inputs[i]->upload(*uploads[i],true,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
@@ -143,8 +146,8 @@ int main(int argc,char** argv){
   sci.addressModeU=sci.addressModeV=sci.addressModeW=
     VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
   vkcheck(vkCreateSampler(d.device,&sci,nullptr,&sampler),"alpha sampler");
-  VkDescriptorSetLayoutBinding binds[6]{};
-  for(std::uint32_t i=0;i<6;++i){
+  VkDescriptorSetLayoutBinding binds[7]{};
+  for(std::uint32_t i=0;i<7;++i){
    binds[i].binding=i;binds[i].descriptorCount=1;
    binds[i].descriptorType=i<3?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
                                   VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
@@ -152,7 +155,7 @@ int main(int argc,char** argv){
   }
   VkDescriptorSetLayout layout{};
   VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  li.bindingCount=6;li.pBindings=binds;
+  li.bindingCount=7;li.pBindings=binds;
   vkcheck(vkCreateDescriptorSetLayout(d.device,&li,nullptr,&layout),"alpha layout");
   VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT,0,16};
   VkPipelineLayout pipelineLayout{};
@@ -169,7 +172,7 @@ int main(int argc,char** argv){
   vkcheck(vkCreateComputePipelines(d.device,VK_NULL_HANDLE,1,&cp,nullptr,&pipeline),"alpha pipeline");
   VkDescriptorPoolSize sizes[2]{
     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,3},
-    {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,3}};
+    {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,4}};
   VkDescriptorPool descriptorPool{};
   VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   dpi.maxSets=1;dpi.poolSizeCount=2;dpi.pPoolSizes=sizes;
@@ -179,14 +182,15 @@ int main(int argc,char** argv){
   ai.descriptorPool=descriptorPool;ai.descriptorSetCount=1;
   ai.pSetLayouts=&layout;
   vkcheck(vkAllocateDescriptorSets(d.device,&ai,&descriptor),"alpha descriptor alloc");
-  VkDescriptorImageInfo resources[6]{};
+  VkDescriptorImageInfo resources[7]{};
   for(std::uint32_t i=0;i<3;++i)
    resources[i]={sampler,inputs[i]->view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   resources[3]={VK_NULL_HANDLE,alpha.view,VK_IMAGE_LAYOUT_GENERAL};
   resources[4]={VK_NULL_HANDLE,composite.view,VK_IMAGE_LAYOUT_GENERAL};
   resources[5]={VK_NULL_HANDLE,valid.view,VK_IMAGE_LAYOUT_GENERAL};
-  VkWriteDescriptorSet writes[6]{};
-  for(std::uint32_t i=0;i<6;++i){
+  resources[6]={VK_NULL_HANDLE,nativeUi.view,VK_IMAGE_LAYOUT_GENERAL};
+  VkWriteDescriptorSet writes[7]{};
+  for(std::uint32_t i=0;i<7;++i){
    writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
    writes[i].dstSet=descriptor;writes[i].dstBinding=i;
    writes[i].descriptorCount=1;
@@ -194,11 +198,12 @@ int main(int argc,char** argv){
                                  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
    writes[i].pImageInfo=&resources[i];
   }
-  vkUpdateDescriptorSets(d.device,6,writes,0,nullptr);
+  vkUpdateDescriptorSets(d.device,7,writes,0,nullptr);
   std::uint32_t alphaChecks=0,compositeChecks=0,invalidChecks=0;
+  std::uint64_t fp16Rgba8Verified=0;
   for(std::uint32_t round=0;round<2;++round){
    d.begin();
-   for(auto* output:{&alpha,&composite,&valid})
+   for(auto* output:{&alpha,&composite,&valid,&nativeUi})
     transition(d.cmd,output->image,
      round?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
      VK_IMAGE_LAYOUT_GENERAL,
@@ -216,10 +221,12 @@ int main(int argc,char** argv){
    readImage(d.cmd,alpha.image,alphaRead);
    readImage(d.cmd,composite.image,colorRead);
    readImage(d.cmd,valid.image,maskRead);
+   readImage(d.cmd,nativeUi.image,nativeUiRead);
    d.submit(); // Fixture only. No game Present or Host CPU blocking.
    const auto* col=static_cast<const std::uint8_t*>(colorRead.mapped);
    const auto* mask=static_cast<const std::uint8_t*>(maskRead.mapped);
    const auto* rgba16=static_cast<const std::uint16_t*>(alphaRead.mapped);
+   const auto* rgba8=static_cast<const std::uint8_t*>(nativeUiRead.mapped);
    for(size_t k=0;k<Pixels;++k){
     const bool intentionallyBad=k==(10u*W+10u);
     const bool validPixel=round==0&&!intentionallyBad;
@@ -231,6 +238,15 @@ int main(int argc,char** argv){
        std::fabs(float(col[k*4+1])/255.f-e.g)>.016f||
        std::fabs(float(col[k*4+2])/255.f-e.b)>.016f)
      throw std::runtime_error("GPU alpha composite mismatch");
+    // Compare independent native RGBA8 GPU output to physically stored
+    // FP16 pixels after Vulkan's rgba16f storage conversion.
+    for(size_t channel=0;channel<4;++channel){
+     const auto expected=to8(half(rgba16[k*4+channel]));
+     const auto actual=rgba8[k*4+channel];
+     if(std::abs(int(actual)-int(expected))>1)
+      throw std::runtime_error("native RGBA8 not quantized from stored FP16");
+     ++fp16Rgba8Verified;
+    }
     const float actualAlpha=half(rgba16[k*4+3]);
     if(!validPixel){
      if(actualAlpha!=0.f)
@@ -249,7 +265,8 @@ int main(int argc,char** argv){
    }
   }
   if(validationErrors.load()!=0||alphaChecks!=frames.predictedValid||
-     compositeChecks!=Pixels*2||invalidChecks!=Pixels+1)
+     compositeChecks!=Pixels*2||invalidChecks!=Pixels+1||
+      fp16Rgba8Verified!=Pixels*2*4)
    throw std::runtime_error("C03 alpha test counts/validation failed");
   vkDestroyPipeline(d.device,pipeline,nullptr);
   vkDestroyPipelineLayout(d.device,pipelineLayout,nullptr);
@@ -261,6 +278,8 @@ int main(int argc,char** argv){
       <<" gpu_dispatches=2 valid_alpha_pixels="<<alphaChecks
       <<" composition_pixels="<<compositeChecks
       <<" fail_closed_pixels="<<invalidChecks
+      <<" native_rgba8_fp16_channel_checks="<<fp16Rgba8Verified
+      <<" fp16_quantization_verified=1"
       <<" translucent_overlap=1 independent_ui_alpha_provenance_required=1"
       <<" no_generated_present=1 validation_errors=0\n";
   return 0;

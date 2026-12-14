@@ -12,6 +12,10 @@ layout(binding=2) uniform sampler2D generatedScene;
 layout(rgba16f,binding=3) uniform writeonly image2D premulUiOut;
 layout(rgba8,binding=4) uniform writeonly image2D compositeOut;
 layout(r8,binding=5) uniform writeonly image2D validMaskOut;
+// Independent RGBA8 UNORM overlay for the native Asteria V2 ABI.
+// Quantize to FP16 *first* so this source is equivalent to the actual
+// rgba16f premultiplied UI output, not a different float32 blend.
+layout(rgba8,binding=6) uniform writeonly image2D nativePremulUiRgba8Out;
 layout(push_constant) uniform Params{
  float maxChannelSpread;
  float invalidTransmissionTolerance;
@@ -47,7 +51,14 @@ void main(){
  vec3 composited=valid?
      clamp(premul+generated.rgb*(1.0-alpha),0.0,1.0):
      generated.rgb;
- imageStore(premulUiOut,q,vec4(premul,alpha));
+ vec4 p16=vec4(premul,alpha);
+ // Match the FP16 representation written to premulUiOut before
+ // normalizing to RGBA8. pack/unpack is round-to-nearest-even FP16.
+ // No sRGB decode/encode: explicit UNORM linear numbers only.
+ vec2 p16rg=unpackHalf2x16(packHalf2x16(p16.rg));
+ vec2 p16ba=unpackHalf2x16(packHalf2x16(p16.ba));
+ imageStore(premulUiOut,q,p16);
+ imageStore(nativePremulUiRgba8Out,q,clamp(vec4(p16rg,p16ba),0.0,1.0));
  imageStore(compositeOut,q,vec4(composited,generated.a));
  imageStore(validMaskOut,q,vec4(float(valid),0.0,0.0,1.0));
 }
