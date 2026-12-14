@@ -321,6 +321,14 @@ int main(){
   VkSubmitInfo dedicatedSubmit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   dedicatedSubmit.commandBufferCount=1;
   dedicatedSubmit.pCommandBuffers=&d.cmd;
+  const VkSemaphore dedicatedReady[]{
+   ownedFenceClone.nativeGraphicsReady(),
+   ownedFenceClone.nativeInterpolationReady()};
+  if(!dedicatedReady[0]||!dedicatedReady[1]||
+     dedicatedReady[0]==dedicatedReady[1])
+   throw std::runtime_error("real producer ready binary semaphores missing");
+  dedicatedSubmit.signalSemaphoreCount=2;
+  dedicatedSubmit.pSignalSemaphores=dedicatedReady;
   vkcheck(vkQueueSubmit(d.queue,1,&dedicatedSubmit,ownedFence),
           "Asteria dedicated fence source copy submit");
   vkcheck(vkWaitForFences(d.device,1,&ownedFence,VK_TRUE,5000000000ULL),
@@ -365,6 +373,13 @@ int main(){
    vkcheck(vkEndCommandBuffer(d.cmd),"concurrent-family end commands");
    VkSubmitInfo crossSubmit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    crossSubmit.commandBufferCount=1;crossSubmit.pCommandBuffers=&d.cmd;
+   const VkSemaphore crossReady[]{
+     ownerCross.nativeGraphicsReady(),
+     ownerCross.nativeInterpolationReady()};
+   if(!crossReady[0]||!crossReady[1]||crossReady[0]==crossReady[1])
+    throw std::runtime_error("cross-family producer-ready semaphore handles missing");
+   crossSubmit.signalSemaphoreCount=2;
+   crossSubmit.pSignalSemaphores=crossReady;
    vkcheck(vkQueueSubmit(d.queue,1,&crossSubmit,crossFence),
            "concurrent-family VkQueueSubmit");
    vkcheck(vkWaitForFences(d.device,1,&crossFence,VK_TRUE,5000000000ULL),
@@ -384,6 +399,7 @@ int main(){
     <<" native_provider_mock_submit_and_release=1 final_gpu_read_fenced=1 wrong_lease_rejected=1"
     <<" native_copy_fence_verified=1"
     <<" owned_clone_fence_lifetime_verified=1"
+    <<" actual_clone_producer_ready_binary_signals=2"
     <<" pre_signaled_false_fence_rejected=1"
     <<" native_concurrent_family_copy_tested="<<unsigned(eligibleOther!=UINT32_MAX)
     <<" validation_errors=0 generated_present=0\n";
