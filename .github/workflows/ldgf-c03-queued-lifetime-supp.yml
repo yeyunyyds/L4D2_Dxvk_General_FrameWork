@@ -6,6 +6,7 @@ on:
       - 'tools/host_extension/fsr_asteria_source_copy.h'
       - 'tools/host_extension/fsr_f7_stream_converter.h'
       - 'tools/fsr_f7_stream_converter_vulkan_smoke.cpp'
+      - 'tools/fsr_asteria_source_copy_vulkan_smoke.cpp'
       - 'tools/host_extension/fsr_asteria_v2_provider.h'
       - 'tests/semantic_fsr_c03_layer_callback_cases.cpp'
       - '.github/workflows/ldgf-fsr3-asteria-source-lease.yml'
