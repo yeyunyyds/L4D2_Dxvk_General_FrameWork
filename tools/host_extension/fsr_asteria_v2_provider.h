@@ -190,6 +190,41 @@ public:
  // handshake failed or changed Acquire. There is no native undo API;
  // prevent any further source submission or unregister on this session.
  void quarantineNativeHandshake()noexcept{poisoned_=true;}
+ // ATTACH to an ALREADY-REGISTERED native Layer singleton owned by
+ // TicketObserver. Never issue a second native Register call: the pinned
+ // Asteria implementation intentionally refuses it as BUSY. The caller
+ // MUST hand off sole unregister ownership only after a fresh exact
+ // swapchain+Acquire requery succeeds here.
+ bool adoptObservedRegistration(uint64_t existing,uint64_t device,
+                                uint64_t swapchain,
+                                const Ticket& observed)noexcept{
+  if(!api_.complete()||registration_||poisoned_||!existing||
+     !device||!swapchain)return false;
+  ldgf_live_handoff::NativeTicket validated{};
+  if(!validateTicket(observed,existing,device,swapchain,
+       observed.generation,observed.frame,
+       observed.width,observed.height,validated))
+   return false;
+  Ticket actual{};
+  if(api_.queryTicket(existing,device,swapchain,&actual)!=Ok)
+   return false;
+  // Avoid trusting a merely plausible observed registration: the
+  // exact native Layer Acquire, including image index and acquireId,
+  // must still match the independently observed ticket.
+  if(actual.size!=observed.size||actual.version!=observed.version||
+     actual.registration!=observed.registration||
+     actual.device!=observed.device||
+     actual.swapchain!=observed.swapchain||
+     actual.generation!=observed.generation||
+     actual.frame!=observed.frame||
+     actual.width!=observed.width||actual.height!=observed.height||
+     actual.imageIndex!=observed.imageIndex||
+     actual.acquireId!=observed.acquireId||
+     actual.reserved!=observed.reserved)
+    return false;
+  registration_=existing;device_=device;swapchain_=swapchain;
+  return true;
+ }
  bool registerProvider(uint64_t device,uint64_t swapchain)noexcept {
   if(!api_.complete()||registration_||poisoned_||!device||!swapchain)
    return false;
