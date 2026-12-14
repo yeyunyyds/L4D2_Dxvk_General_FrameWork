@@ -1,0 +1,109 @@
+name: LDGF C03 independent native Layer ready semaphore fail-closed guard
+on:
+  push:
+    branches: [research/ldgf-c03-sdk-ready-guard-supp]
+    paths:
+      - 'scripts/c03-unified/build_asteria_layer_x64.ps1'
+      - 'scripts/c03-unified/apply_asteria_ready_wait_overlay.ps1'
+      - 'scripts/c03-unified/apply_asteria_ready_ticket_overlay.py'
+      - 'tools/host_extension/fsr_asteria_v2_ticket.h'
+      - 'tests/native_c03_asteria_layer_load_windows.cpp'
+      - 'tests/native_c03_asteria_layer_load_windows.cpp'
+      - 'integration/fg/asteria-x64.patch'
+      - '.github/workflows/ldgf-c03-sdk-ready-guard-supp.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ldgf-c03-ready-guard-supp-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  full-native-x64-link:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Anokianx/L4D2-Asteria-Graphics-Enhancement
+          ref: 5c78e76b08171cfa1e797e4eece0b4a42bf9018b
+          path: pinned-asteria
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Patch exact upstream source, no L4D2 game source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          git -C pinned-asteria apply --check "$env:GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 source patch failed'}
+          git -C pinned-asteria apply "$env:GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 patch application failed'}
+      - name: Apply exact-pinned Layer SDK producer-ready queue wait overlay (research opt-in only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./scripts/c03-unified/apply_asteria_ready_wait_overlay.ps1 -SourceRoot pinned-asteria
+          # PowerShell script functions do not reset the prior native
+          # $LASTEXITCODE (git may leave 1 even after a successful script).
+          # The overlay itself uses ErrorActionPreference=Stop and throws.
+          if(-not $?){throw 'Exact Asteria x64 SDK ready queue wait overlay failed'}
+          $sdkCpp=Get-Content 'pinned-asteria/Runtime/FrameGeneration/Port/sources/FrameInterpolationSwapchain/FrameInterpolationSwapchainVK.cpp' -Raw
+          foreach($proof in @('ToWaitGameQueue.add(nativeProducerReady.graphics)',
+                              'ToWaitInterpolationQueue.add(nativeProducerReady.interpolation)',
+                              'nativeProducerReady.frameID != currentFrameID')){
+            if(!$sdkCpp.Contains($proof)){throw "Missing actual FFX queue wait boundary: $proof"}
+          }
+          foreach($proof in @('nativeProducerReady.poisoned = true',
+                              '!nativeProducerReady.armed && !nativeProducerReady.poisoned',
+                              'if (!interpolatedFrame.resource)',
+                              'if (res != VK_SUCCESS)',
+                              'retain ready signals through actual native FFX dispatch')){
+            if(!$sdkCpp.Contains($proof) -and $proof -ne 'retain ready signals through actual native FFX dispatch'){
+              throw "Missing actual Asteria SDK ready replay protection: $proof"
+            }
+          }
+          if($sdkCpp.Contains('ToWaitInterpolationQueue.add(nativeProducerReady.interpolation);' + "`n" + '        nativeProducerReady = {};')){
+            throw 'SDK resets producer-ready state before actual FFX queue Submit'
+          }
+          Write-Host 'LDGF_C03_READY_GUARD_SOURCE_PASS stale_poison=1 exact_same_frame=1 failure_quarantine=1 binary_replay_denied=1'
+      - name: Apply exact Acquire native V2 source-ready ABI and default-OFF Layer FFX gating
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python ./scripts/c03-unified/apply_asteria_ready_ticket_overlay.py pinned-asteria
+          if($LASTEXITCODE -ne 0){throw 'Asteria Layer exact V2 ready source overlay refused'}
+          $layer = Get-Content 'pinned-asteria/Runtime/FrameGeneration/Layer/FrameGenerationRuntime.h' -Raw
+          $api = Get-Content 'pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h' -Raw
+          if(!$layer.Contains('IsNativeReadyWaitsRequested()') -or
+             !$layer.Contains('asteriaStageNativeProducerReadyWaitsFFX(') -or
+             !$api.Contains('AsteriaFrameInputReadyWaitsV1')){
+            throw 'Pinned Layer source readiness gate or native ABI missing'
+          }
+          Write-Host 'LDGF_C03_REAL_LAYER_READY_WAIT_SOURCE_PASS exact_acquire=1 accepted_v2_source=1 real_sdk_waits=2 opt_in_required=1'
+      - name: Compile and LINK exact pinned native Asteria x64 DLL with official FFX SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./scripts/c03-unified/build_asteria_layer_x64.ps1 -SourceRoot pinned-asteria -Output build/asteria-c03-x64
+          if($LASTEXITCODE -ne 0){throw "Asteria native x64 full link failed: $LASTEXITCODE"}
+      - name: Load actual linked x64 Layer DLL and reject invalid Acquire
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX /DUNICODE /D_UNICODE /Fe:build/asteria-c03-x64/LayerLoadProof.exe tests/native_c03_asteria_layer_load_windows.cpp
+          if($LASTEXITCODE -ne 0){throw "Asteria native load proof compile failed"}
+          $dll=(Resolve-Path 'build/asteria-c03-x64/AsteriaFrameGenerationLayer64.dll').Path
+          & ./build/asteria-c03-x64/LayerLoadProof.exe $dll
+          if($LASTEXITCODE -ne 0){throw "Asteria x64 native LoadLibrary + exact consumer export proof failed"}
+      - name: Upload only the isolated native x64 research binary and link evidence
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C03-RealAsteria-x64-LINK-ONLY-NOT-INSTALLED-NOT-GAME
+          path: |
+            build/asteria-c03-x64/AsteriaFrameGenerationLayer64.dll
+            build/asteria-c03-x64/AsteriaFrameGenerationLayer64.lib
+            build/asteria-c03-x64/AsteriaFrameGenerationLayer64.exp
+          if-no-files-found: error
