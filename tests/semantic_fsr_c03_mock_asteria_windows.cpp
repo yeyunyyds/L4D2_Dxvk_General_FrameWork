@@ -120,8 +120,44 @@ int main(){
  assert(observer.queryExact(Device,again));
  assert(again.acquireId==9001&&again.frame==81);
  assert(submits()==0);
+ // The pinned real Asteria implementation only permits ONE provider
+ // registration. The same DLL mock enforces that singleton: a separate
+ // V2 Provider::registerProvider must fail as BUSY.
+ auto functions=observer.nativeFunctions();
+ assert(functions.complete());
+ ldgf_asteria_v2::Provider shared(functions);
+ assert(!shared.registerProvider(Device,acquired.swapchain));
+ assert(!shared.registration());
+ auto staleForHandoff=again;
+ ++staleForHandoff.acquireId;
+ assert(!observer.attachNativeProvider(shared,staleForHandoff));
+ assert(!shared.registration()&&!observer.nativeProviderOwnsRegistration);
+ assert(observer.attachNativeProvider(shared,again));
+ assert(shared.registration()==observer.registration);
+ assert(observer.nativeProviderOwnsRegistration);
+ assert(!observer.attachNativeProvider(shared,again));
+ Ticket sameNative{};
+ assert(shared.query(again.generation,again.frame,
+                     again.width,again.height,sameNative));
+ assert(ldgf_c03_exact_ticket::equalIdentity(again,sameNative));
+ // Even though the V2 submit export EXISTS in the linked mock, an
+ // uncertified world/HUD/motion proof must not cross the native ABI.
+ ldgf_asteria_v2::CallbackLease noProofOwner{};
+ ldgf_asteria_v2::Submission noProof{};
+ noProof.ticket=again;
+ assert(!shared.submit(noProof,noProofOwner,ldgf_asteria_v2::SourceProof{}));
+ assert(submits()==0);
+ // Existing Observer.close() is no longer allowed to unregister the
+ // native singleton behind V2 callback/GPU owners.
  observer.close();
- assert(observer.registration==0&&unregisters()==1);
+ assert(observer.registration==715&&unregisters()==0);
+ assert(std::strcmp(observer.reason,
+    "native_provider_is_sole_unregister_owner")==0);
+ ldgf_asteria_v2::Provider stranger(functions);
+ assert(!observer.closeWithNativeProvider(stranger));
+ assert(observer.closeWithNativeProvider(shared));
+ assert(observer.registration==0&&!observer.nativeProviderOwnsRegistration);
+ assert(shared.registration()==0&&unregisters()==1);
  // A previous refused observer never retries an ambiguous registration.
  assert(!competing.queryExact(Device,other));
  ldgf_c01::TicketObserver fresh{};
