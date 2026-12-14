@@ -643,7 +643,9 @@ void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
       out.thirdInputIsOriginalPreHud&&!out.alphaAuthorized&&
       !out.gameDrawsVerified&&!out.nativeLayerSubmitted&&
       !out.generatedPresent&&out.validMask&&out.premultipliedUi&&
-      out.composite;
+      out.composite&&out.premultipliedUiRgba8&&
+      out.nativeUiQuantizedFromFp16&&
+      out.nativeUiFormat==VK_FORMAT_R8G8B8A8_UNORM;
   const bool retired=checked&&
       s.f7ShadowAlphaGpu->retire(item.alphaSlot,item.alphaSource);
   const bool released=retired&&
@@ -663,7 +665,7 @@ void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
   item={};
   if(serial<=8u||serial%128u==0u)
    std::fprintf(logFile,
-      "LDGF_C03_ALPHA_JOIN_GPU_RETIRED schema=1 generation=%u serial=%llu real_shadow_gpu_copy=1 independent_prehud_gpu_copy=1 compute_fence=1 source_leases_released=1 alpha_proven_zero=1 original_scene_only=1 sdk_dispatch=0 generated_present=0\n",
+      "LDGF_C03_ALPHA_JOIN_GPU_RETIRED schema=1 generation=%u serial=%llu real_shadow_gpu_copy=1 independent_prehud_gpu_copy=1 compute_fence=1 source_leases_released=1 fp16_to_rgba8_same_dispatch=1 rgba8_ui_fenced=1 alpha_proven_zero=1 original_scene_only=1 sdk_dispatch=0 generated_present=0\n",
       generation,static_cast<unsigned long long>(serial));
  }
  // If no matching pre-HUD scene was captured, fall back to the proven
