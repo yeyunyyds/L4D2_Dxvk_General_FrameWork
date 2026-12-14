@@ -7,6 +7,10 @@ on:
       - 'scripts/c03-unified/apply_asteria_ready_wait_overlay.ps1'
       - 'scripts/c03-unified/apply_asteria_ready_ticket_overlay.py'
       - 'tools/host_extension/fsr_asteria_v2_ticket.h'
+      - 'tools/host_extension/fsr_asteria_v2_provider.h'
+      - 'tools/host_extension/fsr_asteria_source_handoff.h'
+      - 'tools/fsr_f7_stream_converter_vulkan_smoke.cpp'
+      - 'tests/semantic_fsr_c03_layer_callback_cases.cpp'
       - 'tests/native_c03_asteria_layer_load_windows.cpp'
       - 'tests/native_c03_asteria_layer_load_windows.cpp'
       - 'integration/fg/asteria-x64.patch'
@@ -18,6 +22,19 @@ concurrency:
   group: ldgf-c03-ready-guard-supp-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  real-vulkan-lifetime-and-callback-guards:
+    uses: ./.github/workflows/ldgf-fsr3-asteria-source-lease.yml
+  strict-queued-callback-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and execute default-OFF source proof and callback ownership gate
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread tests/semantic_fsr_c03_layer_callback_cases.cpp -o /tmp/ldgf-queued-retire
+          /tmp/ldgf-queued-retire
+          echo 'LDGF_C03_CALLBACK_FENCE_PRIVATE_PASS direct_early_unregister=0 actual_vk_fence_required=1'
   full-native-x64-link:
     runs-on: windows-2022
     timeout-minutes: 40
@@ -97,6 +114,14 @@ jobs:
           $dll=(Resolve-Path 'build/asteria-c03-x64/AsteriaFrameGenerationLayer64.dll').Path
           & ./build/asteria-c03-x64/LayerLoadProof.exe $dll
           if($LASTEXITCODE -ne 0){throw "Asteria x64 native LoadLibrary + exact consumer export proof failed"}
+      - name: Compile exact Host-side native lifetime interface ABI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX "/Ipinned-asteria/Runtime/FrameGeneration/Port/Research/vulkan-headers-v1.3.250/include" /Fe:build/asteria-c03-x64/HostLifetimeProof.exe tests/native_c03_ready_transaction_compile_windows.cpp
+          if($LASTEXITCODE -ne 0){throw 'Host native Layer lifetime interface x64 compile failed'}
+          & ./build/asteria-c03-x64/HostLifetimeProof.exe
+          if($LASTEXITCODE -ne 0){throw 'Host native Layer lifetime default-OFF rejection failed'}
       - name: Upload only the isolated native x64 research binary and link evidence
         if: success()
         uses: actions/upload-artifact@v4
