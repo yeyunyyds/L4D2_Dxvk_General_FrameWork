@@ -1,0 +1,55 @@
+name: LDGF C03 GPU same-dispatch FP16 quantized native RGBA8 premul UI
+on:
+  push:
+    branches: [research/ldgf-c03-native-premul-ui-rgba8-gpu-supp]
+    paths:
+      - 'shaders/fsr_c03_dual_background_alpha.comp'
+      - 'tools/host_extension/fsr_c03_blackwhite_gpu.h'
+      - 'tools/fsr_c03_blackwhite_alpha_vulkan_smoke.cpp'
+      - 'tools/fsr_c03_blackwhite_native_vulkan_smoke.cpp'
+      - '.github/workflows/ldgf-c03-native-premul-rgba8-gpu-supp.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ldgf-c03-rgba8-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-vulkan-rgba8-lavapipe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install actual Vulkan driver, GLSL/SPIR-V validator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools spirv-tools
+      - name: Compile and validate ACTUAL seven-binding alpha GPU SPIR-V
+        run: |
+          set -euo pipefail
+          mkdir -p build/c03-native-rgba8
+          glslangValidator -V -S comp shaders/fsr_c03_dual_background_alpha.comp -o build/c03-native-rgba8/alpha.spv
+          spirv-val build/c03-native-rgba8/alpha.spv
+      - name: Actual GPU dual FP16 and RGBA8 pixel quantization readback, overlapping UI
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -Wno-missing-field-initializers -Itools \
+            tools/fsr_c03_blackwhite_alpha_vulkan_smoke.cpp -lvulkan -o build/c03-native-rgba8/alpha-readback
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          timeout 100s build/c03-native-rgba8/alpha-readback build/c03-native-rgba8/alpha.spv | tee build/c03-native-rgba8/pixels.log
+          grep -q 'LDGF_C03_BLACK_WHITE_ALPHA_GPU_PASS' build/c03-native-rgba8/pixels.log
+          grep -q 'fp16_quantization_verified=1' build/c03-native-rgba8/pixels.log
+          grep -q 'no_generated_present=1 validation_errors=0' build/c03-native-rgba8/pixels.log
+      - name: Real native Vulkan Converter 3 slots, single-fence RGBA8 ownership and refusal
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -Wno-missing-field-initializers -Itools \
+            tools/fsr_c03_blackwhite_native_vulkan_smoke.cpp -lvulkan -o build/c03-native-rgba8/alpha-slots
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          export VK_DRIVER_FILES="$icd"
+          timeout 100s build/c03-native-rgba8/alpha-slots build/c03-native-rgba8/alpha.spv | tee build/c03-native-rgba8/slots.log
+          grep -q 'LDGF_C03_ALPHA_NATIVE_CONVERTER_PASS' build/c03-native-rgba8/slots.log
+          grep -q 'native_rgba8_slots_fenced=9 rgba8_invalid_ui_zero=1' build/c03-native-rgba8/slots.log
+          grep -q 'no_generated_present=1 validation_errors=0' build/c03-native-rgba8/slots.log
