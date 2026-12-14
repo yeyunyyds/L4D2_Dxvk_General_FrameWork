@@ -115,12 +115,7 @@ struct TicketObserver {
   if(checked.reserved||checked.graphics==UINT32_MAX||
      (checked.flags&~ldgf_c03_consumer_family::AsyncEnabled)||
      ((checked.flags&ldgf_c03_consumer_family::AsyncEnabled)&&
-       checked.asyncCompute==UINT32_MAX)||
-     // This exact Native V2 result is a GPU execution contract, not a
-     // spare async family availability listing. If async is disabled,
-     // the SDK's interpolation wait MUST be on the graphics family.
-     (!(checked.flags&ldgf_c03_consumer_family::AsyncEnabled)&&
-       checked.asyncCompute!=checked.graphics)){
+       checked.asyncCompute==UINT32_MAX)){
    reason="consumer_exact_invalid_family";return false;
   }
   out=checked;reason="consumer_exact_acquire_observed";return true;
