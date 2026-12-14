@@ -46,6 +46,7 @@
 #include "fsr_f7_stream_converter_host.h"
 #include "fsr_c01_ticket_observer.h"
 #include "fsr_c03_layer_ready_window.h"
+#include "fsr_c03_native_ready_transaction.h"
 #include "fsr_c03_queue_sharing_plan.h"
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
@@ -2568,6 +2569,60 @@ void WINAPI onEvent(const ldb_host::Event* e){
             !depth||!motion||depth==motion||
             !graphics||!interpolation||graphics==interpolation)
           s->f7StreamDisabled=true;
+         // Native V2 PRE-SUBMIT gate in the actual Host BeforePresent.
+         // All GPU handles and exact Layer Acquire are independently
+         // observed. Missing game-world, tone-map, HUD and dynamic
+         // motion/camera evidence MUST remain FALSE. NO native Submit.
+         if(!s->f7StreamDisabled&&f7NativeV2SessionPilot&&
+            s->f7NativeV2Provider){
+          ldgf_asteria_v2::Ticket fresh{};
+          const bool same=s->f7NativeV2Provider->query(
+               ticket.generation,ticket.frame,ticket.width,
+               ticket.height,fresh)&&
+            ldgf_c03_exact_ticket::equalIdentity(fresh,ticket);
+          ldgf_c03_layer_ready_window::Input w{};
+          w.generation=current.generation;w.epoch=current.sourceEpoch;
+          w.serial=current.serial;w.sourceStageUid=current.stageUid;
+          w.beforePresentUid=e->uid;
+          w.observedLayerGeneration=ticket.generation<=UINT32_MAX?
+             static_cast<uint32_t>(ticket.generation):0u;
+          w.currentBeforePresentActive=s->before&&s->lastBefore==e->uid;
+          w.originalPresentReturned=current.presentConfirmed;
+          w.exactLayerV2Observed=current.exactTicketRequeried&&
+             current.exactConsumerQueueObserved&&same;
+          w.actualPrivateCopyQueued=queued;
+          w.captured=ticket;w.live=fresh;w.sharing=plan;
+          w.graphicsReadySemaphore=
+            ldgf_c03_native_ready::nativeHandle(graphics);
+          w.interpolationReadySemaphore=
+            ldgf_c03_native_ready::nativeHandle(interpolation);
+          auto& proof=w.proof;
+          proof.producerGpuQueuedOnExactQueue=queued;
+          proof.producerReadySignalsSubmitted=queued;
+          proof.nativeReadyWaitsSupported=
+            s->ticketObserver.module&&
+            GetProcAddress(s->ticketObserver.module,
+                           "AsteriaArmFrameInputReadyV1");
+          proof.graphicsReadySemaphore=w.graphicsReadySemaphore;
+          proof.interpolationReadySemaphore=w.interpolationReadySemaphore;
+          proof.queueOwnershipResolved=plan.valid();
+          proof.nativeAcquireAuthenticated=same;
+          proof.explicitUserOptIn=f7NativeV2SessionPilot;
+          // SourceProof{world,tonemap,preHud,ui,motion,camera,lease}
+          // defaults FALSE because no source provenance was certified.
+          const auto gate=
+             ldgf_c03_layer_ready_window::assessBeforeSubmit(w);
+          const bool unsafe=
+             gate==ldgf_c03_layer_ready_window::Decision::CandidateOnly;
+          if(unsafe)s->f7StreamDisabled=true; // regression guard
+          if(e->uid<=8u||e->uid%128u==0u||unsafe)
+           std::fprintf(logFile,
+            "LDGF_C03_NATIVE_V2_PREFLIGHT schema=1 device=%u before_uid=%u registration=%llu same_acquire=%u gpu_signals=2 layer_ready_export=%u gate=%u world_ui_motion_certified=0 native_submit_attempted=0 generated_present=0 quarantine=%u\n",
+            s->id,e->uid,static_cast<unsigned long long>(
+              s->f7NativeV2Provider->registration()),
+            unsigned(same),unsigned(proof.nativeReadyWaitsSupported),
+            unsigned(gate),unsigned(unsafe));
+         }
         }else if(exact){
          // A native QueueSubmit may already have begun. Quarantine the
          // converter and its retained producers; never recycle a guess.
