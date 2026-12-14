@@ -1,0 +1,123 @@
+name: LDGF C03 native RGBA8 shader-read layout + exact V2 concurrent queue creation
+on:
+  push:
+    branches: [research/ldgf-c03-native-ui-readonly-sharing-supp]
+    paths:
+      - 'tools/host_extension/host.cpp'
+      - 'tools/host_extension/fsr_c03_blackwhite_gpu.h'
+      - 'tools/host_extension/fsr_c03_shadow_alpha_host.h'
+      - 'shaders/fsr_c03_dual_background_alpha.comp'
+      - 'tools/host_extension/fsr_c03_native_ui_sharing.h'
+      - 'tools/fsr_c03_blackwhite_alpha_vulkan_smoke.cpp'
+      - 'tools/fsr_c03_blackwhite_native_vulkan_smoke.cpp'
+      - 'tests/semantic_fsr_c03_native_ui_sharing_cases.cpp'
+      - '.github/workflows/ldgf-c03-native-ui-readonly-sharing-supp.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: c03-native-ui-readonly-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native-ui-readonly-vulkan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install real Vulkan driver, validation layers and compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools spirv-tools
+      - name: Exact acquired-V2 consumer family admission and spoof refusal
+        run: |
+          set -euo pipefail
+          mkdir -p build/c03-native-ui-layout
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/semantic_fsr_c03_native_ui_sharing_cases.cpp -o build/c03-native-ui-layout/sharing
+          build/c03-native-ui-layout/sharing
+          echo 'LDGF_C03_NATIVE_UI_EXACT_SHARING_PASS exact_acquire_required=1 three_unique_families=1 forged_ticket_rejected=1 layout_does_not_authorize_submit=1'
+      - name: Compile real seven-binding C03 GPU shader to validated SPIR-V
+        run: |
+          set -euo pipefail
+          glslangValidator -V -S comp shaders/fsr_c03_dual_background_alpha.comp -o build/c03-native-ui-layout/alpha.spv
+          spirv-val build/c03-native-ui-layout/alpha.spv
+      - name: Real Lavapipe GPU image GENERAL to SHADER_READ_ONLY and 3-slot lifecycle
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -Wno-missing-field-initializers -Itools tools/fsr_c03_blackwhite_alpha_vulkan_smoke.cpp -lvulkan -o build/c03-native-ui-layout/readback
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -Wno-missing-field-initializers -Itools tools/fsr_c03_blackwhite_native_vulkan_smoke.cpp -lvulkan -o build/c03-native-ui-layout/slots
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          timeout 100s build/c03-native-ui-layout/readback build/c03-native-ui-layout/alpha.spv | tee build/c03-native-ui-layout/readback.log
+          timeout 100s build/c03-native-ui-layout/slots build/c03-native-ui-layout/alpha.spv | tee build/c03-native-ui-layout/slots.log
+          grep -q 'fp16_quantization_verified=1' build/c03-native-ui-layout/readback.log
+          grep -q 'validation_errors=0' build/c03-native-ui-layout/readback.log
+          grep -q 'native_ui_shader_read_layout=1' build/c03-native-ui-layout/slots.log
+          grep -q 'no_exact_consumer_sharing_claim=1' build/c03-native-ui-layout/slots.log
+          grep -q 'validation_errors=0' build/c03-native-ui-layout/slots.log
+          echo 'LDGF_C03_NATIVE_UI_READONLY_GPU_PASS actual_vk_layout_transition=1 three_slots=1 cpu_fence=1 no_generated_present=1'
+
+  host-actual-x64-dll:
+    needs: native-ui-readonly-vulkan
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+          persist-credentials: false
+      - name: Reuse known pinned native Host shader inputs (no repeat GPU validation)
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned F7 private compositor shader
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48922176308
+          name: f7-private-compositor-shader-header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned residual shader; original blackwhite SPIR-V overwritten by exact new GPU artifact
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49055698949
+          name: LDGF-C03-Display-Validated-SPIRV-Header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse exact-head validated C03 seven-binding embedded GPU shader
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49271595726
+          name: c03-seven-binding-rgba8-spv
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned generated native Host DXVK headers
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - name: Compile full REAL native x64 Host DLL with updated production Alpha retirement and RGBA8
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          cmake -S tools/host_extension -B build/c03-rgba8-host-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
+          if($LASTEXITCODE -ne 0){throw 'Native Host x64 RGBA8 CMake configure failed'}
+          cmake --build build/c03-rgba8-host-x64 --config Release --target LDBHostExtension f7_c03_shadow_alpha_host_test --parallel
+          if($LASTEXITCODE -ne 0){throw 'Full native Host DLL x64 RGBA8 link failed'}
+          & build/c03-rgba8-host-x64/Release/f7_c03_shadow_alpha_host_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Native Host actual alpha adapter ABI regression'}
+          Write-Host 'LDGF_C03_NATIVE_UI_READONLY_HOST_X64_PASS full_host_dll_linked=1 native_rgba8_shader_read_only=1 default_private_exclusive=1 exact_sharing_requires_layer_acquire=1 native_submit=0'
