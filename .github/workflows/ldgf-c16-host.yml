@@ -1,7 +1,7 @@
-name: C16 private ROI Host x64 link
+name: C16 late receipt native validation and diagnostic component
 on:
   push:
-    branches: [research/ldgf-c16-evidence]
+    branches: [research/ldgf-c16-late-receipt]
 permissions:
   contents: read
   actions: read
@@ -62,3 +62,29 @@ jobs:
           cl /nologo /std:c++17 /EHsc tests\c16_mailbox_limits.cpp /Fe:build\c16_limits.exe || exit /b 1
           build\c16_limits.exe || exit /b 1
           python -B tools/research/c16/test_export.py
+
+      - name: Stage diagnostic Host component and private exporter
+        shell: pwsh
+        run: |
+          $dlls = @(Get-ChildItem -File build/c03-integrated-x64/Release/*.dll)
+          if ($dlls.Count -ne 1) { throw 'Expected exactly one Host extension DLL' }
+          $out = New-Item -ItemType Directory -Path dist/c16-host-component
+          Copy-Item $dlls[0].FullName $out.FullName
+          Copy-Item tools/research/c16/export.py,tools/research/c16/README.md $out.FullName
+          $files = @(Get-ChildItem -File $out.FullName | ForEach-Object {
+            @{ name=$_.Name; sha256=(Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant() }
+          })
+          @{
+            git_commit=$env:GITHUB_SHA
+            source_ref=$env:GITHUB_REF
+            component='C16 diagnostic x64 Host extension plus read-only exporter'
+            standalone_game_package=$false
+            default_enabled=$false
+            real_game_validated=$false
+            files=$files
+          } | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $out.FullName 'build-manifest.json')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C16-x64-host-diagnostic-component
+          path: dist/c16-host-component/
+          if-no-files-found: error
