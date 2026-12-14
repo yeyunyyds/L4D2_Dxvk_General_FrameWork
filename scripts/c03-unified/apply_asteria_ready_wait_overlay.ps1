@@ -13,6 +13,15 @@ function ReplaceOnce([string]$s,[string]$old,[string]$next,[string]$label){
  }
  return $s.Substring(0,$index)+$next+$s.Substring($index+$old.Length)
 }
+# Unlike substring replacement, this helper distinguishes the SDK's
+# registered (8 spaces) and callback (12 spaces) VkQueueSubmit sites,
+# and works with both LF and CRLF checkout line endings.
+function ReplaceLineOnce([string]$s,[string]$old,[string]$next,[string]$label){
+ $hits=[regex]::Matches($s,"(?m)^"+[regex]::Escape($old)+"(?=\r?$)")
+ if($hits.Count -ne 1){throw "PINNED LAYER OVERLAY REFUSED: line anchor $label count=$($hits.Count)"}
+ $match=$hits[0]
+ return $s.Substring(0,$match.Index)+$next+$s.Substring($match.Index+$match.Length)
+}
 function Edit([string]$relative,[scriptblock]$body){
  $path=Join-Path $root $relative
  if(!(Test-Path $path)){throw "Pinned source missing $relative"}
@@ -170,12 +179,50 @@ bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
     }
 '@
  $s=ReplaceOnce $s $anchor $replacement "retain ready signals through actual native FFX dispatch"
+ # A real VkQueueSubmit failure is NOT a frame, even if a command
+ # buffer already recorded a valid-looking resource handle. Release
+ # asserts are no substitute for checking the actual VkResult.
+ # Registered command lists and the internal FFX callback both use
+ # their own queue submits. Refuse to publish output on EITHER failure.
+ $anchor='            FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "barriers prior to dispatchInterpolationCommands failed with error %d", res);'
+ $replacement=$anchor+"`n"+@'
+            if (res != VK_SUCCESS)
+                return; // Prebarrier queue failed: do not run interpolation.
+'@
+ $s=ReplaceOnce $s $anchor $replacement "registered FFX interpolation prebarrier submit failure"
+ $anchor='        FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "dispatchInterpolationCommands failed with error %d", res);'
+ $replacement=$anchor+"`n"+@'
+        if (res != VK_SUCCESS)
+            return; // Registered FFX queued work FAILED; never claim output.
+'@
+ $s=ReplaceLineOnce $s $anchor $replacement "registered FFX interpolation submit failure"
  $anchor='            FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "dispatchInterpolationCommands failed with error %d", res);'
- $replacement=$anchor+@'
+ $replacement=$anchor+"`n"+@'
             if (res != VK_SUCCESS)
                 return; // No generated output / no safe binary-semaphore reuse.
 '@
- $s=ReplaceOnce $s $anchor $replacement "do not publish a failed native interpolation dispatch"
+ $s=ReplaceLineOnce $s $anchor $replacement "unregistered FFX interpolation submit failure"
+ # An early game-queue ownership/signal submission may fail after the
+ # source clone signaled binary-ready. Never continue into FFX and
+ # never allow this exact source-ready pair to be armed on a later frame.
+ $anchor='        FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "[presentInterpolated] queue family ownership transfer failed with error %d", res);'
+ $replacement=$anchor+"`n"+@'
+        if (res != VK_SUCCESS)
+        {
+            if (nativeProducerReady.armed) nativeProducerReady.poisoned = true;
+            return res;
+        }
+'@
+ $s=ReplaceOnce $s $anchor $replacement "native graphics ownership-transfer submit failure"
+ $anchor='        FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "[presentInterpolated] game queue signal failed with error %d", res);'
+ $replacement=$anchor+"`n"+@'
+        if (res != VK_SUCCESS)
+        {
+            if (nativeProducerReady.armed) nativeProducerReady.poisoned = true;
+            return res;
+        }
+'@
+ $s=ReplaceOnce $s $anchor $replacement "native graphics game semaphore submit failure"
  # The main pinned patch already extends the exported FFX helper region.
  $anchor="VkBool32 VKAPI_CALL waitForInterpolationCompletionFFX("
  $prepend=@'
