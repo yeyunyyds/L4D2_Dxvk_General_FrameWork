@@ -93,6 +93,7 @@ int main(int argc,char** argv){
            memory,code.data(),code.size());
   Buffer read(d,bytes*3);
   Buffer masks(d,size_t(W)*H*3u);
+  Buffer nativeUiBytes(d,bytes*3);
   std::uint32_t accepted=0,retired=0,deniedMaskPixels=0;
   for(std::uint32_t batch=0;batch<3;++batch){
    if(batch==2){
@@ -137,22 +138,32 @@ int main(int argc,char** argv){
        out.generatedPresent||
        out.nativeLayerSubmitted||out.gameDrawsVerified||
        out.layout!=VK_IMAGE_LAYOUT_GENERAL||
-       !out.premultipliedUi||!out.validMask||!out.composite)
+       !out.premultipliedUi||!out.validMask||!out.composite||
+       !out.premultipliedUiRgba8||
+       out.nativeUiFormat!=VK_FORMAT_R8G8B8A8_UNORM||
+       !out.nativeUiQuantizedFromFp16)
      throw std::runtime_error("GPU output invalid");
     if(out.researchPreviewOnly!=(batch==2)||
        out.alphaAuthorized||out.generatedPresent||
        out.thirdInputIsOriginalPreHud!=(batch==2))
      throw std::runtime_error("native provenance output flags mismatch");
     toReadable(d.cmd,out.composite,read.buffer,bytes*i);
+    toReadable(d.cmd,out.premultipliedUiRgba8,
+               nativeUiBytes.buffer,bytes*i);
     if(batch==2)
      toReadable(d.cmd,out.validMask,masks.buffer,size_t(W)*H*i);
    }
    d.submit();
    const auto* values=static_cast<const std::uint8_t*>(read.mapped);
+   const auto* overlay=static_cast<const std::uint8_t*>(nativeUiBytes.mapped);
    for(size_t k=0;k<bytes*3;k+=4){
     if(values[k]!=97||values[k+1]!=97||values[k+2]!=97||
        values[k+3]!=255)
      throw std::runtime_error("transparent UI changed generated pixels");
+    // Transparent black/white replay and unproven source MUST stay
+    // transparent in the new RGBA8 image, not become an opaque HUD.
+    if(overlay[k]||overlay[k+1]||overlay[k+2]||overlay[k+3])
+     throw std::runtime_error("native RGBA8 leaked an unproven UI pixel");
    }
    if(batch==2){
     const auto* mask=static_cast<const std::uint8_t*>(masks.mapped);
@@ -178,6 +189,7 @@ int main(int argc,char** argv){
            <<" gpu_dispatches=9 retired=9 resident_slots=3 reused=6"
            <<" pixels_checked="<<3u*W*H*3u
            <<" unproven_alpha_mask_zero_pixels="<<deniedMaskPixels
+           <<" native_rgba8_slots_fenced=9 rgba8_invalid_ui_zero=1"
            <<" input_replay_proof_required=1"
            <<" no_generated_present=1 validation_errors=0\n";
   return 0;
