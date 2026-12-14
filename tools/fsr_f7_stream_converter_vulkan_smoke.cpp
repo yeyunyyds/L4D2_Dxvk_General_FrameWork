@@ -5,6 +5,7 @@
 // synthetic D32 rather than borrowed game DXVK D24/HDR scene content.
 #include "semantic_vulkan_fixture.h"
 #include "host_extension/fsr_f7_stream_converter.h"
+#include "host_extension/fsr_c03_native_ready_transaction.h"
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -55,6 +56,55 @@ std::vector<uint32_t> spv(const char* path){
  if(!file||words[0]!=0x07230203)throw std::runtime_error("not SPIR-V");
  return words;
 }
+// These are injected MOCK Asteria exports; they neither install a Layer
+// nor dispatch FidelityFX or game Present. GPU copying below is real Vulkan.
+struct MockAsteria {
+ ldgf_asteria_v2::Ticket current{};
+ std::uint64_t expectedGraphics=0,expectedInterpolation=0;
+ std::uint32_t sourceSubmits=0,readyArms=0,queries=0;
+} mockLayer;
+int32_t mockRegister(const ldgf_asteria_v2::Registration* config,
+                     std::uint64_t* out){
+ if(!config||config->size!=16u||config->version!=1u||!out)return -1;
+ *out=99u;return ldgf_asteria_v2::Ok;
+}
+int32_t mockUnregister(std::uint64_t registration){
+ return registration==99u?ldgf_asteria_v2::Ok:-1;
+}
+int32_t mockQuery(std::uint64_t registration,std::uint64_t device,
+                  std::uint64_t swapchain,ldgf_asteria_v2::Ticket* ticket){
+ ++mockLayer.queries;
+ if(!ticket||registration!=99u||device!=mockLayer.current.device||
+    swapchain!=mockLayer.current.swapchain)return -1;
+ *ticket=mockLayer.current;return ldgf_asteria_v2::Ok;
+}
+int32_t mockSubmit(const ldgf_asteria_v2::Submission* s){
+ if(!s||mockLayer.sourceSubmits||
+    !ldgf_asteria_v2::validateSubmission(*s)||
+    !ldgf_c03_exact_ticket::equalIdentity(s->ticket,mockLayer.current)||
+    !(s->flags&ldgf_asteria_v2::GpuOrdered)||
+    (s->flags&ldgf_asteria_v2::GpuCompleted)||mockLayer.readyArms)
+   return -2;
+ ++mockLayer.sourceSubmits;
+ s->retain(s->leaseContext);
+ return ldgf_asteria_v2::Ok;
+}
+#if defined(_WIN32)
+#define LDGF_TEST_LAYER_CALL __stdcall
+#else
+#define LDGF_TEST_LAYER_CALL
+#endif
+int32_t LDGF_TEST_LAYER_CALL mockArm(const ldgf_asteria_v2::ReadyWaits* r){
+ if(!r||r->size!=sizeof(*r)||r->version!=1u||r->flags||
+    r->reserved||mockLayer.sourceSubmits!=1u||mockLayer.readyArms||
+    !ldgf_c03_exact_ticket::equalIdentity(r->ticket,mockLayer.current)||
+    r->graphicsReadySemaphore!=mockLayer.expectedGraphics||
+    r->interpolationReadySemaphore!=mockLayer.expectedInterpolation)
+   return -3;
+ ++mockLayer.readyArms;
+ return ldgf_asteria_v2::Ok;
+}
+#undef LDGF_TEST_LAYER_CALL
 }
 int main(int argc,char** argv){
  try{
@@ -111,6 +161,20 @@ int main(int argc,char** argv){
   const auto clonePlan=ldgf_c03_queue_sharing::derive(
     consumer,consumer.device,d.family,familyCount);
   if(!clonePlan.valid())throw std::runtime_error("real clone queue plan invalid");
+  // A synthetic Layer uses correct ABI identity but never consumes real
+  // SDK input. Only real Vulkan queue submissions/readback are executed.
+  mockLayer.current.registration=99;
+  mockLayer.current.device=consumer.device;
+  mockLayer.current.swapchain=0xA001u;
+  mockLayer.current.generation=33u;
+  mockLayer.current.frame=812u;
+  mockLayer.current.width=W;mockLayer.current.height=H;
+  mockLayer.current.imageIndex=1u;mockLayer.current.acquireId=615u;
+  ldgf_asteria_v2::Provider mockProvider({
+    mockRegister,mockUnregister,mockQuery,mockSubmit});
+  if(!mockProvider.registerProvider(consumer.device,
+                                   mockLayer.current.swapchain))
+   throw std::runtime_error("native mock Layer registration missing");
   Converter stream;
   stream.init(sample,Ops::load(d.device,vkGetDeviceProcAddr),
              props,words.data(),words.size());
@@ -212,14 +276,78 @@ int main(int argc,char** argv){
      VkImage d0{},m0{};VkSemaphore s0{},s1{};
      if(stream.queuedCloneHandles(slots[i],stale,d0,m0,s0,s1))
       throw std::runtime_error("expired source claimed early clone");
-     // Actual Host must perform exact Layer V2 Submit+Arm. This fixture
-     // exercises only the Vulkan lifetime using a mock callback owner.
-     if(stream.attachAcceptedQueuedPresenter(slots[i],sample,earlyReceipt))
-      throw std::runtime_error("early lease without retain admitted");
-     ldgf_asteria_v2::CallbackLease::retain(&earlyReceipt);
-     if(!stream.attachAcceptedQueuedPresenter(slots[i],sample,earlyReceipt)||
-        stream.attachAcceptedQueuedPresenter(slots[i],sample,earlyReceipt))
-      throw std::runtime_error("early clone callback attach/duplicate violation");
+     // ONE end-to-end Host-side Submit -> requery -> native Arm -> lease
+     // protocol; only the Layer is mocked. Vulkan producer submits, output
+     // image and consumer final GPU-read fence remain true GPU operations.
+     using namespace ldgf_c03_native_ready;
+     mockLayer.expectedGraphics=nativeHandle(readyGraphics);
+     mockLayer.expectedInterpolation=nativeHandle(readyInterpolation);
+     ldgf_c03_layer_ready_window::Input ready{};
+     ready.generation=sample.generation;ready.epoch=sample.epoch;
+     ready.serial=sample.newSerial;ready.sourceStageUid=120u;
+     ready.beforePresentUid=125u;ready.currentBeforePresentActive=true;
+     ready.exactLayerV2Observed=true;ready.actualPrivateCopyQueued=true;
+     ready.observedLayerGeneration=mockLayer.current.generation;
+     ready.captured=ready.live=mockLayer.current;ready.sharing=clonePlan;
+     ready.graphicsReadySemaphore=nativeHandle(readyGraphics);
+     ready.interpolationReadySemaphore=nativeHandle(readyInterpolation);
+     auto& proof=ready.proof;
+     proof.trueWorldPhase=proof.gameCorrectToneMap=
+       proof.verifiedPreHudBoundary=proof.uiOverlayFromSameFrame=true;
+     proof.dynamicMotionCertified=proof.sceneDepthMatchesFrame=
+       proof.nativeCameraCalibrated=true;
+     proof.producerGpuQueuedOnExactQueue=true;
+     proof.producerReadySignalsSubmitted=true;
+     proof.nativeReadyWaitsSupported=true;
+     proof.graphicsReadySemaphore=ready.graphicsReadySemaphore;
+     proof.interpolationReadySemaphore=ready.interpolationReadySemaphore;
+     proof.queueOwnershipResolved=proof.nativeAcquireAuthenticated=
+       proof.realLeaseLifetime=proof.explicitUserOptIn=true;
+     // All true scene/HUD/motion bits above are SYNTHETIC test facts,
+     // never derived from the actual game or asserted by production Host.
+     ldgf_asteria_v2::ConsumerExact exact{};
+     exact.ticket=mockLayer.current;
+     exact.graphicsFamily=d.family;exact.asyncComputeFamily=d.family;
+     exact.flags=ldgf_c03_consumer_family::AsyncEnabled;
+     ldgf_asteria_v2::Submission input{};
+     input.ticket=mockLayer.current;
+     input.depthImage=nativeHandle(earlyDepth);
+     input.motionImage=nativeHandle(earlyMotion);
+     input.hudlessImage=0xCAB1u;input.uiImage=0xCAB2u;
+     input.producerQueue=nativeHandle(d.queue);
+     input.depthFormat=ldgf_asteria_v2::FormatR32;
+     input.motionFormat=ldgf_asteria_v2::FormatRG32;
+     input.hudlessFormat=input.uiFormat=ldgf_asteria_v2::FormatRGBA8;
+     input.imageLayout=ldgf_asteria_v2::LayoutShaderReadOnly;
+     input.motionSource=1u;
+     input.flags=ldgf_asteria_v2::DepthScene|
+        ldgf_asteria_v2::HudAbsent|ldgf_asteria_v2::GpuOrdered;
+     input.frameTimeMs=16.67f;input.nearPlane=0.1f;
+     input.farPlane=1000.f;input.verticalFov=1.2f;
+     input.metersPerUnit=0.0254f;
+     auto expired=ready;expired.currentBeforePresentActive=false;
+     if(submitQueued(stream,slots[i],sample,expired,exact,mockProvider,
+                     input,earlyReceipt,&mockArm)!=Result::RefusedPreflight)
+      throw std::runtime_error("expired pre-Present window submitted source");
+     auto wrongConsumer=exact;wrongConsumer.ticket.acquireId++;
+     if(submitQueued(stream,slots[i],sample,ready,wrongConsumer,mockProvider,
+                     input,earlyReceipt,&mockArm)!=Result::WrongExactConsumer)
+      throw std::runtime_error("mismatched exact Layer consumer submitted source");
+     auto wrongSem=ready;wrongSem.graphicsReadySemaphore++;
+     if(submitQueued(stream,slots[i],sample,wrongSem,exact,mockProvider,
+                     input,earlyReceipt,&mockArm)!=Result::WrongProducerHandles)
+      throw std::runtime_error("non-owner GPU semaphore accepted");
+     if(mockLayer.sourceSubmits||mockLayer.readyArms)
+      throw std::runtime_error("invalid preflight mutated native Layer");
+     if(submitQueued(stream,slots[i],sample,ready,exact,mockProvider,
+                     input,earlyReceipt,&mockArm)!=Result::NativeLeaseArmed||
+        mockLayer.sourceSubmits!=1u||mockLayer.readyArms!=1u||
+        mockLayer.queries<2u||mockProvider.outstandingLeases()!=1u)
+      throw std::runtime_error("native two-phase mock Layer handshake failed");
+     if(submitQueued(stream,slots[i],sample,ready,exact,mockProvider,
+                     input,earlyReceipt,&mockArm)!=Result::WrongProducerHandles||
+        mockLayer.sourceSubmits!=1u)
+      throw std::runtime_error("duplicate Layer source was accepted");
      if(stream.takeClone(slots[i],sample))
       throw std::runtime_error("GPU-pending clone detached before converter fence");
      ++actualEarlyCloneQueued;
@@ -325,6 +453,9 @@ int main(int argc,char** argv){
      if(clone->releasedByPresenter(earlyReceipt))
       throw std::runtime_error("unreleased native callback retired clone");
      ldgf_asteria_v2::CallbackLease::release(&earlyReceipt);
+     if(mockProvider.outstandingLeases()!=0u||
+        !mockProvider.unregisterWhenSafe())
+      throw std::runtime_error("native mock Layer retained stale callback");
      // Callback finished, but the real final-use VkFence is still
      // UNSIGNALED. No CPU event alone authorizes image destruction.
      if(clone->releasedByPresenter(earlyReceipt)||clone->retire())
@@ -381,7 +512,8 @@ int main(int argc,char** argv){
   }
   if(earlyPrivatePairs!=1||orderedWithoutCpuWait!=1||
      actualEarlyCloneQueued!=1||earlyLeaseTransferred!=1||
-     finalGpuReadsCompleted!=1||earlyReceipt.pending()||
+     finalGpuReadsCompleted!=1||mockLayer.sourceSubmits!=1u||
+     mockLayer.readyArms!=1u||earlyReceipt.pending()||
      earlyReceipt.outstanding->load()!=0u)
    throw std::runtime_error("missing queued private GPU conversion");
   if(validationErrors.load())
@@ -391,6 +523,7 @@ int main(int argc,char** argv){
            <<" motion_checked=6 early_private_pairs="<<earlyPrivatePairs
            <<" queued_without_cpu_wait="<<orderedWithoutCpuWait
            <<" real_early_clone_queued_without_cpu_fence="<<actualEarlyCloneQueued
+           <<" native_submit_and_ready_arm="<<mockLayer.readyArms
            <<" early_layer_callback_lease="<<earlyLeaseTransferred
            <<" real_final_gpu_reads="<<finalGpuReadsCompleted
            <<" producer_binary_signals=2"
