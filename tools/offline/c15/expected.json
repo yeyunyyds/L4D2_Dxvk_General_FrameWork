@@ -1,0 +1,22 @@
+{
+  "hdr-scene": [],
+  "hdr-clamp": [
+    "gameCorrectToneMap"
+  ],
+  "camera-series": [],
+  "camera-as-model": [
+    "dynamicMotionCertified"
+  ],
+  "stale-depth": [
+    "sceneDepthMatchesFrame"
+  ],
+  "black-white-replay": [
+    "uiOverlayFromSameFrame"
+  ],
+  "final-minus-pre": [
+    "uiOverlayFromSameFrame"
+  ],
+  "mock-as-native": [
+    "nativeAcquireAuthenticated"
+  ]
+}
