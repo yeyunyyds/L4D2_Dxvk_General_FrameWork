@@ -47,6 +47,17 @@ struct ConsumerExact {
 static_assert(sizeof(ConsumerExact)==96,
               "Asteria pinned exact native consumer ABI diverged");
 using QueryConsumerExactFn=int32_t(LDGF_AST_CALL*)(ConsumerExact*);
+// ABI mirror for the pinned real Layer's opt-in exact Acquire readiness
+// handshake. Both values MUST be distinct actual VkBinarySemaphore signals
+// from the producer's GPU copy submit, not generated completion claims.
+struct ReadyWaits {
+ uint32_t size=sizeof(ReadyWaits),version=1;
+ Ticket ticket{};
+ uint64_t graphicsReadySemaphore=0,interpolationReadySemaphore=0;
+ uint32_t flags=0,reserved=0;
+};
+static_assert(sizeof(ReadyWaits)==104,"Asteria native ready handshake ABI diverged");
+using ArmReadyWaitsFn=int32_t(LDGF_AST_CALL*)(const ReadyWaits*);
 using LeaseCallback=void(LDGF_AST_CALL*)(void*);
 struct Submission {
  uint32_t size=sizeof(Submission),version=SubmissionVersion;

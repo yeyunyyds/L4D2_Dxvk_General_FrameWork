@@ -95,6 +95,22 @@ int main(int argc,char** argv){
   sample.priorPresented=sample.currentPresented=true;
   sample.oldDepth=sources[0].image;sample.newDepth=sources[1].image;
   sample.oldSerial=1;sample.newSerial=2;
+  // An actual valid native VkImage queue-sharing plan is mandatory
+  // before the real converter can allocate independently owned
+  // R32F/RG32F Asteria clone images. No device-first fake Layer query.
+  std::uint32_t familyCount=0;
+  vkGetPhysicalDeviceQueueFamilyProperties(d.physical,&familyCount,nullptr);
+  ldgf_c03_consumer_family::Observation consumer{};
+  consumer.size=ldgf_c03_consumer_family::ConsumerAbiBytes;
+  consumer.version=ldgf_c03_consumer_family::ConsumerVersion;
+  consumer.device=std::uint64_t(
+     reinterpret_cast<std::uintptr_t>(d.device));
+  consumer.graphics=d.family;consumer.asyncCompute=d.family;
+  consumer.flags=ldgf_c03_consumer_family::AsyncEnabled;
+  consumer.queried=true;
+  const auto clonePlan=ldgf_c03_queue_sharing::derive(
+    consumer,consumer.device,d.family,familyCount);
+  if(!clonePlan.valid())throw std::runtime_error("real clone queue plan invalid");
   Converter stream;
   stream.init(sample,Ops::load(d.device,vkGetDeviceProcAddr),
              props,words.data(),words.size());
@@ -236,8 +252,8 @@ int main(int argc,char** argv){
      throw std::runtime_error("missing converter output");
     Outputs stale=expectedOutput;
     ++stale.epoch;
-    if(stream.startClone(stale,nullptr,nullptr,nullptr)||
-       !stream.startClone(expectedOutput,nullptr,nullptr,nullptr)||
+    if(stream.startClone(stale,clonePlan,nullptr,nullptr,nullptr)||
+       !stream.startClone(expectedOutput,clonePlan,nullptr,nullptr,nullptr)||
        stream.retire(slots[i],frame+2u))
      throw std::runtime_error("invalid clone source lease transition");
     Source expectedSource=sample;
@@ -249,6 +265,8 @@ int main(int argc,char** argv){
     vkcheck(vkQueueWaitIdle(d.queue),"fixture clone fence wait only");
     auto* clone=stream.takeClone(slots[i],expectedSource);
     if(!clone||!clone->depthImage()||!clone->motionImage()||
+       !clone->nativeGraphicsReady()||!clone->nativeInterpolationReady()||
+       clone->nativeGraphicsReady()==clone->nativeInterpolationReady()||
        clone->depthImage()==expectedOutput.currentDepth||
        clone->motionImage()==expectedOutput.motion||!clone->retire())
      throw std::runtime_error("fenced independent clone missing");
@@ -275,6 +293,7 @@ int main(int argc,char** argv){
            <<" resident_slots=3 reused=3 depth_readback=6"
            <<" motion_checked=6 early_private_pairs="<<earlyPrivatePairs
            <<" queued_without_cpu_wait="<<orderedWithoutCpuWait
+           <<" producer_binary_signals=2"
            <<" no_present=1 validation_errors=0\n";
   return 0;
  }catch(const std::exception& e){

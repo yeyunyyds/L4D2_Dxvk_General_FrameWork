@@ -1,9 +1,13 @@
 name: LDGF C03 exact pinned Asteria full x64 link proof (research only)
 on:
   push:
-    branches: [research/ldgf-c03-asteria-x64-link-m]
+    branches: [research/ldgf-c03-sdk-ready-wait-m]
     paths:
       - 'scripts/c03-unified/build_asteria_layer_x64.ps1'
+      - 'scripts/c03-unified/apply_asteria_ready_wait_overlay.ps1'
+      - 'scripts/c03-unified/apply_asteria_ready_ticket_overlay.py'
+      - 'tools/host_extension/fsr_asteria_v2_ticket.h'
+      - 'tests/native_c03_asteria_layer_load_windows.cpp'
       - 'tests/native_c03_asteria_layer_load_windows.cpp'
       - 'integration/fg/asteria-x64.patch'
       - '.github/workflows/ldgf-c03-asteria-full-x64-link.yml'
@@ -36,6 +40,36 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 source patch failed'}
           git -C pinned-asteria apply "$env:GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
           if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 patch application failed'}
+      - name: Apply exact-pinned Layer SDK producer-ready queue wait overlay (research opt-in only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./scripts/c03-unified/apply_asteria_ready_wait_overlay.ps1 -SourceRoot pinned-asteria
+          # PowerShell script functions do not reset the prior native
+          # $LASTEXITCODE (git may leave 1 even after a successful script).
+          # The overlay itself uses ErrorActionPreference=Stop and throws.
+          if(-not $?){throw 'Exact Asteria x64 SDK ready queue wait overlay failed'}
+          $sdkCpp=Get-Content 'pinned-asteria/Runtime/FrameGeneration/Port/sources/FrameInterpolationSwapchain/FrameInterpolationSwapchainVK.cpp' -Raw
+          foreach($proof in @('ToWaitGameQueue.add(nativeProducerReady.graphics)',
+                              'ToWaitInterpolationQueue.add(nativeProducerReady.interpolation)',
+                              'nativeProducerReady.frameID != currentFrameID')){
+            if(!$sdkCpp.Contains($proof)){throw "Missing actual FFX queue wait boundary: $proof"}
+          }
+          Write-Host 'LDGF_C03_NATIVE_FFX_QUEUE_WAITS_SOURCE_PASS graphics_wait=1 interpolation_wait=1 exact_frame_guard=1 default_off=1'
+      - name: Apply exact Acquire native V2 source-ready ABI and default-OFF Layer FFX gating
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python ./scripts/c03-unified/apply_asteria_ready_ticket_overlay.py pinned-asteria
+          if($LASTEXITCODE -ne 0){throw 'Asteria Layer exact V2 ready source overlay refused'}
+          $layer = Get-Content 'pinned-asteria/Runtime/FrameGeneration/Layer/FrameGenerationRuntime.h' -Raw
+          $api = Get-Content 'pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h' -Raw
+          if(!$layer.Contains('IsNativeReadyWaitsRequested()') -or
+             !$layer.Contains('asteriaStageNativeProducerReadyWaitsFFX(') -or
+             !$api.Contains('AsteriaFrameInputReadyWaitsV1')){
+            throw 'Pinned Layer source readiness gate or native ABI missing'
+          }
+          Write-Host 'LDGF_C03_REAL_LAYER_READY_WAIT_SOURCE_PASS exact_acquire=1 accepted_v2_source=1 real_sdk_waits=2 opt_in_required=1'
       - name: Compile and LINK exact pinned native Asteria x64 DLL with official FFX SDK
         shell: pwsh
         run: |

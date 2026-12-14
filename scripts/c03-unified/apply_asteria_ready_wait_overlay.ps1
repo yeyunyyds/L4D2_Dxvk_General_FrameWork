@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: MIT
+# Exact-pinned, fail-closed source transformation of the already-applied
+# MIT integration/fg/asteria-x64.patch. NO changes to the actual game or
+# installed Vulkan Layer. This prepares a dormant opt-in FFX queue wait hook.
+param([string]$SourceRoot="pinned-asteria")
+$ErrorActionPreference='Stop'
+Set-StrictMode -Version Latest
+$root=(Resolve-Path $SourceRoot).Path
+function ReplaceOnce([string]$s,[string]$old,[string]$next,[string]$label){
+ $index=$s.IndexOf($old,[StringComparison]::Ordinal)
+ if($index -lt 0 -or $s.IndexOf($old,$index+$old.Length,[StringComparison]::Ordinal) -ge 0){
+  throw "PINNED LAYER OVERLAY REFUSED: anchor not unique: $label"
+ }
+ return $s.Substring(0,$index)+$next+$s.Substring($index+$old.Length)
+}
+function Edit([string]$relative,[scriptblock]$body){
+ $path=Join-Path $root $relative
+ if(!(Test-Path $path)){throw "Pinned source missing $relative"}
+ $original=[IO.File]::ReadAllText($path)
+ $updated=& $body $original
+ if($updated -ceq $original){throw "No pinned Asteria overlay change: $relative"}
+ [IO.File]::WriteAllText($path,$updated,[Text.UTF8Encoding]::new($false))
+ Write-Host "LDGF_READY_WAIT_PATCH_OK $relative"
+}
+$hdr="Runtime/FrameGeneration/Port/sources/FrameInterpolationSwapchain/FrameInterpolationSwapchainVK.h"
+$src="Runtime/FrameGeneration/Port/sources/FrameInterpolationSwapchain/FrameInterpolationSwapchainVK.cpp"
+Edit $hdr {
+ param($s)
+ $anchor="uint64_t VKAPI_CALL getLastPresentCountFFX(VkSwapchainKHR swapchain);"
+ $replacement=$anchor+@'
+
+// Readiness from a REAL producer VkQueueSubmit. Each binary semaphore may
+// be waited exactly once and must remain alive until the SDK has executed
+// both queue submissions. No Layer/game functionality is enabled by default.
+VkBool32 VKAPI_CALL asteriaStageNativeProducerReadyWaitsFFX(
+    VkSwapchainKHR swapchain, uint64_t exactFrameId,
+    VkSemaphore graphicsReady, VkSemaphore interpolationReady);
+'@
+ $s=ReplaceOnce $s $anchor $replacement "sdk public C symbol"
+ $anchor="    uint64_t getLastPresentCount();"
+ $replacement=$anchor+@'
+
+    // Called only by the exact Layer ticket owner under the same present
+    // synchronization discipline as QueuePresent. Does not submit GPU work.
+    bool armNativeProducerReadyWaits(uint64_t frameId,
+                                     VkSemaphore graphicsReady,
+                                     VkSemaphore interpolationReady);
+'@
+ $s=ReplaceOnce $s $anchor $replacement "sdk frame-scoped arm"
+ $anchor="    UINT64        currentFrameID = 0;"
+ $replacement=$anchor+@'
+
+    struct NativeProducerReadyWaits {
+        uint64_t frameID = 0;
+        VkSemaphore graphics = VK_NULL_HANDLE;
+        VkSemaphore interpolation = VK_NULL_HANDLE;
+        bool armed = false;
+    } nativeProducerReady;
+'@
+ $s=ReplaceOnce $s $anchor $replacement "sdk private exact frame pending"
+ return $s
+}
+Edit $src {
+ param($s)
+ $anchor="void FrameInterpolationSwapChainVK::dispatchInterpolationCommands("
+ $prepend=@'
+bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
+    uint64_t frameId, VkSemaphore graphicsReady, VkSemaphore interpolationReady)
+{
+    if (!frameId || !graphicsReady || !interpolationReady ||
+        graphicsReady == interpolationReady)
+        return false;
+    EnterCriticalSection(&criticalSection);
+    const bool accepted =
+        presentInfo.device != VK_NULL_HANDLE &&
+        presentInfo.gameQueue.queue != VK_NULL_HANDLE &&
+        presentInfo.asyncComputeQueue.queue != VK_NULL_HANDLE &&
+        !nativeProducerReady.armed;
+    if (accepted)
+    {
+        nativeProducerReady.frameID = frameId;
+        nativeProducerReady.graphics = graphicsReady;
+        nativeProducerReady.interpolation = interpolationReady;
+        nativeProducerReady.armed = true;
+    }
+    LeaveCriticalSection(&criticalSection);
+    return accepted;
+}
+
+'@
+ $s=ReplaceOnce $s $anchor ($prepend+$anchor) "actual frame-ready staging method"
+ $anchor="    addPresentInfoSemaphores(pPresentInfo, ToWaitGameQueue);"
+ $replacement=@'
+    if (nativeProducerReady.armed)
+    {
+        // Wrong source window: FAIL CLOSED. Do not consume an Acquire's
+        // semaphores on another frame or fabricate a source completion.
+        if (nativeProducerReady.frameID != currentFrameID)
+            return VK_ERROR_INITIALIZATION_FAILED;
+        // This wait occurs in the SDK's own first game-queue submission,
+        // before HUD composition or scene usage. No external vkQueueSubmit.
+        ToWaitGameQueue.add(nativeProducerReady.graphics);
+    }
+
+'@+$anchor
+ $s=ReplaceOnce $s $anchor $replacement "native SDK game queue semaphore wait"
+ $anchor="    ToWaitInterpolationQueue.add(presentInfo.gameSemaphore, gameSemaphoreValue);"
+ $replacement=$anchor+@'
+    if (nativeProducerReady.armed)
+    {
+        // Separate binary producer signal for the true FFX interpolation
+        // queue. Inserting at the existing SDK wait list means this GPU
+        // dependency precedes the callback's actual recorded FFX work.
+        ToWaitInterpolationQueue.add(nativeProducerReady.interpolation);
+        nativeProducerReady = {};
+    }
+'@
+ $s=ReplaceOnce $s $anchor $replacement "native SDK interpolation semaphore wait"
+ # The main pinned patch already extends the exported FFX helper region.
+ $anchor="VkBool32 VKAPI_CALL waitForInterpolationCompletionFFX("
+ $prepend=@'
+VkBool32 VKAPI_CALL asteriaStageNativeProducerReadyWaitsFFX(
+    VkSwapchainKHR swapchain, uint64_t frameId,
+    VkSemaphore graphicsReady, VkSemaphore interpolationReady)
+{
+    auto *wrapper = static_cast<FrameInterpolationSwapChainVK *>(
+        asteria_vk::ProxyObject(VK_NULL_HANDLE, swapchain));
+    return wrapper && wrapper->armNativeProducerReadyWaits(
+        frameId, graphicsReady, interpolationReady) ? VK_TRUE : VK_FALSE;
+}
+
+'@
+ $s=ReplaceOnce $s $anchor ($prepend+$anchor) "native SDK proxy C wrapper"
+ return $s
+}
+Write-Host "LDGF_C03_NATIVE_FFX_READY_WAITS_OVERLAY_PASS stage_and_sdk_queue_sites=2 native_submit=0 generated_present=0"

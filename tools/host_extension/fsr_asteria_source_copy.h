@@ -31,10 +31,13 @@ struct Dispatch {
  PFN_vkCmdCopyImage copy{};
  PFN_vkCreateFence createFence{};
  PFN_vkDestroyFence destroyFence{};
+ PFN_vkCreateSemaphore createSemaphore{};
+ PFN_vkDestroySemaphore destroySemaphore{};
  PFN_vkGetFenceStatus fenceStatus{};
  bool complete()const noexcept {
   return createImage&&destroyImage&&imageMemory&&allocate&&free&&bind&&
-         barrier&&copy&&createFence&&destroyFence&&fenceStatus;
+         barrier&&copy&&createFence&&destroyFence&&
+         createSemaphore&&destroySemaphore&&fenceStatus;
  }
  static Dispatch fromDevice(VkDevice device,PFN_vkGetDeviceProcAddr get){
   require(device&&get,"Asteria copy Vulkan dispatch unavailable");
@@ -47,6 +50,8 @@ struct Dispatch {
   GET(barrier,vkCmdPipelineBarrier);GET(copy,vkCmdCopyImage);
   GET(createFence,vkCreateFence);GET(destroyFence,vkDestroyFence);
   GET(fenceStatus,vkGetFenceStatus);
+  GET(createSemaphore,vkCreateSemaphore);
+  GET(destroySemaphore,vkDestroySemaphore);
 #undef GET
   require(f.complete(),"Asteria source copy Vulkan functions missing");
   return f;
@@ -85,6 +90,11 @@ class Lease {
  VkFence copyCompletionFence_{};
  bool copyFenceOwned_=false;
  bool copyFenceObserved_=false;
+ // Two distinct real binary semaphores signaled by the SAME private
+ // clone VkQueueSubmit as its completion fence. The SDK must consume
+ // each exactly once (graphics + interpolation) while retaining this
+ // Lease until both its GPU and Layer reader lifetimes have retired.
+ VkSemaphore graphicsReady_{},interpolationReady_{};
  const ldgf_asteria_v2::CallbackLease* presenterReceipt_=nullptr;
  VkFence lastUseFence_{};
  static bool valid(const Source& s,VkFormat format) noexcept {
@@ -101,6 +111,11 @@ class Lease {
   if(copyFenceOwned_&&copyCompletionFence_&&f_.destroyFence)
    f_.destroyFence(device_,copyCompletionFence_,nullptr);
   copyCompletionFence_=VK_NULL_HANDLE;copyFenceOwned_=false;
+  if(graphicsReady_&&f_.destroySemaphore)
+   f_.destroySemaphore(device_,graphicsReady_,nullptr);
+  if(interpolationReady_&&f_.destroySemaphore)
+   f_.destroySemaphore(device_,interpolationReady_,nullptr);
+  graphicsReady_=interpolationReady_=VK_NULL_HANDLE;
   for(auto* image:{&motionCopy_,&depthCopy_}){
    if(image->handle&&f_.destroyImage)f_.destroyImage(device_,image->handle,nullptr);
    if(image->memory&&f_.free)f_.free(device_,image->memory,nullptr);
@@ -277,19 +292,46 @@ public:
  // retains independent image owners.
  void armOwnedCopyFence(std::uint64_t completionValue){
   require(stage_==Stage::Recorded&&!copyCompletionFence_&&
-          f_.createFence&&f_.destroyFence,
-          "Asteria clone cannot own a new copy fence");
+          !graphicsReady_&&!interpolationReady_&&
+          f_.createFence&&f_.destroyFence&&
+          f_.createSemaphore&&f_.destroySemaphore,
+          "Asteria clone cannot own new source GPU ready semaphores");
   VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  VkSemaphoreCreateInfo readyInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
   VkFence fence{};
-  check(f_.createFence(device_,&info,nullptr,&fence),
-        "Asteria clone dedicated GPU fence create");
+  VkSemaphore graphics{},interpolation{};
   try{
+   check(f_.createFence(device_,&info,nullptr,&fence),
+         "Asteria clone dedicated GPU fence create");
+   check(f_.createSemaphore(device_,&readyInfo,nullptr,&graphics),
+         "Asteria clone graphics GPU ready semaphore create");
+   check(f_.createSemaphore(device_,&readyInfo,nullptr,&interpolation),
+         "Asteria clone interpolation GPU ready semaphore create");
+   require(graphics&&interpolation&&graphics!=interpolation,
+           "Asteria clone needs two distinct producer-ready semaphores");
    submitted(device_,fence,completionValue);
   }catch(...){
+   if(interpolation)f_.destroySemaphore(device_,interpolation,nullptr);
+   if(graphics)f_.destroySemaphore(device_,graphics,nullptr);
    if(fence)f_.destroyFence(device_,fence,nullptr);
    throw;
   }
+  graphicsReady_=graphics;interpolationReady_=interpolation;
   copyFenceOwned_=true;
+ }
+ // Only actual vkQueueSubmit needs these handles, never a guessed
+ // signaled serial. The producer submit MUST signal both alongside
+ // this owner's copy fence. An optional Layer ready ABI may consume
+ // them strictly once each, after exact live Acquire admission.
+ VkSemaphore nativeGraphicsReady()const noexcept{
+  return copyFenceOwned_&&(stage_==Stage::Submitted||
+      stage_==Stage::Ready||stage_==Stage::Leased)?
+       graphicsReady_:VK_NULL_HANDLE;
+ }
+ VkSemaphore nativeInterpolationReady()const noexcept{
+  return copyFenceOwned_&&(stage_==Stage::Submitted||
+      stage_==Stage::Ready||stage_==Stage::Leased)?
+       interpolationReady_:VK_NULL_HANDLE;
  }
  VkFence nativeCopyFence()const noexcept{
   return stage_==Stage::Submitted?copyCompletionFence_:VK_NULL_HANDLE;
