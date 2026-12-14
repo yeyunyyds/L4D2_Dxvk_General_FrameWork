@@ -1,7 +1,7 @@
 name: LDGF C03 SDK producer binary ready GPU proof (research)
 on:
   push:
-    branches: [research/ldgf-c03-sdk-ready-wait-m]
+    branches: [research/ldgf-c03-early-queue-clone-m]
     paths:
       - 'tools/host_extension/fsr_asteria_source_copy.h'
       - 'tools/host_extension/fsr_f7_stream_converter.h'
