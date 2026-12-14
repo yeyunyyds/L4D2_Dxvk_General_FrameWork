@@ -197,38 +197,53 @@ class Snapshot {
  // Allocate BEFORE borrowing the game's source image; fail closed if the
  // Vulkan device has no HOST_VISIBLE | HOST_COHERENT staging memory.
  void allocateTinyDepthBuffer() {
+  ldgf_depth::require(!tinyDepthBuffer&&!tinyDepthMemory,"F7 staging already owned");
+  VkBuffer buffer{};
+  VkDeviceMemory memory{};
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   bi.size=ldgf_f7_pixels::Bytes;
   bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
   bi.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
-  ldgf_depth::check(vkCreateBuffer(device,&bi,nullptr,&tinyDepthBuffer),
+  ldgf_depth::check(vkCreateBuffer(device,&bi,nullptr,&buffer),
                     "F7 depth-samples staging buffer");
-  VkMemoryRequirements req{};
-  vkGetBufferMemoryRequirements(device,tinyDepthBuffer,&req);
-  auto propsFn=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
-      vkGetInstanceProcAddrFromInstance());
-  ldgf_depth::require(propsFn!=nullptr,"F7 staging memory properties");
-  VkPhysicalDeviceMemoryProperties props{};
-  propsFn(physical,&props);
-  uint32_t choice=props.memoryTypeCount;
-  for(uint32_t i=0;i<props.memoryTypeCount;++i){
-   const auto flags=props.memoryTypes[i].propertyFlags;
-   if((req.memoryTypeBits&(1u<<i)) &&
-      (flags&(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|
-              VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))==
-         (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|
-          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)){
-    choice=i;break;
+  // Nothing references this buffer yet. Do not publish a VkBuffer until
+  // its memory is bound; C16 can catch failure and reuse the snapshot owner.
+  try {
+   VkMemoryRequirements req{};
+   vkGetBufferMemoryRequirements(device,buffer,&req);
+   auto propsFn=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(
+       vkGetInstanceProcAddrFromInstance());
+   ldgf_depth::require(propsFn!=nullptr,"F7 staging memory properties");
+   VkPhysicalDeviceMemoryProperties props{};
+   propsFn(physical,&props);
+   uint32_t choice=props.memoryTypeCount;
+   for(uint32_t i=0;i<props.memoryTypeCount;++i){
+    const auto flags=props.memoryTypes[i].propertyFlags;
+    if((req.memoryTypeBits&(1u<<i)) &&
+       (flags&(VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|
+               VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))==
+          (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|
+           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)){
+     choice=i;break;
+    }
    }
+   ldgf_depth::require(choice<props.memoryTypeCount,
+                       "F7 requires coherent host-visible staging");
+   VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+   ma.allocationSize=req.size;ma.memoryTypeIndex=choice;
+   VkDeviceMemory allocated{};
+   ldgf_depth::check(vkAllocateMemory(device,&ma,nullptr,&allocated),
+                     "F7 staging allocate");
+   memory=allocated;
+   ldgf_depth::check(vkBindBufferMemory(device,buffer,memory,0),
+                     "F7 staging bind");
+  }catch(...){
+   vkDestroyBuffer(device,buffer,nullptr);
+   if(memory)vkFreeMemory(device,memory,nullptr);
+   throw;
   }
-  ldgf_depth::require(choice<props.memoryTypeCount,
-                      "F7 requires coherent host-visible staging");
-  VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-  ma.allocationSize=req.size;ma.memoryTypeIndex=choice;
-  ldgf_depth::check(vkAllocateMemory(device,&ma,nullptr,&tinyDepthMemory),
-                    "F7 staging allocate");
-  ldgf_depth::check(vkBindBufferMemory(device,tinyDepthBuffer,tinyDepthMemory,0),
-                    "F7 staging bind");
+  tinyDepthBuffer=buffer;
+  tinyDepthMemory=memory;
  }
  void barrier(VkImage i,VkImageAspectFlags aspect) {
   VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
