@@ -4,6 +4,15 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+// This narrow friend entrypoint is the ONLY way to discharge the native
+// GPU-reader count. A callback alone is not a GPU Fence receipt.
+namespace ldgf_asteria_copy { class Lease; }
+namespace ldgf_asteria_v2 { class Provider; struct CallbackLease; }
+namespace ldgf_asteria_handoff {
+bool retireQueued(ldgf_asteria_copy::Lease&,
+                  ldgf_asteria_v2::Provider&,
+                  ldgf_asteria_v2::CallbackLease&) noexcept;
+}
 // Native Presenter adapter for the pinned Asteria V2 source-input ABI.
 // Only the *actual* Vulkan Layer can issue a valid Acquire ticket.
 // This adapter never synthesizes a ticket or a GPU completion signal.
@@ -160,9 +169,11 @@ public:
  uint32_t pendingNativeGpuReaders()const noexcept {
   return nativeGpuReaders_->load(std::memory_order_acquire);
  }
- // Only call AFTER the exact Lease has observed its independent clone
- // copy fence AND the true Layer final GPU use fence, and has retired its
- // images. A release callback alone cannot provide that evidence.
+private:
+ friend bool ldgf_asteria_handoff::retireQueued(
+    ldgf_asteria_copy::Lease&,Provider&,CallbackLease&)noexcept;
+ // Inaccessible to external callers. Only retireQueued() can clear this
+ // after Lease::releasedByPresenter() and Lease::retire() succeed.
  bool confirmNativeGpuRetired(CallbackLease& owner)noexcept{
   if(!owner.complete()||owner.nativeGpuReaders!=nativeGpuReaders_||
      !owner.nativeGpuReaderPending.load(std::memory_order_acquire))
@@ -172,6 +183,7 @@ public:
   nativeGpuReaders_->fetch_sub(1u,std::memory_order_acq_rel);
   return true;
  }
+public:
  bool poisoned()const noexcept{return poisoned_;}
  // A source was accepted by the real Layer but its exact ready-wait
  // handshake failed or changed Acquire. There is no native undo API;
