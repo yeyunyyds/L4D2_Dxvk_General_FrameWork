@@ -181,13 +181,13 @@ bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
                 return; // Prebarrier queue failed: do not run interpolation.
 '@
  $s=ReplaceOnce $s $anchor $replacement "registered FFX interpolation prebarrier submit failure"
- $anchor='        FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "dispatchInterpolationCommands failed with error %d", res);'
+ $anchor="`n"+'        FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "dispatchInterpolationCommands failed with error %d", res);'
  $replacement=$anchor+@'
         if (res != VK_SUCCESS)
             return; // Registered FFX queued work FAILED; never claim output.
 '@
  $s=ReplaceOnce $s $anchor $replacement "registered FFX interpolation submit failure"
- $anchor='            FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "dispatchInterpolationCommands failed with error %d", res);'
+ $anchor="`n"+'            FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "dispatchInterpolationCommands failed with error %d", res);'
  $replacement=$anchor+@'
             if (res != VK_SUCCESS)
                 return; // No generated output / no safe binary-semaphore reuse.
