@@ -1,9 +1,10 @@
 name: LDGF C03 SDK ready signal real x64 Host compile gate
 on:
   push:
-    branches: [research/ldgf-c03-sdk-ready-wait-m]
+    branches: [research/ldgf-c03-early-queue-clone-m]
     paths:
       - 'tools/host_extension/fsr_asteria_source_copy.h'
+      - 'tools/host_extension/fsr_f7_stream_converter.h'
       - 'tools/host_extension/fsr_f7_stream_converter.h'
       - 'tools/host_extension/fsr_asteria_v2_ticket.h'
       - 'tools/host_extension/host.cpp'
