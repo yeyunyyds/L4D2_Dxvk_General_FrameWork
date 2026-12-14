@@ -60,11 +60,12 @@ inline Result submitQueued(
     std::uint32_t slot,const ldgf_f7_stream_convert::Source& source,
     const ldgf_c03_layer_ready_window::Input& window,
     const ConsumerExact& consumer,
+    ldgf_asteria_v2::QueryConsumerExactFn queryExactConsumer,
     ldgf_asteria_v2::Provider& layer,
     ldgf_asteria_v2::Submission submission,
     ldgf_asteria_v2::CallbackLease& owner,
     ldgf_asteria_v2::ArmReadyWaitsFn arm)noexcept{
- if(!arm||!layer.registration()||layer.poisoned()||
+ if(!arm||!queryExactConsumer||!layer.registration()||layer.poisoned()||
     ldgf_c03_layer_ready_window::assessBeforeSubmit(window)!=
       ldgf_c03_layer_ready_window::Decision::CandidateOnly||
     !window.proof.producerGpuQueuedOnExactQueue||
@@ -91,6 +92,16 @@ inline Result submitQueued(
                 return s; }()))
   return Result::WrongSourceIdentity;
  if(!exactConsumer(consumer,window))return Result::WrongExactConsumer;
+ // Query the PINNED Layer's actual exact-V2 consumer export while this
+ // original BeforePresent is open. A device-first V1 or cached V2
+ // observation cannot authorize GPU queue-family handoff.
+ ConsumerExact freshConsumer{};freshConsumer.ticket=window.captured;
+ if(queryExactConsumer(&freshConsumer)!=ldgf_asteria_v2::Ok||
+    !exactConsumer(freshConsumer,window)||
+    freshConsumer.graphicsFamily!=consumer.graphicsFamily||
+    freshConsumer.asyncComputeFamily!=consumer.asyncComputeFamily||
+    freshConsumer.flags!=consumer.flags)
+   return Result::WrongExactConsumer;
  VkImage depth{},motion{};
  VkSemaphore graphics{},interpolation{};
  if(!converter.queuedCloneHandles(slot,source,depth,motion,graphics,interpolation)||
