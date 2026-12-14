@@ -7,6 +7,7 @@
 // This narrow friend entrypoint is the ONLY way to discharge the native
 // GPU-reader count. A callback alone is not a GPU Fence receipt.
 namespace ldgf_asteria_copy { class Lease; }
+namespace ldgf_c01 { struct TicketObserver; }
 namespace ldgf_asteria_v2 { class Provider; struct CallbackLease; }
 namespace ldgf_asteria_handoff {
 bool retireQueued(ldgf_asteria_copy::Lease&,
@@ -190,6 +191,8 @@ public:
  // handshake failed or changed Acquire. There is no native undo API;
  // prevent any further source submission or unregister on this session.
  void quarantineNativeHandshake()noexcept{poisoned_=true;}
+private:
+ friend struct ldgf_c01::TicketObserver;
  // ATTACH to an ALREADY-REGISTERED native Layer singleton owned by
  // TicketObserver. Never issue a second native Register call: the pinned
  // Asteria implementation intentionally refuses it as BUSY. The caller
@@ -225,6 +228,7 @@ public:
   registration_=existing;device_=device;swapchain_=swapchain;
   return true;
  }
+public:
  bool registerProvider(uint64_t device,uint64_t swapchain)noexcept {
   if(!api_.complete()||registration_||poisoned_||!device||!swapchain)
    return false;
