@@ -14,7 +14,7 @@ inline constexpr uint32_t FormatR32=1,FormatRG16=2,FormatRG32=3,
                            FormatRGBA8=4,FormatBGRA8=5;
 inline constexpr uint32_t LayoutShaderReadOnly=1;
 inline constexpr uint32_t DepthScene=1, GpuCompleted=2, HudAbsent=4,
-    HistoryReset=8,GpuOrdered=16,NoUiResources=32;
+    HistoryReset=8,GpuOrdered=16,NoUiResources=32,UiPremultiplied=64;
 #if defined(_WIN32)
 #define LDGF_AST_CALL __stdcall
 #else
@@ -109,7 +109,7 @@ inline bool validateSubmission(const Submission& s)noexcept {
     !(s.flags&DepthScene)||!(s.flags&HudAbsent)||
     !(s.flags&(GpuCompleted|GpuOrdered))||
     (s.flags&~(DepthScene|GpuCompleted|HudAbsent|HistoryReset|
-               GpuOrdered|NoUiResources))||
+               GpuOrdered|NoUiResources|UiPremultiplied))||
     !(s.frameTimeMs>0&&s.frameTimeMs<=250.f)||
     !(s.nearPlane>0&&s.farPlane>s.nearPlane)||
     !(s.verticalFov>0&&s.verticalFov<3.14f)||
@@ -120,6 +120,9 @@ inline bool validateSubmission(const Submission& s)noexcept {
     s.ticket.swapchain,s.ticket.generation,s.ticket.frame,
     s.ticket.width,s.ticket.height,native))return false;
  const bool sceneOnly=(s.flags&NoUiResources)!=0;
+ // Native V2 UI requires explicit premultiplied RGBA8 encoding.
+ // Scene-only is not a UI source and must never carry the marker.
+ if(sceneOnly==((s.flags&UiPremultiplied)!=0))return false;
  if(sceneOnly){
   if(s.hudlessImage||s.uiImage||s.hudlessFormat||s.uiFormat)
    return false;
