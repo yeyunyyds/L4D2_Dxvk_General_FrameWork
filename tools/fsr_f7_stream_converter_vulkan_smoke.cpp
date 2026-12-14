@@ -62,7 +62,9 @@ std::vector<uint32_t> spv(const char* path){
 struct MockAsteria {
  ldgf_asteria_v2::Ticket current{};
  std::uint64_t expectedGraphics=0,expectedInterpolation=0;
- std::uint32_t sourceSubmits=0,readyArms=0,queries=0;
+ std::uint32_t sourceSubmits=0,readyArms=0,queries=0,exactQueries=0;
+ std::uint32_t nativeFamily=UINT32_MAX;
+ bool failExactQuery=false;
 } mockLayer;
 int32_t mockRegister(const ldgf_asteria_v2::Registration* config,
                      std::uint64_t* out){
@@ -95,6 +97,18 @@ int32_t mockSubmit(const ldgf_asteria_v2::Submission* s){
 #else
 #define LDGF_TEST_LAYER_CALL
 #endif
+int32_t LDGF_TEST_LAYER_CALL mockExactConsumer(
+     ldgf_asteria_v2::ConsumerExact* c){
+ ++mockLayer.exactQueries;
+ if(!c||c->size!=sizeof(*c)||c->version!=2u||
+    mockLayer.failExactQuery||
+    !ldgf_c03_exact_ticket::equalIdentity(c->ticket,mockLayer.current))
+   return -4;
+ c->graphicsFamily=mockLayer.nativeFamily;
+ c->asyncComputeFamily=mockLayer.nativeFamily;
+ c->flags=ldgf_c03_consumer_family::AsyncEnabled;c->reserved=0u;
+ return ldgf_asteria_v2::Ok;
+}
 int32_t LDGF_TEST_LAYER_CALL mockArm(const ldgf_asteria_v2::ReadyWaits* r){
  if(!r||r->size!=sizeof(*r)||r->version!=1u||r->flags||
     r->reserved||mockLayer.sourceSubmits!=1u||mockLayer.readyArms||
@@ -164,6 +178,7 @@ int main(int argc,char** argv){
   if(!clonePlan.valid())throw std::runtime_error("real clone queue plan invalid");
   // A synthetic Layer uses correct ABI identity but never consumes real
   // SDK input. Only real Vulkan queue submissions/readback are executed.
+  mockLayer.nativeFamily=d.family;
   mockLayer.current.registration=99;
   mockLayer.current.device=consumer.device;
   mockLayer.current.swapchain=0xA001u;
@@ -327,26 +342,33 @@ int main(int argc,char** argv){
      input.farPlane=1000.f;input.verticalFov=1.2f;
      input.metersPerUnit=0.0254f;
      auto expired=ready;expired.currentBeforePresentActive=false;
-     if(submitQueued(stream,slots[i],sample,expired,exact,mockProvider,
+     if(submitQueued(stream,slots[i],sample,expired,exact,&mockExactConsumer,mockProvider,
                      input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::RefusedPreflight)
       throw std::runtime_error("expired pre-Present window submitted source");
      auto wrongConsumer=exact;wrongConsumer.ticket.acquireId++;
-     if(submitQueued(stream,slots[i],sample,ready,wrongConsumer,mockProvider,
+     if(submitQueued(stream,slots[i],sample,ready,wrongConsumer,&mockExactConsumer,mockProvider,
                      input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::WrongExactConsumer)
       throw std::runtime_error("mismatched exact Layer consumer submitted source");
+     mockLayer.failExactQuery=true;
+     if(submitQueued(stream,slots[i],sample,ready,exact,
+                     &mockExactConsumer,mockProvider,
+                     input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::WrongExactConsumer)
+      throw std::runtime_error("actual Layer exact consumer query refusal ignored");
+     mockLayer.failExactQuery=false;
      auto wrongSem=ready;wrongSem.graphicsReadySemaphore++;
-     if(submitQueued(stream,slots[i],sample,wrongSem,exact,mockProvider,
+     if(submitQueued(stream,slots[i],sample,wrongSem,exact,&mockExactConsumer,mockProvider,
                      input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::WrongProducerHandles)
       throw std::runtime_error("non-owner GPU semaphore accepted");
      if(mockLayer.sourceSubmits||mockLayer.readyArms)
       throw std::runtime_error("invalid preflight mutated native Layer");
-     if(submitQueued(stream,slots[i],sample,ready,exact,mockProvider,
+     if(submitQueued(stream,slots[i],sample,ready,exact,&mockExactConsumer,mockProvider,
                      input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::NativeLeaseArmed||
         mockLayer.sourceSubmits!=1u||mockLayer.readyArms!=1u||
-        mockLayer.queries<2u||mockProvider.outstandingLeases()!=1u||
+        mockLayer.queries<2u||mockLayer.exactQueries<2u||
+        mockProvider.outstandingLeases()!=1u||
         mockProvider.pendingNativeGpuReaders()!=1u)
       throw std::runtime_error("native two-phase mock Layer handshake failed");
-     if(submitQueued(stream,slots[i],sample,ready,exact,mockProvider,
+     if(submitQueued(stream,slots[i],sample,ready,exact,&mockExactConsumer,mockProvider,
                      input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::WrongProducerHandles||
         mockLayer.sourceSubmits!=1u)
       throw std::runtime_error("duplicate Layer source was accepted");
