@@ -49,16 +49,14 @@ jobs:
           name: f7-private-compositor-shader-header
           github-token: ${{ github.token }}
           path: build/host-deps
-      - name: Compile exact x64 GPU shader and embed into REAL Host binary
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          New-Item -Path build/host-deps -ItemType Directory -Force | Out-Null
-          # Win64 glslangValidator is supplied by Vulkan SDK only on some
-          # runners; use pinned Khronos glslang release via apt alternative:
-          # the exact validated SPIR-V header comes from successful CI
-          # #49271595726 (the same SHA as this source PR).
-          Write-Host 'LDGF_C03_HOST_GPU_SOURCE_PIN_SHA=f9d4c5bd4734f8c2c2824e3ab436ff695c0774a1'
+      - name: Reuse pinned residual shader; original blackwhite SPIR-V overwritten by exact new GPU artifact
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49055698949
+          name: LDGF-C03-Display-Validated-SPIRV-Header
+          github-token: ${{ github.token }}
+          path: build/host-deps
       - name: Reuse exact-head validated C03 seven-binding embedded GPU shader
         uses: actions/download-artifact@v4
         with:
