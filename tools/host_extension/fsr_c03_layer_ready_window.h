@@ -30,7 +30,7 @@ struct Input {
 // CandidateOnly is *not* a Presenter/FFX submission permission.
 // It only says the stated evidence matches a still-open Host window;
 // the caller must separately use the real Layer ABI and check its result.
-inline Decision assess(const Input& v)noexcept{
+inline Decision assessCore(const Input& v,bool requireRetained)noexcept{
  if(!v.generation||!v.epoch||!v.serial||
     !v.sourceStageUid||!v.beforePresentUid||!v.exactLayerV2Observed)
   return Decision::Missing;
@@ -51,13 +51,24 @@ inline Decision assess(const Input& v)noexcept{
   return Decision::AcquireChanged;
  if(!v.sharing.valid()||!v.sharing.includes(v.sharing.producerFamily))
   return Decision::WrongConsumerQueue;
- if(!v.actualPrivateCopyQueued||!v.realLayerSourceLeaseRetained)
+ if(!v.actualPrivateCopyQueued||
+    (requireRetained&&!v.realLayerSourceLeaseRetained))
   return Decision::MissingActualProducerSubmit;
  if(!v.graphicsReadySemaphore||!v.interpolationReadySemaphore||
     v.graphicsReadySemaphore==v.interpolationReadySemaphore)
   return Decision::InvalidReadySemaphores;
  if(!v.proof.qualified())return Decision::UnverifiedWorldUiMotion;
  return Decision::CandidateOnly;
+}
+// This is a PRE-SUBMIT candidate check. A retained callback CANNOT yet
+// exist; it MUST be checked again after native Layer Submit succeeds.
+// CandidateOnly from either check is never an independent FFX permit.
+inline Decision assessBeforeSubmit(const Input& v)noexcept{
+ if(v.realLayerSourceLeaseRetained)return Decision::MissingActualProducerSubmit;
+ return assessCore(v,false);
+}
+inline Decision assess(const Input& v)noexcept{
+ return assessCore(v,true);
 }
 static_assert(!ldgf_asteria_v2::SourceProof{}.qualified(),
  "Uncertified private camera/depth cannot arm FFX");
