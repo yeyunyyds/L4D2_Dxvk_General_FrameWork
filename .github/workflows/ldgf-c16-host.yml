@@ -79,12 +79,14 @@ jobs:
             source_ref=$env:GITHUB_REF
             component='C16 diagnostic x64 Host extension plus read-only exporter'
             standalone_game_package=$false
+            admission='single exact F7 warm-up identity; later stage only'
+            admission_present_limit=8
             default_enabled=$false
             real_game_validated=$false
             files=$files
           } | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 (Join-Path $out.FullName 'build-manifest.json')
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C16-x64-host-diagnostic-component
+          name: LDGF-C16-F7-warmup-x64-diagnostic-component
           path: dist/c16-host-component/
           if-no-files-found: error
