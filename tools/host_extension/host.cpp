@@ -645,7 +645,12 @@ void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
       !out.generatedPresent&&out.validMask&&out.premultipliedUi&&
       out.composite&&out.premultipliedUiRgba8&&
       out.nativeUiQuantizedFromFp16&&
-      out.nativeUiFormat==VK_FORMAT_R8G8B8A8_UNORM;
+      out.nativeUiFormat==VK_FORMAT_R8G8B8A8_UNORM&&
+      out.nativeUiLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+      // There is no exact Layer V2 Acquire on the live research path.
+      // A real producer fence/layout never implies native GPU last-use.
+      !out.nativeUiExactTopologyAtCreation&&
+      !out.nativeUiFinalGpuReaderComplete;
   const bool retired=checked&&
       s.f7ShadowAlphaGpu->retire(item.alphaSlot,item.alphaSource);
   const bool released=retired&&

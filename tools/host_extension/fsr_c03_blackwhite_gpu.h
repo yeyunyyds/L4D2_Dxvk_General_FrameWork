@@ -10,6 +10,7 @@
 #include "fsr_f7_stream_converter.h"
 #include "fsr_c03_deferred_handoff.h"
 #include "fsr_c03_blackwhite_contract.h"
+#include "fsr_c03_native_ui_sharing.h"
 #include <array>
 #include <cstdint>
 #include <stdexcept>
@@ -85,6 +86,8 @@ struct Output{
  VkImageLayout layout=VK_IMAGE_LAYOUT_UNDEFINED;
  VkFormat uiFormat=VK_FORMAT_R16G16B16A16_SFLOAT;
  VkFormat nativeUiFormat=VK_FORMAT_R8G8B8A8_UNORM;
+ VkImageLayout nativeUiLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+ VkSharingMode nativeUiSharingMode=VK_SHARING_MODE_EXCLUSIVE;
  VkFormat compositeFormat=VK_FORMAT_R8G8B8A8_UNORM;
  VkFormat maskFormat=VK_FORMAT_R8_UNORM;
  std::uint32_t slot=UINT32_MAX,width=0,height=0,generation=0,epoch=0;
@@ -96,6 +99,10 @@ struct Output{
  bool alphaAuthorized=false;
  // Format+fence proof, not scene/HUD pixel semantic certification.
  bool nativeUiQuantizedFromFp16=false;
+ // Per-slot image create-time exact topology is NOT a current Acquire
+ // source proof, nor proof that the Layer finished reading this image.
+ bool nativeUiExactTopologyAtCreation=false;
+ bool nativeUiFinalGpuReaderComplete=false;
 };
 enum class Result:std::uint8_t {Submitted,Backpressure,Invalid,Poisoned};
 inline void checked(VkResult r,const char* why){
@@ -127,6 +134,7 @@ class Converter {
  std::uint64_t lastSerial_=0;
  std::uint32_t lastGeneration_=0,lastEpoch_=0;
  std::uint32_t submitted_=0,retired_=0,reused_=0;
+ ldgf_c03_native_ui_sharing::Topology nativeUiTopology_{};
  bool poisoned_=false;
  std::uint32_t type(std::uint32_t mask)const{
   for(std::uint32_t i=0;i<memory_.memoryTypeCount;++i)
@@ -144,7 +152,7 @@ class Converter {
           "C03 image view");
   return out;
  }
- Image create(VkFormat format){
+ Image create(VkFormat format,bool nativeUi=false){
   Image out{};
   VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   ci.imageType=VK_IMAGE_TYPE_2D;ci.format=format;
@@ -153,6 +161,18 @@ class Converter {
   ci.usage=VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|
            VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
   ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  // Only a matching exact Layer Acquire V2 may specify more than one
+  // consumer family at immutable VkImage creation time. In the normal
+  // live research Host no such Acquire is present, hence EXCLUSIVE.
+  // A concurrent create is topology only: NO generated-frame admission.
+  if(nativeUi&&nativeUiTopology_.validFor(
+        static_cast<std::uint64_t>(
+           reinterpret_cast<std::uintptr_t>(device_)),family_)&&
+     nativeUiTopology_.plan.concurrent()){
+   ci.sharingMode=VK_SHARING_MODE_CONCURRENT;
+   ci.queueFamilyIndexCount=nativeUiTopology_.plan.count;
+   ci.pQueueFamilyIndices=nativeUiTopology_.plan.families.data();
+  }
   checked(v_.CreateImage(device_,&ci,nullptr,&out.image),
           "C03 output image");
   VkMemoryRequirements req{};
@@ -234,14 +254,18 @@ class Converter {
   for(std::uint32_t i=0;i<4;++i){
    auto& b=barriers[i];
    b.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-   b.image=images[i];b.oldLayout=b.newLayout=VK_IMAGE_LAYOUT_GENERAL;
+   b.image=images[i];b.oldLayout=VK_IMAGE_LAYOUT_GENERAL;
+   // The RGBA8 native UI output is now physically transitioned into
+   // the VkImage layout required by V2 Layer shader sampling.
+   b.newLayout=i==3?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+                    VK_IMAGE_LAYOUT_GENERAL;
    b.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
    b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
    b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
    b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
   }
   v_.CmdPipelineBarrier(s.command,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,4,barriers);
+     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,4,barriers);
   checked(v_.EndCommandBuffer(s.command),"C03 cmd end");
  }
 public:
@@ -270,11 +294,17 @@ public:
  }
  void init(const Source& src,const Ops& ops,
            const VkPhysicalDeviceMemoryProperties& memory,
-           const std::uint32_t* words,std::size_t count){
+           const std::uint32_t* words,std::size_t count,
+           const ldgf_c03_native_ui_sharing::Topology& exactUi={}){
   if(initialized()||!(src.valid()||src.privateResearchValid())||
      !words||count<5||
      words[0]!=0x07230203||!ops.CreateImage||!ops.QueueSubmit)
    throw std::runtime_error("C03 init source/shader invalid");
+  if(exactUi.present()&&!exactUi.validFor(
+       static_cast<std::uint64_t>(
+         reinterpret_cast<std::uintptr_t>(src.device)),src.family))
+   throw std::runtime_error("C03 native UI sharing lacks exact Acquire");
+  nativeUiTopology_=exactUi;
   device_=src.device;physical_=src.physical;queue_=src.queue;
   family_=src.family;width_=src.width;height_=src.height;
   format_=src.format;memory_=memory;v_=ops;
@@ -297,7 +327,7 @@ public:
    slot.premultipliedUi=create(VK_FORMAT_R16G16B16A16_SFLOAT);
    slot.composite=create(VK_FORMAT_R8G8B8A8_UNORM);
    slot.validMask=create(VK_FORMAT_R8_UNORM);
-   slot.nativeUiRgba8=create(VK_FORMAT_R8G8B8A8_UNORM);
+   slot.nativeUiRgba8=create(VK_FORMAT_R8G8B8A8_UNORM,true);
   }
   VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
   sampler.magFilter=sampler.minFilter=VK_FILTER_NEAREST;
@@ -421,6 +451,15 @@ public:
   out.premultipliedUi=s.premultipliedUi.image;
   out.premultipliedUiRgba8=s.nativeUiRgba8.image;
   out.nativeUiQuantizedFromFp16=true;
+  out.nativeUiLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  out.nativeUiExactTopologyAtCreation=
+      nativeUiTopology_.validFor(
+         static_cast<std::uint64_t>(
+             reinterpret_cast<std::uintptr_t>(device_)),family_);
+  out.nativeUiSharingMode=out.nativeUiExactTopologyAtCreation&&
+         nativeUiTopology_.plan.concurrent()?
+         VK_SHARING_MODE_CONCURRENT:VK_SHARING_MODE_EXCLUSIVE;
+  out.nativeUiFinalGpuReaderComplete=false;
   out.composite=s.composite.image;out.validMask=s.validMask.image;out.layout=VK_IMAGE_LAYOUT_GENERAL;
   out.slot=index;out.width=width_;out.height=height_;
   out.generation=s.source.generation;out.epoch=s.source.epoch;
@@ -456,7 +495,7 @@ public:
   if(shader_)v_.DestroyShaderModule(device_,shader_,nullptr);
   if(sampler_)v_.DestroySampler(device_,sampler_,nullptr);
   if(pool_)v_.DestroyCommandPool(device_,pool_,nullptr);
-  device_=VK_NULL_HANDLE;return true;
+  nativeUiTopology_={};device_=VK_NULL_HANDLE;return true;
  }
 };
 } // namespace ldgf_c03_blackwhite_gpu

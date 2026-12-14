@@ -11,15 +11,19 @@
 using namespace ldgf_c03_blackwhite_gpu;
 namespace {
 void toReadable(VkCommandBuffer cmd,VkImage image,
-                VkBuffer target,VkDeviceSize offset){
+                VkBuffer target,VkDeviceSize offset,
+                VkImageLayout before=VK_IMAGE_LAYOUT_GENERAL){
  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
- b.image=image;b.oldLayout=VK_IMAGE_LAYOUT_GENERAL;
+ b.image=image;b.oldLayout=before;
  b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
- b.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+ b.srcAccessMask=before==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL?
+   VK_ACCESS_SHADER_READ_BIT:VK_ACCESS_SHADER_WRITE_BIT;
  b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
  b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
  b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
- vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+ vkCmdPipelineBarrier(cmd,
+   before==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL?
+     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT:VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
    VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
  VkBufferImageCopy r{};r.bufferOffset=offset;
  r.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
@@ -141,6 +145,10 @@ int main(int argc,char** argv){
        !out.premultipliedUi||!out.validMask||!out.composite||
        !out.premultipliedUiRgba8||
        out.nativeUiFormat!=VK_FORMAT_R8G8B8A8_UNORM||
+       out.nativeUiLayout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL||
+       out.nativeUiSharingMode!=VK_SHARING_MODE_EXCLUSIVE||
+       out.nativeUiExactTopologyAtCreation||
+       out.nativeUiFinalGpuReaderComplete||
        !out.nativeUiQuantizedFromFp16)
      throw std::runtime_error("GPU output invalid");
     if(out.researchPreviewOnly!=(batch==2)||
@@ -149,7 +157,8 @@ int main(int argc,char** argv){
      throw std::runtime_error("native provenance output flags mismatch");
     toReadable(d.cmd,out.composite,read.buffer,bytes*i);
     toReadable(d.cmd,out.premultipliedUiRgba8,
-               nativeUiBytes.buffer,bytes*i);
+               nativeUiBytes.buffer,bytes*i,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     if(batch==2)
      toReadable(d.cmd,out.validMask,masks.buffer,size_t(W)*H*i);
    }
@@ -190,6 +199,8 @@ int main(int argc,char** argv){
            <<" pixels_checked="<<3u*W*H*3u
            <<" unproven_alpha_mask_zero_pixels="<<deniedMaskPixels
            <<" native_rgba8_slots_fenced=9 rgba8_invalid_ui_zero=1"
+           <<" native_ui_shader_read_layout=1"
+           <<" no_exact_consumer_sharing_claim=1"
            <<" input_replay_proof_required=1"
            <<" no_generated_present=1 validation_errors=0\n";
   return 0;

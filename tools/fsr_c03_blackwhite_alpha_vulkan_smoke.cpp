@@ -98,10 +98,15 @@ float half(std::uint16_t x){
  if(exp==31)throw std::runtime_error("invalid float16 alpha");
  return sign*std::ldexp(1.f+frac,exp-15);
 }
-void readImage(VkCommandBuffer cmd,VkImage src,Buffer& output){
- transition(cmd,src,VK_IMAGE_LAYOUT_GENERAL,
-  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_ACCESS_SHADER_WRITE_BIT,
-  VK_ACCESS_TRANSFER_READ_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+void readImage(VkCommandBuffer cmd,VkImage src,Buffer& output,
+               VkImageLayout layout=VK_IMAGE_LAYOUT_GENERAL){
+ transition(cmd,src,layout,
+  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+  layout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL?
+    VK_ACCESS_SHADER_READ_BIT:VK_ACCESS_SHADER_WRITE_BIT,
+  VK_ACCESS_TRANSFER_READ_BIT,
+  layout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL?
+    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT:VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
   VK_PIPELINE_STAGE_TRANSFER_BIT);
  VkBufferImageCopy region{};region.bufferOffset=0;
  region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
@@ -109,9 +114,12 @@ void readImage(VkCommandBuffer cmd,VkImage src,Buffer& output){
  vkCmdCopyImageToBuffer(cmd,src,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                        output.buffer,1,&region);
  transition(cmd,src,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-  VK_IMAGE_LAYOUT_GENERAL,VK_ACCESS_TRANSFER_READ_BIT,
-  VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
-  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+  layout,VK_ACCESS_TRANSFER_READ_BIT,
+  layout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL?
+    VK_ACCESS_SHADER_READ_BIT:VK_ACCESS_SHADER_WRITE_BIT,
+  VK_PIPELINE_STAGE_TRANSFER_BIT,
+  layout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL?
+    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT:VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 }
 } // namespace
 int main(int argc,char** argv){
@@ -131,7 +139,8 @@ int main(int argc,char** argv){
   Image valid(d,VK_FORMAT_R8_UNORM,
       VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
   Image nativeUi(d,VK_FORMAT_R8G8B8A8_UNORM,
-      VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+      VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|
+      VK_IMAGE_USAGE_SAMPLED_BIT);
   Buffer alphaRead(d,Pixels*8),colorRead(d,Pixels*4),maskRead(d,Pixels);
   Buffer nativeUiRead(d,Pixels*4);
   d.begin();
@@ -203,13 +212,20 @@ int main(int argc,char** argv){
   std::uint64_t fp16Rgba8Verified=0;
   for(std::uint32_t round=0;round<2;++round){
    d.begin();
-   for(auto* output:{&alpha,&composite,&valid,&nativeUi})
+   for(auto* output:{&alpha,&composite,&valid,&nativeUi}){
+    const bool native=output==&nativeUi;
     transition(d.cmd,output->image,
-     round?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_UNDEFINED,
+     round?(native?VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+                  VK_IMAGE_LAYOUT_GENERAL):VK_IMAGE_LAYOUT_UNDEFINED,
      VK_IMAGE_LAYOUT_GENERAL,
-     round?VK_ACCESS_TRANSFER_READ_BIT:0,VK_ACCESS_SHADER_WRITE_BIT,
-     round?VK_PIPELINE_STAGE_TRANSFER_BIT:VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+     round?(native?VK_ACCESS_SHADER_READ_BIT:
+                    VK_ACCESS_TRANSFER_READ_BIT):0,
+     VK_ACCESS_SHADER_WRITE_BIT,
+     round?(native?VK_PIPELINE_STAGE_ALL_COMMANDS_BIT:
+                   VK_PIPELINE_STAGE_TRANSFER_BIT):
+           VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+   }
    vkCmdBindPipeline(d.cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
    vkCmdBindDescriptorSets(d.cmd,VK_PIPELINE_BIND_POINT_COMPUTE,
       pipelineLayout,0,1,&descriptor,0,nullptr);
@@ -221,7 +237,15 @@ int main(int argc,char** argv){
    readImage(d.cmd,alpha.image,alphaRead);
    readImage(d.cmd,composite.image,colorRead);
    readImage(d.cmd,valid.image,maskRead);
-   readImage(d.cmd,nativeUi.image,nativeUiRead);
+   // This fixture writes the exact same SHADER_READ_ONLY layout as
+   // production Converter after compute; never lie that it remains GENERAL.
+   transition(d.cmd,nativeUi.image,VK_IMAGE_LAYOUT_GENERAL,
+     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+     VK_ACCESS_SHADER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,
+     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+   readImage(d.cmd,nativeUi.image,nativeUiRead,
+             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
    d.submit(); // Fixture only. No game Present or Host CPU blocking.
    const auto* col=static_cast<const std::uint8_t*>(colorRead.mapped);
    const auto* mask=static_cast<const std::uint8_t*>(maskRead.mapped);
