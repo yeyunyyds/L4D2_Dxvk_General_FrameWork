@@ -112,7 +112,9 @@ class Converter {
  struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};};
  struct Slot {
   Image premultipliedUi{},composite{},validMask{},nativeUiRgba8{};
-  VkCommandBuffer command{};VkFence fence{};
+  VkCommandBuffer command{};VkFence fence{},privateReaderFence{};
+  bool privateReaderSubmitted=false,privateReaderCompleted=false;
+  bool privateReaderFenceUsed=false;
   VkDescriptorSet set{};
   VkImageView blackView{},whiteView{},generatedView{};
   Source source{};
@@ -292,6 +294,13 @@ public:
    queue_==src.queue&&family_==src.family&&width_==src.width&&
    height_==src.height&&format_==src.format;
  }
+ bool sameSlotSource(const Slot& slot,const Source& src)const noexcept{
+  return same(src)&&slot.source.generation==src.generation&&
+    slot.source.epoch==src.epoch&&slot.source.serial==src.serial&&
+    slot.source.researchOnlyUnproven==src.researchOnlyUnproven&&
+    slot.source.black==src.black&&slot.source.white==src.white&&
+    slot.source.generated==src.generated;
+ }
  void init(const Source& src,const Ops& ops,
            const VkPhysicalDeviceMemoryProperties& memory,
            const std::uint32_t* words,std::size_t count,
@@ -324,6 +333,8 @@ public:
    slot.command=commands[i];
    checked(v_.CreateFence(device_,&fi,nullptr,&slot.fence),
           "C03 output fence");
+   checked(v_.CreateFence(device_,&fi,nullptr,&slot.privateReaderFence),
+          "C03 independent GPU reader fence");
    slot.premultipliedUi=create(VK_FORMAT_R16G16B16A16_SFLOAT);
    slot.composite=create(VK_FORMAT_R8G8B8A8_UNORM);
    slot.validMask=create(VK_FORMAT_R8_UNORM);
@@ -409,8 +420,19 @@ public:
   auto& s=slots_[index];
   bool locked=false;
   try{
-   if(s.used){checked(v_.ResetFences(device_,1,&s.fence),
-                       "C03 fence reset");++reused_;}
+   if(s.used){
+    checked(v_.ResetFences(device_,1,&s.fence),
+                       "C03 fence reset");
+    if(s.privateReaderFenceUsed){
+     if(!s.privateReaderCompleted)
+      throw std::runtime_error("C03 private reader not completed");
+     checked(v_.ResetFences(device_,1,&s.privateReaderFence),
+             "C03 reader fence reset");
+    }
+    s.privateReaderSubmitted=false;
+    s.privateReaderCompleted=false;
+    s.privateReaderFenceUsed=false;++reused_;
+   }
    dropSources(s);
    s.blackView=view(src.black,src.format);
    s.whiteView=view(src.white,src.format);
@@ -434,14 +456,63 @@ public:
   }
  }
  bool poll(std::uint32_t index,const Source& native)noexcept{
-  if(index>=Slots||!slots_[index].pending||poisoned_||!same(native))
-   return false;
+  // A device/family/dimension match does NOT identify the same frame.
+  if(index>=Slots||!slots_[index].pending||poisoned_||
+     !sameSlotSource(slots_[index],native))return false;
   auto& s=slots_[index];
   auto result=v_.GetFenceStatus(device_,s.fence);
   if(result==VK_NOT_READY)return false;
   if(result!=VK_SUCCESS){s.poisoned=poisoned_=true;return false;}
   s.pending=false;s.ready=true;
   dropSources(s);return true;
+ }
+ // PRIVATE diagnostic consumer only. Real Vulkan QueueSubmit is issued
+ // on the exact producer queue after its source fence completed.
+ // Not an Asteria/FFX final-reader certificate or Layer permission.
+ Result queuePrivateUiRead(std::uint32_t index,const Source& source,
+                           VkCommandBuffer command,
+                           void(*lock)(void*)=nullptr,
+                           void(*unlock)(void*)=nullptr,
+                           void* context=nullptr)noexcept{
+  if(poisoned_)return Result::Poisoned;
+  if(index>=Slots||!command||!slots_[index].ready||
+     slots_[index].poisoned||slots_[index].privateReaderSubmitted||
+     !sameSlotSource(slots_[index],source))
+    return Result::Invalid;
+  auto& slot=slots_[index];
+  bool locked=false;
+  try{
+   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   submit.commandBufferCount=1;submit.pCommandBuffers=&command;
+   if(lock){lock(context);locked=true;}
+   slot.privateReaderSubmitted=true; // fail-closed on ambiguous submit
+   const VkResult queued=v_.QueueSubmit(
+       queue_,1,&submit,slot.privateReaderFence);
+   if(locked){unlock(context);locked=false;}
+   checked(queued,"C03 independent private GPU UI reader submit");
+   slot.privateReaderFenceUsed=true;
+   return Result::Submitted;
+  }catch(...){
+   if(locked&&unlock)unlock(context);
+   slot.poisoned=poisoned_=true;
+   return Result::Poisoned;
+  }
+ }
+ bool pollPrivateUiRead(std::uint32_t index,
+                        const Source& source)noexcept{
+  if(poisoned_||index>=Slots||!slots_[index].ready||
+     !sameSlotSource(slots_[index],source)||
+     !slots_[index].privateReaderSubmitted||
+     !slots_[index].privateReaderFenceUsed)return false;
+  auto& slot=slots_[index];
+  if(slot.privateReaderCompleted)return true;
+  const VkResult status=v_.GetFenceStatus(device_,slot.privateReaderFence);
+  if(status==VK_SUCCESS){
+   slot.privateReaderCompleted=true;return true;
+  }
+  if(status==VK_NOT_READY)return false;
+  slot.poisoned=poisoned_=true;
+  return false;
  }
  bool inspect(std::uint32_t index,Output& out)const noexcept{
   out={};
@@ -473,10 +544,12 @@ public:
  }
  bool retire(std::uint32_t index,const Source& source)noexcept{
   if(index>=Slots||!slots_[index].ready||
-     !same(source)||slots_[index].source.serial!=source.serial||
-     slots_[index].source.generation!=source.generation||
-     slots_[index].source.epoch!=source.epoch)return false;
-  slots_[index].ready=false;++retired_;return true;
+     slots_[index].poisoned||
+     !sameSlotSource(slots_[index],source))return false;
+  auto& slot=slots_[index];
+  if(slot.privateReaderSubmitted&&!slot.privateReaderCompleted)
+   return false;
+  slot.ready=false;++retired_;return true;
  }
  bool closeOnLiveDevice(bool nativeIdentical)noexcept{
   if(!nativeIdentical||!initialized()||poisoned_||occupied())
@@ -485,6 +558,8 @@ public:
    dropSources(s);
    drop(s.premultipliedUi);drop(s.composite);drop(s.validMask);
    drop(s.nativeUiRgba8);
+   if(s.privateReaderFence)
+    v_.DestroyFence(device_,s.privateReaderFence,nullptr);
    if(s.fence)v_.DestroyFence(device_,s.fence,nullptr);
    s={};
   }

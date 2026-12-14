@@ -95,10 +95,26 @@ int main(int argc,char** argv){
   Converter gpu;
   gpu.init(s,Ops::load(d.device,vkGetDeviceProcAddr),
            memory,code.data(),code.size());
+  // Three independent GPU read commands, real Vulkan command buffers.
+  VkCommandPool readerPool{};
+  VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  poolInfo.queueFamilyIndex=d.family;
+  poolInfo.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+  vkcheck(vkCreateCommandPool(d.device,&poolInfo,nullptr,&readerPool),
+          "private reader command pool");
+  std::array<VkCommandBuffer,3> readerCommands{};
+  VkCommandBufferAllocateInfo alloc{
+    VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  alloc.commandPool=readerPool;alloc.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  alloc.commandBufferCount=3;
+  vkcheck(vkAllocateCommandBuffers(d.device,&alloc,readerCommands.data()),
+          "private reader allocate");
   Buffer read(d,bytes*3);
   Buffer masks(d,size_t(W)*H*3u);
   Buffer nativeUiBytes(d,bytes*3);
   std::uint32_t accepted=0,retired=0,deniedMaskPixels=0;
+  std::uint32_t privateReaders=0,readerFences=0,earlyRetireDenied=0;
+  std::uint32_t wrongFramePollDenied=0;
   for(std::uint32_t batch=0;batch<3;++batch){
    if(batch==2){
     // REAL game shadow Draws remain query/feedback-unverified.
@@ -131,11 +147,17 @@ int main(int argc,char** argv){
    if(gpu.submit(overflowing,3.f/255.f,1.f/255.f,
        nullptr,nullptr,nullptr,badSlot)!=Result::Backpressure)
     throw std::runtime_error("GPU 3-slot backpressure failed");
-   vkcheck(vkQueueWaitIdle(d.queue),"fixture compute GPU fence wait");
-   d.begin();
+   vkcheck(vkQueueWaitIdle(d.queue),"fixture producer fences complete");
+   vkcheck(vkResetCommandPool(d.device,readerPool,0),
+           "reset completed private GPU reader command pool");
    for(std::uint32_t i=0;i<3;++i){
-    if(!gpu.poll(slots[i],s))
-     throw std::runtime_error("GPU fence missed");
+    Source item=s;item.serial=batch*3u+i+1;
+    Source wrongFrame=item;wrongFrame.serial+=100;
+    if(gpu.poll(slots[i],wrongFrame))
+     throw std::runtime_error("wrong frame producer fence accepted");
+    ++wrongFramePollDenied;
+    if(!gpu.poll(slots[i],item))
+     throw std::runtime_error("same-frame GPU producer fence missed");
     Output out{};
     if(!gpu.inspect(slots[i],out)||!out.fenceComplete||
        out.privateAlphaCandidateOnly!=(batch!=2)||
@@ -155,14 +177,43 @@ int main(int argc,char** argv){
        out.alphaAuthorized||out.generatedPresent||
        out.thirdInputIsOriginalPreHud!=(batch==2))
      throw std::runtime_error("native provenance output flags mismatch");
-    toReadable(d.cmd,out.composite,read.buffer,bytes*i);
-    toReadable(d.cmd,out.premultipliedUiRgba8,
+    VkCommandBufferBeginInfo begin{
+      VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkcheck(vkBeginCommandBuffer(readerCommands[i],&begin),
+            "private GPU read begin");
+    toReadable(readerCommands[i],out.composite,read.buffer,bytes*i);
+    toReadable(readerCommands[i],out.premultipliedUiRgba8,
                nativeUiBytes.buffer,bytes*i,
                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     if(batch==2)
-     toReadable(d.cmd,out.validMask,masks.buffer,size_t(W)*H*i);
+     toReadable(readerCommands[i],out.validMask,
+                masks.buffer,size_t(W)*H*i);
+    vkcheck(vkEndCommandBuffer(readerCommands[i]),
+            "private GPU read end");
+    if(gpu.queuePrivateUiRead(slots[i],wrongFrame,readerCommands[i])!=
+       Result::Invalid)
+     throw std::runtime_error("wrong-frame private GPU reader accepted");
+    if(gpu.queuePrivateUiRead(slots[i],item,readerCommands[i])!=
+       Result::Submitted)
+     throw std::runtime_error("private GPU read submit failed");
+    ++privateReaders;
+    if(gpu.queuePrivateUiRead(slots[i],item,readerCommands[i])!=
+       Result::Invalid)
+     throw std::runtime_error("duplicate private GPU reader submitted");
+    if(gpu.retire(slots[i],item))
+     throw std::runtime_error("GPU reader output retired before final fence");
+    ++earlyRetireDenied;
+    if(gpu.pollPrivateUiRead(slots[i],wrongFrame))
+     throw std::runtime_error("wrong-frame private reader fence accepted");
    }
-   d.submit();
+   vkcheck(vkQueueWaitIdle(d.queue),"actual private GPU readers complete");
+   for(std::uint32_t i=0;i<3;++i){
+    Source item=s;item.serial=batch*3u+i+1;
+    if(!gpu.pollPrivateUiRead(slots[i],item))
+     throw std::runtime_error("private final GPU read fence not signaled");
+    ++readerFences;
+   }
    const auto* values=static_cast<const std::uint8_t*>(read.mapped);
    const auto* overlay=static_cast<const std::uint8_t*>(nativeUiBytes.mapped);
    for(size_t k=0;k<bytes*3;k+=4){
@@ -191,15 +242,22 @@ int main(int argc,char** argv){
   }
   const auto reused=gpu.reused();
   if(accepted!=9||retired!=9||reused!=6||
+     privateReaders!=9||readerFences!=9||
+     earlyRetireDenied!=9||wrongFramePollDenied!=9||
      deniedMaskPixels!=size_t(W)*H*3u||gpu.occupied()||
      !gpu.closeOnLiveDevice(true)||validationErrors.load())
    throw std::runtime_error("native alpha GPU lifecycle failed");
+  vkDestroyCommandPool(d.device,readerPool,nullptr);
   std::cout<<"LDGF_C03_ALPHA_NATIVE_CONVERTER_PASS"
            <<" gpu_dispatches=9 retired=9 resident_slots=3 reused=6"
            <<" pixels_checked="<<3u*W*H*3u
            <<" unproven_alpha_mask_zero_pixels="<<deniedMaskPixels
            <<" native_rgba8_slots_fenced=9 rgba8_invalid_ui_zero=1"
            <<" native_ui_shader_read_layout=1"
+           <<" private_gpu_readers_queued=9"
+           <<" independent_private_reader_fences=9"
+           <<" early_gpu_reader_recycles_denied=9"
+           <<" wrong_frame_poll_denied=9"
            <<" no_exact_consumer_sharing_claim=1"
            <<" input_replay_proof_required=1"
            <<" no_generated_present=1 validation_errors=0\n";
