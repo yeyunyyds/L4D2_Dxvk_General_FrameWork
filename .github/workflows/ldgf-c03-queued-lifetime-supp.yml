@@ -1,0 +1,31 @@
+name: LDGF C03 supplemental native queued-source lifetime closure
+on:
+  push:
+    branches: [research/ldgf-c03-queued-lifetime-supp]
+    paths:
+      - 'tools/host_extension/fsr_asteria_source_copy.h'
+      - 'tools/host_extension/fsr_f7_stream_converter.h'
+      - 'tools/fsr_f7_stream_converter_vulkan_smoke.cpp'
+      - 'tools/host_extension/fsr_asteria_v2_provider.h'
+      - 'tests/semantic_fsr_c03_layer_callback_cases.cpp'
+      - '.github/workflows/ldgf-fsr3-asteria-source-lease.yml'
+      - '.github/workflows/ldgf-c03-queued-lifetime-supp.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  actual-vulkan-and-all-original-f7-regressions:
+    uses: ./.github/workflows/ldgf-fsr3-asteria-source-lease.yml
+  synthetic-callback-queue-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict callback ownership and queued proof regression
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread \
+            tests/semantic_fsr_c03_layer_callback_cases.cpp \
+            -o /tmp/ldgf-c03-queued-lifetime-proof
+          /tmp/ldgf-c03-queued-lifetime-proof
+          echo "LDGF_C03_QUEUED_LIFETIME_CALLBACK_PASS fake_cpu_fence=0 incorrect_modes_rejected=1"
