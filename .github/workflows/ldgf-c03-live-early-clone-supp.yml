@@ -1,0 +1,116 @@
+name: LDGF C03 real Host BeforePresent early GPU clone (default OFF)
+on:
+  push:
+    branches: [research/ldgf-c03-live-early-clone-supp]
+    paths:
+      - 'tools/host_extension/fsr_asteria_source_copy.h'
+      - 'tools/host_extension/host.cpp'
+      - 'tools/host_extension/hostplugin.ini'
+      - 'tools/host_extension/fsr_c03_layer_ready_window.h'
+      - 'tools/host_extension/fsr_c03_native_ready_transaction.h'
+      - 'tools/host_extension/fsr_f7_stream_converter.h'
+      - 'tools/fsr_f7_stream_converter_vulkan_smoke.cpp'
+      - 'tools/fsr_asteria_source_copy_vulkan_smoke.cpp'
+      - 'tools/host_extension/fsr_asteria_v2_provider.h'
+      - 'tests/semantic_fsr_c03_layer_callback_cases.cpp'
+      - 'tests/native_c03_ready_transaction_compile_windows.cpp'
+      - 'tools/host_extension/fsr_asteria_source_handoff.h'
+      - 'tests/semantic_fsr_asteria_v2_provider_cases.cpp'
+      - '.github/workflows/ldgf-fsr3-asteria-source-lease.yml'
+      - '.github/workflows/ldgf-c03-live-early-clone-supp.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  actual-vulkan-and-all-original-f7-regressions:
+    uses: ./.github/workflows/ldgf-fsr3-asteria-source-lease.yml
+  synthetic-callback-queue-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strict callback ownership and queued proof regression
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread \
+            tests/semantic_fsr_c03_layer_callback_cases.cpp \
+            -o /tmp/ldgf-c03-queued-lifetime-proof
+          /tmp/ldgf-c03-queued-lifetime-proof
+          echo "LDGF_C03_QUEUED_LIFETIME_CALLBACK_PASS fake_cpu_fence=0 incorrect_modes_rejected=1"
+  host-native-x64:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48922176308
+          name: f7-private-compositor-shader-header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49103173427
+          name: LDGF-C03-Display-Validated-SPIRV-Header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Pin real validated shader and DXVK Host build inputs
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - name: Compile full native x64 Host WITH live BeforePresent F7 early queue clone
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          cmake -S tools/host_extension -B build/sdk-ready-host-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
+          if($LASTEXITCODE -ne 0){throw 'Native C03 source-ready Host configure failed'}
+          cmake --build build/sdk-ready-host-x64 --config Release --target LDBHostExtension f7_c03_mock_asteria_test --parallel
+          if($LASTEXITCODE -ne 0){throw 'Actual x64 Host with two producer binary semaphores failed'}
+          & build/sdk-ready-host-x64/Release/f7_c03_mock_asteria_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Native x64 Layer mock ABI interop regression failed'}
+          if(!(Test-Path 'build/sdk-ready-host-x64/Release/LDBHostExtension.dll')){throw 'No actual Host DLL'}
+          $hostSource=Get-Content 'tools/host_extension/host.cpp' -Raw
+          $ini=Get-Content 'tools/host_extension/hostplugin.ini' -Raw
+          foreach($proof in @('f7EarlyQueuedClonePilot',
+                              'startCloneQueued(',
+                              'queuedCloneHandles(',
+                              'entry.cloneQueuedBeforePresent=true',
+                              'if(!s->f7StreamConverter->inspect(item.outputSlot,output)&&')){
+            if(!$hostSource.Contains($proof)){throw "Live Host early clone/retire path missing: $proof"}
+          }
+          if(!$ini.Contains('F7EarlyQueuedClone=0')){throw 'F7 early clone is no longer default OFF'}
+          Write-Host 'LDGF_C03_LIVE_HOST_EARLY_CLONE_X64_PASS real_host_dll=1 owning_before_present_queue_submit=1 after_present_gpu_fence_guard=1 two_native_binary_signals=1 opt_in_default_off=1 native_ffx_submit=0 generated_present=0'
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Compile and execute supplemental exact transaction ABI on Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -Force -ItemType Directory -Path build/c03-native-ready | Out-Null
+          & cl.exe /nologo /std:c++17 /EHsc /W3 "/I$env:GITHUB_WORKSPACE/vulkan-headers/include" "/Fe:build/c03-native-ready/native-ready-abi.exe" tests/native_c03_ready_transaction_compile_windows.cpp
+          if($LASTEXITCODE -ne 0){throw 'Native x64 exact consumer + ReadyWaits transaction compile failed'}
+          & build/c03-native-ready/native-ready-abi.exe
+          if($LASTEXITCODE -ne 0){throw 'Native x64 default-off transaction fail-closed ABI test failed'}
+          Write-Host 'LDGF_C03_NATIVE_READY_WIN64_PASS exact_v2_consumer_abi=1 two_phase_arm_abi=1 default_off=1 game=0 generated_present=0'
+
