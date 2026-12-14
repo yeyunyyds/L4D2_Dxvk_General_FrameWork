@@ -298,6 +298,13 @@ int main(){
   };
   auto bad=sm;bad.producerFenceCompleted=false;
   if(!negative(sd,bad))throw std::runtime_error("accepted unfinished source");
+  bad=sm;bad.producerQueuedEarlierSameQueue=true;
+  if(!negative(sd,bad))throw std::runtime_error("accepted simultaneous GPU ordered and CPU fence proof");
+  bad=sm;bad.owner++;
+  if(!negative(sd,bad))throw std::runtime_error("accepted different snapshot owners");
+  bad=sm;bad.producerFenceCompleted=false;
+  bad.producerQueuedEarlierSameQueue=true;
+  if(!negative(sd,bad))throw std::runtime_error("accepted mixed-source GPU ownership modes");
   bad=sm;bad.generation=2;
   if(!negative(sd,bad))throw std::runtime_error("accepted changed generation");
   bad=sm;bad.queueFamily++;
