@@ -356,18 +356,40 @@ public:
  // Numeric sequence alone is NEVER a source completion proof. A
  // successfully signaled REAL Vulkan fence is mandatory even if a
  // separate owner's monotonically increasing serial appears complete.
+ // A Layer may retain the queued images BEFORE the private clone copy
+ // finishes on the GPU. We can observe that dedicated copy Fence later,
+ // without returning a Leased resource to the unowned Ready state.
  bool completed(std::uint64_t actualCompletedValue) noexcept{
-  if(stage_!=Stage::Submitted||!submittedValue_||
+  if((stage_!=Stage::Submitted&&stage_!=Stage::Leased)||
+     copyFenceObserved_||!submittedValue_||
      actualCompletedValue<submittedValue_||!copyCompletionFence_||
      !f_.fenceStatus)return false;
+  if(stage_==Stage::Leased&&!presenterReceipt_)return false;
   const VkResult result=f_.fenceStatus(device_,copyCompletionFence_);
   if(result==VK_NOT_READY)return false;
   if(result!=VK_SUCCESS){quarantine();return false;}
   copyFenceObserved_=true;
-  stage_=Stage::Ready;return true;
+  if(stage_==Stage::Submitted)stage_=Stage::Ready;
+  return true;
  }
  bool leaseToPresenter(const ldgf_asteria_v2::CallbackLease& receipt) noexcept {
   if(stage_!=Stage::Ready||!gpuCopyFenceVerified()||
+     receipt.retained.load(std::memory_order_acquire)!=1u||
+     receipt.released.load(std::memory_order_acquire)>1u)return false;
+  stage_=Stage::Leased;presenterReceipt_=&receipt;return true;
+ }
+ // AFTER an authentic Provider::submit and the Layer's exact same-Acquire
+ // ReadyWaits arm, attach the resulting retained callback owner while the
+ // queue-ordered clone is still GPU-pending. This does NOT perform those
+ // Layer calls or claim any scene/HUD certification.
+ // Must NOT transfer/delete this Lease until the copy's own VkFence is
+ // observed and its independent final GPU-reader lifetime is released.
+ bool leaseQueuedToPresenter(const ldgf_asteria_v2::CallbackLease& receipt) noexcept {
+  if(stage_!=Stage::Submitted||!copyFenceOwned_||copyFenceObserved_||
+     !copyCompletionFence_||!graphicsReady_||!interpolationReady_||
+     graphicsReady_==interpolationReady_||presenterReceipt_||
+     !receipt.outstanding||!receipt.violations||
+     receipt.violations->load(std::memory_order_acquire)!=0u||
      receipt.retained.load(std::memory_order_acquire)!=1u||
      receipt.released.load(std::memory_order_acquire)>1u)return false;
   stage_=Stage::Leased;presenterReceipt_=&receipt;return true;
@@ -382,7 +404,7 @@ public:
  }
  bool releasedByPresenter(const ldgf_asteria_v2::CallbackLease& receipt) noexcept {
   if(stage_!=Stage::Leased||presenterReceipt_!=&receipt||!receipt.complete()||
-     !lastUseFence_)return false;
+     !copyFenceObserved_||!lastUseFence_)return false;
   const auto result=f_.fenceStatus(device_,lastUseFence_);
   if(result==VK_NOT_READY)return false;
   if(result!=VK_SUCCESS){quarantine();return false;}
