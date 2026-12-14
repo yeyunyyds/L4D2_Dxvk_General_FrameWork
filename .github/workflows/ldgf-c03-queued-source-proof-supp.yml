@@ -1,0 +1,26 @@
+name: LDGF C03 independent early queued source-proof regression
+on:
+  push:
+    branches: [research/ldgf-c03-queued-proof-supp]
+    paths:
+      - 'tools/host_extension/fsr_asteria_v2_provider.h'
+      - 'tools/host_extension/fsr_asteria_v2_ticket.h'
+      - 'tests/semantic_fsr_c03_layer_callback_cases.cpp'
+      - '.github/workflows/ldgf-c03-queued-source-proof-supp.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  queued-native-proof-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native C++17 mock Layer proof gate with strict warnings
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread \
+            tests/semantic_fsr_c03_layer_callback_cases.cpp \
+            -o /tmp/ldgf-c03-queued-proof
+          /tmp/ldgf-c03-queued-proof
+          echo "LDGF_C03_QUEUED_PROOF_PASS gpu_ordered=1 cpu_fence_faked=0 dual_signals_required=1 sync_mode_exact=1 mock_only=1 game=0 generated_present=0"
