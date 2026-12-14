@@ -171,7 +171,8 @@ public:
  }
 private:
  friend bool ldgf_asteria_handoff::retireQueued(
-    ldgf_asteria_copy::Lease&,Provider&,CallbackLease&)noexcept;
+    ldgf_asteria_copy::Lease&,ldgf_asteria_v2::Provider&,
+    ldgf_asteria_v2::CallbackLease&)noexcept;
  // Inaccessible to external callers. Only retireQueued() can clear this
  // after Lease::releasedByPresenter() and Lease::retire() succeed.
  bool confirmNativeGpuRetired(CallbackLease& owner)noexcept{
