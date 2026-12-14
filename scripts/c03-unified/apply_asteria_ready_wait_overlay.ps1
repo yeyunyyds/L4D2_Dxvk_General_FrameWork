@@ -113,7 +113,14 @@ bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
         presentInfo.device != VK_NULL_HANDLE &&
         presentInfo.gameQueue.queue != VK_NULL_HANDLE &&
         presentInfo.asyncComputeQueue.queue != VK_NULL_HANDLE &&
-        !nativeProducerReady.armed && !nativeProducerReady.poisoned;
+        !nativeProducerReady.armed && !nativeProducerReady.poisoned &&
+        // The registered VkCommandBuffer branch skips Layer's dynamic
+        // FrameGenerationCallback, hence it cannot consume this frame's
+        // native V2 depth/motion/HUD. Refuse BEFORE consuming any ready
+        // binary semaphore, even if other API-level checks pass.
+        replacementSwapBufferIndex <
+            _countof(registeredInterpolationCommandLists) &&
+        registeredInterpolationCommandLists[replacementSwapBufferIndex] == nullptr;
     if (accepted)
     {
         nativeProducerReady.frameID = frameId;
@@ -184,6 +191,24 @@ bool FrameInterpolationSwapChainVK::armNativeProducerReadyWaits(
  # asserts are no substitute for checking the actual VkResult.
  # Registered command lists and the internal FFX callback both use
  # their own queue submits. Refuse to publish output on EITHER failure.
+ # Native V2 source must execute the actual Layer FFX callback, not
+ # a pre-recorded interpolation command list from another source frame.
+ # A command list can be registered AFTER ArmReadyWaits returned, so
+ # guard at BOTH exact SDK boundaries. The outer presentInterpolated
+ # refuses missing output and permanently poisons this binary pair.
+ $anchor="    auto pRegisteredCommandList = registeredInterpolationCommandLists[currentBackBufferIndex];"
+ $replacement=$anchor+@'
+    if (nativeProducerReady.armed && pRegisteredCommandList != nullptr)
+    {
+        // No LayerFrameGenerationCallback would run in the registered
+        // branch, so native V2 depth/motion/camera would be bypassed.
+        // These one-shot semaphores must never be recycled or claimed
+        // as a valid generated frame.
+        nativeProducerReady.poisoned = true;
+        return;
+    }
+'@
+ $s=ReplaceOnce $s $anchor $replacement "native V2 disallow stale registered FFX command lists"
  $anchor='            FFX_ASSERT_MESSAGE_FORMAT(res == VK_SUCCESS, "barriers prior to dispatchInterpolationCommands failed with error %d", res);'
  $replacement=$anchor+"`n"+@'
             if (res != VK_SUCCESS)
