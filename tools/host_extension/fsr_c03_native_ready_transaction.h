@@ -37,23 +37,15 @@ inline std::uint64_t nativeHandle(VkSemaphore sem)noexcept{
 }
 // Real exact-swapchain V2 consumer claim must agree with the queued clone
 // sharing plan. V1 device-first observation alone is not sufficient.
-// Native V2 reports the SDK's ACTUAL configured interpolation queue.
-// With GameQueue composition and allowAsyncWorkloads=false, graphics and
-// interpolation GPU waits occur on the same graphics family, but use two
-// distinct binary source-ready semaphores with independent one-shot waits.
-// Reject a no-async report that still advertises a DIFFERENT queue family.
+// Reject no-async ambiguity until the actual pinned Layer exposes a
+// certified second queue/wait family for that configuration.
 inline bool exactConsumer(const ConsumerExact& c,
                           const ldgf_c03_layer_ready_window::Input& w)noexcept{
  return c.size==sizeof(ConsumerExact)&&c.version==2u&&!c.reserved&&
    (c.flags&~ldgf_c03_consumer_family::AsyncEnabled)==0u&&
+   (c.flags&ldgf_c03_consumer_family::AsyncEnabled)!=0u&&
    c.graphicsFamily!=UINT32_MAX&&
    c.asyncComputeFamily!=UINT32_MAX&&
-   // The real pinned SDK uses GameQueue interpolation when
-   // allowAsyncWorkloads=false. No-async is not absence of a consumer:
-   // interpolation is a second GPU wait on the SAME graphics family.
-   // Reject no-async results describing a phantom different queue.
-   ((c.flags&ldgf_c03_consumer_family::AsyncEnabled)!=0u||
-      c.asyncComputeFamily==c.graphicsFamily)&&
    w.sharing.valid()&&
    ldgf_c03_exact_ticket::equalIdentity(c.ticket,w.captured)&&
    w.sharing.includes(c.graphicsFamily)&&
