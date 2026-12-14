@@ -156,7 +156,7 @@ jobs:
           }
           Write-Host 'LDGF_C03_LAYER_REAL_GPU_FINAL_USE_SOURCE_PASS interpolation_timeline=1 presenter_timeline=1 cpu_present_only_refused=1 no_gpu_idle_hot_path=1'
           Write-Host 'LDGF_C03_REAL_LAYER_READY_WAIT_SOURCE_PASS exact_acquire=1 accepted_v2_source=1 real_sdk_waits=2 opt_in_required=1'
-      - name: Pin exact active FFX GameQueue vs available async-compute queue (no phantom consumer)
+      - name: Verify TRUE async interpolation queue under patched GameQueue composition
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
@@ -166,24 +166,30 @@ jobs:
           $layer=Get-Content 'pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameGenerationLayer.cpp' -Raw
           $sdk=Get-Content 'pinned-asteria/Runtime/FrameGeneration/Port/sources/FrameInterpolationSwapchain/FrameInterpolationSwapchainVK.cpp' -Raw
           foreach($proof in @(
-              'state.asyncWorkloadsActive = false;',
-              'fgInfo.compositionMode = VK_COMPOSITION_MODE_GAME_QUEUE_FFX;')){
-            if(!$rt.Contains($proof)){throw "Layer actual queue policy drift: $proof"}
+              'state.asyncWorkloadsActive = state.asyncWorkloadsEnabled;',
+              'fgInfo.compositionMode = VK_COMPOSITION_MODE_GAME_QUEUE_FFX;',
+              'config.allowAsyncWorkloads = state.asyncWorkloadsActive;')){
+            if(!$rt.Contains($proof)){throw "Layer actual patched async policy drift: $proof"}
           }
           foreach($proof in @(
               'flags = state->asyncWorkloadsActive ? 1u : 0u;',
               'compute = flags ? state->asyncComputeFamily : graphics;')){
-            if(!$layer.Contains($proof)){throw "Exact V2 consumer lied about actual FFX queue: $proof"}
+            if(!$layer.Contains($proof)){throw "Exact V2 consumer did not report actual FFX configured queue: $proof"}
           }
           foreach($proof in @(
-              'presentInfo.interpolationQueue.queue == presentInfo.gameQueue.queue',
-              'presentInfo.interpolationQueue.queue != VK_NULL_HANDLE')){
-            if(!$sdk.Contains($proof)){throw "Actual SDK ready Arm did not recheck live queue identity: $proof"}
+              'expectedGraphicsFamily',
+              'expectedInterpolationFamily',
+              'expectedAsyncActive',
+              'presentInfo.gameQueue.familyIndex == expectedGraphicsFamily',
+              'presentInfo.interpolationQueue.familyIndex ==',
+              'presentInfo.interpolationQueue.queue ==',
+              'presentInfo.asyncComputeQueue.queue')){
+            if(!$sdk.Contains($proof)){throw "Actual SDK Ready Arm does not compare live queue and Layer exact V2 claim: $proof"}
           }
-          if(($rt.Split('config.allowAsyncWorkloads = false;').Count-1) -ne 2){
-            throw 'Frame config no longer forces actual GameQueue interpolation'
+          if(($rt.Split('state.asyncWorkloadsActive = state.asyncWorkloadsEnabled;').Count-1) -ne 2){
+            throw 'Layer tracked async mode changed during exact source window'
           }
-          Write-Host 'LDGF_C03_FFX_ACTUAL_CONSUMER_PASS game_queue_composition=1 async_available_but_inactive=1 v2_exact_family=graphics=1 sdk_ready_checks_true_queue=1'
+          Write-Host 'LDGF_C03_FFX_ACTUAL_CONSUMER_PASS patched_async_enabled=1 gamequeue_composition=1 exact_v2_reports_active=1 native_arm_checks_live_vulkan_queues=1'
       - name: Compile and LINK exact pinned native Asteria x64 DLL with official FFX SDK
         shell: pwsh
         run: |
