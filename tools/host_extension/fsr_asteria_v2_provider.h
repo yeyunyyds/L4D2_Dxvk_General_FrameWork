@@ -39,15 +39,38 @@ struct SourceProof {
  bool sceneDepthMatchesFrame=false;
  bool nativeCameraCalibrated=false;
  bool producerGpuFenceCompleted=false;
+ // Early clone submitted behind its producer on the SAME native VkQueue.
+ // A pending CPU fence is not a failed or completed producer.
+ // Only actual native submit evidence may populate these fields.
+ bool producerGpuQueuedOnExactQueue=false;
+ bool producerReadySignalsSubmitted=false;
+ bool nativeReadyWaitsSupported=false;
+ uint64_t graphicsReadySemaphore=0,interpolationReadySemaphore=0;
  bool queueOwnershipResolved=false;
  bool nativeAcquireAuthenticated=false;
  bool realLeaseLifetime=false;
  bool explicitUserOptIn=false;
+ // Exactly one mode is permitted. For queued GPU readiness, both
+ // independently signaled binary semaphores must be passed to the real
+ // Layer's exact ticket and the FFX queues must subsequently WAIT on them.
+ // This check alone is NOT ArmReadyWaits or final-GPU-use confirmation.
+ constexpr bool gpuReadyForNativeSubmit()const noexcept{
+  if(producerGpuFenceCompleted)
+   return !producerGpuQueuedOnExactQueue&&!producerReadySignalsSubmitted;
+  return producerGpuQueuedOnExactQueue&&producerReadySignalsSubmitted&&
+   nativeReadyWaitsSupported&&graphicsReadySemaphore&&
+   interpolationReadySemaphore&&
+   graphicsReadySemaphore!=interpolationReadySemaphore;
+ }
+ constexpr bool matchesSubmissionSync(uint32_t flags)const noexcept{
+  const uint32_t mask=flags&(GpuCompleted|GpuOrdered);
+  return mask==(producerGpuFenceCompleted?GpuCompleted:GpuOrdered);
+ }
  constexpr bool qualified()const noexcept {
   return trueWorldPhase&&gameCorrectToneMap&&verifiedPreHudBoundary&&
    uiOverlayFromSameFrame&&dynamicMotionCertified&&
    sceneDepthMatchesFrame&&nativeCameraCalibrated&&
-   producerGpuFenceCompleted&&queueOwnershipResolved&&
+   gpuReadyForNativeSubmit()&&queueOwnershipResolved&&
    nativeAcquireAuthenticated&&realLeaseLifetime&&explicitUserOptIn;
  }
 };
@@ -158,6 +181,7 @@ public:
  bool submit(Submission submission,CallbackLease& owner,
              const SourceProof& proof)noexcept{
   if(!registration_||poisoned_||!proof.qualified()||
+     !proof.matchesSubmissionSync(submission.flags)||
      (submission.flags&NoUiResources))return false;
   // Refuse reuse of a lease owner which was ever retained/released.
   if(owner.retained.load(std::memory_order_acquire)!=0||
