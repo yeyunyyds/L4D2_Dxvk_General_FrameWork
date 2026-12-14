@@ -17,7 +17,7 @@ int main(){
  ldgf_c03_layer_ready_window::Input empty{};
  if(ldgf_c03_layer_ready_window::assessBeforeSubmit(empty)!=
       ldgf_c03_layer_ready_window::Decision::Missing)return 1;
- ldgf_asteria_v2::Provider disconnected({});
+ ldgf_asteria_v2::Provider disconnected(ldgf_asteria_v2::Functions{});
  ldgf_f7_stream_convert::Converter converter;
  ldgf_f7_stream_convert::Source source{};
  ldgf_asteria_v2::ConsumerExact exact{};
