@@ -144,10 +144,14 @@ int main(){
         earlyProof.matchesSubmissionSync(queuedFrame.flags));
  assert(!earlyProof.matchesSubmissionSync(wrong.flags));
  assert(queued.submit(queuedFrame,queuedOwner,earlyProof));
- assert(queued.outstandingLeases()==1);
+ assert(queued.outstandingLeases()==1&&
+        queued.pendingNativeGpuReaders()==1);
  CallbackLease::release(&queuedOwner);
  assert(queuedOwner.complete()&&queued.outstandingLeases()==0);
- assert(queued.unregisterWhenSafe());
+ // No real Vulkan last-read Fence exists in this *pure* mock test.
+ // Even a released Layer callback cannot authorize unregister.
+ assert(queued.pendingNativeGpuReaders()==1);
+ assert(!queued.unregisterWhenSafe());
  // A *completed-fence* source must not be submitted with GPU-ordered
  // claims. Both bits at once must also fail.
  Provider completed({reg,unreg,query,goodSubmit});
