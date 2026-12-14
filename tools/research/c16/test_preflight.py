@@ -1,5 +1,7 @@
 """Portable C16 preflight controls; all files are synthetic."""
 import json
+import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -45,6 +47,43 @@ class Preflight(unittest.TestCase):
             (root/'tools/export.py').write_text('changed')
             with self.assertRaisesRegex(ValueError, 'hash mismatch'):
                 p.check_kit(root)
+
+
+    def test_all_destinations_and_hard_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = root/'bin/.l4d2bridge/HostPlugins/hostplugin.ini'
+            plan = {'payload/bin/.l4d2bridge/HostPlugins/hostplugin.ini': '',
+                    'payload/bin/neko/plugins/LDGFF7Stage.dll': ''}
+            self.assertEqual(p.check_destinations(root, plan), 2)
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b'test')
+            self.assertEqual(p.check_destinations(root, plan), 2)
+            alias = root/'outside-config'
+            alias.hardlink_to(target)
+            with self.assertRaisesRegex(ValueError, 'hard-linked'): p.check_destinations(root, plan)
+            alias.unlink()
+            upper = 'payload/bin/NEKO/PLUGINS/LDGFF7STAGE.DLL'
+            with self.assertRaisesRegex(ValueError, 'case-alias'): p.check_destinations(root, plan | {upper: ''})
+            for name in ('payload/bin/../outside.dll','payload/bin/CON.ini','payload/bin/file.dll.'):
+                with self.assertRaisesRegex(ValueError, 'unsafe install name'):
+                    p.check_destinations(root, plan | {name: ''})
+
+    def test_plugin_parent_link_or_windows_junction(self):
+        # Resolve only the OS temp root; the path under test remains lexical.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            lab, stable = root/'test', root/'original'
+            (lab/'bin').mkdir(parents=True)
+            stable.mkdir()
+            linked = lab/'bin/neko'
+            if os.name == 'nt':
+                cmd = f'mklink /J "{linked}" "{stable}"'
+                subprocess.run(['cmd.exe','/d','/c',cmd],check=True,capture_output=True)
+            else:
+                linked.symlink_to(stable,target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'linked/reparse-point'):
+                p.check_destinations(lab, {'payload/bin/neko/plugins/LDGFF7Stage.dll': ''})
 
 
 if __name__ == '__main__':
