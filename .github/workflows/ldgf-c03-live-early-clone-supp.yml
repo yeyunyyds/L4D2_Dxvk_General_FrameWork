@@ -94,7 +94,7 @@ jobs:
           foreach($proof in @('f7EarlyQueuedClonePilot',
                               'startCloneQueued(',
                               'queuedCloneHandles(',
-                              'item.cloneQueuedBeforePresent=true',
+                              'entry.cloneQueuedBeforePresent=true',
                               'if(!s->f7StreamConverter->inspect(item.outputSlot,output)&&')){
             if(!$hostSource.Contains($proof)){throw "Live Host early clone/retire path missing: $proof"}
           }
