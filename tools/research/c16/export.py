@@ -5,13 +5,38 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import time
 
 PAGE = 1136
 HEADER = struct.Struct("<i5IQ")
 BASE = "d4969c22496205b383bb5c8c66bec37e07fc7fcb"
 
 
-def read_live(pid):
+MAX_WAIT_MS = 2000
+POLL_SECONDS = 0.025
+
+
+def wait_snapshot(snapshot, wait_ms, *, clock=time.monotonic, pause=time.sleep):
+    """Wait only on a single already-mapped mailbox; never reacquire by PID."""
+    if not 0 <= wait_ms <= MAX_WAIT_MS:
+        raise ValueError(f"wait must be 0..{MAX_WAIT_MS} ms")
+    deadline = clock() + wait_ms / 1000
+    while True:
+        data = snapshot()
+        if data is not None:
+            present = HEADER.unpack_from(data)[0]
+            if present != 1 or all(struct.unpack_from("<I", data, off)[0] == 1
+                                   for off in (32, 584)):
+                return data
+        left = deadline - clock()
+        if left <= 0:
+            if data is None:
+                raise ValueError("source Present not published")
+            return data
+        pause(min(POLL_SECONDS, left))
+
+
+def read_live(pid, wait_ms=0):
     # Open existing only. A disabled or absent producer never creates a page here.
     from ctypes import wintypes as w
     k = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -29,14 +54,16 @@ def read_live(pid):
         if not view:
             raise ctypes.WinError(ctypes.get_last_error())
         try:
-            if not ctypes.c_long.from_address(view).value:
-                raise ValueError("source Present not published")
-            # A row is immutable once published. Ignore all bytes of pending rows.
-            data = bytearray(ctypes.string_at(view, HEADER.size))
-            for offset in (32, 584):
-                ready = ctypes.c_uint32.from_address(view + offset).value
-                data.extend(ctypes.string_at(view + offset, 552) if ready == 1 else bytes(552))
-            return data
+            def snapshot():
+                if not ctypes.c_long.from_address(view).value:
+                    return None
+                # Rows are immutable once published. Never copy pending bytes.
+                data = bytearray(ctypes.string_at(view, HEADER.size))
+                for offset in (32, 584):
+                    ready = ctypes.c_uint32.from_address(view + offset).value
+                    data.extend(ctypes.string_at(view + offset, 552) if ready == 1 else bytes(552))
+                return data
+            return wait_snapshot(snapshot, wait_ms)
         finally:
             k.UnmapViewOfFile(view)
     finally:
@@ -88,9 +115,13 @@ if __name__ == "__main__":
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--pid", type=int)
     g.add_argument("--fixture-page", type=Path)
+    p.add_argument("--wait-ms", type=int, default=0,
+                   help="live only: wait up to 2000 ms for late rows in the existing read-only mapping")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--session", required=True)
     p.add_argument("--build", required=True)
     a = p.parse_args()
-    export(read_live(a.pid) if a.pid else a.fixture_page.read_bytes(),
+    if not 0 <= a.wait_ms <= MAX_WAIT_MS or (a.wait_ms and a.pid is None):
+        p.error("--wait-ms must be 0..2000 and is only supported with --pid")
+    export(read_live(a.pid, a.wait_ms) if a.pid is not None else a.fixture_page.read_bytes(),
            a.out,a.build,a.session,"synthetic" if a.fixture_page else "host-private-snapshot")
