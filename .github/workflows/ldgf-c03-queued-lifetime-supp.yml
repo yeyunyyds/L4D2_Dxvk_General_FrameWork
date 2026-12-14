@@ -9,6 +9,7 @@ on:
       - 'tools/fsr_asteria_source_copy_vulkan_smoke.cpp'
       - 'tools/host_extension/fsr_asteria_v2_provider.h'
       - 'tests/semantic_fsr_c03_layer_callback_cases.cpp'
+      - 'tests/semantic_fsr_asteria_v2_provider_cases.cpp'
       - '.github/workflows/ldgf-fsr3-asteria-source-lease.yml'
       - '.github/workflows/ldgf-c03-queued-lifetime-supp.yml'
   workflow_dispatch:
