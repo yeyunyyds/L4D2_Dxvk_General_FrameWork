@@ -1,0 +1,73 @@
+name: Assemble and verify first C16 field kit
+on:
+  push:
+    branches: [research/ldgf-c16-field-kit]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run successful and refused preflight controls
+        run: python3 -B tools/research/c16/test_preflight.py -v
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49285527908
+          artifact-ids: 16750898121
+          github-token: ${{ github.token }}
+          path: pinned-runtime
+      - name: Verify exact runtime, then add the read-only preflight and instructions
+        shell: bash
+        run: |
+          set -euo pipefail
+          find pinned-runtime -type f -maxdepth 4
+          PYTHONPATH=scripts/c03-unified:tools/research/c16 python3 - <<'PY'
+          import hashlib, json, tempfile, zipfile
+          from pathlib import Path, PurePosixPath
+          from package import write_zip
+          from preflight import check_kit
+          source = list(Path('pinned-runtime').rglob('LDGF-C16-MATCHED-RUNTIME-RESEARCH.zip'))
+          if len(source) != 1: raise ValueError('expected exactly one fixed runtime archive')
+          with zipfile.ZipFile(source[0]) as z:
+              names = z.namelist()
+              if len(names) != len(set(names)): raise ValueError('duplicate member')
+              files = {}
+              for name in names:
+                  if PurePosixPath(name).is_absolute() or '..' in PurePosixPath(name).parts or ':' in name or chr(92) in name:
+                      raise ValueError('unsafe archive member')
+                  files[name] = z.read(name)
+          with tempfile.TemporaryDirectory() as temp:
+              root = Path(temp)
+              for name,data in files.items():
+                  q=root/name
+                  q.parent.mkdir(parents=True,exist_ok=True)
+                  q.write_bytes(data)
+              check_kit(root)
+          for src,dst in [('preflight.py','tools/preflight.py'),('FIRST-FIELD-TEST.md','FIRST-FIELD-TEST.md')]:
+              files[dst] = (Path('tools/research/c16')/src).read_bytes()
+          for src in sorted(Path('pinned-runtime').rglob('*-loader-receipt.txt')):
+              files['offline-loader-proof/'+src.name]=src.read_bytes()
+          meta = json.loads(files.pop('MANIFEST.json'))
+          files.pop('SHA256SUMS.txt')
+          meta['field_kit'] = 'manual-readonly-preflight; capture only; no game validated'
+          meta['bundled'] = {k:hashlib.sha256(v).hexdigest() for k,v in sorted(files.items())}
+          files['MANIFEST.json'] = (json.dumps(meta,sort_keys=True,indent=2)+'\n').encode()
+          files['SHA256SUMS.txt'] = ''.join(f'{hashlib.sha256(v).hexdigest()}  {k}\n' for k,v in sorted(files.items())).encode()
+          write_zip(Path('dist/LDGF-C16-FIRST-FIELD-KIT.zip'),files)
+          with tempfile.TemporaryDirectory() as temp:
+              with zipfile.ZipFile('dist/LDGF-C16-FIRST-FIELD-KIT.zip') as z:
+                  z.extractall(temp)
+              check_kit(Path(temp))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C16-FIRST-FIELD-KIT
+          path: dist/LDGF-C16-FIRST-FIELD-KIT.zip
+          if-no-files-found: error
