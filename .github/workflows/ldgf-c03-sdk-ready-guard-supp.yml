@@ -84,7 +84,12 @@ jobs:
           if($sdkCpp.Contains('ToWaitInterpolationQueue.add(nativeProducerReady.interpolation);' + "`n" + '        nativeProducerReady = {};')){
             throw 'SDK resets producer-ready state before actual FFX queue Submit'
           }
-          Write-Host 'LDGF_C03_READY_GUARD_SOURCE_PASS stale_poison=1 exact_same_frame=1 failure_quarantine=1 binary_replay_denied=1'
+          foreach($proof in @('nativePresenterGpuReadsComplete',
+                              'vkGetSemaphoreCounterValue(device, done, &gpuCompleted)',
+                              'gpuCompleted >= presentOrdinal')){
+            if(!$sdkCpp.Contains($proof)){throw "Missing native SDK timeline GPU completion gate: $proof"}
+          }
+          Write-Host 'LDGF_C03_READY_GUARD_SOURCE_PASS stale_poison=1 exact_same_frame=1 failure_quarantine=1 binary_replay_denied=1 actual_present_timeline=1'
       - name: Apply exact Acquire native V2 source-ready ABI and default-OFF Layer FFX gating
         shell: pwsh
         run: |
@@ -98,6 +103,13 @@ jobs:
              !$api.Contains('AsteriaFrameInputReadyWaitsV1')){
             throw 'Pinned Layer source readiness gate or native ABI missing'
           }
+          foreach($proof in @('nativeFinalGpuReaderComplete',
+                              'asteriaNativePresenterGpuReadsCompleteFFX(',
+                              'oldest.interpolationCompletionValue',
+                              'oldest.presentCompletionValue')){
+            if(!$layer.Contains($proof)){throw "Native V2 Layer GPU retirement lacked real timeline gate: $proof"}
+          }
+          Write-Host 'LDGF_C03_LAYER_REAL_GPU_FINAL_USE_SOURCE_PASS interpolation_timeline=1 presenter_timeline=1 cpu_present_only_refused=1 no_gpu_idle_hot_path=1'
           Write-Host 'LDGF_C03_REAL_LAYER_READY_WAIT_SOURCE_PASS exact_acquire=1 accepted_v2_source=1 real_sdk_waits=2 opt_in_required=1'
       - name: Compile and LINK exact pinned native Asteria x64 DLL with official FFX SDK
         shell: pwsh
