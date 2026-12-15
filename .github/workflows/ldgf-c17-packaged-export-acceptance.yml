@@ -1,0 +1,27 @@
+name: C17 packaged export acceptance controls
+on:
+  push:
+    branches: [research/ldgf-c17-packaged-export-acceptance]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  controls:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49451734237
+          artifact-ids: 16838142583
+          github-token: ${{ github.token }}
+          path: pinned
+      - shell: pwsh
+        run: |
+          $z=@(Get-ChildItem -File -Recurse pinned -Filter 'LDGF-C16-CONSOLIDATED-CANDIDATE.zip')
+          if ($z.Count -ne 1) { throw 'Wrong baseline' }
+          Expand-Archive $z[0].FullName kit
+          python tests/test_c17_packaged_export_acceptance.py kit
+          if ($LASTEXITCODE) { throw 'Packaged exporter test failed' }
