@@ -75,7 +75,7 @@ def roots(path):
     return path
 
 def separate(a,b):
-    a,b=Path(key(a)),Path(key(b))
+    a,b=Path(key(a.resolve())),Path(key(b.resolve()))
     if a.is_relative_to(b) or b.is_relative_to(a):
         raise Block('测试区不能和游戏目录重叠。请另选测试位置。')
 
