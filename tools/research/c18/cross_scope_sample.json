@@ -1,0 +1,159 @@
+{
+  "version": "c18-v1",
+  "source": "synthetic",
+  "launch": "0123456789abcdef0123456789abcdef",
+  "end": "timeout",
+  "disk": {},
+  "endpoints": {
+    "f7": {
+      "launch": "0123456789abcdef0123456789abcdef",
+      "pid": 11,
+      "created_ft": "1234",
+      "instance_verified": true,
+      "module_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "build_match": true,
+      "effective": {
+        "LDGF_F7_CONTINUOUS_PRODUCER": null,
+        "LDGF_F7_PREHUD_CONFIG": null
+      }
+    },
+    "host": {
+      "launch": null,
+      "pid": null,
+      "created_ft": null,
+      "instance_verified": false,
+      "module_sha256": null,
+      "build_match": false,
+      "effective": {
+        "LDGF_F7_CONTINUOUS_CONFIG": null,
+        "LDGF_F7_ASYNC_GPU_CONFIG": null,
+        "LDGF_C03_PREHUD_CONFIG": null,
+        "LDGF_C03_DISPLAY_RESIDUAL_CONFIG": null
+      }
+    }
+  },
+  "linked": false,
+  "requested": {
+    "continuous": 1,
+    "prehud": 1
+  },
+  "first": null,
+  "first_failure": null,
+  "counts": null,
+  "host_received": null,
+  "window": null,
+  "pixels": "unexamined",
+  "state": "unassociated",
+  "producer_only": {
+    "first": null,
+    "first_failure": null,
+    "counts": null,
+    "state": "no_first_receipt"
+  },
+  "observations": 3,
+  "retained_evidence": {
+    "producer_only": {
+      "poll": 1,
+      "scope": "producer_only",
+      "launch": "0123456789abcdef0123456789abcdef",
+      "state": "activate_failed",
+      "first": {
+        "stage": "activate",
+        "epoch": "3",
+        "serial": "9",
+        "hr": "80004005",
+        "returned": "1"
+      },
+      "first_failure": {
+        "stage": "activate",
+        "epoch": "3",
+        "serial": "9",
+        "hr": "80004005",
+        "returned": "1"
+      },
+      "counts": {
+        "attempted": 4,
+        "sent": 0,
+        "failed": 4
+      },
+      "host_received": null,
+      "window": null,
+      "f7_instance": {
+        "pid": 11,
+        "created_ft": "1234",
+        "build_match": true,
+        "module_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+      }
+    },
+    "conflicting_first": true,
+    "conflicts": {
+      "first": {
+        "launch": "0123456789abcdef0123456789abcdef",
+        "f7_instance": {
+          "pid": 11,
+          "created_ft": "1234",
+          "build_match": true,
+          "module_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "fields": [
+          "stage",
+          "hr"
+        ],
+        "earlier": {
+          "poll": 1,
+          "scope": "producer_only",
+          "receipt": {
+            "stage": "activate",
+            "epoch": "3",
+            "serial": "9",
+            "hr": "80004005",
+            "returned": "1"
+          }
+        },
+        "later": {
+          "poll": 2,
+          "scope": "paired",
+          "receipt": {
+            "stage": "type8_submit",
+            "epoch": "3",
+            "serial": "9",
+            "hr": "00000000",
+            "returned": "1"
+          }
+        }
+      }
+    },
+    "paired": {
+      "poll": 2,
+      "scope": "paired",
+      "launch": "0123456789abcdef0123456789abcdef",
+      "state": "sent_received",
+      "first": {
+        "stage": "type8_submit",
+        "epoch": "3",
+        "serial": "9",
+        "hr": "00000000",
+        "returned": "1"
+      },
+      "first_failure": null,
+      "counts": {
+        "attempted": 4,
+        "sent": 1,
+        "failed": 3
+      },
+      "host_received": true,
+      "window": false,
+      "f7_instance": {
+        "pid": 11,
+        "created_ft": "1234",
+        "build_match": true,
+        "module_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "host_instance": {
+        "pid": 22,
+        "created_ft": "5678",
+        "build_match": true
+      }
+    }
+  }
+}

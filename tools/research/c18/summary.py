@@ -170,17 +170,36 @@ def retain_verified(retained, observation, poll):
     # is not an observed Type8 outcome. Retain only actual telemetry.
     if first is None and first_failure is None and counts is None and window is not True:
         return
-    snapshot=dict(poll=poll,scope=scope,state=data.get('state'),
+    snapshot=dict(poll=poll,scope=scope,launch=observation.get('launch'),state=data.get('state'),
                   first=first,first_failure=first_failure,counts=counts,
                   host_received=received,window=window,
                   f7_instance={'pid':f7['pid'],'created_ft':f7['created_ft'],
-                               'build_match':f7['build_match']})
+                               'build_match':f7['build_match'],'module_sha256':f7.get('module_sha256')})
     if paired:
         snapshot['host_instance']={'pid':host['pid'],'created_ft':host['created_ft'],
                                    'build_match':host['build_match']}
     previous=retained.get(scope)
-    if previous and first is not None and previous.get('first') is not None and first!=previous['first']:
-        retained['conflicting_first']=True
+    instance=snapshot['f7_instance']
+    if (instance['build_match'] is True and instance['pid'] and instance['created_ft']
+            and re.fullmatch('[0-9a-f]{64}',instance['module_sha256'] or '')
+            and snapshot['launch'] and snapshot['launch']==f7.get('launch')):
+        for name in ('producer_only','paired'):
+            old=retained.get(name)
+            if not old or old.get('launch')!=snapshot['launch'] or old['f7_instance']!=instance:
+                continue
+            for field in ('first','first_failure'):
+                before=old.get(field) or {}
+                after=snapshot[field] or {}
+                differing=[key for key in ('stage','returned','hr','epoch','serial')
+                           if before.get(key) is not None and after.get(key) is not None
+                           and before[key]!=after[key]]
+                if differing:
+                    retained['conflicting_'+field]=True
+                    # Keep one witness per kind even if the strongest scope changes later.
+                    retained.setdefault('conflicts',{}).setdefault(field,dict(
+                        launch=snapshot['launch'],f7_instance=instance,fields=differing,
+                        earlier=dict(poll=old['poll'],scope=name,receipt=before),
+                        later=dict(poll=poll,scope=scope,receipt=after)))
     # Prefer a first result and a real receiver receipt over mere counters or
     # window presence. On equal evidence strength, preserve the newest poll.
     def strength(item):
