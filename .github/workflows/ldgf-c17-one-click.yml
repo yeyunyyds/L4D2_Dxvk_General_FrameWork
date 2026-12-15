@@ -1,0 +1,93 @@
+name: C17 Windows one-click field diagnostic
+on:
+  push:
+    branches: [research/ldgf-c17-one-click]
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  portable:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49451734237
+          artifact-ids: 16838142583
+          github-token: ${{ github.token }}
+          path: pinned-c16
+      - name: Check exact C16 payload and helpers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $z=@(Get-ChildItem -File -Recurse pinned-c16 -Filter 'LDGF-C16-CONSOLIDATED-CANDIDATE.zip')
+          if ($z.Count -ne 1) { throw 'Need the exact C16 candidate' }
+          python tools/research/c16/make_c17_handoff.py $z[0].FullName handoff/c16-verified.zip
+          if ($LASTEXITCODE) { throw 'C16 immutable handoff verification failed' }
+          New-Item -ItemType Directory build-c17 | Out-Null
+          Copy-Item $z[0].FullName build-c17/C16.zip
+          $sha=(Get-FileHash build-c17/C16.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "KIT_SHA = '$sha'" | Set-Content -Encoding ascii build-c17/pin.py
+          Expand-Archive build-c17/C16.zip -DestinationPath build-c17/base
+      - name: Run Windows process, existing mailbox and recovery fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $env:PYTHONPATH="$pwd/build-c17/base/tools;$pwd/build-c17"
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /platform:x64 /out:build-c17/fixture.exe tools/research/c17/fixture.cs
+          if ($LASTEXITCODE) { throw 'Fixture build failed' }
+          python tools/research/c17/test_windows.py build-c17/fixture.exe build-c17/C16.zip
+          if ($LASTEXITCODE) { throw 'Windows fixture failed' }
+      - name: Build portable GUI and package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python -m pip --disable-pip-version-check install pyinstaller==6.12.0
+          if ($LASTEXITCODE) { throw 'Portable packaging tool installation failed' }
+          python -m PyInstaller --noconfirm --clean --noupx --windowed --onedir --name LDGF-C17 --paths build-c17/base/tools --paths build-c17 --add-data 'build-c17/C16.zip:.' tools/research/c17/app.py
+          if ($LASTEXITCODE) { throw 'Portable GUI build failed' }
+          Rename-Item dist/LDGF-C17/LDGF-C17.exe 'LDGF诊断工具.exe'
+          Copy-Item tools/research/c17/README.txt dist/LDGF-C17/README.txt
+          Compress-Archive -Path dist/LDGF-C17 -DestinationPath dist/LDGF-C17-Windows-x64.zip
+          $sha=(Get-FileHash dist/LDGF-C17-Windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  LDGF-C17-Windows-x64.zip" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - name: Exercise the final ZIP entry point with Python absent from PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $portable=Join-Path $env:RUNNER_TEMP 'LDGF verification'
+          Expand-Archive dist/LDGF-C17-Windows-x64.zip -DestinationPath $portable
+          $app=Join-Path $portable 'LDGF-C17/LDGF诊断工具.exe'
+          $proof=Join-Path $portable 'offline-proof.json'
+          $env:PATH="$env:WINDIR\System32;$env:WINDIR"
+          $env:PYTHONPATH=$null
+          $env:PYTHONHOME=$null
+          $env:PY_PYTHON=$null
+          $env:VIRTUAL_ENV=$null
+          $env:PYTHONNOUSERSITE='1'
+          $run=Start-Process -FilePath $app -ArgumentList @('--verify-frozen', ('"' + $proof + '"')) -Wait -PassThru -WorkingDirectory $portable
+          if ($run.ExitCode -or !(Test-Path $proof)) { throw 'Final archive entry point failed' }
+          $check=Get-Content $proof -Raw | ConvertFrom-Json
+          if (!$check.frozen -or !$check.gui_started -or !$check.synthetic_pair -or !$check.runtime_bundled) { throw 'Incomplete portable validation' }
+          $embedded=Join-Path $portable 'LDGF-C17/_internal/C16.zip'
+          if ((Get-FileHash $embedded -Algorithm SHA256).Hash.ToLowerInvariant() -ne $check.payload_sha256) { throw 'Packaged C16 mismatch' }
+          Copy-Item $proof dist/OFFLINE-VERIFICATION.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C17-Windows-x64
+          path: |
+            dist/LDGF-C17-Windows-x64.zip
+            dist/SHA256SUMS.txt
+            dist/OFFLINE-VERIFICATION.json
+          compression-level: 0
+          if-no-files-found: error
