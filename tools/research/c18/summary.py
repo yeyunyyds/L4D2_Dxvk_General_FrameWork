@@ -27,6 +27,37 @@ def fields(data, tag):
             yield dict(k.split('=',1) for k in cols[1:] if '=' in k)
 
 
+def producer_observation(nonce, data):
+    """Local F7 evidence only; never infer Host arrival or activation cause."""
+    out=dict(first=None,first_failure=None,counts=None,state='no_first_receipt')
+    sends=[r for r in fields(data,'LDGF_C18_SEND') if r.get('launch')==nonce]
+    for key in ('first','first_failure'):
+        rows=[r for r in sends if r.get('kind')==key]
+        if len(rows)!=1:
+            continue
+        row=rows[0]
+        stage,returned,hr=row.get('stage'),row.get('returned'),row.get('hr')
+        if stage not in ('query_interface','query_no_stream','activate','type8_submit','exception'):
+            continue
+        if returned not in ('0','1') or (returned=='1' and not re.fullmatch('[0-9a-fA-F]{8}',hr or '')):
+            continue
+        if any(not re.fullmatch('[0-9]{1,20}',row.get(k,'')) or int(row[k])==0
+               for k in ('epoch','serial')):
+            continue
+        out[key]={k:row.get(k) for k in ('stage','epoch','serial','hr','returned')}
+        out[key]['hr']=hr.lower() if returned=='1' else None
+    stats=list(fields(data,'LDGF_F7_INTERNAL_STATS'))
+    counter=stats[-1] if stats else sends[-1] if sends else None
+    if counter and all(re.fullmatch('[0-9]{1,20}',counter.get(k,'')) for k in ('attempted','sent','failed')):
+        out['counts']={k:int(counter[k]) for k in ('attempted','sent','failed')}
+    first=out['first']
+    if first:
+        out['state']='sent_host_unknown' if first['stage']=='type8_submit' and first['hr']=='00000000' else first['stage']+'_failed'
+    elif out['counts'] and out['counts']['attempted']==0 and not sends:
+        out['state']='not_called'
+    return out
+
+
 def summarize(nonce, logs, expected, identities, disk, end, source):
     endpoints={}
     for role,data in logs.items():
@@ -50,7 +81,12 @@ def summarize(nonce, logs, expected, identities, disk, end, source):
         endpoints=endpoints,linked=linked,requested={'continuous':1,'prehud':1},
         first=None,first_failure=None,counts=None,host_received=None,window=None,
         pixels='unexamined',state='unassociated')
-    if not linked:return result
+    # The producer can be independently authenticated even when the Host
+    # extension never starts. Preserve local evidence without pairing logs.
+    if not linked:
+        if endpoints.get('f7',{}).get('instance_verified'):
+            result['producer_only']=producer_observation(nonce,logs['f7'])
+        return result
     data=logs['f7']
     stats=list(fields(data,'LDGF_F7_INTERNAL_STATS'))
     sends=[r for r in fields(data,'LDGF_C18_SEND') if r.get('launch')==nonce]
