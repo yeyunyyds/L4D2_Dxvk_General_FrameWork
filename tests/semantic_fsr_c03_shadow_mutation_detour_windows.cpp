@@ -194,6 +194,41 @@ int main(){
  assert(result==S_OK&&calls[0]==prior+1);
  assert(!source.armed()); // foreign-thread native mutation rejects serial
  assert(source.mutationRefusals()==8);
+ // Public D3D9 UP draw methods consume mutable user-owned buffers and
+ // reset stream 0 / indexed state. Real native MinHook detours MUST
+ // forward these exactly once and invalidate BLACK/WHITE replay.
+ // Earlier implementation silently called them THREE times and used
+ // only their parameter hash, which cannot prove identical draw data.
+ ++w.serial;
+ assert(source.arm(d,3,11,12,w));
+ const LONG upBefore=calls[8];
+ auto* data=reinterpret_cast<const void*>(0x1000);
+ const auto upCall=reinterpret_cast<ldgf_c03_host_shadow::DrawUp>(
+    mock.methods[83]);
+ assert(SUCCEEDED(upCall(d,D3DPT_POINTLIST,17,data,16)));
+ assert(calls[8]==upBefore+1);
+ assert(!source.armed());
+ assert(source.mutationStatus().last==Reason::UnsupportedDraw);
+ assert(source.mutationRefusals()==9);
+ ++w.serial;
+ assert(source.arm(d,3,11,12,w));
+ const LONG indexedUpBefore=calls[9];
+ const auto indexedUpCall=
+     reinterpret_cast<ldgf_c03_host_shadow::DrawIndexedUp>(
+         mock.methods[84]);
+ assert(SUCCEEDED(indexedUpCall(
+    d,D3DPT_TRIANGLELIST,0,3,3,
+    reinterpret_cast<const void*>(0x2000),D3DFMT_INDEX16,data,32)));
+ assert(calls[9]==indexedUpBefore+1);
+ assert(!source.armed());
+ assert(source.mutationStatus().last==Reason::UnsupportedDraw);
+ assert(source.mutationRefusals()==10);
+ // No candidate is active: ordinary UP Draw must still forward ONCE
+ // without extra synthetic user-data checks or unnecessary invalidation.
+ const LONG idleUpBefore=calls[8];
+ assert(SUCCEEDED(upCall(d,D3DPT_POINTLIST,17,data,16)));
+ assert(calls[8]==idleUpBefore+1);
+ assert(source.mutationRefusals()==10);
  mutations.detach(d);
  ldgf_c03_host_shadow::Hook::get().detach(d);
  ++w.serial;
