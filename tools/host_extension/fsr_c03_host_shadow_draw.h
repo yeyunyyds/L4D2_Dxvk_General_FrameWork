@@ -103,6 +103,11 @@ class Capture {
  ldgf_c03_shadow_mutation::Guard mutations_{};
  std::uint64_t mutationRefusals_=0;
  ldgf_c03_query::Tracker* queryTracker_=nullptr; // borrowed only until detach
+ // Real public VB/IB resource Lock/Unlock instrumentation must attach
+ // before any private Draw. If a buffer's COM method cannot be hooked,
+ // refuse this alpha candidate and forward ONLY the original game Draw.
+ using BufferProbe=bool(*)(IDirect3DDevice9*,Capture*)noexcept;
+ BufferProbe bufferProbe_=nullptr;
  bool disabled_=false;
  static void release(Frame& f)noexcept{
   if(f.black)f.black->Release();
@@ -201,6 +206,7 @@ public:
  void bindQueryTracker(ldgf_c03_query::Tracker* tracker)noexcept{
   queryTracker_=tracker;
  }
+ void bindBufferProbe(BufferProbe probe)noexcept{bufferProbe_=probe;}
  bool querySafe()const noexcept{
   return queryTracker_&&queryTracker_->safeForShadow();
  }
@@ -315,6 +321,13 @@ public:
   // the private black/white target, breaking the alpha equation.
   ldgf_c03_texture_feedback::Bindings bound;
   if(!bound.capture(d,rt)){
+   rt->Release();reject(f);return original();
+  }
+  // Resource-object methods are distinct COM vtables from the
+  // IDirect3DDevice9 state hooks. An observed VB/IB Lock/Unlock is
+  // serialized by the same Draw gate, but only AFTER we install the
+  // actual bound resource method detours. No setup = no replay.
+  if(!bufferProbe_||!bufferProbe_(d,this)){
    rt->Release();reject(f);return original();
   }
   if(f.stage==Stage::Armed&&!make(d,f)){
