@@ -19,7 +19,34 @@ def sample(stage='activate',hr='80004005',receive=False,host_id=nonce):
     if receive:h+=f'LDGF_C18_RX launch={nonce} epoch=3 serial=9 uid=10\n'
     return summarize(nonce,{'f7':f.encode(),'host':h.encode()},expected,ids,
                      {p:'ok' for p in MODULE.values()},'timeout','synthetic')
+def test_producer_only():
+    # A mismatched/absent Host must not hide an authenticated local HRESULT.
+    mixed=sample(host_id='f'*32)
+    assert not mixed['linked'] and mixed['state']=='unassociated'
+    assert mixed['first'] is None and mixed['host_received'] is None
+    assert mixed['producer_only']['first']['hr']=='80004005'
+    assert mixed['producer_only']['state']=='activate_failed'
+    f=(log('f7')+f'LDGF_C18_SEND launch={nonce} kind=first stage=activate returned=1 hr=80004002 epoch=1 serial=1 attempted=1 sent=0 failed=1\n').encode()
+    def run(data=f,identities=ids,host=b''):
+        return summarize(nonce,{'f7':data,'host':host},expected,identities,{},'timeout','synthetic')
+    missing=run()
+    assert missing['producer_only']['first']['hr']=='80004002'
+    assert missing['first'] is None and missing['host_received'] is None
+    assert 'producer_only' not in run(identities={'f7':(11,9999)}) # PID reuse
+    assert 'producer_only' not in run(data=f.replace(nonce.encode(),b'f'*32)) # wrong launch
+    success=run(data=f.replace(b'stage=activate returned=1 hr=80004002',b'stage=type8_submit returned=1 hr=00000000'))
+    assert success['producer_only']['state']=='sent_host_unknown'
+    assert success['host_received'] is None
+    unknown=run(data=f.replace(b'returned=1 hr=80004002',b'returned=0 hr=00000000').replace(b'stage=activate',b'stage=exception'))
+    assert unknown['producer_only']['first']['hr'] is None
+    invalid=run(data=f.replace(b'attempted=1',b'attempted=invalid').replace(b'hr=80004002',b'hr=bad'))
+    assert invalid['producer_only']['counts'] is None and invalid['producer_only']['first'] is None
+    wrong=f.replace(b'kind=first',b'kind=first').replace(nonce.encode(),b'f'*32)
+    assert run(data=f.splitlines()[0]+b'\n'+wrong.splitlines()[1]+b'\n')['producer_only']['first'] is None
+
+
 if __name__=='__main__':
+    test_producer_only()
     r=sample()
     assert r['linked'] and not r['window'] and r['state']=='activate_failed'
     assert r['first_failure']['hr']=='80004005'
