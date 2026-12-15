@@ -11,7 +11,8 @@ enum class Reason:std::uint8_t {
  SetViewport, SetDepthStencil, QueryIssue, UnsupportedDraw,
  UpdateSurface, UpdateTexture, ReadbackTarget, ReadbackFront,
  VertexBufferMap, IndexBufferMap, Texture2DMap, CubeTextureMap,
- VolumeTextureMap
+ VolumeTextureMap, StateBlockCreate, StateBlockBegin, StateBlockEnd,
+ StateBlockCapture, StateBlockApply
 };
 struct Status {
  std::uint64_t serial=0;
