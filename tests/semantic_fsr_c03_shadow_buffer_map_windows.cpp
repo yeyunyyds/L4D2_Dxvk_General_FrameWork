@@ -79,10 +79,16 @@ __declspec(noinline) HRESULT STDMETHODCALLTYPE indices(
  if(!out)return D3DERR_INVALIDCALL;
  *out=index.index();addRef(*out);return S_OK;
 }
+__declspec(noinline) HRESULT STDMETHODCALLTYPE emptyTexture(
+ IDirect3DDevice9*,DWORD,IDirect3DBaseTexture9** out)noexcept{
+ if(!out)return D3DERR_INVALIDCALL;
+ *out=nullptr;return S_OK;
+}
 struct FakeDevice{
  void** vtable=nullptr;std::array<void*,119> methods{};
  FakeDevice(){
   methods[7]=reinterpret_cast<void*>(&deviceCaps);
+  methods[64]=reinterpret_cast<void*>(&emptyTexture);
   methods[101]=reinterpret_cast<void*>(&stream);
   methods[105]=reinterpret_cast<void*>(&indices);
   vtable=methods.data();
