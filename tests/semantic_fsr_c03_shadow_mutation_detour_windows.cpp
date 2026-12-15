@@ -2,8 +2,9 @@
 // Real Windows x64 MinHook detour exercise against a SYNTHETIC public
 // D3D9-compatible vtable. No game, DXVK, or graphics device is needed.
 // Verifies six invalidating + 17 ordered setter original trampolines,
-// including live MSVC MinHook constant buffer pointers, same-gate threading,
-// exactly once forwarding, self-replay suppression and clean detach.
+// including live MSVC MinHook shader constant pointers, same-gate threading,
+// real same-thread nested Draw/Shader callback latching (never early RT release),
+// exactly once forwarding, and clean detach.
 #if defined(NDEBUG)
 #undef NDEBUG
 #endif
@@ -288,12 +289,67 @@ int main(){
  }
  ++w.serial;
  assert(source.arm(d,3,11,12,w));
- ldgf_c03_host_shadow::g_shadowReentrant=true;
- const auto old=calls[4];
- assert(SUCCEEDED(invoke(mock,4)));
+ // Actual real Win64 MinHook calls while the original Draw is already
+ // in its BLACK/WHITE/ORIGINAL triple: only the Host's EXACT expected
+ // single RT/viewport/Clear setter may be suppressed. All other
+ // synchronous D3D9 callbacks latch a DEFERRED rejection without
+ // releasing in-flight native RT surfaces from within this callback.
+ using namespace ldgf_c03_host_shadow;
+ g_shadowReentrant=true;
+ g_shadowUnexpectedNestedCall=false;
+ const LONG old=calls[4];
+ {
+  OwnMutation expected(Reason::SetViewport);
+  assert(SUCCEEDED(invoke(mock,4)));
+  assert(g_shadowExpectedOwnConsumed);
+ }
  assert(calls[4]==old+1);
- assert(source.armed()); // private RT state changes are excluded
- ldgf_c03_host_shadow::g_shadowReentrant=false;
+ assert(!g_shadowUnexpectedNestedCall&&source.armed());
+ // A second SetViewport, even with the same method while inside the
+ // first Host maintenance scope, is not a second authorized operation.
+ {
+  OwnMutation expected(Reason::SetViewport);
+  const LONG before=calls[4];
+  assert(SUCCEEDED(invoke(mock,4)));
+  assert(SUCCEEDED(invoke(mock,4)));
+  assert(calls[4]==before+2);
+  assert(g_shadowUnexpectedNestedCall);
+ }
+ assert(source.armed()); // still held; reject AFTER RT restoration
+ g_shadowUnexpectedNestedCall=false;
+ // A native PixelShaderConstantF callback from an original Draw
+ // must NEVER be mistaken for Host-owned SetViewport work.
+ {
+  OwnMutation expected(Reason::SetViewport);
+  const LONG before=calls[24];
+  assert(SUCCEEDED(invoke(mock,20)));
+  assert(calls[24]==before+1);
+ }
+ assert(g_shadowUnexpectedNestedCall&&source.armed());
+ g_shadowUnexpectedNestedCall=false;
+ // Recursively entering a different setter while SetViewport is being
+ // forwarded is another hazard, even when the expected scope is live.
+ {
+  OwnMutation expected(Reason::SetViewport);
+  const LONG before=calls[0];
+  assert(SUCCEEDED(invoke(mock,0)));
+  assert(calls[0]==before+1);
+ }
+ assert(g_shadowUnexpectedNestedCall&&source.armed());
+ g_shadowUnexpectedNestedCall=false;
+ // Actual D3D9 hooked nested Draw is forwarded exactly once, and must
+ // similarly invalidate the candidate AFTER the outer Draw returns.
+ const auto drawBefore=calls[6];
+ auto nestedDraw=reinterpret_cast<ldgf_c03_host_shadow::Draw>(
+     mock.methods[81]);
+ assert(SUCCEEDED(nestedDraw(d,D3DPT_TRIANGLELIST,101,42)));
+ assert(calls[6]==drawBefore+1);
+ assert(g_shadowUnexpectedNestedCall&&source.armed());
+ g_shadowReentrant=false;
+ g_shadowUnexpectedNestedCall=false;
+ // No mutation refusal happened INSIDE a native callback: no premature
+ // release of the current shadow render targets during outer Draw.
+ assert(source.mutationRefusals()==6);
  // Changing a texture binding BETWEEN Draws is normal and must not
  // invalidate the source. The 7th native method is still serialized.
  const auto previousSetTexture=calls[10];
