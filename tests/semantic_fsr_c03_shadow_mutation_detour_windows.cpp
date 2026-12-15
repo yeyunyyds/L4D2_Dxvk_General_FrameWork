@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Real Windows x64 MinHook detour exercise against a SYNTHETIC public
 // D3D9-compatible vtable. No game, DXVK, or graphics device is needed.
-// Verifies six invalidating + 17 ordered setter original trampolines,
+// Verifies ten invalidating + 17 ordered setter native COM trampolines,
 // including live MSVC MinHook shader constant pointers, same-gate threading,
 // real same-thread nested Draw/Shader callback latching (never early RT release),
 // exactly once forwarding, and clean detach.
@@ -16,7 +16,10 @@
 #include <thread>
 using namespace ldgf_c03_shadow_mutation;
 namespace {
-volatile LONG calls[27]{};
+volatile LONG calls[31]{};
+volatile LONG resourceCopyRevision=0;
+const RECT c03UploadRect{1,2,11,17};
+const POINT c03UploadPoint{4,5};
 const float c03FloatConstant[4]{0.25f,0.5f,0.75f,1.f};
 const int c03IntConstant[4]{-1,2,3,4};
 const BOOL c03BoolConstant[2]{TRUE,FALSE};
@@ -182,6 +185,31 @@ __declspec(noinline) HRESULT STDMETHODCALLTYPE stubPixelConstantB(
  InterlockedIncrement(&calls[26]);
  return start==7&&values==c03BoolConstant&&count==2&&values[0]==TRUE?S_OK:E_FAIL;
 }
+// Actual native Win64 MinHook texture-copy and GPU readback API paths.
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubUpdateSurface(IDirect3DDevice9*,IDirect3DSurface9* src,const RECT* rect,IDirect3DSurface9* dst,const POINT* point)noexcept{
+ InterlockedIncrement(&calls[27]);
+ const bool matching=src==reinterpret_cast<IDirect3DSurface9*>(0x123400)&&rect==&c03UploadRect&&dst==reinterpret_cast<IDirect3DSurface9*>(0x123500)&&point==&c03UploadPoint;
+ if(matching)InterlockedIncrement(&resourceCopyRevision);
+ return matching?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubUpdateTexture(IDirect3DDevice9*,IDirect3DBaseTexture9* src,IDirect3DBaseTexture9* dst)noexcept{
+ InterlockedIncrement(&calls[28]);
+ const bool matching=src==reinterpret_cast<IDirect3DBaseTexture9*>(0x223400)&&dst==reinterpret_cast<IDirect3DBaseTexture9*>(0x223500);
+ if(matching)InterlockedIncrement(&resourceCopyRevision);
+ return matching?S_FALSE:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubRenderTargetData(IDirect3DDevice9*,IDirect3DSurface9* src,IDirect3DSurface9* dst)noexcept{
+ InterlockedIncrement(&calls[29]);
+ const bool matching=src==reinterpret_cast<IDirect3DSurface9*>(0x323400)&&dst==reinterpret_cast<IDirect3DSurface9*>(0x323500);
+ 
+ return matching?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubFrontBufferData(IDirect3DDevice9*,UINT chain,IDirect3DSurface9* dst)noexcept{
+ InterlockedIncrement(&calls[30]);
+ const bool matching=chain==2&&dst==reinterpret_cast<IDirect3DSurface9*>(0x423500);
+ 
+ return matching?D3DERR_INVALIDCALL:E_FAIL;
+}
 struct Fake {
  void** vtable=nullptr;
  std::array<void*,119> methods{};
@@ -209,6 +237,10 @@ struct Fake {
   methods[109]=reinterpret_cast<void*>(&stubPixelConstantF);
   methods[111]=reinterpret_cast<void*>(&stubPixelConstantI);
   methods[113]=reinterpret_cast<void*>(&stubPixelConstantB);
+  methods[30]=reinterpret_cast<void*>(&stubUpdateSurface);
+  methods[31]=reinterpret_cast<void*>(&stubUpdateTexture);
+  methods[32]=reinterpret_cast<void*>(&stubRenderTargetData);
+  methods[33]=reinterpret_cast<void*>(&stubFrontBufferData);
   methods[81]=reinterpret_cast<void*>(&stubDraw);
   methods[82]=reinterpret_cast<void*>(&stubIndexed);
   methods[83]=reinterpret_cast<void*>(&stubUp);
@@ -261,6 +293,17 @@ case 19:return reinterpret_cast<ShaderBoolFn>(obj.methods[98])(d,4,c03BoolConsta
 case 20:return reinterpret_cast<ShaderFloatFn>(obj.methods[109])(d,5,c03FloatConstant,1);
 case 21:return reinterpret_cast<ShaderIntFn>(obj.methods[111])(d,6,c03IntConstant,1);
 case 22:return reinterpret_cast<ShaderBoolFn>(obj.methods[113])(d,7,c03BoolConstant,2);
+ case 23:return reinterpret_cast<UpdateSurfaceFn>(obj.methods[30])(
+    d,reinterpret_cast<IDirect3DSurface9*>(0x123400),&c03UploadRect,
+    reinterpret_cast<IDirect3DSurface9*>(0x123500),&c03UploadPoint);
+ case 24:return reinterpret_cast<UpdateTextureFn>(obj.methods[31])(
+    d,reinterpret_cast<IDirect3DBaseTexture9*>(0x223400),
+    reinterpret_cast<IDirect3DBaseTexture9*>(0x223500));
+ case 25:return reinterpret_cast<RenderTargetDataFn>(obj.methods[32])(
+    d,reinterpret_cast<IDirect3DSurface9*>(0x323400),
+    reinterpret_cast<IDirect3DSurface9*>(0x323500));
+ case 26:return reinterpret_cast<FrontBufferDataFn>(obj.methods[33])(
+    d,2,reinterpret_cast<IDirect3DSurface9*>(0x423500));
  default:return E_FAIL;
  }
 }
@@ -336,6 +379,17 @@ int main(){
   assert(calls[0]==before+1);
  }
  assert(g_shadowUnexpectedNestedCall&&source.armed());
+ g_shadowUnexpectedNestedCall=false;
+ // Original D3D9 UpdateTexture can mutate bound SOURCE CONTENT
+ // without a SetTexture event. During native nested Draw this must
+ // latch deferred refusal and never release in-flight shadow RTs.
+ {
+  OwnMutation expected(Reason::SetViewport);
+  const LONG before=calls[28],revision=resourceCopyRevision;
+  assert(invoke(mock,24)==S_FALSE);
+  assert(calls[28]==before+1&&resourceCopyRevision==revision+1);
+  assert(g_shadowUnexpectedNestedCall&&source.armed());
+ }
  g_shadowUnexpectedNestedCall=false;
  // Actual D3D9 hooked nested Draw is forwarded exactly once, and must
  // similarly invalidate the candidate AFTER the outer Draw returns.
@@ -470,6 +524,48 @@ int main(){
  assert(SUCCEEDED(upCall(d,D3DPT_POINTLIST,17,data,16)));
  assert(calls[8]==idleUpBefore+1);
  assert(source.mutationRefusals()==10);
+ // Four original copy / render-feedback API calls were previously
+ // invisible to SetTexture and stream binding identity checks. All
+ // four must reject an armed source without modifying original args.
+ for(unsigned i=23;i<=26;++i){
+  ++w.serial;
+  assert(source.arm(d,3,11,12,w));
+  const LONG before=calls[i+4],revision=resourceCopyRevision;
+  const HRESULT result=invoke(mock,i);
+  assert(result==(i==24?S_FALSE:i==26?D3DERR_INVALIDCALL:S_OK));
+  assert(calls[i+4]==before+1);
+  assert(resourceCopyRevision==revision+LONG(i==23||i==24));
+  assert(!source.armed()&&source.mutationRefusals()==i-12);
+  assert(source.mutationStatus().refused==1);
+  const auto expected=i==23?Reason::UpdateSurface:
+      i==24?Reason::UpdateTexture:
+      i==25?Reason::ReadbackTarget:Reason::ReadbackFront;
+  assert(source.mutationStatus().last==expected);
+ }
+ // The actual native UpdateTexture trampoline cannot execute during a
+ // different thread's black/white/original Draw triple. On unlock,
+ // original HRESULT/arguments are unchanged and the source is refused.
+ ++w.serial;
+ assert(source.arm(d,3,11,12,w));
+ auto copyGate=query.tryShadowOperation();
+ assert(copyGate.owns_lock());
+ const LONG before=calls[28];
+ std::atomic<bool> enteredCopy{false},doneCopy{false};
+ HRESULT copyResult=E_FAIL;
+ std::thread copyThread([&](){
+  enteredCopy.store(true,std::memory_order_release);
+  copyResult=invoke(mock,24);
+  doneCopy.store(true,std::memory_order_release);
+ });
+ while(!enteredCopy.load(std::memory_order_acquire))
+  std::this_thread::yield();
+ assert(!doneCopy.load(std::memory_order_acquire));
+ assert(calls[28]==before&&source.armed());
+ copyGate.unlock();
+ copyThread.join();
+ assert(doneCopy.load(std::memory_order_acquire));
+ assert(copyResult==S_FALSE&&calls[28]==before+1);
+ assert(!source.armed()&&source.mutationRefusals()==15);
  mutations.detach(d);
  ldgf_c03_host_shadow::Hook::get().detach(d);
  ++w.serial;
