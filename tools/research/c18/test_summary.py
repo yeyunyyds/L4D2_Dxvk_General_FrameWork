@@ -107,7 +107,7 @@ def test_retained_across_polls():
     from types import SimpleNamespace
     from unittest.mock import patch
     import summary as module
-    send=f'LDGF_C18_SEND launch={nonce} kind=first stage=activate returned=1 hr=80004002 epoch=1 serial=1 attempted=1 sent=0 failed=1\\n'
+    send=f'LDGF_C18_SEND launch={nonce} kind=first stage=activate returned=1 hr=80004002 epoch=1 serial=1 attempted=1 sent=0 failed=1\n'
     source=(log('f7')+send).encode()
     paired=summarize(nonce,{'f7':source,'host':log('host').encode()},
                      expected,ids,{},'timeout','synthetic')
@@ -135,7 +135,7 @@ def test_retained_across_polls():
     paired_sent=summarize(nonce,{'f7':sent,'host':log('host').encode()},
                           expected,ids,{},'timeout','synthetic')
     received=summarize(nonce,{'f7':sent,'host':(log('host')+
-        f'LDGF_C18_RX launch={nonce} epoch=1 serial=1 uid=10\\n').encode()},
+        f'LDGF_C18_RX launch={nonce} epoch=1 serial=1 uid=10\n').encode()},
         expected,ids,{},'timeout','synthetic')
     receipts={}
     module.retain_verified(receipts,paired_sent,1)
@@ -161,11 +161,11 @@ def test_retained_across_polls():
     launch_args=SimpleNamespace(game_pid=11,game_ft=1234,
                                  start_ft=116444736000000000+1234)
     meta={'build':'synthetic','expected':expected}
-    with patch.dict(module.os.environ,{'LDGF_C18_LAUNCH':nonce}), \\
-         patch.object(module.Path,'read_text',return_value=json.dumps(meta)), \\
-         patch.object(module,'check_expected',return_value={}), \\
-         patch.object(module,'observe_once',side_effect=[paired,missing]) as probe, \\
-         patch.object(module.time,'monotonic',side_effect=[0,1,121]), \\
+    with patch.dict(module.os.environ,{'LDGF_C18_LAUNCH':nonce}), \
+         patch.object(module.Path,'read_text',return_value=json.dumps(meta)), \
+         patch.object(module,'check_expected',return_value={}), \
+         patch.object(module,'observe_once',side_effect=[paired,missing]) as probe, \
+         patch.object(module.time,'monotonic',side_effect=[0,1,121]), \
          patch.object(module.time,'sleep',return_value=None):
         final=module.run(launch_args)
     assert probe.call_count==2
