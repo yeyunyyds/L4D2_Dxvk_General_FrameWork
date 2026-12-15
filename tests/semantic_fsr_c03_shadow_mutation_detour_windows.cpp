@@ -14,7 +14,7 @@
 #include <thread>
 using namespace ldgf_c03_shadow_mutation;
 namespace {
-volatile LONG calls[11]{};
+volatile LONG calls[18]{};
 __declspec(noinline) HRESULT STDMETHODCALLTYPE stubClear(
  IDirect3DDevice9* d,DWORD count,const D3DRECT* rect,DWORD flags,
  D3DCOLOR color,float z,DWORD stencil)noexcept{
@@ -89,6 +89,47 @@ __declspec(noinline) HRESULT STDMETHODCALLTYPE stubSetTexture(
  InterlockedIncrement(&calls[10]);
  return stage==5u?S_OK:E_FAIL;
 }
+// All seven original setters are real executable synthetic D3D9
+// trampoline targets. Pointer parameters are never dereferenced.
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubStream(
+ IDirect3DDevice9*,UINT index,IDirect3DVertexBuffer9*,
+ UINT offset,UINT stride)noexcept{
+ InterlockedIncrement(&calls[11]);
+ return index==2&&offset==32&&stride==48?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubFrequency(
+ IDirect3DDevice9*,UINT index,UINT value)noexcept{
+ InterlockedIncrement(&calls[12]);
+ return index==1&&value==3?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubIndices(
+ IDirect3DDevice9*,IDirect3DIndexBuffer9* buffer)noexcept{
+ InterlockedIncrement(&calls[13]);
+ return buffer==reinterpret_cast<IDirect3DIndexBuffer9*>(0x1234)?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubDeclaration(
+ IDirect3DDevice9*,IDirect3DVertexDeclaration9* value)noexcept{
+ InterlockedIncrement(&calls[14]);
+ return value==reinterpret_cast<IDirect3DVertexDeclaration9*>(0x2345)?
+   S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubFvf(
+ IDirect3DDevice9*,DWORD value)noexcept{
+ InterlockedIncrement(&calls[15]);
+ return value==D3DFVF_XYZRHW?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubVertexShader(
+ IDirect3DDevice9*,IDirect3DVertexShader9* value)noexcept{
+ InterlockedIncrement(&calls[16]);
+ return value==reinterpret_cast<IDirect3DVertexShader9*>(0x3456)?
+   S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubPixelShader(
+ IDirect3DDevice9*,IDirect3DPixelShader9* value)noexcept{
+ InterlockedIncrement(&calls[17]);
+ return value==reinterpret_cast<IDirect3DPixelShader9*>(0x4567)?
+   S_OK:E_FAIL;
+}
 struct Fake {
  void** vtable=nullptr;
  std::array<void*,119> methods{};
@@ -100,6 +141,13 @@ struct Fake {
   methods[47]=reinterpret_cast<void*>(&stubViewport);
   methods[39]=reinterpret_cast<void*>(&stubDepth);
   methods[65]=reinterpret_cast<void*>(&stubSetTexture);
+  methods[100]=reinterpret_cast<void*>(&stubStream);
+  methods[102]=reinterpret_cast<void*>(&stubFrequency);
+  methods[104]=reinterpret_cast<void*>(&stubIndices);
+  methods[87]=reinterpret_cast<void*>(&stubDeclaration);
+  methods[89]=reinterpret_cast<void*>(&stubFvf);
+  methods[92]=reinterpret_cast<void*>(&stubVertexShader);
+  methods[107]=reinterpret_cast<void*>(&stubPixelShader);
   methods[81]=reinterpret_cast<void*>(&stubDraw);
   methods[82]=reinterpret_cast<void*>(&stubIndexed);
   methods[83]=reinterpret_cast<void*>(&stubUp);
@@ -127,8 +175,23 @@ HRESULT invoke(Fake& obj,unsigned index){
  }
  case 5:return reinterpret_cast<SetDepthFn>(obj.methods[39])(
     d,reinterpret_cast<IDirect3DSurface9*>(1));
- default:return reinterpret_cast<SetTextureFn>(obj.methods[65])(
+ case 6:return reinterpret_cast<SetTextureFn>(obj.methods[65])(
     d,5,nullptr);
+ case 7:return reinterpret_cast<StreamFn>(obj.methods[100])(
+    d,2,nullptr,32,48);
+ case 8:return reinterpret_cast<StreamFreqFn>(obj.methods[102])(
+    d,1,3);
+ case 9:return reinterpret_cast<IndicesFn>(obj.methods[104])(
+    d,reinterpret_cast<IDirect3DIndexBuffer9*>(0x1234));
+ case 10:return reinterpret_cast<VertexDeclFn>(obj.methods[87])(
+    d,reinterpret_cast<IDirect3DVertexDeclaration9*>(0x2345));
+ case 11:return reinterpret_cast<FvfFn>(obj.methods[89])(
+    d,D3DFVF_XYZRHW);
+ case 12:return reinterpret_cast<VertexShaderFn>(obj.methods[92])(
+    d,reinterpret_cast<IDirect3DVertexShader9*>(0x3456));
+ case 13:return reinterpret_cast<PixelShaderFn>(obj.methods[107])(
+    d,reinterpret_cast<IDirect3DPixelShader9*>(0x4567));
+ default:return E_FAIL;
  }
 }
 }
@@ -167,6 +230,16 @@ int main(){
  const auto previousSetTexture=calls[10];
  assert(SUCCEEDED(invoke(mock,6)));
  assert(calls[10]==previousSetTexture+1&&source.armed());
+ // Actual MinHook trampoline for each of the new seven D3D9 state
+ // setters must preserve args/return value, not invalidate a normal
+ // candidate, and never accidentally execute twice.
+ for(unsigned i=7;i<=13;++i){
+  const LONG before=calls[i+4];
+  assert(SUCCEEDED(invoke(mock,i)));
+  assert(calls[i+4]==before+1);
+  assert(source.armed());
+  assert(source.mutationRefusals()==6);
+ }
  assert(SUCCEEDED(invoke(mock,4)));
  assert(!source.armed());
  assert(source.mutationRefusals()==7);
@@ -175,6 +248,28 @@ int main(){
  ++w.serial;
  assert(source.arm(d,3,11,12,w));
  auto privateGate=query.tryShadowOperation();
+ assert(privateGate.owns_lock());
+ // The original SetStreamSource on another thread must share this
+ // same gate, preventing a stream buffer swap within black/white/game
+ // Draw triple. Unlike RT/viewport mutations it does NOT invalidate
+ // the candidate after the gate is released between Draws.
+ const LONG priorStream=calls[11];
+ std::atomic<bool> streamEntered{false},streamDone{false};
+ HRESULT streamResult=E_FAIL;
+ std::thread crossThreadStream([&](){
+  streamEntered.store(true,std::memory_order_release);
+  streamResult=invoke(mock,7);
+  streamDone.store(true,std::memory_order_release);
+ });
+ while(!streamEntered.load(std::memory_order_acquire))
+  std::this_thread::yield();
+ assert(!streamDone.load(std::memory_order_acquire));
+ assert(calls[11]==priorStream&&source.armed());
+ privateGate.unlock();
+ crossThreadStream.join();
+ assert(streamResult==S_OK&&calls[11]==priorStream+1);
+ assert(source.armed()&&source.mutationRefusals()==7);
+ privateGate=query.tryShadowOperation();
  assert(privateGate.owns_lock());
  const LONG prior=calls[0];
  std::atomic<bool> entered{false},completed{false};
