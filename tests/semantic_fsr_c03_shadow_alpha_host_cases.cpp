@@ -44,6 +44,9 @@ int main(){
  assert(gpu.privateResearchValid()&&!gpu.valid());
  assert(gpu.black==shadow.preAlpha&&gpu.white==shadow.finalDisplay);
  assert(gpu.generated==scene.preAlpha);
+ assert(gpu.observedFinal==scene.finalDisplay);
+ assert(gpu.observedFinalLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+ assert(gpu.observedFinalFenced);
  assert(gpu.researchOnlyUnproven&&gpu.thirdIsOriginalPreHud&&
         gpu.nativeShadowDrawsIssued);
  assert(gpu.witness.feedbackRead&&gpu.witness.shaderChangesByTarget&&
@@ -58,6 +61,12 @@ int main(){
  auto wrong=scene;wrong.device=handle<VkDevice>(0x9000);
  assert(!source(s,t,shadow,wrong).privateResearchValid());
  wrong=scene;wrong.preAlpha=shadow.finalDisplay;
+ assert(!source(s,t,shadow,wrong).privateResearchValid());
+ wrong=scene;wrong.finalDisplay=shadow.preAlpha;
+ assert(!source(s,t,shadow,wrong).privateResearchValid());
+ wrong=scene;wrong.finalDisplay=shadow.finalDisplay;
+ assert(!source(s,t,shadow,wrong).privateResearchValid());
+ wrong=scene;wrong.finalDisplay=scene.preAlpha;
  assert(!source(s,t,shadow,wrong).privateResearchValid());
  wrong=scene;wrong.fullyFenced=false;
  assert(!source(s,t,shadow,wrong).privateResearchValid());

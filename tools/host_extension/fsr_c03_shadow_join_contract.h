@@ -67,7 +67,9 @@ constexpr Decision assess(const Frame& blackWhite,
     shadows.firstImage==shadows.secondImage||
     shadows.firstImage==scene.firstImage||
     shadows.secondImage==scene.firstImage||
-    scene.firstImage==scene.secondImage)return Decision::AliasedImages;
+    scene.firstImage==scene.secondImage||
+    shadows.firstImage==scene.secondImage||
+    shadows.secondImage==scene.secondImage)return Decision::AliasedImages;
  return Decision::PrivateUnverifiedThreeImagesOnly;
 }
 } // namespace ldgf_c03_shadow_join
