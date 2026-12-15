@@ -118,7 +118,7 @@ inline void checked(VkResult r,const char* why){
 class Converter {
  struct Image{VkImage image{};VkDeviceMemory memory{};VkImageView view{};};
  struct Slot {
-  Image premultipliedUi{},composite{},validMask{},nativeUiRgba8{};
+  Image premultipliedUi{},composite{},validMask{},nativeUiRgba8{},frameRejectLatch{};
   VkCommandBuffer command{};VkFence fence{},privateReaderFence{};
   bool privateReaderSubmitted=false,privateReaderCompleted=false;
   bool privateReaderFenceUsed=false;
@@ -161,11 +161,12 @@ class Converter {
           "C03 image view");
   return out;
  }
- Image create(VkFormat format,bool nativeUi=false){
+ Image create(VkFormat format,bool nativeUi=false,bool singleTexel=false){
   Image out{};
   VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   ci.imageType=VK_IMAGE_TYPE_2D;ci.format=format;
-  ci.extent={width_,height_,1};ci.mipLevels=1;ci.arrayLayers=1;
+  ci.extent={singleTexel?1u:width_,singleTexel?1u:height_,1};
+  ci.mipLevels=1;ci.arrayLayers=1;
   ci.samples=VK_SAMPLE_COUNT_1_BIT;ci.tiling=VK_IMAGE_TILING_OPTIMAL;
   ci.usage=VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT|
            VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
@@ -219,7 +220,7 @@ class Converter {
     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
  }
  void configure(Slot& s){
-  const VkDescriptorImageInfo images[8]={
+  const VkDescriptorImageInfo images[9]={
    {sampler_,s.blackView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
    {sampler_,s.whiteView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
    {sampler_,s.generatedView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -227,10 +228,11 @@ class Converter {
    {VK_NULL_HANDLE,s.composite.view,VK_IMAGE_LAYOUT_GENERAL},
    {VK_NULL_HANDLE,s.validMask.view,VK_IMAGE_LAYOUT_GENERAL},
    {VK_NULL_HANDLE,s.nativeUiRgba8.view,VK_IMAGE_LAYOUT_GENERAL},
-   {sampler_,s.observedFinalView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+   {sampler_,s.observedFinalView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+   {VK_NULL_HANDLE,s.frameRejectLatch.view,VK_IMAGE_LAYOUT_GENERAL}
   };
-  VkWriteDescriptorSet writes[8]{};
-  for(std::uint32_t i=0;i<8;++i){
+  VkWriteDescriptorSet writes[9]{};
+  for(std::uint32_t i=0;i<9;++i){
    writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
    writes[i].dstSet=s.set;writes[i].dstBinding=i;
    writes[i].descriptorCount=1;
@@ -239,7 +241,7 @@ class Converter {
      VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
    writes[i].pImageInfo=&images[i];
   }
-  v_.UpdateDescriptorSets(device_,8,writes,0,nullptr);
+  v_.UpdateDescriptorSets(device_,9,writes,0,nullptr);
  }
  void record(Slot& s,float spread,float tolerance,
              bool verifiedReplay){
@@ -248,17 +250,36 @@ class Converter {
   ci.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   checked(v_.BeginCommandBuffer(s.command,&ci),"C03 cmd begin");
   for(auto image:{s.premultipliedUi.image,s.composite.image,
-                  s.validMask.image,s.nativeUiRgba8.image})
+                  s.validMask.image,s.nativeUiRgba8.image,
+                  s.frameRejectLatch.image})
    outputTransition(s.command,image);
   v_.CmdBindPipeline(s.command,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_);
   v_.CmdBindDescriptorSets(s.command,VK_PIPELINE_BIND_POINT_COMPUTE,
      pipelineLayout_,0,1,&s.set,0,nullptr);
-  struct Push{float spread,tolerance;std::uint32_t replayProven,maxObservedResidualU8;};
-  const Push constants{spread,tolerance,
-      verifiedReplay?1u:0u,5u};
-  v_.CmdPushConstants(s.command,pipelineLayout_,VK_SHADER_STAGE_COMPUTE_BIT,
-     0,sizeof(constants),&constants);
-  v_.CmdDispatch(s.command,(width_+7u)/8u,(height_+7u)/8u,1u);
+  // Per-frame GPU-only global latch. Three separate compute passes
+  // (clear -> scan -> emit) with full compute memory barriers enforce
+  // cross-workgroup ordering without blocking the real producer queue.
+  struct Push{float spread,tolerance;
+    std::uint32_t replayProven,maxObservedResidualU8,phase;};
+  Push constants{spread,tolerance,verifiedReplay?1u:0u,5u,0u};
+  VkMemoryBarrier sequence{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  sequence.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
+  sequence.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|
+                         VK_ACCESS_SHADER_WRITE_BIT;
+  for(std::uint32_t phase=0;phase<3;++phase){
+   constants.phase=phase;
+   v_.CmdPushConstants(s.command,pipelineLayout_,
+      VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(constants),&constants);
+   if(phase==0)
+    v_.CmdDispatch(s.command,1u,1u,1u);
+   else
+    v_.CmdDispatch(s.command,(width_+7u)/8u,(height_+7u)/8u,1u);
+   if(phase<2)
+    v_.CmdPipelineBarrier(s.command,
+      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+      0,1,&sequence,0,nullptr,0,nullptr);
+  }
   VkImageMemoryBarrier barriers[4]{};
   VkImage images[]={s.premultipliedUi.image,s.composite.image,
                     s.validMask.image,s.nativeUiRgba8.image};
@@ -349,6 +370,7 @@ public:
    slot.composite=create(VK_FORMAT_R8G8B8A8_UNORM);
    slot.validMask=create(VK_FORMAT_R8_UNORM);
    slot.nativeUiRgba8=create(VK_FORMAT_R8G8B8A8_UNORM,true);
+   slot.frameRejectLatch=create(VK_FORMAT_R32_UINT,false,true);
   }
   VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
   sampler.magFilter=sampler.minFilter=VK_FILTER_NEAREST;
@@ -361,7 +383,7 @@ public:
   sm.codeSize=count*sizeof(std::uint32_t);sm.pCode=words;
   checked(v_.CreateShaderModule(device_,&sm,nullptr,&shader_),
           "C03 shader");
-  const VkDescriptorSetLayoutBinding binds[8]={
+  const VkDescriptorSetLayoutBinding binds[9]={
    {0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {2,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
@@ -369,13 +391,14 @@ public:
    {4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {5,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {6,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
-   {7,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}
+   {7,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
+   {8,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}
   };
   VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  dl.bindingCount=8;dl.pBindings=binds;
+  dl.bindingCount=9;dl.pBindings=binds;
   checked(v_.CreateDescriptorSetLayout(device_,&dl,nullptr,&layout_),
           "C03 descriptor layout");
-  VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,16};
+  VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,20};
   VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   li.setLayoutCount=1;li.pSetLayouts=&layout_;
   li.pushConstantRangeCount=1;li.pPushConstantRanges=&range;
@@ -390,7 +413,7 @@ public:
       nullptr,&pipeline_),"C03 compute pipeline");
   VkDescriptorPoolSize sizes[]={
    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,Slots*4},
-   {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,Slots*4}
+   {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,Slots*5}
   };
   VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   pool.maxSets=Slots;pool.poolSizeCount=2;pool.pPoolSizes=sizes;
@@ -569,7 +592,7 @@ public:
   for(auto& s:slots_){
    dropSources(s);
    drop(s.premultipliedUi);drop(s.composite);drop(s.validMask);
-   drop(s.nativeUiRgba8);
+   drop(s.nativeUiRgba8);drop(s.frameRejectLatch);
    if(s.privateReaderFence)
     v_.DestroyFence(device_,s.privateReaderFence,nullptr);
    if(s.fence)v_.DestroyFence(device_,s.fence,nullptr);
