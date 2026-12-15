@@ -454,6 +454,16 @@ struct Hook {
       ldgf_c03_shadow_mutation::Reason::UnsupportedDraw);
    return capture->disabled()?D3DERR_DEVICELOST:original();
   }
+  // D3D9 UP draws read caller-owned vertex/index memory. A hash of
+  // parameters alone cannot prove THREE reads have identical bytes.
+  // Microsoft D3D9 additionally specifies stream-0/index reset effects.
+  // Refuse the private alpha candidate and forward the original UP draw
+  // ONCE without changing any pointer, parameters, or game-side behavior.
+  if(kind==3u||kind==4u){
+   capture->originalMutation(
+      ldgf_c03_shadow_mutation::Reason::UnsupportedDraw);
+   return capture->disabled()?D3DERR_DEVICELOST:original();
+  }
   g_shadowReentrant=true;
   const auto result=capture->perform(d,kind,signature(args,n),
                                     std::forward<F>(original));
