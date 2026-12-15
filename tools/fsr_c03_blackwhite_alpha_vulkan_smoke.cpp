@@ -59,7 +59,7 @@ struct Frames{
    expected[k]={clamp(rb+generated.r*t),
                 clamp(gb+generated.g*t),
                 clamp(bb+generated.b*t),1};
-   if(!modified&&!(x==11&&y==10&&injectBad))++predictedValid;
+   if(!modified&&!(x==49&&y==42&&injectBad))++predictedValid;
    if(alpha>.01f&&!modified)++predictedAlpha;
   }
  }
@@ -74,7 +74,7 @@ std::array<std::unique_ptr<Buffer>,4> makeUploads(Driver& d,
   auto* bytes=static_cast<std::uint8_t*>(b[i]->mapped);
   for(size_t k=0;k<Pixels;++k){
    const Pixel p=(*frame[i])[k];
-   bytes[k*4]=i==3&&k==(10u*W+11u)?255:to8(p.r);
+   bytes[k*4]=i==3&&k==(42u*W+49u)?255:to8(p.r);
    bytes[k*4+1]=to8(p.g);
    bytes[k*4+2]=to8(p.b);bytes[k*4+3]=255;
   }
@@ -256,8 +256,18 @@ int main(int argc,char** argv){
    const auto* rgba8=static_cast<const std::uint8_t*>(nativeUiRead.mapped);
    for(size_t k=0;k<Pixels;++k){
     const bool intentionallyBad=k==(10u*W+10u);
-    const bool observedMismatch=k==(10u*W+11u);
+    const bool observedMismatch=k==(42u*W+49u);
     const bool validPixel=round==0&&!intentionallyBad&&!observedMismatch;
+    // Tamper a genuinely translucent OVERLAPPING UI pixel, not empty
+    // background. Original black/white shader inputs remain unchanged.
+    if(observedMismatch&&round==0){
+     const float originallyReconstructedAlpha=1.f-std::clamp(
+         (frames.white[k].r-frames.black[k].r+
+          frames.white[k].g-frames.black[k].g+
+          frames.white[k].b-frames.black[k].b)/3.f,0.f,1.f);
+     if(originallyReconstructedAlpha<.5f)
+      throw std::runtime_error("tamper not in real translucent UI");
+    }
     const auto& g=frames.scene[k];
     const auto& e=validPixel?frames.expected[k]:g;
     if(mask[k]!=(validPixel?255:0))
