@@ -150,6 +150,48 @@ def observe_once(root, nonce, expected, game_identity, disk, start, end):
     return result
 
 
+
+def retain_verified(retained, observation, poll):
+    """Bounded historical receipts. Do not change the latest poll's association."""
+    endpoints=observation.get('endpoints',{})
+    f7=endpoints.get('f7',{})
+    host=endpoints.get('host',{})
+    if not f7.get('instance_verified'):
+        return
+    paired=(observation.get('linked') is True and host.get('instance_verified') is True)
+    scope='paired' if paired else 'producer_only'
+    data=observation if paired else observation.get('producer_only',{})
+    first=data.get('first')
+    first_failure=data.get('first_failure')
+    counts=data.get('counts')
+    received=data.get('host_received') if paired else None
+    window=data.get('window') if paired else None
+    # A mere START line, an absent first result, or a failed Host lookup
+    # is not an observed Type8 outcome. Retain only actual telemetry.
+    if first is None and first_failure is None and counts is None and window is not True:
+        return
+    snapshot=dict(poll=poll,scope=scope,state=data.get('state'),
+                  first=first,first_failure=first_failure,counts=counts,
+                  host_received=received,window=window,
+                  f7_instance={'pid':f7['pid'],'created_ft':f7['created_ft'],
+                               'build_match':f7['build_match']})
+    if paired:
+        snapshot['host_instance']={'pid':host['pid'],'created_ft':host['created_ft'],
+                                   'build_match':host['build_match']}
+    previous=retained.get(scope)
+    if previous and first is not None and previous.get('first') is not None and first!=previous['first']:
+        retained['conflicting_first']=True
+    # Prefer a first result and a real receiver receipt over mere counters or
+    # window presence. On equal evidence strength, preserve the newest poll.
+    def strength(item):
+        return (int(item['first'] is not None),int(item['host_received'] is True),
+                int(item['first_failure'] is not None),int(item['counts'] is not None),
+                int(item['window'] is True))
+    if previous is None or strength(snapshot)>=strength(previous):
+        retained[scope]=snapshot
+
+
+
 def run(a):
     root=Path.cwd()
     nonce=os.environ['LDGF_C18_LAUNCH']
@@ -159,13 +201,21 @@ def run(a):
     game_identity=(a.game_pid,int(a.game_ft))
     end='timeout'
     deadline=time.monotonic()+120
+    retained={}
+    polls=0
     while True:
         result=observe_once(root,nonce,meta['expected'],game_identity,disk,start,end)
+        polls+=1
+        retain_verified(retained,result,polls)
         if result['linked'] and result['first'] and result['counts'] and result['window']:
             end='observed';break
         if time.monotonic()>=deadline:
             break
         time.sleep(1)
+    # The top-level state remains ONLY the final live observation; these
+    # separately labeled entries are snapshots from earlier verified polls.
+    result['retained_evidence']=retained
+    result['observations']=polls
     result['end']=end
     result['build']=meta['build']
     return result
