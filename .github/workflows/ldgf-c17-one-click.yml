@@ -44,7 +44,9 @@ jobs:
           $ErrorActionPreference='Stop'
           $env:PYTHONPATH="$pwd/build-c17/base/tools;$pwd/build-c17"
           $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-          & $csc /nologo /platform:x64 /out:build-c17/fixture.exe tools/research/c17/fixture.cs
+          $fixture=Join-Path $pwd 'build-c17\fixture.exe'
+          $source=(Resolve-Path 'tools/research/c17/fixture.cs').Path
+          & $csc /nologo /platform:x64 "/out:$fixture" $source
           if ($LASTEXITCODE) { throw 'Fixture build failed' }
           python tools/research/c17/test_windows.py build-c17/fixture.exe build-c17/C16.zip
           if ($LASTEXITCODE) { throw 'Windows fixture failed' }
