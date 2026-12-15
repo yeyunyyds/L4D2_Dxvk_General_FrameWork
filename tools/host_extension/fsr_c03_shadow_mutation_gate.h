@@ -10,7 +10,8 @@ enum class Reason:std::uint8_t {
  None, Clear, StretchRect, ColorFill, SetRenderTarget,
  SetViewport, SetDepthStencil, QueryIssue, UnsupportedDraw,
  UpdateSurface, UpdateTexture, ReadbackTarget, ReadbackFront,
- VertexBufferMap, IndexBufferMap
+ VertexBufferMap, IndexBufferMap, Texture2DMap, CubeTextureMap,
+ VolumeTextureMap
 };
 struct Status {
  std::uint64_t serial=0;
