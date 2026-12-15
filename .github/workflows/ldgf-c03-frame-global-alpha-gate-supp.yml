@@ -40,7 +40,7 @@ jobs:
           glslangValidator -V -S comp shaders/fsr_c03_dual_background_alpha.comp -o build/c03-frame-global/alpha.spv
           spirv-val build/c03-frame-global/alpha.spv
           python3 scripts/embed_c03_display_spv.py --input build/c03-frame-global/alpha.spv --output build/c03-frame-global/host_c03_blackwhite_spirv.h --symbol hostC03BlackwhiteSpirv
-      - name: Real Vulkan three scenarios: good translucent UI, one tampered original pixel, invalid transmission; each with proven and unproven round
+      - name: "Real Vulkan scenarios: valid translucent UI, one tampered original pixel, invalid transmission"
         run: |
           set -euo pipefail
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -Wno-missing-field-initializers -Itools tools/fsr_c03_blackwhite_alpha_vulkan_smoke.cpp -lvulkan -o build/c03-frame-global/readback
@@ -72,7 +72,7 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/semantic_fsr_c03_shadow_join_cases.cpp -o build/c03-frame-global/join
           build/c03-frame-global/join
           echo 'LDGF_C03_FOUR_IMAGE_SOURCE_JOIN_PASS original_final_alias_refused=1'
-      - name: Hand off exact validated new eight-binding production SPIR-V to full x64 Host build
+      - name: Hand off exact validated new nine-binding production SPIR-V to full x64 Host build
         uses: actions/upload-artifact@v4
         with:
           name: c03-frame-global-nine-binding-spv
