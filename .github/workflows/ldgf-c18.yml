@@ -1,0 +1,89 @@
+name: C18 paired diagnostic bin
+on:
+  push:
+    branches: [research/ldgf-c18-evidence]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  host:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+      - name: Reuse pinned Host depth/shader build inputs
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned private scene compositor SPIR-V header
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48922176308
+          name: f7-private-compositor-shader-header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Use exact validated C03 GPU shader in the native Host
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49097365141
+          github-token: ${{ github.token }}
+          name: LDGF-C03-Display-Validated-SPIRV-Header
+          path: build/host-deps
+      - name: Generate native Host includes using pinned shader inputs
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - name: Compile and link C16 x64 Host
+        shell: pwsh
+        run: |
+          cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
+          if($LASTEXITCODE -ne 0){throw 'C03 Host configure failed'}
+          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension --parallel
+          if($LASTEXITCODE -ne 0){throw 'Host link failed'}
+          Get-FileHash build/c03-integrated-x64/Release/*.dll
+
+      - name: Build paired F7 x86
+        run: |
+          cmake -S tools/f7_stage -B build/f7 -A Win32
+          if($LASTEXITCODE -ne 0){throw 'F7 configure failed'}
+          cmake --build build/f7 --config Release --target LDGFF7Stage
+          if($LASTEXITCODE -ne 0){throw 'F7 compile failed'}
+      - uses: actions/checkout@v4
+        with:
+          ref: 12fc60bb8299595155a554b0867be4add57671ed
+          path: raw-base
+          sparse-checkout: downloads/LDGF-C16-bin.zip
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify no-game summary and assemble pure bin
+        run: |
+          python -m pip install pyinstaller==6.11.1
+          python -m PyInstaller --onefile --name C18Summary --paths tools/research/c16 --paths tools/research/c16_raw tools/research/c18/summary.py
+          if($LASTEXITCODE -ne 0){throw 'collector build failed'}
+          dist/C18Summary.exe --help
+          if($LASTEXITCODE -ne 0){throw 'collector startup failed'}
+          python -B tools/research/c18/test_summary.py
+          if($LASTEXITCODE -ne 0){throw 'summary tests failed'}
+          python tools/research/c18/assemble.py raw-base/downloads/LDGF-C16-bin.zip build/f7/Release/LDGFF7Stage.dll build/c03-integrated-x64/Release/LDBHostExtension.dll dist/C18Summary.exe $env:GITHUB_SHA dist/LDGF-C18-bin.zip
+          if($LASTEXITCODE -ne 0){throw 'assembly failed'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C18-bin
+          path: dist/LDGF-C18-bin.zip
+          if-no-files-found: error

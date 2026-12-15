@@ -1,3 +1,4 @@
+#include "../../integration/host_extension/c18_launch.h"
 // SPDX-License-Identifier: MIT
 // LDGF standalone x86 F7/post-scene witness. No DangoMusic dependency.
 // Research-only: one SHA-pinned, POST-call MinHook; zero GPU submissions.
@@ -44,30 +45,33 @@ std::atomic<std::uint64_t> g_preHudSent{0},g_preHudFailed{0};
 std::atomic<bool> g_alphaAuditWanted{false};
 ldgf_c03_blend_audit::Probe g_alphaAudit{}; // only render owner thread
 std::uint64_t g_alphaAuditSamples=0,g_alphaAuditEligible=0;
+struct C18Send {
+ std::atomic<int> state{0};
+ const char* stage=nullptr;HRESULT hr=S_OK;bool returned=false;
+ uint32_t epoch=0;uint64_t serial=0;
+ void record(const char* where,HRESULT result,bool known,uint32_t e,uint64_t n){
+  if(!ldgf_c18::launch[0])return;
+  int empty=0;if(!state.compare_exchange_strong(empty,1))return;
+  stage=where;hr=result;returned=known;epoch=e;serial=n;state.store(2);
+ }
+ void emit(const char* kind){
+  if(state.load()!=2)return;
+  std::fprintf(g_log,"LDGF_C18_SEND launch=%s kind=%s stage=%s returned=%u hr=%08lx epoch=%u serial=%llu attempted=%llu sent=%llu failed=%llu\n",
+    ldgf_c18::launch,kind,stage,unsigned(returned),static_cast<unsigned long>(hr),epoch,
+    static_cast<unsigned long long>(serial),static_cast<unsigned long long>(g_attempted.load()),
+    static_cast<unsigned long long>(g_sent.load()),static_cast<unsigned long long>(g_failed.load()));
+  std::fflush(g_log);state.store(3);
+ }
+};
+C18Send c18First,c18Failure;
+void c18Result(const char* where,HRESULT hr,bool known,uint32_t epoch,uint64_t serial,bool ok){
+ c18First.record(where,hr,known,epoch,serial);
+ if(!ok)c18Failure.record(where,hr,known,epoch,serial);
+}
 int hex(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
 bool shaModule(HMODULE module,const char* expectedHash) noexcept {
- wchar_t path[32768]{};
- const auto length=GetModuleFileNameW(module,path,32768);
- if(!length||length>=32768)return false;
- HANDLE file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,
-                         OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
- if(file==INVALID_HANDLE_VALUE)return false;
- BCRYPT_ALG_HANDLE alg=nullptr;
- BCRYPT_HASH_HANDLE hash=nullptr;
  std::array<unsigned char,32> digest{};
- bool ok=BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)==0;
- if(ok)ok=BCryptCreateHash(alg,&hash,nullptr,0,nullptr,0,0)==0;
- unsigned char buffer[16384];DWORD read=0;
- if(ok)for(;;) {
-  if(!ReadFile(file,buffer,sizeof(buffer),&read,nullptr)){ok=false;break;}
-  if(!read)break;
-  if(BCryptHashData(hash,buffer,read,0)!=0){ok=false;break;}
- }
- if(ok)ok=BCryptFinishHash(hash,digest.data(),ULONG(digest.size()),0)==0;
- if(hash)BCryptDestroyHash(hash);
- if(alg)BCryptCloseAlgorithmProvider(alg,0);
- CloseHandle(file);
- if(!ok)return false;
+ if(!ldgf_c18::moduleDigest(module,digest))return false;
  for(size_t n=0;n<digest.size();++n){
   const int a=hex(expectedHash[n*2]),b=hex(expectedHash[n*2+1]);
   if(a<0||b<0||digest[n]!=static_cast<unsigned char>(a*16+b))return false;
@@ -230,6 +234,7 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
        g_attempted.load(std::memory_order_relaxed),
        g_reportCap.load(std::memory_order_relaxed)))return;
  g_calls.fetch_add(1,std::memory_order_relaxed);
+ uint32_t attemptEpoch=0;uint64_t attemptSerial=0;
  try {
   auto* d=g_device.load(std::memory_order_acquire);
   const uint32_t epoch=g_epoch.load(std::memory_order_acquire);
@@ -268,6 +273,7 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   const uint64_t attempt=g_attempted.fetch_add(1,std::memory_order_relaxed);
   if(!ldgf_f7_camera_claim::withinLimit(
       attempt,g_reportCap.load(std::memory_order_relaxed)))return;
+  attemptEpoch=epoch;attemptSerial=serial;
   ldgf_bridge::F7StageWitness msg{};
   msg.epoch=epoch;msg.width=width;msg.height=height;
   msg.serial=serial;msg.thread=now;
@@ -275,6 +281,7 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   const auto hr=d->QueryInterface(ldb_extension::StreamGuid,
                                  reinterpret_cast<void**>(&stream));
   if(FAILED(hr)||!stream) {
+   c18Result(FAILED(hr)?"query_interface":"query_no_stream",hr,true,epoch,serial,false);
    g_failed.fetch_add(1,std::memory_order_relaxed);return;
   }
   const auto active=stream->Activate(ldb_extension::Version);
@@ -290,6 +297,7 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   const auto result=active==S_OK?
       stream->Submit(ldgf_bridge::Channel,ldgf_bridge::F7StageType,
                      &msg,static_cast<uint32_t>(sizeof(msg))):E_FAIL;
+  c18Result(active==S_OK?"type8_submit":"activate",active==S_OK?result:active,true,epoch,serial,result==S_OK);
   stream->Release();
   if(result==S_OK){
    g_sent.fetch_add(1,std::memory_order_relaxed);
@@ -298,6 +306,7 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
    g_lastStagedSerial.store(serial,std::memory_order_release);
   }else g_failed.fetch_add(1,std::memory_order_relaxed);
  }catch(...) {
+  if(attemptSerial)c18Result("exception",S_OK,false,attemptEpoch,attemptSerial,false);
   g_failed.fetch_add(1,std::memory_order_relaxed);
  }
 }
@@ -513,6 +522,7 @@ DWORD WINAPI worker(void*) {
  if(wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
              L"LDGFF7Stage.log")!=0)return 0;
  if(_wfopen_s(&g_log,path,L"w")!=0||!g_log)return 0;
+ ldgf_c18::begin(g_log,g_module,"f7");
  wchar_t continuousFlag[4]{};
  const DWORD flagLength=GetEnvironmentVariableW(
    L"LDGF_F7_CONTINUOUS",continuousFlag,4);
@@ -590,6 +600,7 @@ DWORD WINAPI worker(void*) {
  // exit. No growing RAM ledger, source cap, or six-minute logging expiry.
  for(uint64_t n=0;g_hooked.load(std::memory_order_acquire);++n){
   Sleep(5000);
+  c18First.emit("first");c18Failure.emit("first_failure");
   if(g_preHudWanted.load(std::memory_order_acquire)&&
      !preHudInstallAttempted){
    auto* d=g_device.load(std::memory_order_acquire);

@@ -1,0 +1,66 @@
+{
+  "version": "c18-v1",
+  "source": "synthetic",
+  "launch": "0123456789abcdef0123456789abcdef",
+  "end": "timeout",
+  "disk": {
+    "bin/neko/plugins/LDGFF7Stage.dll": "ok",
+    "bin/.l4d2bridge/HostPlugins/LDBHostExtension.dll": "ok"
+  },
+  "endpoints": {
+    "f7": {
+      "launch": "0123456789abcdef0123456789abcdef",
+      "pid": 11,
+      "created_ft": "1234",
+      "instance_verified": true,
+      "module_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "build_match": true,
+      "effective": {
+        "LDGF_F7_CONTINUOUS_PRODUCER": true,
+        "LDGF_F7_PREHUD_CONFIG": true
+      }
+    },
+    "host": {
+      "launch": "0123456789abcdef0123456789abcdef",
+      "pid": 22,
+      "created_ft": "5678",
+      "instance_verified": true,
+      "module_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "build_match": true,
+      "effective": {
+        "LDGF_F7_CONTINUOUS_CONFIG": true,
+        "LDGF_F7_ASYNC_GPU_CONFIG": true,
+        "LDGF_C03_PREHUD_CONFIG": true,
+        "LDGF_C03_DISPLAY_RESIDUAL_CONFIG": true
+      }
+    }
+  },
+  "linked": true,
+  "requested": {
+    "continuous": 1,
+    "prehud": 1
+  },
+  "first": {
+    "stage": "activate",
+    "epoch": "3",
+    "serial": "9",
+    "hr": "80004005",
+    "returned": "1"
+  },
+  "first_failure": {
+    "stage": "activate",
+    "epoch": "3",
+    "serial": "9",
+    "hr": "80004005",
+    "returned": "1"
+  },
+  "counts": {
+    "attempted": 4,
+    "sent": 0,
+    "failed": 4
+  },
+  "host_received": null,
+  "window": false,
+  "pixels": "unexamined",
+  "state": "activate_failed"
+}

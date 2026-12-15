@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "../../integration/host_extension/host_extension_api.h"
+#include "../../integration/host_extension/c18_launch.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/frame_envelope.h"
 #include "../../integration/host_extension/view_correlator.h"
@@ -3698,6 +3699,7 @@ bool openLog(){
  wchar_t* tail=wcsrchr(path,L'\\');
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
  if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
+ ldgf_c18::begin(logFile,module,"host");
 #if defined(LDGF_HOST_WIRE_PRESENT)
  wirePresentPilot=requestedWirePresentPilot();
  std::fprintf(logFile,
@@ -4012,6 +4014,13 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   ldgf_bridge::F7StageWitness f{};
   if(!ldgf_bridge::f7Stage(m->data,m->bytes,f)){
    ++s->rejected;return;
+  }
+  static std::atomic<unsigned> c18Receives{0};
+  if(ldgf_c18::launch[0]&&c18Receives.load()<8&&c18Receives.fetch_add(1)<8){
+   std::fprintf(logFile,"LDGF_C18_RX launch=%s epoch=%u serial=%llu uid=%u stage_enabled=%u device_match=%u continuous=%u\n",
+    ldgf_c18::launch,f.epoch,static_cast<unsigned long long>(f.serial),m->uid,
+    unsigned(f7StagePilot),unsigned(m->device==s->phaseDevice),unsigned(f7ContinuousWire));
+   std::fflush(logFile);
   }
   if(!f7StagePilot||m->device!=s->phaseDevice)return;
   if(f7ContinuousWire){
