@@ -360,10 +360,11 @@ def wait_game(app, start_ns, game, cap, session, notify, stop, timeout=180):
                 except OSError:
                     rn['state']='host-identity-unavailable'
                     break
-                if (not p.live() or key(p.path)!=key(game/HOST) or
-                        p.created_ns<proc.created_ns or parent!=app.pid):
+                observed = dict(live=p.live(), expected_path=key(p.path)==key(game/HOST),
+                                new_enough=p.created_ns>=proc.created_ns, child=parent==app.pid)
+                if not all(observed.values()):
                     p.close()
-                    rn['state']='host-path-parent-or-time-mismatch'
+                    rn.update(state='host-path-parent-or-time-mismatch',host_identity_checks=observed)
                     break
                 bound=p
             f,h=scrub(game/F7,start_ns),scrub(game/HLOG,start_ns)
