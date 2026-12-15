@@ -13,7 +13,7 @@ import time
 import uuid
 import zipfile
 
-from win import Process, key, names
+from win import Process, fixed_volumes, key, names, private_directory
 
 BUILD = '3cbeb78a0134db3360302bb4a7c747aaecb65ccf'
 GAME = 'left4dead2.exe'
@@ -23,6 +23,11 @@ HLOG = 'bin/.l4d2bridge/HostPlugins/LDGFHost.log'
 CONF = 'bin/.l4d2bridge/bridge.conf'
 PROFILE = 'bin/.l4d2bridge/HostPlugins/hostplugin.ini'
 FRESH = tuple(x.casefold() for x in (F7,HLOG))
+# A stock local map does not need user/Workshop addons. Do not resolve their
+# junctions, and leave all loader and base-game assets subject to validation.
+OMIT_DIRS = {'left4dead2/addons', 'left4dead2_dlc1/addons', 'left4dead2_dlc2/addons'}
+OMIT_FILES = {'left4dead2/addonlist.txt', *FRESH}
+WORK_NAME=re.compile(r'LDGF-C17-Test(?:-[0-9a-f]{12})?')
 REPARSE = getattr(stat,'FILE_ATTRIBUTE_REPARSE_POINT',0x400)
 FLAGS = getattr(subprocess,'CREATE_NO_WINDOW',0)
 MIB = 1024*1024
@@ -40,20 +45,27 @@ TAG_FIELDS = {
 }
 
 class Block(ValueError):
-    pass
+    def __init__(self, message, *, code=None, relative=None):
+        super().__init__(message)
+        self.code, self.relative = code, relative
+
+    def local_message(self):
+        return f'{self}（游戏目录内：{self.relative}）' if self.relative else str(self)
 
 def sha(path):
     with path.open('rb') as f:
         return hashlib.file_digest(f,'sha256').hexdigest()
 
-def safe(path, kind=None):
+def safe(path, kind=None, *, read_source=False, relative=None):
     s = path.lstat()
     test = stat.S_ISDIR if kind == 'dir' else stat.S_ISREG if kind == 'file' else None
-    if (stat.S_ISLNK(s.st_mode) or getattr(s,'st_file_attributes',0)&REPARSE
-            or (test and not test(s.st_mode))
-            or (stat.S_ISREG(s.st_mode) and s.st_nlink != 1)
-            or not (stat.S_ISDIR(s.st_mode) or stat.S_ISREG(s.st_mode))):
-        raise Block('目录中有链接、硬链接或特殊文件，已安全停止。')
+    if stat.S_ISLNK(s.st_mode) or getattr(s,'st_file_attributes',0)&REPARSE:
+        raise Block('遇到重解析点或目录链接；未跟随链接，也未修改原游戏。',
+                    code='reparse-point',relative=relative)
+    if stat.S_ISREG(s.st_mode) and s.st_nlink != 1 and not read_source:
+        raise Block('测试目标存在硬链接；未写入。',code='destination-hard-link',relative=relative)
+    if (test and not test(s.st_mode)) or not (stat.S_ISDIR(s.st_mode) or stat.S_ISREG(s.st_mode)):
+        raise Block('遇到不支持的文件类型；已安全停止。',code='unsupported-entry',relative=relative)
     return s
 
 def roots(path):
@@ -110,7 +122,7 @@ def candidates(src):
             n=p.name.casefold()
             if p.suffix.casefold() in ('.dll','.asi','.exe') and (
                 'neko' in n or 'l4n' in n or parent==src/'bin/neko'):
-                safe(p,'file')
+                safe(p,'file',read_source=True,relative=p.relative_to(src).as_posix())
                 if 0<p.stat().st_size<64*MIB:
                     with p.open('rb') as f:
                         if f.read(2)==b'MZ':
@@ -120,23 +132,71 @@ def scan(src):
     for here, dirs, files in os.walk(src,topdown=True,followlinks=False,
                                     onerror=lambda e: (_ for _ in ()).throw(e)):
         base=Path(here)
-        safe(base,'dir')
+        safe(base,'dir',relative=base.relative_to(src).as_posix())
+        dirs[:]=[x for x in dirs if (base/x).relative_to(src).as_posix().casefold() not in OMIT_DIRS]
         for c in dirs:
-            safe(base/c,'dir')
+            p=base/c
+            safe(p,'dir',relative=p.relative_to(src).as_posix())
         for c in files:
             p=base/c
-            s=safe(p,'file')
             r=p.relative_to(src)
-            if r.as_posix().casefold() not in FRESH:
-                yield p,r,s.st_size
+            if r.as_posix().casefold() in OMIT_FILES:
+                continue
+            stat_=safe(p,'file',read_source=True,relative=r.as_posix())
+            yield p,r,stat_
 
-def prepare(src, game, bundled, *, fixture=False):
+def compatible(path):
+    # The pinned Bridge creates an unquoted ANSI Host command.
+    return bool(re.fullmatch(r'[A-Za-z]:[\\A-Za-z0-9_.-]+',str(path)))
+
+def choose_storage(src, preferred, default, *, volumes=None):
+    src=roots(src.resolve(strict=True))
+    options=[preferred,default]
+    if volumes is None:
+        volumes=fixed_volumes()
+    def free(parent):
+        try:
+            return shutil.disk_usage(parent).free
+        except OSError:
+            return 0
+    # Measure actual copied data, not the omitted addon/workshop trees.
+    required=sum(st.st_size for _,_,st in scan(src))+512*MIB
+    for p in dict.fromkeys(options):
+        try:
+            p=Path(os.path.abspath(p))
+            separate(src,p)
+            if not compatible(p) or free(p.parent)<required:
+                continue
+            roots(p.parent)
+            if p.exists():
+                p=roots(p)
+            else:
+                private_directory(p)
+            return p
+        except (OSError,Block):
+            pass
+    # No Public directory and no ACL inheritance from a drive root.
+    # Unique paths plus a user/System/Administrators-only DACL.
+    for parent in sorted(volumes,key=free,reverse=True):
+        try:
+            roots(parent)
+            p=parent/('LDGF-C17-Test-'+uuid.uuid4().hex[:12])
+            separate(src,p)
+            if compatible(p) and free(parent)>=required:
+                return private_directory(p)
+        except (OSError,Block):
+            pass
+    raise Block('没有找到有足够空间且可写的测试盘。请选一个有空间的本地磁盘。',
+                code='no-compatible-storage')
+
+def prepare(src, game, bundled, *, fixture=False, stop=None, notify=None):
     from preflight import CLIENT_SHA, check_game, check_destinations
     for name in (GAME,'left4dead2/bin/client.dll','bin/engine.dll'):
         try:
             p=src/name
-            roots(p.parent)
-            safe(p,'file')
+            for q in (*reversed(p.parent.parents),p.parent):
+                safe(q,'dir',relative=q.relative_to(src).as_posix() if q.is_relative_to(src) else None)
+            safe(p,'file',read_source=True,relative=name)
         except FileNotFoundError:
             raise Block('所选目录不是完整的 L4D2 安装。') from None
     if not fixture:
@@ -144,20 +204,41 @@ def prepare(src, game, bundled, *, fixture=False):
             raise Block('client.dll 指纹不符；这个版本不能使用 C16 采证。')
         if not list(candidates(src)):
             raise Block('没找到 L4N/Neko 加载器。请选择已装兼容 L4N 的 L4D2。')
-        # Pinned Bridge builds an unquoted ANSI Host command from its own DLL path.
-        # The selected source may have any name; the launch copy must not.
-        if not re.fullmatch(r'[A-Za-z]:[\\A-Za-z0-9_.-]+',str(game)):
-            raise Block('测试副本路径不能含空格或中文。请换到例如 D:/LDGF 的目录；原游戏不用搬。')
+        if not compatible(game):
+            raise Block('未找到兼容的测试副本路径；未启动游戏。',code='incompatible-storage')
     files=list(scan(src))
-    required=sum(x[2] for x in files)+512*MIB
+    total=sum(x[2].st_size for x in files)
+    required=total+512*MIB
     if shutil.disk_usage(game.parent).free < required:
-        raise Block(f'测试盘可用空间不足，需要约 {required/(1024**3):.1f} GiB。请另选测试位置。')
+        raise Block(f'测试盘可用空间不足，需要约 {required/(1024**3):.1f} GiB。请另选测试位置。',
+                    code='not-enough-free-space')
     game.mkdir()
-    for p,r,_ in files:
-        safe(p,'file')
+    done=0
+    last=0
+    for p,r,scanned in files:
+        if stop is not None and stop.is_set():
+            raise Block('已取消，未启动游戏。',code='cancelled-copy')
+        before=safe(p,'file',read_source=True,relative=r.as_posix())
+        n=scanned.st_size
+        if (before.st_dev,before.st_ino,before.st_size)!=(scanned.st_dev,scanned.st_ino,n):
+            raise Block('游戏文件在扫描后发生变化；未启动游戏。',code='source-changed',relative=r.as_posix())
         dst=game/r
         dst.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copyfile(p,dst)
+        # Read-only hard links are expanded into fresh normal files; no link
+        # object and no shared file handle can cross into the writable copy.
+        with p.open('rb') as f, dst.open('xb') as g:
+            opened=os.fstat(f.fileno())
+            if (opened.st_dev,opened.st_ino)!=(before.st_dev,before.st_ino):
+                raise Block('游戏文件在复制前发生变化；未启动游戏。',code='source-changed',relative=r.as_posix())
+            shutil.copyfileobj(f,g,length=1024*1024)
+        result=safe(dst,'file',relative=r.as_posix())
+        if (result.st_dev,result.st_ino)==(before.st_dev,before.st_ino) or result.st_size!=n:
+            raise Block('测试副本与来源未正确隔离；未启动游戏。',code='source-changed',relative=r.as_posix())
+        done+=n
+        now=time.monotonic()
+        if notify and total and now-last>1:
+            notify(f'复制独立测试副本：{min(100,done*100//total)}%。原游戏不改动。')
+            last=now
     check_destinations(game,bundled)
     if not fixture:
         return check_game(game,src)
@@ -432,7 +513,8 @@ def wait_game(app, start_ns, game, cap, session, notify, stop, timeout=180, fixt
             bound.close()
         proc.close()
 
-def collect(src, base, archive, results, notify, stop, *, fixture=False, timeout=180):
+def collect(src, base, archive, results, notify, stop, *, fixture=False, timeout=180,
+            automatic_default=None, on_storage=None, on_block=None):
     session=uuid.uuid4().hex
     out=results/f'LDGF-C17-{session}.zip'
     cap=None
@@ -444,7 +526,13 @@ def collect(src, base, archive, results, notify, stop, *, fixture=False, timeout
     result={'capture_build':BUILD,'session':session,'synthetic':fixture,
             'generated_frames_tested':False,'same_launch_observed':False}
     try:
-        src,base=roots(src),roots(base)
+        src=roots(src.resolve(strict=True))
+        if automatic_default is not None:
+            notify('正在检查临时磁盘和游戏目录，不会修改原安装。')
+            base=choose_storage(src,base,automatic_default)
+            if on_storage:
+                on_storage(base)
+        base=roots(base)
         separate(src,base)
         if list(names()):
             raise Block('请先关闭已运行的 L4D2 和 Bridge Host，再开始诊断。')
@@ -457,7 +545,7 @@ def collect(src, base, archive, results, notify, stop, *, fixture=False, timeout
         data=alterations(kit,bundled)
         game=run/'game'
         notify('复制独立测试副本，原游戏不改动。')
-        result['camera_fingerprint_matched']=prepare(src,game,bundled,fixture=fixture)
+        result['camera_fingerprint_matched']=prepare(src,game,bundled,fixture=fixture,stop=stop,notify=notify)
         if stop.is_set():
             raise Block('已取消，未启动游戏。')
         overlay(run,data)
@@ -483,8 +571,10 @@ def collect(src, base, archive, results, notify, stop, *, fixture=False, timeout
         result.update(values)
         logs={'LDGFF7Stage.log':f,'LDGFHost.log':h}
     except Block as exc:
-        result.update(state='blocked',reason=str(exc))
-        notify(str(exc))
+        result.update(state='blocked',reason=str(exc), blocker=exc.code)
+        if on_block:
+            on_block(exc.local_message())
+        notify(exc.local_message())
     except Exception as exc:
         result.update(state='internal-failure',error_type=type(exc).__name__,
                       error_number=getattr(exc,'winerror',None))

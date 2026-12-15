@@ -121,3 +121,58 @@ def steam_roots():
                 if (p/'left4dead2.exe').is_file():
                     found[key(p)] = p
     return list(found.values())
+
+def fixed_volumes():
+    drives=api('GetLogicalDrives',w.DWORD)()
+    dtype=api('GetDriveTypeW',w.UINT,w.LPCWSTR)
+    return [Path(chr(65+i)+':/') for i in range(26) if drives&(1<<i) and dtype(chr(65+i)+':\\')==3]
+
+def private_directory(path):
+    """Create a new isolated directory with an explicit private ACL at birth; never adopt a pre-existing root."""
+    adv=c.WinDLL('advapi32',use_last_error=True)
+    def signature(name,ret,*args):
+        fn=getattr(adv,name)
+        fn.restype,fn.argtypes=ret,args
+        return fn
+    class Security(c.Structure):
+        _fields_=[('length',w.DWORD),('sd',c.c_void_p),('inherit',w.BOOL)]
+    token_open=signature('OpenProcessToken',w.BOOL,w.HANDLE,w.DWORD,c.POINTER(w.HANDLE))
+    token_info=signature('GetTokenInformation',w.BOOL,w.HANDLE,c.c_int,c.c_void_p,w.DWORD,c.POINTER(w.DWORD))
+    sid_string=signature('ConvertSidToStringSidW',w.BOOL,c.c_void_p,c.POINTER(c.c_void_p))
+    convert=signature('ConvertStringSecurityDescriptorToSecurityDescriptorW',w.BOOL,w.LPCWSTR,w.DWORD,c.POINTER(c.c_void_p),c.POINTER(w.DWORD))
+    cdir=api('CreateDirectoryW',w.BOOL,w.LPCWSTR,c.POINTER(Security))
+    lfree=api('LocalFree',c.c_void_p,c.c_void_p)
+    token=w.HANDLE()
+    if not token_open(api('GetCurrentProcess',w.HANDLE)(),8,c.byref(token)):
+        raise c.WinError(c.get_last_error())
+    try:
+        n=w.DWORD()
+        token_info(token,1,None,0,c.byref(n))
+        if not n.value:
+            raise c.WinError(c.get_last_error())
+        user=c.create_string_buffer(n.value)
+        if not token_info(token,1,user,n,c.byref(n)):
+            raise c.WinError(c.get_last_error())
+        sid=c.cast(user,c.POINTER(c.c_void_p))[0]
+        if not sid:
+            raise ValueError('no current Windows user SID')
+        raw=c.c_void_p()
+        if not sid_string(sid,c.byref(raw)):
+            raise c.WinError(c.get_last_error())
+        try:
+            own=c.wstring_at(raw)
+        finally:
+            lfree(raw)
+    finally:
+        close(token)
+    sddl=f'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{own})'
+    sd=c.c_void_p()
+    if not convert(sddl,1,c.byref(sd),None):
+        raise c.WinError(c.get_last_error())
+    try:
+        sa=Security(c.sizeof(Security),sd,False)
+        if not cdir(str(path),c.byref(sa)):
+            raise c.WinError(c.get_last_error())
+    finally:
+        lfree(sd)
+    return path

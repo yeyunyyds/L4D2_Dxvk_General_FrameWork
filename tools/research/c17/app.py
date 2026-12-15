@@ -9,7 +9,7 @@ import threading
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-from core import Block, collect, pending, roots, state_write, verified_kit
+from core import Block, WORK_NAME, collect, pending, roots, state_write, verified_kit
 from win import close, mutex, steam_roots, wait, release
 
 EXE_DIR=Path(sys.executable).parent
@@ -69,7 +69,7 @@ def launch_gui():
     try:
         config=json.loads((startdir/'prefs.json').read_text(encoding='utf-8'))
         p=Path(config['test_base'])
-        if p!=default and p.name=='LDGF-C17-Test':
+        if p!=default and WORK_NAME.fullmatch(p.name):
             chosen.set(str(roots(p)))
     except (OSError,ValueError,KeyError):
         pass
@@ -126,26 +126,30 @@ def launch_gui():
 
         def run():
             try:
-                p=ensure(d)
-                pending(p,KIT)
+                if d.exists():
+                    pending(roots(d),KIT)
                 if restore:
                     messages.put(('done','已恢复。没有运行新的测试。'))
                 else:
-                    # Save only the test storage location, not the user's Steam installation.
-                    state_write(startdir/'prefs.json',{'test_base':str(p)})
-                    out,state=collect(Path(s),p,KIT,results,lambda t:messages.put(('note',t)),stopper)
+                    local_block=[]
+                    def selected(location):
+                        # Save the real storage root before the first write. Needed after an interrupted run.
+                        state_write(startdir/'prefs.json',{'test_base':str(location)})
+                        messages.put(('storage',str(location)))
+                    out,state=collect(Path(s),d,KIT,results,lambda t:messages.put(('note',t)),stopper,
+                                      automatic_default=default,on_storage=selected,on_block=local_block.append)
                     v=state['state']
                     label={'pair-ready':'双侧采集通过','one-sided':'仅采到一侧',
                            'two-blobs-not-spatially-comparable':'双侧已保存，但空间位置不可比较',
                            'pair-without-source-receipt':'双侧已保存，但缺匹配的 Host 回执',
-                           'blocked':state.get('reason','前置检查未通过'),
+                           'blocked':local_block[-1] if local_block else state.get('reason','前置检查未通过'),
                            'cancelled':'本轮已取消'}.get(v,'未取得完整采证')
                     if state.get('restoration')=='pending':
                         label+='。请正常退出游戏，再点「恢复环境」。'
                     messages.put(('pending' if state.get('restoration')=='pending' else 'done',
                                   label+'。结果已保存在本机，请从「打开结果目录」取 ZIP。'))
             except (Block,OSError,ValueError,KeyError) as e:
-                label=str(e) if isinstance(e,Block) else '无法访问测试目录或校验失败。'
+                label=e.local_message() if isinstance(e,Block) else '无法访问测试目录或校验失败。'
                 messages.put(('pending',label))
         threading.Thread(target=run,daemon=True).start()
 
@@ -165,6 +169,9 @@ def launch_gui():
                 kind,t=messages.get_nowait()
             except queue.Empty:
                 break
+            if kind=='storage':
+                chosen.set(t)
+                continue
             status.set(t)
             if kind in ('done','pending'):
                 active=False

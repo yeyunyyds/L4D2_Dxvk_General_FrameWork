@@ -11,7 +11,7 @@ import uuid
 import zipfile
 
 from core import (Block, CONF, F7, HOST, HLOG, collect, overlay, recover,
-                  scrub, sha, separate, state_write, prepare, verified_kit)
+                  choose_storage, scrub, sha, separate, state_write, prepare, verified_kit)
 
 def write(p,data):
     p.parent.mkdir(parents=True,exist_ok=True)
@@ -55,17 +55,43 @@ def test():
         finally:
             if junction.exists():
                 junction.rmdir()
+        optional=src/'left4dead2/addons'
+        outside=p/'unrelated'; outside.mkdir()
+        write(outside/'not-to-read.txt',b'not silently copied')
+        subprocess.run(['cmd','/c','mklink','/J',str(optional),str(outside)],check=True,capture_output=True)
         h=src/'copy-engine.dll'
         os.link(src/'bin/engine.dll',h)
         try:
+            copy=base/'ordinary-copy'
+            prepare(src,copy,{},fixture=True)
+            assert not (copy/'left4dead2/addons').exists()
+            assert not any(x.name=='not-to-read.txt' for x in copy.rglob('*'))
+            for r in ('bin/engine.dll','copy-engine.dll'):
+                assert not (copy/r).samefile(src/r) and (copy/r).stat().st_nlink==1
+                assert sha(copy/r)==sha(src/r)
+            assert not (copy/'copy-engine.dll').samefile(copy/'bin/engine.dll')
+            dest=copy/'bin/local-hardlink'
+            os.link(copy/'bin/engine.dll',dest)
             try:
-                prepare(src,base/'no-copy',{},fixture=True)
-            except Block:
-                assert not (base/'no-copy').exists()
+                from core import safe
+                safe(dest,'file')
+            except Block as exc:
+                assert exc.code=='destination-hard-link'
             else:
-                raise AssertionError('hard link accepted')
+                raise AssertionError('writable hard link accepted')
+            assert (src/'bin/engine.dll').read_bytes()==b'engine'
         finally:
             h.unlink()
+            optional.rmdir()
+        drive_parent=Path(os.environ['RUNNER_TEMP'])
+        safe_place=drive_parent/('LDGF-C17-Test-'+uuid.uuid4().hex[:12])
+        auto=choose_storage(src,base,safe_place,volumes=[])
+        assert auto==safe_place,auto
+        assert not (base/'journal.json').exists()
+        alternate=choose_storage(src,base,base,volumes=[drive_parent])
+        assert alternate.parent==drive_parent and alternate!=safe_place,alternate
+        safe_place.rmdir()
+        alternate.rmdir()
         bad=p/'bad.zip'; bad.write_bytes(archive.read_bytes()+b'trailing tamper')
         try:
             verified_kit(bad,p/'invalid')
