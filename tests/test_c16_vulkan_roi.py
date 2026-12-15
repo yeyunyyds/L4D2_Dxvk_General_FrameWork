@@ -1,6 +1,6 @@
 """Run the real Snapshot copy and ROI barriers on Vulkan with synthetic textures.
 
-Requires Vulkan headers, loader and an ICD. Does not exercise DXVK borrowing,
+Requires Vulkan headers, loader, a validation layer and an ICD. Does not exercise DXVK borrowing,
 the game, or original Present attribution.
 """
 from pathlib import Path
@@ -47,6 +47,15 @@ struct Fixture {
   app.apiVersion=VK_API_VERSION_1_1;
   VkInstanceCreateInfo ic{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
   ic.pApplicationInfo=&app;
+  const char* layer="VK_LAYER_KHRONOS_validation";
+  const char* extension=VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME;
+  const VkValidationFeatureEnableEXT check=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT;
+  VkValidationFeaturesEXT validation{VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT};
+  validation.enabledValidationFeatureCount=1;
+  validation.pEnabledValidationFeatures=&check;
+  ic.pNext=&validation;
+  ic.enabledLayerCount=ic.enabledExtensionCount=1;
+  ic.ppEnabledLayerNames=&layer;ic.ppEnabledExtensionNames=&extension;
   ok(vkCreateInstance(&ic,nullptr,&instance));
   uint32_t count=0;
   ok(vkEnumeratePhysicalDevices(instance,&count,nullptr));
@@ -164,13 +173,27 @@ int main(){
  }
 }
 """
+def trial(p, label, implementation):
+    cpp, exe = p/(label+'.cpp'), p/label
+    cpp.write_text(harness+implementation+tests)
+    subprocess.run(['c++','-std=c++17',str(cpp),'-lvulkan','-o',str(exe)],check=True)
+    return subprocess.run([str(exe)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
 with tempfile.TemporaryDirectory() as tmp:
     p=Path(tmp)
-    cpp,exe=p/'roi.cpp',p/'roi'
-    cpp.write_text(harness+body+tests)
-    subprocess.run(['c++','-std=c++17',str(cpp),'-lvulkan','-o',str(exe)],check=True)
-    result=subprocess.run([str(exe)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+    result=trial(p, 'production', body)
     print(result.stdout,end='')
     result.check_returncode()
-    if 'validation error' in result.stdout.lower():
-        raise SystemExit('Vulkan validation reported an error')
+    if 'validation error' in result.stdout.lower() or 'SYNC-HAZARD' in result.stdout:
+        raise SystemExit('Vulkan validation reported an error on the production path')
+    # Run a separate fault control to prove the native synchronization validator
+    # is active. Do not alter the checked-in renderer.
+    needle='mid.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;'
+    if body.count(needle)!=1:
+        raise SystemExit('negative control patch anchor changed')
+    broken=trial(p, 'missing-write-access', body.replace(needle, 'mid.srcAccessMask=0;'))
+    events=[line for line in broken.stdout.splitlines() if 'SYNC-HAZARD' in line]
+    if not events:
+        raise SystemExit('negative control did not trigger a synchronization hazard')
+    print('Negative control detected:',events[0][:230])
