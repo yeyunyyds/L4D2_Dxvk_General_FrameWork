@@ -59,21 +59,23 @@ struct Frames{
    expected[k]={clamp(rb+generated.r*t),
                 clamp(gb+generated.g*t),
                 clamp(bb+generated.b*t),1};
-   if(!modified)++predictedValid;
+   if(!modified&&!(x==11&&y==10&&injectBad))++predictedValid;
    if(alpha>.01f&&!modified)++predictedAlpha;
   }
  }
 };
-std::array<std::unique_ptr<Buffer>,3> makeUploads(Driver& d,
+std::array<std::unique_ptr<Buffer>,4> makeUploads(Driver& d,
  const Frames& frames){
- std::array<std::unique_ptr<Buffer>,3> b;
- const std::array<const Frame*,3> frame{&frames.black,&frames.white,&frames.scene};
+ std::array<std::unique_ptr<Buffer>,4> b;
+ const std::array<const Frame*,4> frame{
+  &frames.black,&frames.white,&frames.scene,&frames.expected};
  for(size_t i=0;i<b.size();++i){
   b[i]=std::make_unique<Buffer>(d,Pixels*4);
   auto* bytes=static_cast<std::uint8_t*>(b[i]->mapped);
   for(size_t k=0;k<Pixels;++k){
    const Pixel p=(*frame[i])[k];
-   bytes[k*4]=to8(p.r);bytes[k*4+1]=to8(p.g);
+   bytes[k*4]=i==3&&k==(10u*W+11u)?255:to8(p.r);
+   bytes[k*4+1]=to8(p.g);
    bytes[k*4+2]=to8(p.b);bytes[k*4+3]=255;
   }
  }
@@ -128,7 +130,7 @@ int main(int argc,char** argv){
   Driver d;
   const Frames frames(true);
   auto uploads=makeUploads(d,frames);
-  std::array<std::unique_ptr<Image>,3> inputs;
+  std::array<std::unique_ptr<Image>,4> inputs;
   for(size_t i=0;i<inputs.size();++i)
    inputs[i]=std::make_unique<Image>(d,VK_FORMAT_R8G8B8A8_UNORM,
     VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -155,16 +157,16 @@ int main(int argc,char** argv){
   sci.addressModeU=sci.addressModeV=sci.addressModeW=
     VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
   vkcheck(vkCreateSampler(d.device,&sci,nullptr,&sampler),"alpha sampler");
-  VkDescriptorSetLayoutBinding binds[7]{};
-  for(std::uint32_t i=0;i<7;++i){
+  VkDescriptorSetLayoutBinding binds[8]{};
+  for(std::uint32_t i=0;i<8;++i){
    binds[i].binding=i;binds[i].descriptorCount=1;
-   binds[i].descriptorType=i<3?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+   binds[i].descriptorType=i<3||i==7?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
                                   VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
    binds[i].stageFlags=VK_SHADER_STAGE_COMPUTE_BIT;
   }
   VkDescriptorSetLayout layout{};
   VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  li.bindingCount=7;li.pBindings=binds;
+  li.bindingCount=8;li.pBindings=binds;
   vkcheck(vkCreateDescriptorSetLayout(d.device,&li,nullptr,&layout),"alpha layout");
   VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT,0,16};
   VkPipelineLayout pipelineLayout{};
@@ -180,7 +182,7 @@ int main(int argc,char** argv){
   cp.stage.module=module;cp.stage.pName="main";
   vkcheck(vkCreateComputePipelines(d.device,VK_NULL_HANDLE,1,&cp,nullptr,&pipeline),"alpha pipeline");
   VkDescriptorPoolSize sizes[2]{
-    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,3},
+    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,4},
     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,4}};
   VkDescriptorPool descriptorPool{};
   VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -191,23 +193,24 @@ int main(int argc,char** argv){
   ai.descriptorPool=descriptorPool;ai.descriptorSetCount=1;
   ai.pSetLayouts=&layout;
   vkcheck(vkAllocateDescriptorSets(d.device,&ai,&descriptor),"alpha descriptor alloc");
-  VkDescriptorImageInfo resources[7]{};
+  VkDescriptorImageInfo resources[8]{};
   for(std::uint32_t i=0;i<3;++i)
    resources[i]={sampler,inputs[i]->view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   resources[3]={VK_NULL_HANDLE,alpha.view,VK_IMAGE_LAYOUT_GENERAL};
   resources[4]={VK_NULL_HANDLE,composite.view,VK_IMAGE_LAYOUT_GENERAL};
   resources[5]={VK_NULL_HANDLE,valid.view,VK_IMAGE_LAYOUT_GENERAL};
   resources[6]={VK_NULL_HANDLE,nativeUi.view,VK_IMAGE_LAYOUT_GENERAL};
-  VkWriteDescriptorSet writes[7]{};
-  for(std::uint32_t i=0;i<7;++i){
+   resources[7]={sampler,inputs[3]->view,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet writes[8]{};
+  for(std::uint32_t i=0;i<8;++i){
    writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
    writes[i].dstSet=descriptor;writes[i].dstBinding=i;
    writes[i].descriptorCount=1;
-   writes[i].descriptorType=i<3?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+   writes[i].descriptorType=i<3||i==7?VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
                                  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
    writes[i].pImageInfo=&resources[i];
   }
-  vkUpdateDescriptorSets(d.device,7,writes,0,nullptr);
+  vkUpdateDescriptorSets(d.device,8,writes,0,nullptr);
   std::uint32_t alphaChecks=0,compositeChecks=0,invalidChecks=0;
   std::uint64_t fp16Rgba8Verified=0;
   for(std::uint32_t round=0;round<2;++round){
@@ -229,8 +232,8 @@ int main(int argc,char** argv){
    vkCmdBindPipeline(d.cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
    vkCmdBindDescriptorSets(d.cmd,VK_PIPELINE_BIND_POINT_COMPUTE,
       pipelineLayout,0,1,&descriptor,0,nullptr);
-   struct Push{float spread,tolerance;std::uint32_t proven,reserved;};
-   const Push data{3.1f/255.f,1.f/255.f,round?0u:1u,0};
+   struct Push{float spread,tolerance;std::uint32_t proven,maxObservedResidualU8;};
+   const Push data{3.1f/255.f,1.f/255.f,round?0u:1u,5u};
    vkCmdPushConstants(d.cmd,pipelineLayout,VK_SHADER_STAGE_COMPUTE_BIT,
        0,sizeof(data),&data);
    vkCmdDispatch(d.cmd,(W+7)/8,(H+7)/8,1);
@@ -253,7 +256,8 @@ int main(int argc,char** argv){
    const auto* rgba8=static_cast<const std::uint8_t*>(nativeUiRead.mapped);
    for(size_t k=0;k<Pixels;++k){
     const bool intentionallyBad=k==(10u*W+10u);
-    const bool validPixel=round==0&&!intentionallyBad;
+    const bool observedMismatch=k==(10u*W+11u);
+    const bool validPixel=round==0&&!intentionallyBad&&!observedMismatch;
     const auto& g=frames.scene[k];
     const auto& e=validPixel?frames.expected[k]:g;
     if(mask[k]!=(validPixel?255:0))
@@ -289,7 +293,7 @@ int main(int argc,char** argv){
    }
   }
   if(validationErrors.load()!=0||alphaChecks!=frames.predictedValid||
-     compositeChecks!=Pixels*2||invalidChecks!=Pixels+1||
+     compositeChecks!=Pixels*2||invalidChecks!=Pixels+2||
       fp16Rgba8Verified!=Pixels*2*4)
    throw std::runtime_error("C03 alpha test counts/validation failed");
   vkDestroyPipeline(d.device,pipeline,nullptr);
@@ -304,6 +308,7 @@ int main(int argc,char** argv){
       <<" fail_closed_pixels="<<invalidChecks
       <<" native_rgba8_fp16_channel_checks="<<fp16Rgba8Verified
       <<" fp16_quantization_verified=1"
+       <<" independent_observed_final_mismatch_rejected=1"
       <<" translucent_overlap=1 independent_ui_alpha_provenance_required=1"
       <<" no_generated_present=1 validation_errors=0\n";
   return 0;
