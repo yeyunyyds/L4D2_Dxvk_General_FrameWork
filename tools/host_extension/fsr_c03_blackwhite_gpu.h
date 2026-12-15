@@ -3,7 +3,8 @@
 // Native Vulkan-only three-slot OFFSCREEN black/white effective-alpha
 // reconstruction and compositing of an independent private scene.
 // Admission requires a verified identical-draw BLACK/WHITE replay trace,
-// all three fully fenced source images, and exact epoch/serial identity.
+// four independently fenced source images, including the original
+// final display, and exact epoch/serial identity.
 // PR #15's before/after snapshots categorically DO NOT qualify.
 // The source replay witness is not yet available in live game code.
 // No FFX/Layer Submit, no generated Present, no opaque fallback.
@@ -19,15 +20,17 @@ using Ops=ldgf_f7_stream_convert::Ops;
 inline constexpr std::uint32_t Slots=3;
 struct Source {
  VkDevice device{};VkPhysicalDevice physical{};VkQueue queue{};
- VkImage black{},white{},generated{};
+ VkImage black{},white{},generated{},observedFinal{};
  VkImageLayout blackLayout=VK_IMAGE_LAYOUT_UNDEFINED;
  VkImageLayout whiteLayout=VK_IMAGE_LAYOUT_UNDEFINED;
  VkImageLayout generatedLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+ VkImageLayout observedFinalLayout=VK_IMAGE_LAYOUT_UNDEFINED;
  VkFormat format=VK_FORMAT_UNDEFINED;
  std::uint32_t family=UINT32_MAX,width=0,height=0,generation=0,epoch=0;
  std::uint64_t serial=0;
  ldgf_c03_blackwhite::Trace witness{};
  bool blackFenced=false,whiteFenced=false,generatedFenced=false;
+ bool observedFinalFenced=false;
  bool privateOwnersHeld=false;
  // The present Host owns actual black/white shadow D3D9 Draw copies,
  // but cannot yet prove that queries/target reads/non-Draw UI are safe.
@@ -42,13 +45,17 @@ struct Source {
     format==VK_FORMAT_A2B10G10R10_UNORM_PACK32||
     format==VK_FORMAT_A2R10G10B10_UNORM_PACK32;
   return device&&physical&&queue&&black&&white&&generated&&
+    observedFinal&&observedFinal!=black&&observedFinal!=white&&
+    observedFinal!=generated&&
     black!=white&&black!=generated&&white!=generated&&
     blackLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
     whiteLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
     generatedLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
+    observedFinalLayout==VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL&&
     display&&family!=UINT32_MAX&&width>=8&&height>=8&&
     width<=4096&&height<=4096&&generation&&epoch&&serial&&
-    blackFenced&&whiteFenced&&generatedFenced&&privateOwnersHeld;
+    blackFenced&&whiteFenced&&generatedFenced&&
+    observedFinalFenced&&privateOwnersHeld;
  }
  bool valid()const noexcept{
   return !researchOnlyUnproven&&privateInputsValid()&&
@@ -116,7 +123,7 @@ class Converter {
   bool privateReaderSubmitted=false,privateReaderCompleted=false;
   bool privateReaderFenceUsed=false;
   VkDescriptorSet set{};
-  VkImageView blackView{},whiteView{},generatedView{};
+  VkImageView blackView{},whiteView{},generatedView{},observedFinalView{};
   Source source{};
   bool used=false,pending=false,ready=false,poisoned=false;
  };
@@ -198,7 +205,8 @@ class Converter {
   if(s.blackView)v_.DestroyImageView(device_,s.blackView,nullptr);
   if(s.whiteView)v_.DestroyImageView(device_,s.whiteView,nullptr);
   if(s.generatedView)v_.DestroyImageView(device_,s.generatedView,nullptr);
-  s.blackView=s.whiteView=s.generatedView=VK_NULL_HANDLE;
+  if(s.observedFinalView)v_.DestroyImageView(device_,s.observedFinalView,nullptr);
+  s.blackView=s.whiteView=s.generatedView=s.observedFinalView=VK_NULL_HANDLE;
  }
  void outputTransition(VkCommandBuffer cmd,VkImage image){
   VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -211,26 +219,27 @@ class Converter {
     VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
  }
  void configure(Slot& s){
-  const VkDescriptorImageInfo images[7]={
+  const VkDescriptorImageInfo images[8]={
    {sampler_,s.blackView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
    {sampler_,s.whiteView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
    {sampler_,s.generatedView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
    {VK_NULL_HANDLE,s.premultipliedUi.view,VK_IMAGE_LAYOUT_GENERAL},
    {VK_NULL_HANDLE,s.composite.view,VK_IMAGE_LAYOUT_GENERAL},
    {VK_NULL_HANDLE,s.validMask.view,VK_IMAGE_LAYOUT_GENERAL},
-   {VK_NULL_HANDLE,s.nativeUiRgba8.view,VK_IMAGE_LAYOUT_GENERAL}
+   {VK_NULL_HANDLE,s.nativeUiRgba8.view,VK_IMAGE_LAYOUT_GENERAL},
+   {sampler_,s.observedFinalView,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
   };
-  VkWriteDescriptorSet writes[7]{};
-  for(std::uint32_t i=0;i<7;++i){
+  VkWriteDescriptorSet writes[8]{};
+  for(std::uint32_t i=0;i<8;++i){
    writes[i].sType=VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
    writes[i].dstSet=s.set;writes[i].dstBinding=i;
    writes[i].descriptorCount=1;
-   writes[i].descriptorType=i<3?
+   writes[i].descriptorType=i<3||i==7?
      VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
      VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
    writes[i].pImageInfo=&images[i];
   }
-  v_.UpdateDescriptorSets(device_,7,writes,0,nullptr);
+  v_.UpdateDescriptorSets(device_,8,writes,0,nullptr);
  }
  void record(Slot& s,float spread,float tolerance,
              bool verifiedReplay){
@@ -244,9 +253,9 @@ class Converter {
   v_.CmdBindPipeline(s.command,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_);
   v_.CmdBindDescriptorSets(s.command,VK_PIPELINE_BIND_POINT_COMPUTE,
      pipelineLayout_,0,1,&s.set,0,nullptr);
-  struct Push{float spread,tolerance;std::uint32_t replayProven,reserved;};
+  struct Push{float spread,tolerance;std::uint32_t replayProven,maxObservedResidualU8;};
   const Push constants{spread,tolerance,
-      verifiedReplay?1u:0u,0u};
+      verifiedReplay?1u:0u,5u};
   v_.CmdPushConstants(s.command,pipelineLayout_,VK_SHADER_STAGE_COMPUTE_BIT,
      0,sizeof(constants),&constants);
   v_.CmdDispatch(s.command,(width_+7u)/8u,(height_+7u)/8u,1u);
@@ -299,7 +308,8 @@ public:
     slot.source.epoch==src.epoch&&slot.source.serial==src.serial&&
     slot.source.researchOnlyUnproven==src.researchOnlyUnproven&&
     slot.source.black==src.black&&slot.source.white==src.white&&
-    slot.source.generated==src.generated;
+    slot.source.generated==src.generated&&
+    slot.source.observedFinal==src.observedFinal;
  }
  void init(const Source& src,const Ops& ops,
            const VkPhysicalDeviceMemoryProperties& memory,
@@ -351,17 +361,18 @@ public:
   sm.codeSize=count*sizeof(std::uint32_t);sm.pCode=words;
   checked(v_.CreateShaderModule(device_,&sm,nullptr,&shader_),
           "C03 shader");
-  const VkDescriptorSetLayoutBinding binds[7]={
+  const VkDescriptorSetLayoutBinding binds[8]={
    {0,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {2,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {3,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {4,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
    {5,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
-   {6,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}
+   {6,VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr},
+   {7,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr}
   };
   VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  dl.bindingCount=7;dl.pBindings=binds;
+  dl.bindingCount=8;dl.pBindings=binds;
   checked(v_.CreateDescriptorSetLayout(device_,&dl,nullptr,&layout_),
           "C03 descriptor layout");
   VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,16};
@@ -378,7 +389,7 @@ public:
   checked(v_.CreateComputePipelines(device_,VK_NULL_HANDLE,1,&pi,
       nullptr,&pipeline_),"C03 compute pipeline");
   VkDescriptorPoolSize sizes[]={
-   {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,Slots*3},
+   {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,Slots*4},
    {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,Slots*4}
   };
   VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -437,6 +448,7 @@ public:
    s.blackView=view(src.black,src.format);
    s.whiteView=view(src.white,src.format);
    s.generatedView=view(src.generated,src.format);
+   s.observedFinalView=view(src.observedFinal,src.format);
    configure(s);record(s,spread,tolerance,src.valid());
    VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    si.commandBufferCount=1;si.pCommandBuffers=&s.command;
