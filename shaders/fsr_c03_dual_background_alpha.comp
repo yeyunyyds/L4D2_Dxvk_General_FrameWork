@@ -16,11 +16,16 @@ layout(r8,binding=5) uniform writeonly image2D validMaskOut;
 // Quantize to FP16 *first* so this source is equivalent to the actual
 // rgba16f premultiplied UI output, not a different float32 blend.
 layout(rgba8,binding=6) uniform writeonly image2D nativePremulUiRgba8Out;
+// Independent ORIGINAL display image captured after HUD for the exact
+// same source epoch/serial. This is not a duplicate black/white input.
+// A shadow-only replay can match both backgrounds yet disagree with
+// what the game actually displayed; reject those pixels on the GPU.
+layout(binding=7) uniform sampler2D originalFinalDisplay;
 layout(push_constant) uniform Params{
  float maxChannelSpread;
  float invalidTransmissionTolerance;
  uint replayProven;
- uint reserved;
+ uint maxObservedResidualU8;
 } p;
 void main(){
  ivec2 q=ivec2(gl_GlobalInvocationID.xy);
@@ -29,13 +34,15 @@ void main(){
  vec3 black=texelFetch(overBlack,q,0).rgb;
  vec3 white=texelFetch(overWhite,q,0).rgb;
  vec4 generated=texelFetch(generatedScene,q,0);
+ vec3 observed=texelFetch(originalFinalDisplay,q,0).rgb;
  vec3 transmission=white-black;
  float t=(transmission.r+transmission.g+transmission.b)/3.0;
  float spread=max(transmission.r,max(transmission.g,transmission.b))-
               min(transmission.r,min(transmission.g,transmission.b));
  bool finiteInputs=!any(isnan(black))&&!any(isinf(black))&&
      !any(isnan(white))&&!any(isinf(white))&&
-     !any(isnan(generated))&&!any(isinf(generated));
+     !any(isnan(generated))&&!any(isinf(generated))&&
+     !any(isnan(observed))&&!any(isinf(observed));
  bool valid=p.replayProven!=0u&&finiteInputs&&
      all(greaterThanEqual(black,vec3(0.0)))&&
      all(lessThanEqual(black,vec3(1.0)))&&
@@ -43,14 +50,24 @@ void main(){
      all(lessThanEqual(white,vec3(1.0)))&&
      all(greaterThanEqual(generated.rgb,vec3(0.0)))&&
      all(lessThanEqual(generated.rgb,vec3(1.0)))&&
+     all(greaterThanEqual(observed,vec3(0.0)))&&
+     all(lessThanEqual(observed,vec3(1.0)))&&
      t>=-p.invalidTransmissionTolerance&&
      t<=1.0+p.invalidTransmissionTolerance&&
      spread<=p.maxChannelSpread;
- float alpha=valid?1.0-clamp(t,0.0,1.0):0.0;
+ // Verify the independent in-game display value, not just the
+ // agreement of two counterfactual shadow backgrounds. Accept
+ // quantization noise of at most five 8-bit UNORM steps; the Host
+ // fixes the bound to 5 and does not allow caller-controlled widening.
+ float predictedAlpha=1.0-clamp(t,0.0,1.0);
+ vec3 predicted=clamp(black+generated.rgb*(1.0-predictedAlpha),0.0,1.0);
+ float residual=max(max(abs(predicted.r-observed.r),
+                        abs(predicted.g-observed.g)),
+                    abs(predicted.b-observed.b));
+ valid=valid&&residual<=float(min(p.maxObservedResidualU8,5u))/255.0;
+ float alpha=valid?predictedAlpha:0.0;
  vec3 premul=valid?black:vec3(0.0);
- vec3 composited=valid?
-     clamp(premul+generated.rgb*(1.0-alpha),0.0,1.0):
-     generated.rgb;
+ vec3 composited=valid?predicted:generated.rgb;
  vec4 p16=vec4(premul,alpha);
  // Match the FP16 representation written to premulUiOut before
  // normalizing to RGBA8. pack/unpack is round-to-nearest-even FP16.
