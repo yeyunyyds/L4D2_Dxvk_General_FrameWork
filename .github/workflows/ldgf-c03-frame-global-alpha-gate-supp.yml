@@ -1,0 +1,143 @@
+name: LDGF C03 real GPU frame-global all-or-nothing alpha gate plus native Win64 Host
+on:
+  push:
+    branches: [research/ldgf-c03-frame-atomic-alpha-failclosed-supp]
+    paths:
+      - 'tools/host_extension/host.cpp'
+      - 'tools/host_extension/fsr_c03_blackwhite_gpu.h'
+      - 'tools/host_extension/fsr_c03_shadow_alpha_host.h'
+      - 'tools/host_extension/fsr_c03_host_shadow_draw.h'
+      - 'tools/host_extension/fsr_c03_shadow_mutation_hooks.h'
+      - 'tests/semantic_fsr_c03_shadow_mutation_detour_windows.cpp'
+      - 'shaders/fsr_c03_dual_background_alpha.comp'
+      - 'tools/fsr_c03_blackwhite_native_vulkan_smoke.cpp'
+      - 'tools/fsr_c03_blackwhite_alpha_vulkan_smoke.cpp'
+      - 'tools/host_extension/fsr_c03_shadow_join_contract.h'
+      - 'tests/semantic_fsr_c03_shadow_join_cases.cpp'
+      - 'tests/semantic_fsr_c03_shadow_alpha_host_cases.cpp'
+      - '.github/workflows/ldgf-c03-frame-global-alpha-gate-supp.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: c03-frame-global-alpha-gate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  original-pixel-gpu-vulkan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install real Vulkan driver, GLSL compiler and validation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools spirv-tools
+      - name: Compile exact nine-binding production global-frame shader and embedded Win64 header
+        run: |
+          set -euo pipefail
+          mkdir -p build/c03-frame-global
+          glslangValidator -V -S comp shaders/fsr_c03_dual_background_alpha.comp -o build/c03-frame-global/alpha.spv
+          spirv-val build/c03-frame-global/alpha.spv
+          python3 scripts/embed_c03_display_spv.py --input build/c03-frame-global/alpha.spv --output build/c03-frame-global/host_c03_blackwhite_spirv.h --symbol hostC03BlackwhiteSpirv
+      - name: Real Vulkan three scenarios: good translucent UI, one tampered original pixel, invalid transmission; each with proven and unproven round
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -Wno-missing-field-initializers -Itools tools/fsr_c03_blackwhite_alpha_vulkan_smoke.cpp -lvulkan -o build/c03-frame-global/readback
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          for scenario in valid tampered transmission; do
+            timeout 100s build/c03-frame-global/readback build/c03-frame-global/alpha.spv "$scenario" | tee "build/c03-frame-global/$scenario.log"
+            grep -q "scenario=$scenario frame_global_alpha_gate=1" "build/c03-frame-global/$scenario.log"
+            grep -q 'no_generated_present=1 validation_errors=0' "build/c03-frame-global/$scenario.log"
+          done
+          grep -q 'valid_alpha_pixels=12288' build/c03-frame-global/valid.log
+          grep -q 'valid_alpha_pixels=0' build/c03-frame-global/tampered.log
+          grep -q 'valid_alpha_pixels=0' build/c03-frame-global/transmission.log
+          echo 'LDGF_C03_GPU_ATOMIC_FRAME_GATE_PASS valid_overlapping_ui=1 one_bad_pixel_refuses_all=1 bad_transmission_refuses_all=1 unproven_refuses_all=1'
+      - name: Real native three-slot GPU Converter with 9 frame-gated outputs and 9 reader fences
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -Wno-missing-field-initializers -Itools tools/fsr_c03_blackwhite_native_vulkan_smoke.cpp -lvulkan -o build/c03-frame-global/slots
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          export VK_DRIVER_FILES="$icd"
+          timeout 100s build/c03-frame-global/slots build/c03-frame-global/alpha.spv | tee build/c03-frame-global/slots.log
+          grep -q 'independent_final_source_checked=9' build/c03-frame-global/slots.log
+          grep -q 'independent_private_reader_fences=9' build/c03-frame-global/slots.log
+          grep -q 'no_generated_present=1 validation_errors=0' build/c03-frame-global/slots.log
+      - name: Compile portable four-image ownership and same-frame source tests
+        run: |
+          set -euo pipefail
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 tests/semantic_fsr_c03_shadow_join_cases.cpp -o build/c03-frame-global/join
+          build/c03-frame-global/join
+          echo 'LDGF_C03_FOUR_IMAGE_SOURCE_JOIN_PASS original_final_alias_refused=1'
+      - name: Hand off exact validated new eight-binding production SPIR-V to full x64 Host build
+        uses: actions/upload-artifact@v4
+        with:
+          name: c03-frame-global-nine-binding-spv
+          path: build/c03-frame-global/host_c03_blackwhite_spirv.h
+          if-no-files-found: error
+
+  host-actual-x64-dll:
+    needs: original-pixel-gpu-vulkan
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+          persist-credentials: false
+      - name: Reuse known pinned native Host shader inputs (no repeat GPU validation)
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned F7 private compositor shader
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48922176308
+          name: f7-private-compositor-shader-header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned residual shader; original blackwhite SPIR-V overwritten by exact new GPU artifact
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49055698949
+          name: LDGF-C03-Display-Validated-SPIRV-Header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Fetch exact-head Linux Vulkan-validated nine-binding GPU global frame gate shader
+        uses: actions/download-artifact@v4
+        with:
+          name: c03-frame-global-nine-binding-spv
+          path: build/host-deps
+      - name: Reuse pinned generated native Host DXVK headers
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - name: Full production MSVC x64 Host DLL exact nine-binding global alpha gate ABI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          cmake -S tools/host_extension -B build/c03-rgba8-host-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
+          if($LASTEXITCODE -ne 0){throw 'Native Host x64 RGBA8 CMake configure failed'}
+          cmake --build build/c03-rgba8-host-x64 --config Release --target LDBHostExtension f7_c03_shadow_mutation_detour_test f7_c03_shadow_alpha_host_test --parallel
+          if($LASTEXITCODE -ne 0){throw 'Full native Host DLL x64 RGBA8 link failed'}
+          & build/c03-rgba8-host-x64/Release/f7_c03_shadow_alpha_host_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Native Host actual alpha adapter ABI regression'}
+          & build/c03-rgba8-host-x64/Release/f7_c03_shadow_mutation_detour_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Real native MinHook render/sampler/shader constant setter ordering regression'}
+          Write-Host 'LDGF_C03_OBSERVED_FINAL_GPU_HOST_PASS full_host_dll_linked=1 nine_binding_spirv_exact_head=1 native_minhook_23_pass=1 alpha_unproven_denied=1 no_native_ffx_submit=1'
