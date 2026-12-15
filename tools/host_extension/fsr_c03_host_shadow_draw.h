@@ -28,6 +28,40 @@ inline constexpr std::uint32_t Slots=3,MaxTailDraws=512;
 enum class Stage:std::uint8_t {
  Free,Armed,Recording,AwaitPresent,Ready,Rejected,Quarantined
 };
+// A live original D3D9 Draw may synchronously call back into the same
+// COM device. Do not suppress those mutations as if they were Host's
+// own black/white RT maintenance, and NEVER reject/release a shadow
+// render target inside a still-running original Draw trampoline.
+// Latch the event on this exact thread, then reject only after the
+// original game Draw and RT/viewport restoration have completed.
+inline thread_local bool g_shadowReentrant=false;
+inline thread_local bool g_shadowUnexpectedNestedCall=false;
+inline thread_local ldgf_c03_shadow_mutation::Reason
+    g_shadowExpectedOwnMutation=ldgf_c03_shadow_mutation::Reason::None;
+inline thread_local bool g_shadowExpectedOwnConsumed=false;
+struct OwnMutation {
+ ldgf_c03_shadow_mutation::Reason previous;
+ bool previousConsumed;
+ explicit OwnMutation(ldgf_c03_shadow_mutation::Reason expected)noexcept:
+     previous(g_shadowExpectedOwnMutation),
+     previousConsumed(g_shadowExpectedOwnConsumed){
+  g_shadowExpectedOwnMutation=expected;
+  g_shadowExpectedOwnConsumed=false;
+ }
+ ~OwnMutation(){
+  g_shadowExpectedOwnMutation=previous;
+  g_shadowExpectedOwnConsumed=previousConsumed;
+ }
+ OwnMutation(const OwnMutation&)=delete;
+ OwnMutation& operator=(const OwnMutation&)=delete;
+};
+template<class F>
+inline HRESULT ownMutation(ldgf_c03_shadow_mutation::Reason expected,
+                            F&& original)noexcept{
+ OwnMutation scope(expected);
+ return original();
+}
+
 struct Receipt {
  std::uint32_t generation=0,epoch=0,width=0,height=0,format=0;
  std::uint32_t stageUid=0,candidateUid=0,presentUid=0;
@@ -291,10 +325,16 @@ public:
   // The recursion guard lives in Hook below; no reserialization.
   const auto pass=[&](IDirect3DSurface9* shadow,
                       D3DCOLOR clearColor)noexcept{
-   if(FAILED(d->SetRenderTarget(0,shadow))||
-      FAILED(d->SetViewport(&viewport)))return false;
-   if(f.needsClear&&FAILED(d->Clear(0,nullptr,
-       D3DCLEAR_TARGET,clearColor,1.0f,0)))return false;
+   if(FAILED(ownMutation(
+        ldgf_c03_shadow_mutation::Reason::SetRenderTarget,
+        [&]()noexcept{return d->SetRenderTarget(0,shadow);} ))||
+      FAILED(ownMutation(
+        ldgf_c03_shadow_mutation::Reason::SetViewport,
+        [&]()noexcept{return d->SetViewport(&viewport);} )))return false;
+   if(f.needsClear&&FAILED(ownMutation(
+        ldgf_c03_shadow_mutation::Reason::Clear,
+        [&]()noexcept{return d->Clear(0,nullptr,
+            D3DCLEAR_TARGET,clearColor,1.0f,0);} )))return false;
    if(!bound.matches(d))return bound.restore(d)&&false;
    const HRESULT result=original();
    // A COM driver call must not leave a different bound source for
@@ -308,8 +348,12 @@ public:
      [&]()noexcept{return pass(f.white,0xffffffffu);},
      [&]()noexcept{
       // Attempt BOTH restorations even if restoring RT0 fails.
-      const bool rtRestored=SUCCEEDED(d->SetRenderTarget(0,rt));
-      const bool vpRestored=SUCCEEDED(d->SetViewport(&viewport));
+      const bool rtRestored=SUCCEEDED(ownMutation(
+         ldgf_c03_shadow_mutation::Reason::SetRenderTarget,
+         [&]()noexcept{return d->SetRenderTarget(0,rt);} ));
+      const bool vpRestored=SUCCEEDED(ownMutation(
+         ldgf_c03_shadow_mutation::Reason::SetViewport,
+         [&]()noexcept{return d->SetViewport(&viewport);} ));
       const bool textureRestored=bound.matches(d)||bound.restore(d);
       rt->Release();
       return rtRestored&&vpRestored&&textureRestored;
@@ -321,7 +365,12 @@ public:
    return D3DERR_DEVICELOST;
   }
   const auto gameResult=static_cast<HRESULT>(execution.originalResult);
-  if(!execution.bothShadows()||FAILED(gameResult)){
+  // No resource release was allowed from a nested callback while the
+  // original Draw triple still used f.black/f.white. Now both private
+  // passes are complete, the original RT is restored, and the single
+  // game Draw has returned: fail the *whole* candidate safely.
+  if(!execution.bothShadows()||FAILED(gameResult)||
+     g_shadowUnexpectedNestedCall){
    reject(f);return gameResult;
   }
   // A synchronous same-thread COM callback can recursively enter the
@@ -421,7 +470,6 @@ using DrawIndexedUp=HRESULT(STDMETHODCALLTYPE*)(
  const void*,D3DFORMAT,const void*,UINT);
 // One TLS guard for ALL four typed Draw trampolines. Different Draw
 // signatures must never re-enter each other's offscreen replay.
-inline thread_local bool g_shadowReentrant=false;
 struct Hook {
  IDirect3DDevice9* device=nullptr;
  Capture* capture=nullptr;
@@ -440,8 +488,14 @@ struct Hook {
  HRESULT execute(IDirect3DDevice9* d,std::uint32_t kind,
                  const std::uint64_t* args,std::size_t n,
                  F&& original)noexcept{
-  // Reentrant D3D9 callback from the side pass can never shadow itself.
-  if(g_shadowReentrant||!installed||device!=d||!capture)return original();
+  // Reentrant D3D9 Draw may silently change private render targets or
+  // resource contents. Forward ONCE unchanged, but invalidate the
+  // candidate later, after restoration; never release live RTs here.
+  if(g_shadowReentrant){
+   g_shadowUnexpectedNestedCall=true;
+   return original();
+  }
+  if(!installed||device!=d||!capture)return original();
   // Try to reserve the WHOLE native Draw triple, not a detached
   // "safeForShadow()" snapshot which another thread could invalidate.
   auto gate=capture->tryShadowGate();
@@ -464,6 +518,7 @@ struct Hook {
       ldgf_c03_shadow_mutation::Reason::UnsupportedDraw);
    return capture->disabled()?D3DERR_DEVICELOST:original();
   }
+  g_shadowUnexpectedNestedCall=false;
   g_shadowReentrant=true;
   const auto result=capture->perform(d,kind,signature(args,n),
                                     std::forward<F>(original));
