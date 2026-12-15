@@ -38,6 +38,7 @@
 #include "fsr_c03_host_shadow_draw.h"
 #include "fsr_c03_shadow_mutation_hooks.h"
 #include "fsr_c03_shadow_buffer_map_hooks.h"
+#include "fsr_c03_stateblock_hooks.h"
 #include "fsr_c03_query_lifecycle_hooks.h"
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
 #include "fsr_c03_shadow_alpha_host.h"
@@ -2001,8 +2002,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
       ldgf_c03_buffer_map::Hooks::get().attach(e->device,s->f7Shadow);
    if(buffers)s->f7Shadow->bindBufferProbe(
       &ldgf_c03_buffer_map::Hooks::probe);
-   const bool installed=tracked&&drew&&guarded&&buffers;
+   const bool stateblocks=buffers&&
+      ldgf_c03_stateblock::Hooks::get().attach(e->device,s->f7Shadow);
+   if(stateblocks)s->f7Shadow->bindStateBlockProbe(
+      &ldgf_c03_stateblock::Hooks::probe);
+   const bool installed=tracked&&drew&&guarded&&buffers&&stateblocks;
    if(!installed){
+    if(stateblocks)ldgf_c03_stateblock::Hooks::get().detach(e->device);
     if(buffers)ldgf_c03_buffer_map::Hooks::get().detach(e->device);
     if(guarded)
      ldgf_c03_shadow_mutation::MutatorHooks::get().detach(e->device);
@@ -2012,7 +2018,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
    s->f7ShadowDisabled=!installed;
    if(!installed){delete s->f7Shadow;s->f7Shadow=nullptr;}
    std::fprintf(logFile,
-     "LDGF_C03_SHADOW_HOOK schema=4 device=%u installed=%u four_real_d3d9_methods=1 bound_vb_ib_map_hooks_required=1 six_non_draw_mutators_guarded=%u settexture_original_serialized=%u query_create_issue_tracked=%u active_queries_required_zero=1 original_draw_once=1 shadow_offscreen_only=1 preexisting_query_certified=0 ui_alpha_certified=0 native_present=0\n",
+     "LDGF_C03_SHADOW_HOOK schema=4 device=%u installed=%u four_real_d3d9_methods=1 stateblock_create_apply_capture_guarded=1 bound_vb_ib_map_hooks_required=1 six_non_draw_mutators_guarded=%u settexture_original_serialized=%u query_create_issue_tracked=%u active_queries_required_zero=1 original_draw_once=1 shadow_offscreen_only=1 preexisting_query_certified=0 ui_alpha_certified=0 native_present=0\n",
      s->id,unsigned(installed),unsigned(guarded),unsigned(guarded),unsigned(tracked));
   }
 #endif
@@ -2052,6 +2058,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(s->f7Shadow){
    ldgf_c03_query::Hooks::get().detach(e->device);
+   ldgf_c03_stateblock::Hooks::get().detach(e->device);
    ldgf_c03_buffer_map::Hooks::get().detach(e->device);
    ldgf_c03_shadow_mutation::MutatorHooks::get().detach(e->device);
    ldgf_c03_host_shadow::Hook::get().detach(e->device);
@@ -2183,6 +2190,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(s->f7Shadow){
    ldgf_c03_query::Hooks::get().detach(e->device);
+   ldgf_c03_stateblock::Hooks::get().detach(e->device);
    ldgf_c03_buffer_map::Hooks::get().detach(e->device);
    ldgf_c03_shadow_mutation::MutatorHooks::get().detach(e->device);
    ldgf_c03_host_shadow::Hook::get().detach(e->device);
