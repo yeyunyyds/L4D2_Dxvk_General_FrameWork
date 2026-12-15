@@ -27,6 +27,14 @@ def fields(data, tag):
             yield dict(k.split('=',1) for k in cols[1:] if '=' in k)
 
 
+def uint(value, bits=64):
+    # Log fields are ASCII unsigned integers, not arbitrary Python ints.
+    if not isinstance(value,str) or not re.fullmatch('[0-9]{1,20}',value):
+        return None
+    n=int(value)
+    return n if n < (1 << bits) else None
+
+
 def producer_observation(nonce, data):
     """Local F7 evidence only; never infer Host arrival or activation cause."""
     out=dict(first=None,first_failure=None,counts=None,state='no_first_receipt')
@@ -41,15 +49,16 @@ def producer_observation(nonce, data):
             continue
         if returned not in ('0','1') or (returned=='1' and not re.fullmatch('[0-9a-fA-F]{8}',hr or '')):
             continue
-        if any(not re.fullmatch('[0-9]{1,20}',row.get(k,'')) or int(row[k])==0
-               for k in ('epoch','serial')):
+        if not uint(row.get('epoch'),32) or not uint(row.get('serial')):
             continue
         out[key]={k:row.get(k) for k in ('stage','epoch','serial','hr','returned')}
         out[key]['hr']=hr.lower() if returned=='1' else None
     stats=list(fields(data,'LDGF_F7_INTERNAL_STATS'))
     counter=stats[-1] if stats else sends[-1] if sends else None
-    if counter and all(re.fullmatch('[0-9]{1,20}',counter.get(k,'')) for k in ('attempted','sent','failed')):
-        out['counts']={k:int(counter[k]) for k in ('attempted','sent','failed')}
+    if counter:
+        counts={k:uint(counter.get(k)) for k in ('attempted','sent','failed')}
+        if all(v is not None for v in counts.values()):
+            out['counts']=counts
     first=out['first']
     if first:
         out['state']='sent_host_unknown' if first['stage']=='type8_submit' and first['hr']=='00000000' else first['stage']+'_failed'
@@ -60,19 +69,21 @@ def producer_observation(nonce, data):
 
 def summarize(nonce, logs, expected, identities, disk, end, source):
     endpoints={}
-    for role,data in logs.items():
+    for role in MODULE:
+        data=logs.get(role,b'')
         rows=list(fields(data,'LDGF_C18_START'))
         row=rows[0] if len(rows)==1 else {}
         created=row.get('created_ft','')
-        pid=row.get('pid','')
+        pid=uint(row.get('pid'),32)
+        created_value=uint(created)
         match=(bool(re.fullmatch('[0-9a-f]{32}',nonce)) and row.get('launch')==nonce
-               and row.get('role')==role and created.isdigit() and int(created)>0
-               and pid.isdigit() and int(pid)>0 and identities.get(role)==(int(pid),int(created)))
+               and row.get('role')==role and bool(created_value) and bool(pid)
+               and identities.get(role)==(pid,created_value))
         digest=row.get('module_sha256')
         def effective(tag):
             values=[x.get('enabled') for x in fields(data,tag)]
             return values[0]=='1' if match and len(values)==1 and values[0] in ('0','1') else None
-        endpoints[role]=dict(launch=row.get('launch'),pid=int(pid) if pid.isdigit() else None,
+        endpoints[role]=dict(launch=row.get('launch'),pid=pid,
             created_ft=created or None,instance_verified=match,module_sha256=digest,
             build_match=bool(match and digest and expected.get(MODULE[role])==digest),
             effective={tag:effective(tag) for tag in CONFIG[role]})
@@ -87,26 +98,17 @@ def summarize(nonce, logs, expected, identities, disk, end, source):
         if endpoints.get('f7',{}).get('instance_verified'):
             result['producer_only']=producer_observation(nonce,logs['f7'])
         return result
-    data=logs['f7']
-    stats=list(fields(data,'LDGF_F7_INTERNAL_STATS'))
-    sends=[r for r in fields(data,'LDGF_C18_SEND') if r.get('launch')==nonce]
-    for key,kind in [('first','first'),('first_failure','first_failure')]:
-        rows=[r for r in sends if r.get('kind')==kind]
-        if len(rows)==1:
-            result[key]={k:rows[0].get(k) for k in ('stage','epoch','serial','hr','returned')}
-            if rows[0].get('returned')!='1':result[key]['hr']=None
-    counter=stats[-1] if stats else sends[-1] if sends else None
-    if counter:result['counts']={k:int(counter[k]) for k in ('attempted','sent','failed')}
+    local=producer_observation(nonce,logs['f7'])
+    for key in ('first','first_failure','counts'):
+        result[key]=local[key]
     result['window']=bool(list(fields(logs['host'],'LDGF_C16_WINDOW_ARM')))
+    result['state']=local['state']
     first=result['first']
-    if not first:
-        result['state']='not_called' if counter and counter.get('attempted')=='0' else 'no_first_receipt'
-    elif first['stage']=='type8_submit' and first['hr']=='00000000':
+    if local['state']=='sent_host_unknown':
         result['host_received']=any(r.get('launch')==nonce and
           (r.get('epoch'),r.get('serial'))==(first['epoch'],first['serial'])
           for r in fields(logs['host'],'LDGF_C18_RX'))
         result['state']='sent_received' if result['host_received'] else 'sent_no_host_receipt'
-    else:result['state']=first['stage']+'_failed'
     return result
 
 
@@ -148,6 +150,48 @@ def observe_once(root, nonce, expected, game_identity, disk, start, end):
     return result
 
 
+
+def retain_verified(retained, observation, poll):
+    """Bounded historical receipts. Do not change the latest poll's association."""
+    endpoints=observation.get('endpoints',{})
+    f7=endpoints.get('f7',{})
+    host=endpoints.get('host',{})
+    if not f7.get('instance_verified'):
+        return
+    paired=(observation.get('linked') is True and host.get('instance_verified') is True)
+    scope='paired' if paired else 'producer_only'
+    data=observation if paired else observation.get('producer_only',{})
+    first=data.get('first')
+    first_failure=data.get('first_failure')
+    counts=data.get('counts')
+    received=data.get('host_received') if paired else None
+    window=data.get('window') if paired else None
+    # A mere START line, an absent first result, or a failed Host lookup
+    # is not an observed Type8 outcome. Retain only actual telemetry.
+    if first is None and first_failure is None and counts is None and window is not True:
+        return
+    snapshot=dict(poll=poll,scope=scope,state=data.get('state'),
+                  first=first,first_failure=first_failure,counts=counts,
+                  host_received=received,window=window,
+                  f7_instance={'pid':f7['pid'],'created_ft':f7['created_ft'],
+                               'build_match':f7['build_match']})
+    if paired:
+        snapshot['host_instance']={'pid':host['pid'],'created_ft':host['created_ft'],
+                                   'build_match':host['build_match']}
+    previous=retained.get(scope)
+    if previous and first is not None and previous.get('first') is not None and first!=previous['first']:
+        retained['conflicting_first']=True
+    # Prefer a first result and a real receiver receipt over mere counters or
+    # window presence. On equal evidence strength, preserve the newest poll.
+    def strength(item):
+        return (int(item['first'] is not None),int(item['host_received'] is True),
+                int(item['first_failure'] is not None),int(item['counts'] is not None),
+                int(item['window'] is True))
+    if previous is None or strength(snapshot)>=strength(previous):
+        retained[scope]=snapshot
+
+
+
 def run(a):
     root=Path.cwd()
     nonce=os.environ['LDGF_C18_LAUNCH']
@@ -157,13 +201,21 @@ def run(a):
     game_identity=(a.game_pid,int(a.game_ft))
     end='timeout'
     deadline=time.monotonic()+120
+    retained={}
+    polls=0
     while True:
         result=observe_once(root,nonce,meta['expected'],game_identity,disk,start,end)
+        polls+=1
+        retain_verified(retained,result,polls)
         if result['linked'] and result['first'] and result['counts'] and result['window']:
             end='observed';break
         if time.monotonic()>=deadline:
             break
         time.sleep(1)
+    # The top-level state remains ONLY the final live observation; these
+    # separately labeled entries are snapshots from earlier verified polls.
+    result['retained_evidence']=retained
+    result['observations']=polls
     result['end']=end
     result['build']=meta['build']
     return result
