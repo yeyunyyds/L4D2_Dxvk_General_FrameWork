@@ -108,6 +108,7 @@ class Capture {
  // refuse this alpha candidate and forward ONLY the original game Draw.
  using BufferProbe=bool(*)(IDirect3DDevice9*,Capture*)noexcept;
  BufferProbe bufferProbe_=nullptr;
+ BufferProbe stateBlockProbe_=nullptr; // observed StateBlock9 Apply/ Capture
  bool disabled_=false;
  static void release(Frame& f)noexcept{
   if(f.black)f.black->Release();
@@ -207,6 +208,9 @@ public:
   queryTracker_=tracker;
  }
  void bindBufferProbe(BufferProbe probe)noexcept{bufferProbe_=probe;}
+ void bindStateBlockProbe(BufferProbe probe)noexcept{
+  stateBlockProbe_=probe;
+ }
  bool querySafe()const noexcept{
   return queryTracker_&&queryTracker_->safeForShadow();
  }
@@ -327,7 +331,11 @@ public:
   // IDirect3DDevice9 state hooks. An observed VB/IB Lock/Unlock is
   // serialized by the same Draw gate, but only AFTER we install the
   // actual bound resource method detours. No setup = no replay.
-  if(!bufferProbe_||!bufferProbe_(d,this)){
+  if(!bufferProbe_||!bufferProbe_(d,this)||
+     !stateBlockProbe_||!stateBlockProbe_(d,this)){
+   // A failed resource or stateblock observability check must never
+   // perform any private offscreen Draw, but must still forward the
+   // original game Draw exactly once.
    rt->Release();reject(f);return original();
   }
   if(f.stage==Stage::Armed&&!make(d,f)){
