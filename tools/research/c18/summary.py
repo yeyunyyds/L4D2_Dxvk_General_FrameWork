@@ -27,6 +27,37 @@ def fields(data, tag):
             yield dict(k.split('=',1) for k in cols[1:] if '=' in k)
 
 
+def producer_observation(nonce, data):
+    """Local F7 evidence only; never infer Host arrival or activation cause."""
+    out=dict(first=None,first_failure=None,counts=None,state='no_first_receipt')
+    sends=[r for r in fields(data,'LDGF_C18_SEND') if r.get('launch')==nonce]
+    for key in ('first','first_failure'):
+        rows=[r for r in sends if r.get('kind')==key]
+        if len(rows)!=1:
+            continue
+        row=rows[0]
+        stage,returned,hr=row.get('stage'),row.get('returned'),row.get('hr')
+        if stage not in ('query_interface','query_no_stream','activate','type8_submit','exception'):
+            continue
+        if returned not in ('0','1') or (returned=='1' and not re.fullmatch('[0-9a-fA-F]{8}',hr or '')):
+            continue
+        if any(not re.fullmatch('[0-9]{1,20}',row.get(k,'')) or int(row[k])==0
+               for k in ('epoch','serial')):
+            continue
+        out[key]={k:row.get(k) for k in ('stage','epoch','serial','hr','returned')}
+        out[key]['hr']=hr.lower() if returned=='1' else None
+    stats=list(fields(data,'LDGF_F7_INTERNAL_STATS'))
+    counter=stats[-1] if stats else sends[-1] if sends else None
+    if counter and all(re.fullmatch('[0-9]{1,20}',counter.get(k,'')) for k in ('attempted','sent','failed')):
+        out['counts']={k:int(counter[k]) for k in ('attempted','sent','failed')}
+    first=out['first']
+    if first:
+        out['state']='sent_host_unknown' if first['stage']=='type8_submit' and first['hr']=='00000000' else first['stage']+'_failed'
+    elif out['counts'] and out['counts']['attempted']==0 and not sends:
+        out['state']='not_called'
+    return out
+
+
 def summarize(nonce, logs, expected, identities, disk, end, source):
     endpoints={}
     for role,data in logs.items():
@@ -50,7 +81,12 @@ def summarize(nonce, logs, expected, identities, disk, end, source):
         endpoints=endpoints,linked=linked,requested={'continuous':1,'prehud':1},
         first=None,first_failure=None,counts=None,host_received=None,window=None,
         pixels='unexamined',state='unassociated')
-    if not linked:return result
+    # The producer can be independently authenticated even when the Host
+    # extension never starts. Preserve local evidence without pairing logs.
+    if not linked:
+        if endpoints.get('f7',{}).get('instance_verified'):
+            result['producer_only']=producer_observation(nonce,logs['f7'])
+        return result
     data=logs['f7']
     stats=list(fields(data,'LDGF_F7_INTERNAL_STATS'))
     sends=[r for r in fields(data,'LDGF_C18_SEND') if r.get('launch')==nonce]
@@ -74,29 +110,59 @@ def summarize(nonce, logs, expected, identities, disk, end, source):
     return result
 
 
+def probe_host(root, start):
+    """A failed process probe is unknown, not an instruction to discard F7."""
+    try:
+        pid=matching_pid(host_rows(),(root/HOST).resolve(),start//1_000_000)
+        if not pid:
+            return None,'no_unique_host'
+        # Revalidate the current instance and image path at the second lookup.
+        ps=f"$p=Get-Process -Id {pid} -ErrorAction Stop; if($p.Path -eq (Resolve-Path '{HOST}').Path){{$p.StartTime.ToUniversalTime().ToFileTimeUtc()}}"
+        r=subprocess.run(['powershell.exe','-NoProfile','-Command',ps],
+                         capture_output=True,text=True,timeout=8)
+        if r.returncode==0 and r.stdout.strip().isdigit() and int(r.stdout.strip())>0:
+            return (pid,int(r.stdout.strip())),'observed'
+        return None,'instance_unavailable'
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return None,'probe_error'
+
+
+def observe_once(root, nonce, expected, game_identity, disk, start, end):
+    # Never carry the previous poll's Host identity into a fresh observation.
+    identities={'f7':game_identity}
+    host_identity,probe=probe_host(root,start)
+    if host_identity:
+        identities['host']=host_identity
+    logs={}
+    reads={}
+    for role,path in [('f7',F7LOG),('host',HOSTLOG)]:
+        try:
+            logs[role]=fresh(root/path,start)
+            reads[role]='observed' if logs[role] else 'not_observed'
+        except OSError:
+            logs[role]=b''
+            reads[role]='read_error'
+    result=summarize(nonce,logs,expected,identities,disk,end,'runtime')
+    result['host_probe']=probe
+    result['log_reads']=reads
+    return result
+
+
 def run(a):
     root=Path.cwd()
     nonce=os.environ['LDGF_C18_LAUNCH']
     meta=json.loads((root/'bin/LDGF-C18/build.json').read_text(encoding='utf-8-sig'))
     disk=check_expected(root,meta['expected'])
     start=(int(a.start_ft)-116444736000000000)*100
-    identities={'f7':(a.game_pid,int(a.game_ft))}
+    game_identity=(a.game_pid,int(a.game_ft))
     end='timeout'
     deadline=time.monotonic()+120
-    while time.monotonic()<deadline:
-        pid=matching_pid(host_rows(),(root/HOST).resolve(),start//1_000_000)
-        if pid:
-            # GetProcessTimes FILETIME, full precision. Get-Process resolves
-            # the current instance, so require its image path a second time.
-            ps=f"$p=Get-Process -Id {pid} -ErrorAction Stop; if($p.Path -eq (Resolve-Path '{HOST}').Path){{$p.StartTime.ToUniversalTime().ToFileTimeUtc()}}"
-            r=subprocess.run(['powershell.exe','-NoProfile','-Command',ps],
-                             capture_output=True,text=True,timeout=8)
-            if r.stdout.strip().isdigit():
-                identities['host']=(pid,int(r.stdout.strip()))
-        logs={r:fresh(root/p,start) for r,p in [('f7',F7LOG),('host',HOSTLOG)]}
-        result=summarize(nonce,logs,meta['expected'],identities,disk,end,'runtime')
+    while True:
+        result=observe_once(root,nonce,meta['expected'],game_identity,disk,start,end)
         if result['linked'] and result['first'] and result['counts'] and result['window']:
             end='observed';break
+        if time.monotonic()>=deadline:
+            break
         time.sleep(1)
     result['end']=end
     result['build']=meta['build']
