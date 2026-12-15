@@ -1,0 +1,28 @@
+name: Validate C16 bin-only launch script on Windows
+on:
+  push:
+    branches: [research/ldgf-c16-bin-start-acceptance]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run exact manual package script with native controlled Windows game and Host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          $fixture=Join-Path $pwd 'c16-fixture.exe'
+          $source=(Resolve-Path 'tools/research/c17/fixture.cs').Path
+          & $csc /nologo /platform:x64 "/out:$fixture" $source
+          if ($LASTEXITCODE) { throw 'Fixture build failed' }
+          python -X utf8 tests/c16_bin/verify.py $fixture 7886189fe7b6a4b59f59b253b8664e47c67412e710a6ef1f19eccfd7042fc6bd
+          if ($LASTEXITCODE) { throw 'Manual bin script failed' }
