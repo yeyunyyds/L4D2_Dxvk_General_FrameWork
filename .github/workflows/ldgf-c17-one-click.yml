@@ -48,7 +48,7 @@ jobs:
           $source=(Resolve-Path 'tools/research/c17/fixture.cs').Path
           & $csc /nologo /platform:x64 "/out:$fixture" $source
           if ($LASTEXITCODE) { throw 'Fixture build failed' }
-          python tools/research/c17/test_windows.py build-c17/fixture.exe build-c17/C16.zip
+          python -X utf8 tools/research/c17/test_windows.py build-c17/fixture.exe build-c17/C16.zip
           if ($LASTEXITCODE) { throw 'Windows fixture failed' }
       - name: Build portable GUI and package
         shell: pwsh
