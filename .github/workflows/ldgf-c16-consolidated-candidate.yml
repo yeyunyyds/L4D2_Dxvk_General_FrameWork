@@ -1,0 +1,137 @@
+name: C16 consolidated field candidate
+on:
+  push:
+    branches: [research/ldgf-c16-consolidated-field-candidate]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  host:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+      - name: Reuse pinned Host depth/shader build inputs
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned private scene compositor SPIR-V header
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48922176308
+          name: f7-private-compositor-shader-header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Use exact validated C03 GPU shader in the native Host
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49097365141
+          github-token: ${{ github.token }}
+          name: LDGF-C03-Display-Validated-SPIRV-Header
+          path: build/host-deps
+      - name: Generate native Host includes using pinned shader inputs
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - name: Compile and link C16 x64 Host
+        shell: pwsh
+        run: |
+          cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
+          if($LASTEXITCODE -ne 0){throw 'C03 Host configure failed'}
+          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension --parallel
+          if($LASTEXITCODE -ne 0){throw 'Host link failed'}
+          Get-FileHash build/c03-integrated-x64/Release/*.dll
+      - name: Exercise pagefile mailbox limits and private export
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++17 /EHsc tests\c16_mailbox_limits.cpp /Fe:build\c16_limits.exe || exit /b 1
+          build\c16_limits.exe || exit /b 1
+          python -B tools/research/c16/test_export.py
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/checkout@v4
+        with:
+          ref: 708c5f598fd997d2c6939e704c19a94ff66d48da
+          path: loader-proof
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 587dbd7d7e6b32c2032b257d6b41d9c7fe76ee2d
+          path: guard-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 6525f49eea0f103048d111c5e2c4f9ed4e589c55
+          path: export-source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 31e2f9e1df0a15d6058e4b69c009b9107bd9c18a
+          path: reader-source
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49290951112
+          artifact-ids: 16752387169
+          github-token: ${{ github.token }}
+          path: old-kit
+      - name: Verify preserved payload and exact current Host
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $z=@(Get-ChildItem -Recurse -File old-kit/ -Filter 'LDGF-C16-FIRST-FIELD-KIT.zip')
+          if ($z.Count -ne 1) { throw 'Need exact original inner kit' }
+          python tools/research/c16/consolidate_candidate.py --original $z[0].FullName --host build/c03-integrated-x64/Release/LDBHostExtension.dll --commit $env:GITHUB_SHA --out dist/LDGF-C16-CONSOLIDATED-CANDIDATE.zip --unpack verified-archive
+          if ($LASTEXITCODE) { throw 'Candidate assembly or preflight failed' }
+          $env:PYTHONPATH='verified-archive/tools'
+          python export-source/tools/research/c16/test_export_wait.py -v
+          if ($LASTEXITCODE) { throw 'Exporter control failed' }
+          python reader-source/tools/research/c16/test_result_gate.py -v
+          if ($LASTEXITCODE) { throw 'Result controls failed' }
+      - name: Verify actual x64 Host accepts the packaged extension and defaults off
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $base='verified-archive/payload/bin/.l4d2bridge'
+          $buildId=(Get-Content runtime-identity.txt -Raw).Trim()
+          if ($buildId -notmatch '^l4d2-[0-9a-z.\-]+\+[0-9a-f]{16}$') { throw 'Unexpected build identity' }
+          $src=(Get-Content loader-proof/tools/offline/c07/C07Process.cs -Raw).Replace('ldgf-c07-adapter',$buildId)
+          [IO.File]::WriteAllText((Join-Path $PWD 'C16Process.cs'),$src)
+          $csc="$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+          & $csc /nologo /platform:x64 /out:C16Process.exe C16Process.cs
+          if ($LASTEXITCODE) { throw 'Native smoke harness build failed' }
+          foreach ($mode in 'enabled','disabled','missing') {
+            $root=New-Item -ItemType Directory -Path "smoke-$mode"
+            $plugins=New-Item -ItemType Directory -Path "$root/HostPlugins"
+            Copy-Item C16Process.exe,"$base/L4D2Bridge64.exe","$base/d3d9vk_x64.dll" $root
+            $cfg=if ($mode -eq 'disabled') {'server.plugins = False'} else {'server.plugins = True'}
+            Set-Content "$root/bridge.conf" $cfg -Encoding ascii
+            if ($mode -ne 'missing') { Copy-Item "$base/HostPlugins/LDBHostExtension.dll","$base/HostPlugins/hostplugin.ini" $plugins }
+            & "$root/C16Process.exe" $mode | Tee-Object -FilePath "$mode-loader-receipt.txt"
+            if ($LASTEXITCODE) { throw "Actual Host loader control failed: $mode" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C16-CONSOLIDATED-CANDIDATE
+          path: |
+            dist/LDGF-C16-CONSOLIDATED-CANDIDATE.zip
+            *-loader-receipt.txt
+          if-no-files-found: error
