@@ -45,7 +45,35 @@ def test_producer_only():
     assert run(data=f.splitlines()[0]+b'\n'+wrong.splitlines()[1]+b'\n')['producer_only']['first'] is None
 
 
+def test_probe_isolation():
+    import subprocess
+    from unittest.mock import patch
+    import summary as module
+    root=Path('.')
+    f=(log('f7')+f'LDGF_C18_SEND launch={nonce} kind=first stage=activate returned=1 hr=80004002 epoch=1 serial=1 attempted=1 sent=0 failed=1\n').encode()
+    def observe():
+        return module.observe_once(root,nonce,expected,ids['f7'],{},1,'timeout')
+    def read(path,start):
+        if path==root/module.F7LOG:return f
+        raise PermissionError('test only')
+    with patch.object(module,'host_rows',side_effect=subprocess.TimeoutExpired('test',1)), patch.object(module,'fresh',side_effect=read):
+        r=observe()
+        assert r['host_probe']=='probe_error' and r['log_reads']['host']=='read_error'
+        assert not r['linked'] and r['producer_only']['first']['hr']=='80004002'
+    # An old Host file must not associate after the process disappears.
+    def both(path,start):
+        return f if path==root/module.F7LOG else log('host').encode()
+    with patch.object(module,'probe_host',side_effect=[(ids['host'],'observed'),(None,'no_unique_host')]), patch.object(module,'fresh',side_effect=both):
+        assert observe()['linked']
+        r=observe()
+        assert not r['linked'] and r['host_probe']=='no_unique_host'
+        assert r['producer_only']['first']['hr']=='80004002'
+    with patch.object(module,'matching_pid',return_value=22), patch.object(module,'host_rows',return_value=[]), patch.object(module.subprocess,'run',return_value=subprocess.CompletedProcess([],1,stdout='5678')):
+        assert module.probe_host(root,1)==(None,'instance_unavailable')
+
+
 if __name__=='__main__':
+    test_probe_isolation()
     test_producer_only()
     r=sample()
     assert r['linked'] and not r['window'] and r['state']=='activate_failed'
