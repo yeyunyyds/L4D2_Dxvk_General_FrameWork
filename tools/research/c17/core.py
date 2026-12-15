@@ -144,6 +144,10 @@ def prepare(src, game, bundled, *, fixture=False):
             raise Block('client.dll 指纹不符；这个版本不能使用 C16 采证。')
         if not list(candidates(src)):
             raise Block('没找到 L4N/Neko 加载器。请选择已装兼容 L4N 的 L4D2。')
+        # Pinned Bridge builds an unquoted ANSI Host command from its own DLL path.
+        # The selected source may have any name; the launch copy must not.
+        if not re.fullmatch(r'[A-Za-z]:[\\A-Za-z0-9_.-]+',str(game)):
+            raise Block('测试副本路径不能含空格或中文。请换到例如 D:/LDGF 的目录；原游戏不用搬。')
     files=list(scan(src))
     required=sum(x[2] for x in files)+512*MIB
     if shutil.disk_usage(game.parent).free < required:
