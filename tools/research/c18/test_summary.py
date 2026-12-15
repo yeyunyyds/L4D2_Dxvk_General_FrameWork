@@ -72,7 +72,39 @@ def test_probe_isolation():
         assert module.probe_host(root,1)==(None,'instance_unavailable')
 
 
+def test_paired_validation():
+    base=(log('f7')+f'LDGF_C18_SEND launch={nonce} kind=first stage=activate returned=1 hr=80004002 epoch=1 serial=1 attempted=1 sent=0 failed=1\n').encode()
+    h=log('host').encode()
+    def check(data=base,host=h,identity=ids):
+        return summarize(nonce,{'f7':data,'host':host},expected,identity,{},'timeout','synthetic')
+    good=check()
+    assert good['linked'] and good['first']['hr']=='80004002'
+    for suffix in (b' attempted=broken sent=0 failed=1',b' attempted=1 sent=0',
+                   b' attempted=18446744073709551616 sent=0 failed=1'):
+        r=check(base+b'LDGF_F7_INTERNAL_STATS'+suffix+b'\n')
+        assert r['linked'] and r['first']['hr']=='80004002' and r['counts'] is None
+    for invalid in (base.replace(b'hr=80004002',b'hr=broken'),
+                    base.replace(b'epoch=1 ',b'epoch=4294967296 '),
+                    base.replace(b'serial=1 ',b'serial=18446744073709551616 '),
+                    base.replace(b'stage=activate',b'stage=unexpected'),
+                    base.replace(b'returned=1',b'returned=bad')):
+        paired=check(invalid)
+        unpaired=check(invalid,b'')['producer_only']
+        assert paired['first'] is None and unpaired['first'] is None
+        assert paired['state']==unpaired['state']=='no_first_receipt'
+    assert check(base.replace(b'hr=80004002',b'hr=8000400A'))['first']['hr']=='8000400a'
+    assert check(base.replace(b'pid=11',b'pid='+b'9'*5000))['linked'] is False
+    assert check(base.replace(b'created_ft=1234',b'created_ft='+b'9'*5000))['linked'] is False
+    for logs in ({},{'f7':base},{'host':h}):
+        r=summarize(nonce,logs,expected,ids,{},'timeout','synthetic')
+        assert not r['linked'] and r['state']=='unassociated'
+        assert set(r['endpoints'])=={'f7','host'}
+    partial=check(base.replace(b'attempted=1',b'attempted='))
+    assert partial['linked'] and partial['first']['hr']=='80004002' and partial['counts'] is None
+
+
 if __name__=='__main__':
+    test_paired_validation()
     test_probe_isolation()
     test_producer_only()
     r=sample()
