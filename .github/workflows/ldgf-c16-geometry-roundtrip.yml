@@ -1,0 +1,21 @@
+name: C16 geometry roundtrip
+on:
+  push:
+    branches: [research/ldgf-c16-geometry-roundtrip]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      matrix:
+        os: [windows-2022, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 2541b84319e349d0dd704255b5acbe5403ed5d1d
+          path: pinned
+      - run: python tools/research/c16/test_result_gate.py
+      - run: python tools/research/c16/test_geometry_roundtrip.py --baseline pinned/tools/offline/c16/check.py
