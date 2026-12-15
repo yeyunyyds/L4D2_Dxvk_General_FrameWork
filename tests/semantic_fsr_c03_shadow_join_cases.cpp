@@ -42,6 +42,10 @@ int main(){
  assert(assess(shadow,scene,n,original)==Decision::ExtentOrFormatMismatch);
  n=black;n.firstImage=23;
  assert(assess(shadow,scene,n,original)==Decision::AliasedImages);
+ n=black;n.secondImage=24;
+ assert(assess(shadow,scene,n,original)==Decision::AliasedImages);
+ n=black;n.firstImage=24;
+ assert(assess(shadow,scene,n,original)==Decision::AliasedImages);
  n=black;n.firstImage=0;
  assert(assess(shadow,scene,n,original)==Decision::AliasedImages);
  n=black;n.bothGpuFencesComplete=false;
