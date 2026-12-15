@@ -103,7 +103,82 @@ def test_paired_validation():
     assert partial['linked'] and partial['first']['hr']=='80004002' and partial['counts'] is None
 
 
+def test_retained_across_polls():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import summary as module
+    send=f'LDGF_C18_SEND launch={nonce} kind=first stage=activate returned=1 hr=80004002 epoch=1 serial=1 attempted=1 sent=0 failed=1\\n'
+    source=(log('f7')+send).encode()
+    paired=summarize(nonce,{'f7':source,'host':log('host').encode()},
+                     expected,ids,{},'timeout','synthetic')
+    missing=summarize(nonce,{'f7':b'','host':b''},
+                      expected,{'f7':ids['f7']},{},'timeout','synthetic')
+    unpaired=summarize(nonce,{'f7':source,'host':b''},
+                       expected,{'f7':ids['f7']},{},'timeout','synthetic')
+    retained={}
+    module.retain_verified(retained,paired,1)
+    module.retain_verified(retained,missing,2)
+    assert retained['paired']['first']['hr']=='80004002'
+    assert retained['paired']['host_instance']['pid']==22
+    assert retained['paired']['poll']==1
+    assert 'producer_only' not in retained
+    module.retain_verified(retained,unpaired,3)
+    assert retained['paired']['poll']==1
+    assert retained['producer_only']['first']['hr']=='80004002'
+    assert retained['producer_only']['host_received'] is None
+    assert 'host_instance' not in retained['producer_only']
+    assert not missing['linked'] and missing['first'] is None
+
+    # Genuine later Type8 receipt is strictly stronger than an earlier
+    # local send; a subsequent Host disappearance cannot revoke it.
+    sent=source.replace(b'stage=activate',b'stage=type8_submit').replace(b'80004002',b'00000000')
+    paired_sent=summarize(nonce,{'f7':sent,'host':log('host').encode()},
+                          expected,ids,{},'timeout','synthetic')
+    received=summarize(nonce,{'f7':sent,'host':(log('host')+
+        f'LDGF_C18_RX launch={nonce} epoch=1 serial=1 uid=10\\n').encode()},
+        expected,ids,{},'timeout','synthetic')
+    receipts={}
+    module.retain_verified(receipts,paired_sent,1)
+    module.retain_verified(receipts,received,2)
+    module.retain_verified(receipts,missing,3)
+    assert receipts['paired']['state']=='sent_received'
+    assert receipts['paired']['host_received'] is True
+    assert receipts['paired']['poll']==2
+    assert 'host_instance' not in unpaired.get('producer_only',{})
+    # Conflicting authenticated first records must be explicitly flagged.
+    changed=summarize(nonce,{'f7':source.replace(b'80004002',b'80004005'),
+                             'host':log('host').encode()},expected,ids,{},'timeout','synthetic')
+    module.retain_verified(retained,changed,4)
+    assert retained['conflicting_first'] is True
+    invalid=summarize(nonce,{'f7':source.replace(nonce.encode(),b'0'*32),
+                              'host':log('host').encode()},expected,ids,{},'timeout','synthetic')
+    no_claim={}
+    module.retain_verified(no_claim,invalid,1)
+    assert no_claim=={}
+
+    # End-to-end bounded run: two observations, final probe/read failure.
+    # Final state must remain unassociated, historical evidence separate.
+    launch_args=SimpleNamespace(game_pid=11,game_ft=1234,
+                                 start_ft=116444736000000000+1234)
+    meta={'build':'synthetic','expected':expected}
+    with patch.dict(module.os.environ,{'LDGF_C18_LAUNCH':nonce}), \\
+         patch.object(module.Path,'read_text',return_value=json.dumps(meta)), \\
+         patch.object(module,'check_expected',return_value={}), \\
+         patch.object(module,'observe_once',side_effect=[paired,missing]) as probe, \\
+         patch.object(module.time,'monotonic',side_effect=[0,1,121]), \\
+         patch.object(module.time,'sleep',return_value=None):
+        final=module.run(launch_args)
+    assert probe.call_count==2
+    assert final['end']=='timeout' and final['observations']==2
+    assert final['linked'] is False and final['state']=='unassociated'
+    assert final['retained_evidence']['paired']['first']['hr']=='80004002'
+    assert final['retained_evidence']['paired']['poll']==1
+
+
+
+
 if __name__=='__main__':
+    test_retained_across_polls()
     test_paired_validation()
     test_probe_isolation()
     test_producer_only()
