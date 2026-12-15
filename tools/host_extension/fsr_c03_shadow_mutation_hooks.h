@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Six invalidating mutators plus read-only ordering of texture, vertex,
-// index, shader and declaration bindings on the real native x64 D3D9 Host.
-// Every ORIGINAL call is always
-// forwarded exactly once. Our own private RT/viewport/clear operations
+// Six invalidating mutators plus ordered texture, vertex/index, shader,
+// shader constants, sampler, texture stage and render state D3D9 operations.
+// Every ORIGINAL COM setter is forwarded exactly once. Our own private RT/viewport/clear operations
 // are excluded by the shared cross-Draw TLS guard.
 // Public D3D9 vtable methods, NO game-private offsets.
 #include "fsr_c03_host_shadow_draw.h"
@@ -36,10 +35,16 @@ using VertexShaderFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,
  IDirect3DVertexShader9*);
 using PixelShaderFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,
  IDirect3DPixelShader9*);
+using RenderStateFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,D3DRENDERSTATETYPE,DWORD);
+using TextureStageFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,D3DTEXTURESTAGESTATETYPE,DWORD);
+using SamplerFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,D3DSAMPLERSTATETYPE,DWORD);
+using ShaderFloatFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,UINT,const float*,UINT);
+using ShaderIntFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,UINT,const int*,UINT);
+using ShaderBoolFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,UINT,const BOOL*,UINT);
 struct MutatorHooks {
  IDirect3DDevice9* device=nullptr;
  ldgf_c03_host_shadow::Capture* capture=nullptr;
- std::array<void*,14> targets{};
+ std::array<void*,23> targets{};
  ClearFn clear=nullptr;StretchFn stretch=nullptr;FillFn fill=nullptr;
  SetTargetFn target=nullptr;SetViewFn viewport=nullptr;
  SetDepthFn depth=nullptr;
@@ -48,6 +53,10 @@ struct MutatorHooks {
  IndicesFn indices=nullptr;VertexDeclFn declaration=nullptr;
  FvfFn fvf=nullptr;VertexShaderFn vertexShader=nullptr;
  PixelShaderFn pixelShader=nullptr;
+ RenderStateFn renderState=nullptr;TextureStageFn textureStage=nullptr;SamplerFn sampler=nullptr;
+ ShaderFloatFn vertexConstantF=nullptr,pixelConstantF=nullptr;
+ ShaderIntFn vertexConstantI=nullptr,pixelConstantI=nullptr;
+ ShaderBoolFn vertexConstantB=nullptr,pixelConstantB=nullptr;
  bool installed=false;
  static MutatorHooks& get()noexcept{
   static MutatorHooks hooks{};return hooks;
@@ -178,6 +187,63 @@ struct MutatorHooks {
    return self.pixelShader?self.pixelShader(d,shader):D3DERR_INVALIDCALL;
   });
  }
+ // The original D3D9 state and shader-constant setters take the exact
+ // recursive Draw gate. They stay allowed BETWEEN Draws and do not
+ // certify unchanged shader execution or original game UI provenance.
+ static HRESULT STDMETHODCALLTYPE onRenderState(IDirect3DDevice9* d,D3DRENDERSTATETYPE kind,DWORD value)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::None,[&]()noexcept{
+   return self.renderState?self.renderState(d,kind,value):D3DERR_INVALIDCALL;
+  });
+ }
+ static HRESULT STDMETHODCALLTYPE onTextureStage(IDirect3DDevice9* d,DWORD stage,D3DTEXTURESTAGESTATETYPE kind,DWORD value)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::None,[&]()noexcept{
+   return self.textureStage?self.textureStage(d,stage,kind,value):D3DERR_INVALIDCALL;
+  });
+ }
+ static HRESULT STDMETHODCALLTYPE onSampler(IDirect3DDevice9* d,DWORD stage,D3DSAMPLERSTATETYPE kind,DWORD value)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::None,[&]()noexcept{
+   return self.sampler?self.sampler(d,stage,kind,value):D3DERR_INVALIDCALL;
+  });
+ }
+ static HRESULT STDMETHODCALLTYPE onVertexConstantF(IDirect3DDevice9* d,UINT start,const float* values,UINT count)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::None,[&]()noexcept{
+   return self.vertexConstantF?self.vertexConstantF(d,start,values,count):D3DERR_INVALIDCALL;
+  });
+ }
+ static HRESULT STDMETHODCALLTYPE onVertexConstantI(IDirect3DDevice9* d,UINT start,const int* values,UINT count)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::None,[&]()noexcept{
+   return self.vertexConstantI?self.vertexConstantI(d,start,values,count):D3DERR_INVALIDCALL;
+  });
+ }
+ static HRESULT STDMETHODCALLTYPE onVertexConstantB(IDirect3DDevice9* d,UINT start,const BOOL* values,UINT count)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::None,[&]()noexcept{
+   return self.vertexConstantB?self.vertexConstantB(d,start,values,count):D3DERR_INVALIDCALL;
+  });
+ }
+ static HRESULT STDMETHODCALLTYPE onPixelConstantF(IDirect3DDevice9* d,UINT start,const float* values,UINT count)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::None,[&]()noexcept{
+   return self.pixelConstantF?self.pixelConstantF(d,start,values,count):D3DERR_INVALIDCALL;
+  });
+ }
+ static HRESULT STDMETHODCALLTYPE onPixelConstantI(IDirect3DDevice9* d,UINT start,const int* values,UINT count)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::None,[&]()noexcept{
+   return self.pixelConstantI?self.pixelConstantI(d,start,values,count):D3DERR_INVALIDCALL;
+  });
+ }
+ static HRESULT STDMETHODCALLTYPE onPixelConstantB(IDirect3DDevice9* d,UINT start,const BOOL* values,UINT count)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::None,[&]()noexcept{
+   return self.pixelConstantB?self.pixelConstantB(d,start,values,count):D3DERR_INVALIDCALL;
+  });
+ }
  bool install(IDirect3DDevice9* d,
               ldgf_c03_host_shadow::Capture* owner)noexcept{
   if(!d||!owner||installed)return false;
@@ -188,9 +254,10 @@ struct MutatorHooks {
         &read)||!table||read!=sizeof(table))return false;
   // Slot indices from the public IDirect3DDevice9 vtable ABI.
   // The private original Draw gate covers each exact underlying method.
-  constexpr unsigned methods[14]{
-    43,34,35,37,47,39,65,100,102,104,87,89,92,107};
-  void* detours[14]{
+  constexpr unsigned methods[23]{
+    43,34,35,37,47,39,65,100,102,104,87,89,92,107,
+    57,67,69,94,96,98,109,111,113};
+  void* detours[23]{
    reinterpret_cast<void*>(&onClear),
    reinterpret_cast<void*>(&onStretch),
    reinterpret_cast<void*>(&onFill),
@@ -204,8 +271,17 @@ struct MutatorHooks {
    reinterpret_cast<void*>(&onVertexDecl),
    reinterpret_cast<void*>(&onFvf),
    reinterpret_cast<void*>(&onVertexShader),
-   reinterpret_cast<void*>(&onPixelShader)};
-  for(unsigned i=0;i<14;++i){
+   reinterpret_cast<void*>(&onPixelShader),
+   reinterpret_cast<void*>(&onRenderState),
+   reinterpret_cast<void*>(&onTextureStage),
+   reinterpret_cast<void*>(&onSampler),
+   reinterpret_cast<void*>(&onVertexConstantF),
+   reinterpret_cast<void*>(&onVertexConstantI),
+   reinterpret_cast<void*>(&onVertexConstantB),
+   reinterpret_cast<void*>(&onPixelConstantF),
+   reinterpret_cast<void*>(&onPixelConstantI),
+   reinterpret_cast<void*>(&onPixelConstantB)};
+  for(unsigned i=0;i<23;++i){
    void* entry=nullptr;read=0;
    if(!ReadProcessMemory(GetCurrentProcess(),table+methods[i],&entry,
       sizeof(entry),&read)||read!=sizeof(entry)||!entry)return false;
@@ -223,12 +299,12 @@ struct MutatorHooks {
   }
   const auto init=MH_Initialize();
   if(init!=MH_OK&&init!=MH_ERROR_ALREADY_INITIALIZED)return false;
-  void* trampolines[14]{};
+  void* trampolines[23]{};
   unsigned made=0,enabled=0;
-  for(;made<14;++made)
+  for(;made<23;++made)
    if(MH_CreateHook(targets[made],detours[made],
        &trampolines[made])!=MH_OK)break;
-  if(made==14){
+  if(made==23){
    clear=reinterpret_cast<ClearFn>(trampolines[0]);
    stretch=reinterpret_cast<StretchFn>(trampolines[1]);
    fill=reinterpret_cast<FillFn>(trampolines[2]);
@@ -243,9 +319,18 @@ struct MutatorHooks {
    fvf=reinterpret_cast<FvfFn>(trampolines[11]);
    vertexShader=reinterpret_cast<VertexShaderFn>(trampolines[12]);
    pixelShader=reinterpret_cast<PixelShaderFn>(trampolines[13]);
-   for(;enabled<14;++enabled)
+   renderState=reinterpret_cast<RenderStateFn>(trampolines[14]);
+   textureStage=reinterpret_cast<TextureStageFn>(trampolines[15]);
+   sampler=reinterpret_cast<SamplerFn>(trampolines[16]);
+   vertexConstantF=reinterpret_cast<ShaderFloatFn>(trampolines[17]);
+   vertexConstantI=reinterpret_cast<ShaderIntFn>(trampolines[18]);
+   vertexConstantB=reinterpret_cast<ShaderBoolFn>(trampolines[19]);
+   pixelConstantF=reinterpret_cast<ShaderFloatFn>(trampolines[20]);
+   pixelConstantI=reinterpret_cast<ShaderIntFn>(trampolines[21]);
+   pixelConstantB=reinterpret_cast<ShaderBoolFn>(trampolines[22]);
+   for(;enabled<23;++enabled)
     if(MH_EnableHook(targets[enabled])!=MH_OK)break;
-   if(enabled==14){
+   if(enabled==23){
     device=d;capture=owner;installed=true;return true;
    }
   }
@@ -258,6 +343,9 @@ struct MutatorHooks {
   stream=nullptr;frequency=nullptr;indices=nullptr;
   declaration=nullptr;fvf=nullptr;
   vertexShader=nullptr;pixelShader=nullptr;
+  renderState=nullptr;textureStage=nullptr;sampler=nullptr;
+  vertexConstantF=nullptr;vertexConstantI=nullptr;vertexConstantB=nullptr;
+  pixelConstantF=nullptr;pixelConstantI=nullptr;pixelConstantB=nullptr;
   return false;
  }
  void detach(IDirect3DDevice9* d)noexcept{
@@ -272,6 +360,9 @@ struct MutatorHooks {
   stream=nullptr;frequency=nullptr;indices=nullptr;
   declaration=nullptr;fvf=nullptr;
   vertexShader=nullptr;pixelShader=nullptr;
+  renderState=nullptr;textureStage=nullptr;sampler=nullptr;
+  vertexConstantF=nullptr;vertexConstantI=nullptr;vertexConstantB=nullptr;
+  pixelConstantF=nullptr;pixelConstantI=nullptr;pixelConstantB=nullptr;
  }
 };
 } // namespace ldgf_c03_shadow_mutation
