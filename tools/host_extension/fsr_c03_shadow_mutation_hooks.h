@@ -68,9 +68,24 @@ struct MutatorHooks {
   // the recursively acquired lock and cannot deadlock on themselves.
   auto gate=(installed&&capture&&device==d)?
       capture->originalGate():ldgf_c03_query::Tracker::Operation{};
-  if(installed&&capture&&device==d&&
-      !ldgf_c03_host_shadow::g_shadowReentrant)
-   capture->originalMutation(reason);
+  if(installed&&capture&&device==d){
+   if(ldgf_c03_host_shadow::g_shadowReentrant){
+    // The host itself must issue exactly ONE matching maintenance
+    // operation in an explicit ownMutation scope. A nested driver /
+    // application callback with a different setter (including ANY
+    // Reason::None shader/constant/vertex/sampler setter), or a second
+    // matching setter, is NOT a replay-internal operation.
+    // Never release native private RTs from this reentrant trampoline:
+    // Capture::perform rejects only AFTER original RT restoration.
+    const bool own=reason!=Reason::None&&
+      reason==ldgf_c03_host_shadow::g_shadowExpectedOwnMutation&&
+      !ldgf_c03_host_shadow::g_shadowExpectedOwnConsumed;
+    if(own)ldgf_c03_host_shadow::g_shadowExpectedOwnConsumed=true;
+    else ldgf_c03_host_shadow::g_shadowUnexpectedNestedCall=true;
+   }else{
+    capture->originalMutation(reason);
+   }
+  }
   return original();
  }
  static HRESULT STDMETHODCALLTYPE onClear(IDirect3DDevice9* d,
