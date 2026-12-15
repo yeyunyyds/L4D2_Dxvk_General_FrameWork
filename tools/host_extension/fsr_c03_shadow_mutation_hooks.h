@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-// Six invalidating mutators plus ordered texture, vertex/index, shader,
-// shader constants, sampler, texture stage and render state D3D9 operations.
-// Every ORIGINAL COM setter is forwarded exactly once. Our own private RT/viewport/clear operations
-// are excluded by the shared cross-Draw TLS guard.
+// Ten invalidating D3D9 device-level operations (including actual
+// UpdateSurface/UpdateTexture and render-target/front-buffer readback),
+// plus ordered texture, vertex/index, shader, shader-constant, sampler,
+// texture-stage and render-state setters. Every original COM call is
+// forwarded ONCE with its exact arguments and HRESULT, and serialized
+// by the same Draw/Query gate. Only explicit own RT/viewport/Clear
+// operations are exempted from the active triple.
 // Public D3D9 vtable methods, NO game-private offsets.
 #include "fsr_c03_host_shadow_draw.h"
 #include <array>
@@ -41,10 +44,20 @@ using SamplerFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD,D3DSAMPLERST
 using ShaderFloatFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,UINT,const float*,UINT);
 using ShaderIntFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,UINT,const int*,UINT);
 using ShaderBoolFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,UINT,const BOOL*,UINT);
+// These are *device* methods, not Resource9::Lock/Unlock. They expose
+// in-place copy/feedback paths invisible to bound COM identity hashes.
+using UpdateSurfaceFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,
+ IDirect3DSurface9*,const RECT*,IDirect3DSurface9*,const POINT*);
+using UpdateTextureFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,
+ IDirect3DBaseTexture9*,IDirect3DBaseTexture9*);
+using RenderTargetDataFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,
+ IDirect3DSurface9*,IDirect3DSurface9*);
+using FrontBufferDataFn=HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*,
+ UINT,IDirect3DSurface9*);
 struct MutatorHooks {
  IDirect3DDevice9* device=nullptr;
  ldgf_c03_host_shadow::Capture* capture=nullptr;
- std::array<void*,23> targets{};
+ std::array<void*,27> targets{};
  ClearFn clear=nullptr;StretchFn stretch=nullptr;FillFn fill=nullptr;
  SetTargetFn target=nullptr;SetViewFn viewport=nullptr;
  SetDepthFn depth=nullptr;
@@ -57,6 +70,10 @@ struct MutatorHooks {
  ShaderFloatFn vertexConstantF=nullptr,pixelConstantF=nullptr;
  ShaderIntFn vertexConstantI=nullptr,pixelConstantI=nullptr;
  ShaderBoolFn vertexConstantB=nullptr,pixelConstantB=nullptr;
+ UpdateSurfaceFn updateSurface=nullptr;
+ UpdateTextureFn updateTexture=nullptr;
+ RenderTargetDataFn renderTargetData=nullptr;
+ FrontBufferDataFn frontBufferData=nullptr;
  bool installed=false;
  static MutatorHooks& get()noexcept{
   static MutatorHooks hooks{};return hooks;
@@ -259,6 +276,46 @@ struct MutatorHooks {
    return self.pixelConstantB?self.pixelConstantB(d,start,values,count):D3DERR_INVALIDCALL;
   });
  }
+ // Original D3D9 resource content changes can occur without a
+ // SetTexture/SetStreamSource event or any change to the COM identity
+ // hash. Treat ANY original update/readback during an armed tail as
+ // unverified feedback, even when the transfer is otherwise valid.
+ // The same-thread path uses #49's deferred unsafe latch; it never
+ // releases an in-flight black/white RT during the original Draw.
+ static HRESULT STDMETHODCALLTYPE onUpdateSurface(IDirect3DDevice9* d,
+    IDirect3DSurface9* src,const RECT* region,
+    IDirect3DSurface9* dst,const POINT* point)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::UpdateSurface,[&]()noexcept{
+   return self.updateSurface?
+      self.updateSurface(d,src,region,dst,point):D3DERR_INVALIDCALL;
+  });
+ }
+ static HRESULT STDMETHODCALLTYPE onUpdateTexture(IDirect3DDevice9* d,
+    IDirect3DBaseTexture9* src,
+    IDirect3DBaseTexture9* dst)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::UpdateTexture,[&]()noexcept{
+   return self.updateTexture?
+      self.updateTexture(d,src,dst):D3DERR_INVALIDCALL;
+  });
+ }
+ static HRESULT STDMETHODCALLTYPE onRenderTargetData(IDirect3DDevice9* d,
+    IDirect3DSurface9* src,IDirect3DSurface9* dst)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::ReadbackTarget,[&]()noexcept{
+   return self.renderTargetData?
+      self.renderTargetData(d,src,dst):D3DERR_INVALIDCALL;
+  });
+ }
+ static HRESULT STDMETHODCALLTYPE onFrontBufferData(IDirect3DDevice9* d,
+    UINT chain,IDirect3DSurface9* dst)noexcept{
+  auto& self=get();
+  return self.forward(d,Reason::ReadbackFront,[&]()noexcept{
+   return self.frontBufferData?
+      self.frontBufferData(d,chain,dst):D3DERR_INVALIDCALL;
+  });
+ }
  bool install(IDirect3DDevice9* d,
               ldgf_c03_host_shadow::Capture* owner)noexcept{
   if(!d||!owner||installed)return false;
@@ -269,10 +326,11 @@ struct MutatorHooks {
         &read)||!table||read!=sizeof(table))return false;
   // Slot indices from the public IDirect3DDevice9 vtable ABI.
   // The private original Draw gate covers each exact underlying method.
-  constexpr unsigned methods[23]{
+  constexpr unsigned methods[27]{
     43,34,35,37,47,39,65,100,102,104,87,89,92,107,
-    57,67,69,94,96,98,109,111,113};
-  void* detours[23]{
+    57,67,69,94,96,98,109,111,113,
+    30,31,32,33};
+  void* detours[27]{
    reinterpret_cast<void*>(&onClear),
    reinterpret_cast<void*>(&onStretch),
    reinterpret_cast<void*>(&onFill),
@@ -295,8 +353,12 @@ struct MutatorHooks {
    reinterpret_cast<void*>(&onVertexConstantB),
    reinterpret_cast<void*>(&onPixelConstantF),
    reinterpret_cast<void*>(&onPixelConstantI),
-   reinterpret_cast<void*>(&onPixelConstantB)};
-  for(unsigned i=0;i<23;++i){
+   reinterpret_cast<void*>(&onPixelConstantB),
+   reinterpret_cast<void*>(&onUpdateSurface),
+   reinterpret_cast<void*>(&onUpdateTexture),
+   reinterpret_cast<void*>(&onRenderTargetData),
+   reinterpret_cast<void*>(&onFrontBufferData)};
+  for(unsigned i=0;i<27;++i){
    void* entry=nullptr;read=0;
    if(!ReadProcessMemory(GetCurrentProcess(),table+methods[i],&entry,
       sizeof(entry),&read)||read!=sizeof(entry)||!entry)return false;
@@ -314,12 +376,12 @@ struct MutatorHooks {
   }
   const auto init=MH_Initialize();
   if(init!=MH_OK&&init!=MH_ERROR_ALREADY_INITIALIZED)return false;
-  void* trampolines[23]{};
+  void* trampolines[27]{};
   unsigned made=0,enabled=0;
-  for(;made<23;++made)
+  for(;made<27;++made)
    if(MH_CreateHook(targets[made],detours[made],
        &trampolines[made])!=MH_OK)break;
-  if(made==23){
+  if(made==27){
    clear=reinterpret_cast<ClearFn>(trampolines[0]);
    stretch=reinterpret_cast<StretchFn>(trampolines[1]);
    fill=reinterpret_cast<FillFn>(trampolines[2]);
@@ -343,9 +405,13 @@ struct MutatorHooks {
    pixelConstantF=reinterpret_cast<ShaderFloatFn>(trampolines[20]);
    pixelConstantI=reinterpret_cast<ShaderIntFn>(trampolines[21]);
    pixelConstantB=reinterpret_cast<ShaderBoolFn>(trampolines[22]);
-   for(;enabled<23;++enabled)
+   updateSurface=reinterpret_cast<UpdateSurfaceFn>(trampolines[23]);
+   updateTexture=reinterpret_cast<UpdateTextureFn>(trampolines[24]);
+   renderTargetData=reinterpret_cast<RenderTargetDataFn>(trampolines[25]);
+   frontBufferData=reinterpret_cast<FrontBufferDataFn>(trampolines[26]);
+   for(;enabled<27;++enabled)
     if(MH_EnableHook(targets[enabled])!=MH_OK)break;
-   if(enabled==23){
+   if(enabled==27){
     device=d;capture=owner;installed=true;return true;
    }
   }
@@ -361,6 +427,8 @@ struct MutatorHooks {
   renderState=nullptr;textureStage=nullptr;sampler=nullptr;
   vertexConstantF=nullptr;vertexConstantI=nullptr;vertexConstantB=nullptr;
   pixelConstantF=nullptr;pixelConstantI=nullptr;pixelConstantB=nullptr;
+  updateSurface=nullptr;updateTexture=nullptr;
+  renderTargetData=nullptr;frontBufferData=nullptr;
   return false;
  }
  void detach(IDirect3DDevice9* d)noexcept{
@@ -378,6 +446,8 @@ struct MutatorHooks {
   renderState=nullptr;textureStage=nullptr;sampler=nullptr;
   vertexConstantF=nullptr;vertexConstantI=nullptr;vertexConstantB=nullptr;
   pixelConstantF=nullptr;pixelConstantI=nullptr;pixelConstantB=nullptr;
+  updateSurface=nullptr;updateTexture=nullptr;
+  renderTargetData=nullptr;frontBufferData=nullptr;
  }
 };
 } // namespace ldgf_c03_shadow_mutation

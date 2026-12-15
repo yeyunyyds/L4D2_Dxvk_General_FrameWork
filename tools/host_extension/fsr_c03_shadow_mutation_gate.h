@@ -8,7 +8,8 @@
 namespace ldgf_c03_shadow_mutation {
 enum class Reason:std::uint8_t {
  None, Clear, StretchRect, ColorFill, SetRenderTarget,
- SetViewport, SetDepthStencil, QueryIssue, UnsupportedDraw
+ SetViewport, SetDepthStencil, QueryIssue, UnsupportedDraw,
+ UpdateSurface, UpdateTexture, ReadbackTarget, ReadbackFront
 };
 struct Status {
  std::uint64_t serial=0;
