@@ -11,10 +11,30 @@
 #include <thread>
 using namespace ldgf_c03_buffer_map;
 namespace {
-volatile LONG calls[6]{},refs=0,unrefs=0;
+volatile LONG calls[6]{},subCalls[6]{},refs=0,unrefs=0;
 unsigned char mapped2D[128]{},mappedCube[128]{},mappedVolume[128]{};
 RECT rect{2,3,12,16};
 D3DBOX box{1,2,3,9,10,11};
+unsigned char subPixels[64]{},subVoxels[64]{};
+HDC mockDc=reinterpret_cast<HDC>(0x12345000);
+struct SubSurface{
+ void** table=nullptr;std::array<void*,17> methods{};
+ SubSurface(){table=methods.data();}
+ IDirect3DSurface9* pointer()noexcept{
+  return reinterpret_cast<IDirect3DSurface9*>(this);
+ }
+};
+struct SubVolume{
+ void** table=nullptr;std::array<void*,11> methods{};
+ SubVolume(){table=methods.data();}
+ IDirect3DVolume9* pointer()noexcept{
+  return reinterpret_cast<IDirect3DVolume9*>(this);
+ }
+};
+SubSurface surfaceLevel;
+SubVolume volumeLevel;
+std::uint32_t fakeLevels=1;
+bool failSubresource=false;
 struct TextureObject {
  void** table=nullptr;
  std::array<void*,23> methods{};
@@ -79,6 +99,60 @@ __declspec(noinline) HRESULT STDMETHODCALLTYPE originalVolumeUnlock(
  InterlockedIncrement(&calls[5]);
  return level==7?D3DERR_INVALIDCALL:E_INVALIDARG;
 }
+__declspec(noinline) UINT STDMETHODCALLTYPE getLevelCount(void*)noexcept{
+ return fakeLevels;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE getSurfaceLevel(
+ IDirect3DTexture9*,UINT level,IDirect3DSurface9** output)noexcept{
+ if(level||!output||failSubresource)return D3DERR_INVALIDCALL;
+ *output=surfaceLevel.pointer();addRef(*output);return S_OK;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE getCubeMapSurface(
+ IDirect3DCubeTexture9*,D3DCUBEMAP_FACES face,UINT level,
+ IDirect3DSurface9** output)noexcept{
+ if(unsigned(face)>=6u||level||!output||failSubresource)
+  return D3DERR_INVALIDCALL;
+ *output=surfaceLevel.pointer();addRef(*output);return S_OK;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE getVolumeLevel(
+ IDirect3DVolumeTexture9*,UINT level,IDirect3DVolume9** output)noexcept{
+ if(level||!output||failSubresource)return D3DERR_INVALIDCALL;
+ *output=volumeLevel.pointer();addRef(*output);return S_OK;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE subLock(
+ IDirect3DSurface9*,D3DLOCKED_RECT* pixels,
+ const RECT* area,DWORD flags)noexcept{
+ InterlockedIncrement(&subCalls[0]);
+ if(!pixels||area!=&rect||flags!=D3DLOCK_READONLY)return E_INVALIDARG;
+ pixels->Pitch=32;pixels->pBits=subPixels;return S_FALSE;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE subUnlock(
+ IDirect3DSurface9*)noexcept{
+ InterlockedIncrement(&subCalls[1]);return S_OK;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE subGetDC(
+ IDirect3DSurface9*,HDC* dc)noexcept{
+ InterlockedIncrement(&subCalls[2]);
+ if(!dc)return E_INVALIDARG;
+ *dc=mockDc;return S_OK;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE subReleaseDC(
+ IDirect3DSurface9*,HDC dc)noexcept{
+ InterlockedIncrement(&subCalls[3]);
+ return dc==mockDc?S_FALSE:E_INVALIDARG;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE subVolumeLock(
+ IDirect3DVolume9*,D3DLOCKED_BOX* out,const D3DBOX* area,
+ DWORD flags)noexcept{
+ InterlockedIncrement(&subCalls[4]);
+ if(!out||area!=&box||flags!=D3DLOCK_READONLY)return E_INVALIDARG;
+ out->pBits=subVoxels;out->RowPitch=64;out->SlicePitch=256;
+ return S_OK;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE subVolumeUnlock(
+ IDirect3DVolume9*)noexcept{
+ InterlockedIncrement(&subCalls[5]);return S_FALSE;
+}
 TextureObject t2d{D3DRTYPE_TEXTURE};
 TextureObject cube{D3DRTYPE_CUBETEXTURE};
 TextureObject volume{D3DRTYPE_VOLUMETEXTURE};
@@ -86,6 +160,12 @@ void initTexture(TextureObject& t,void* lock,void* unlock){
  t.methods[1]=reinterpret_cast<void*>(&addRef);
  t.methods[2]=reinterpret_cast<void*>(&release);
  t.methods[10]=reinterpret_cast<void*>(&getType);
+ t.methods[13]=reinterpret_cast<void*>(&getLevelCount);
+ t.methods[18]=t.type==D3DRTYPE_TEXTURE?
+   reinterpret_cast<void*>(&getSurfaceLevel):
+   t.type==D3DRTYPE_CUBETEXTURE?
+   reinterpret_cast<void*>(&getCubeMapSurface):
+   reinterpret_cast<void*>(&getVolumeLevel);
  t.methods[19]=lock;t.methods[20]=unlock;
 }
 IDirect3DBaseTexture9* bound[4]{};
@@ -161,6 +241,16 @@ HRESULT callVolumeUnlock(){
 }
 }
 int main(){
+ surfaceLevel.methods[1]=reinterpret_cast<void*>(&addRef);
+ surfaceLevel.methods[2]=reinterpret_cast<void*>(&release);
+ surfaceLevel.methods[13]=reinterpret_cast<void*>(&subLock);
+ surfaceLevel.methods[14]=reinterpret_cast<void*>(&subUnlock);
+ surfaceLevel.methods[15]=reinterpret_cast<void*>(&subGetDC);
+ surfaceLevel.methods[16]=reinterpret_cast<void*>(&subReleaseDC);
+ volumeLevel.methods[1]=reinterpret_cast<void*>(&addRef);
+ volumeLevel.methods[2]=reinterpret_cast<void*>(&release);
+ volumeLevel.methods[9]=reinterpret_cast<void*>(&subVolumeLock);
+ volumeLevel.methods[10]=reinterpret_cast<void*>(&subVolumeUnlock);
  initTexture(t2d,reinterpret_cast<void*>(&original2DLock),
                 reinterpret_cast<void*>(&original2DUnlock));
  initTexture(cube,reinterpret_cast<void*>(&originalCubeLock),
@@ -180,9 +270,9 @@ int main(){
  assert(hooks.attach(d,&source));
  const LONG refsBefore=refs,unrefsBefore=unrefs;
  assert(Hooks::probe(d,&source));
- assert(refs==refsBefore+4&&unrefs==unrefsBefore+4);
+ assert(refs==refsBefore+13&&unrefs==unrefsBefore+13);
  assert(Hooks::probe(d,&source)); // no double hooking on same entry
- assert(refs==refsBefore+8&&unrefs==unrefsBefore+8);
+ assert(refs==refsBefore+26&&unrefs==unrefsBefore+26);
  D3DLOCKED_RECT pixels{};
  assert(call2DLock(&pixels)==S_FALSE&&
    pixels.pBits==mapped2D&&pixels.Pitch==64);
@@ -223,6 +313,73 @@ int main(){
   assert(!source.armed());
   assert(source.mutationStatus().last==reasons[i]);
  }
+ // Real hooked independent Surface9 and Volume9 subresource COM
+ // entrypoints: parent Texture9::LockRect is not called here.
+ D3DLOCKED_RECT childPixels{};
+ D3DLOCKED_BOX childVoxels{};
+ HDC childDC=nullptr;
+ const auto surface=surfaceLevel.pointer();
+ const auto volumeChild=volumeLevel.pointer();
+ const auto lockSurface=[&](){
+  return reinterpret_cast<LockSurface>(surfaceLevel.methods[13])(
+    surface,&childPixels,&rect,D3DLOCK_READONLY);
+ };
+ const auto unlockSurface=[&](){
+  return reinterpret_cast<UnlockSurface>(surfaceLevel.methods[14])(surface);
+ };
+ const auto getSurfaceDC=[&](){
+  return reinterpret_cast<SurfaceGetDC>(surfaceLevel.methods[15])(
+    surface,&childDC);
+ };
+ const auto releaseSurfaceDC=[&](){
+  return reinterpret_cast<SurfaceReleaseDC>(surfaceLevel.methods[16])(
+    surface,childDC);
+ };
+ const auto lockVolume=[&](){
+  return reinterpret_cast<LockVolumeLevel>(volumeLevel.methods[9])(
+    volumeChild,&childVoxels,&box,D3DLOCK_READONLY);
+ };
+ const auto unlockVolume=[&](){
+  return reinterpret_cast<UnlockVolumeLevel>(volumeLevel.methods[10])(
+    volumeChild);
+ };
+ assert(lockSurface()==S_FALSE&&childPixels.pBits==subPixels&&
+        childPixels.Pitch==32);
+ assert(unlockSurface()==S_OK);
+ assert(getSurfaceDC()==S_OK&&childDC==mockDc);
+ assert(releaseSurfaceDC()==S_FALSE);
+ assert(lockVolume()==S_OK&&childVoxels.pBits==subVoxels&&
+        childVoxels.RowPitch==64&&childVoxels.SlicePitch==256);
+ assert(unlockVolume()==S_FALSE);
+ for(auto count:subCalls)assert(count==1);
+ const ldgf_c03_shadow_mutation::Reason reasonsSub[]{
+  ldgf_c03_shadow_mutation::Reason::SurfaceLevelMap,
+  ldgf_c03_shadow_mutation::Reason::SurfaceLevelMap,
+  ldgf_c03_shadow_mutation::Reason::SurfaceLevelGdi,
+  ldgf_c03_shadow_mutation::Reason::SurfaceLevelGdi,
+  ldgf_c03_shadow_mutation::Reason::VolumeLevelMap,
+  ldgf_c03_shadow_mutation::Reason::VolumeLevelMap
+ };
+ for(unsigned k=0;k<6;++k){
+  ++w.serial;
+  assert(source.arm(d,1,10,11,w));
+  const LONG prior=subCalls[k];
+  const HRESULT hr=k==0?lockSurface():k==1?unlockSurface():
+    k==2?getSurfaceDC():k==3?releaseSurfaceDC():
+    k==4?lockVolume():unlockVolume();
+  assert(hr==(k==0||k==3||k==5?S_FALSE:S_OK));
+  assert(subCalls[k]==prior+1&&!source.armed());
+  assert(source.mutationStatus().last==reasonsSub[k]);
+ }
+ // A wholly different surface/volume subresource implementation and
+ // a failed GetSurfaceLevel must both refuse private replay.
+ fakeLevels=17;
+ assert(!Hooks::probe(d,&source));
+ fakeLevels=1;
+ failSubresource=true;
+ assert(!Hooks::probe(d,&source));
+ failSubresource=false;
+ assert(Hooks::probe(d,&source));
  // Same-thread native callback inside the original Draw: latch only,
  // retain in-flight RTs; the outer Draw rejects once restoration ends.
  ++w.serial;assert(source.arm(d,1,10,11,w));
