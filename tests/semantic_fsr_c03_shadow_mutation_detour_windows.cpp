@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Real Windows x64 MinHook detour exercise against a SYNTHETIC public
 // D3D9-compatible vtable. No game, DXVK, or graphics device is needed.
-// Verifies six invalidating + one texture-binding original trampolines, exact forwarding, observation,
-// self-replay suppression, and clean detach.
+// Verifies six invalidating + 17 ordered setter original trampolines,
+// including live MSVC MinHook constant buffer pointers, same-gate threading,
+// exactly once forwarding, self-replay suppression and clean detach.
 #if defined(NDEBUG)
 #undef NDEBUG
 #endif
@@ -14,7 +15,10 @@
 #include <thread>
 using namespace ldgf_c03_shadow_mutation;
 namespace {
-volatile LONG calls[18]{};
+volatile LONG calls[27]{};
+const float c03FloatConstant[4]{0.25f,0.5f,0.75f,1.f};
+const int c03IntConstant[4]{-1,2,3,4};
+const BOOL c03BoolConstant[2]{TRUE,FALSE};
 __declspec(noinline) HRESULT STDMETHODCALLTYPE stubClear(
  IDirect3DDevice9* d,DWORD count,const D3DRECT* rect,DWORD flags,
  D3DCOLOR color,float z,DWORD stencil)noexcept{
@@ -130,6 +134,53 @@ __declspec(noinline) HRESULT STDMETHODCALLTYPE stubPixelShader(
  return value==reinterpret_cast<IDirect3DPixelShader9*>(0x4567)?
    S_OK:E_FAIL;
 }
+// Nine more real original Win64 MinHook targets: render/sampler/texture
+// stage and VS/PS F/I/B constants. All buffer pointers are checked.
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubRenderState(
+ IDirect3DDevice9*,D3DRENDERSTATETYPE state,DWORD value)noexcept{
+ InterlockedIncrement(&calls[18]);
+ return state==D3DRS_ALPHABLENDENABLE&&value==TRUE?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubTextureStage(
+ IDirect3DDevice9*,DWORD stage,D3DTEXTURESTAGESTATETYPE state,DWORD value)noexcept{
+ InterlockedIncrement(&calls[19]);
+ return stage==3&&state==D3DTSS_COLOROP&&value==D3DTOP_MODULATE?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubSampler(
+ IDirect3DDevice9*,DWORD stage,D3DSAMPLERSTATETYPE state,DWORD value)noexcept{
+ InterlockedIncrement(&calls[20]);
+ return stage==4&&state==D3DSAMP_MINFILTER&&value==D3DTEXF_LINEAR?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubVertexConstantF(
+ IDirect3DDevice9*,UINT start,const float* values,UINT count)noexcept{
+ InterlockedIncrement(&calls[21]);
+ return start==2&&values==c03FloatConstant&&count==1&&values[0]==0.25f?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubVertexConstantI(
+ IDirect3DDevice9*,UINT start,const int* values,UINT count)noexcept{
+ InterlockedIncrement(&calls[22]);
+ return start==3&&values==c03IntConstant&&count==1&&values[0]==-1?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubVertexConstantB(
+ IDirect3DDevice9*,UINT start,const BOOL* values,UINT count)noexcept{
+ InterlockedIncrement(&calls[23]);
+ return start==4&&values==c03BoolConstant&&count==2&&values[0]==TRUE?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubPixelConstantF(
+ IDirect3DDevice9*,UINT start,const float* values,UINT count)noexcept{
+ InterlockedIncrement(&calls[24]);
+ return start==5&&values==c03FloatConstant&&count==1&&values[0]==0.25f?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubPixelConstantI(
+ IDirect3DDevice9*,UINT start,const int* values,UINT count)noexcept{
+ InterlockedIncrement(&calls[25]);
+ return start==6&&values==c03IntConstant&&count==1&&values[0]==-1?S_OK:E_FAIL;
+}
+__declspec(noinline) HRESULT STDMETHODCALLTYPE stubPixelConstantB(
+ IDirect3DDevice9*,UINT start,const BOOL* values,UINT count)noexcept{
+ InterlockedIncrement(&calls[26]);
+ return start==7&&values==c03BoolConstant&&count==2&&values[0]==TRUE?S_OK:E_FAIL;
+}
 struct Fake {
  void** vtable=nullptr;
  std::array<void*,119> methods{};
@@ -148,6 +199,15 @@ struct Fake {
   methods[89]=reinterpret_cast<void*>(&stubFvf);
   methods[92]=reinterpret_cast<void*>(&stubVertexShader);
   methods[107]=reinterpret_cast<void*>(&stubPixelShader);
+  methods[57]=reinterpret_cast<void*>(&stubRenderState);
+  methods[67]=reinterpret_cast<void*>(&stubTextureStage);
+  methods[69]=reinterpret_cast<void*>(&stubSampler);
+  methods[94]=reinterpret_cast<void*>(&stubVertexConstantF);
+  methods[96]=reinterpret_cast<void*>(&stubVertexConstantI);
+  methods[98]=reinterpret_cast<void*>(&stubVertexConstantB);
+  methods[109]=reinterpret_cast<void*>(&stubPixelConstantF);
+  methods[111]=reinterpret_cast<void*>(&stubPixelConstantI);
+  methods[113]=reinterpret_cast<void*>(&stubPixelConstantB);
   methods[81]=reinterpret_cast<void*>(&stubDraw);
   methods[82]=reinterpret_cast<void*>(&stubIndexed);
   methods[83]=reinterpret_cast<void*>(&stubUp);
@@ -191,6 +251,15 @@ HRESULT invoke(Fake& obj,unsigned index){
     d,reinterpret_cast<IDirect3DVertexShader9*>(0x3456));
  case 13:return reinterpret_cast<PixelShaderFn>(obj.methods[107])(
     d,reinterpret_cast<IDirect3DPixelShader9*>(0x4567));
+case 14:return reinterpret_cast<RenderStateFn>(obj.methods[57])(d,D3DRS_ALPHABLENDENABLE,TRUE);
+case 15:return reinterpret_cast<TextureStageFn>(obj.methods[67])(d,3,D3DTSS_COLOROP,D3DTOP_MODULATE);
+case 16:return reinterpret_cast<SamplerFn>(obj.methods[69])(d,4,D3DSAMP_MINFILTER,D3DTEXF_LINEAR);
+case 17:return reinterpret_cast<ShaderFloatFn>(obj.methods[94])(d,2,c03FloatConstant,1);
+case 18:return reinterpret_cast<ShaderIntFn>(obj.methods[96])(d,3,c03IntConstant,1);
+case 19:return reinterpret_cast<ShaderBoolFn>(obj.methods[98])(d,4,c03BoolConstant,2);
+case 20:return reinterpret_cast<ShaderFloatFn>(obj.methods[109])(d,5,c03FloatConstant,1);
+case 21:return reinterpret_cast<ShaderIntFn>(obj.methods[111])(d,6,c03IntConstant,1);
+case 22:return reinterpret_cast<ShaderBoolFn>(obj.methods[113])(d,7,c03BoolConstant,2);
  default:return E_FAIL;
  }
 }
@@ -233,11 +302,11 @@ int main(){
  // Actual MinHook trampoline for each of the new seven D3D9 state
  // setters must preserve args/return value, not invalidate a normal
  // candidate, and never accidentally execute twice.
- for(unsigned i=7;i<=13;++i){
+ for(unsigned i=7;i<=22;++i){
   const LONG before=calls[i+4];
   assert(SUCCEEDED(invoke(mock,i)));
-  assert(calls[i+4]==before+1);
-  assert(source.armed());
+  assert(calls[i+4]==before+1); // exact original trampoline once
+  assert(source.armed()); // legitimate changes between Draws
   assert(source.mutationRefusals()==6);
  }
  assert(SUCCEEDED(invoke(mock,4)));
@@ -268,6 +337,27 @@ int main(){
  privateGate.unlock();
  crossThreadStream.join();
  assert(streamResult==S_OK&&calls[11]==priorStream+1);
+ assert(source.armed()&&source.mutationRefusals()==7);
+ // Real PixelShaderConstantF native hook must also hold the SAME
+ // original gate for the entire typed COM trampoline. Other threads
+ // cannot change constants midway through a 3-pass shadow draw.
+ privateGate=query.tryShadowOperation();
+ assert(privateGate.owns_lock());
+ const LONG priorPixelConstants=calls[24];
+ std::atomic<bool> constantEntered{false},constantDone{false};
+ HRESULT constantResult=E_FAIL;
+ std::thread crossThreadConstants([&](){
+  constantEntered.store(true,std::memory_order_release);
+  constantResult=invoke(mock,20);
+  constantDone.store(true,std::memory_order_release);
+ });
+ while(!constantEntered.load(std::memory_order_acquire))
+  std::this_thread::yield();
+ assert(!constantDone.load(std::memory_order_acquire));
+ assert(calls[24]==priorPixelConstants&&source.armed());
+ privateGate.unlock();
+ crossThreadConstants.join();
+ assert(constantResult==S_OK&&calls[24]==priorPixelConstants+1);
  assert(source.armed()&&source.mutationRefusals()==7);
  privateGate=query.tryShadowOperation();
  assert(privateGate.owns_lock());
