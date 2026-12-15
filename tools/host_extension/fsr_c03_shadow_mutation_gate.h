@@ -12,7 +12,8 @@ enum class Reason:std::uint8_t {
  UpdateSurface, UpdateTexture, ReadbackTarget, ReadbackFront,
  VertexBufferMap, IndexBufferMap, Texture2DMap, CubeTextureMap,
  VolumeTextureMap, StateBlockCreate, StateBlockBegin, StateBlockEnd,
- StateBlockCapture, StateBlockApply
+ StateBlockCapture, StateBlockApply,
+ SurfaceLevelMap, SurfaceLevelGdi, VolumeLevelMap
 };
 struct Status {
  std::uint64_t serial=0;
