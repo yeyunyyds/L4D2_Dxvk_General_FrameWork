@@ -37,9 +37,9 @@ int main(int argc,char** argv){
   if(argc!=2)throw std::runtime_error("usage: native-alpha file.spv");
   Driver d;
   const size_t bytes=size_t(W)*H*4u;
-  std::array<std::unique_ptr<Image>,3> imgs;
-  std::array<std::unique_ptr<Buffer>,3> upload;
-  for(std::uint32_t i=0;i<3;++i){
+  std::array<std::unique_ptr<Image>,4> imgs;
+  std::array<std::unique_ptr<Buffer>,4> upload;
+  for(std::uint32_t i=0;i<4;++i){
    imgs[i]=std::make_unique<Image>(d,VK_FORMAT_R8G8B8A8_UNORM,
       VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT);
    upload[i]=std::make_unique<Buffer>(d,bytes);
@@ -51,7 +51,7 @@ int main(int argc,char** argv){
    }
   }
   d.begin();
-  for(std::uint32_t i=0;i<3;++i)
+  for(std::uint32_t i=0;i<4;++i)
    imgs[i]->upload(*upload[i],true,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
   d.submit();
   std::ifstream f(argv[1],std::ios::binary|std::ios::ate);
@@ -64,11 +64,13 @@ int main(int argc,char** argv){
   vkGetPhysicalDeviceMemoryProperties(d.physical,&memory);
   Source s{};s.device=d.device;s.physical=d.physical;s.queue=d.queue;
   s.family=d.family;s.width=W;s.height=H;s.format=VK_FORMAT_R8G8B8A8_UNORM;
-  s.black=imgs[0]->image;s.white=imgs[1]->image;s.generated=imgs[2]->image;
-  s.blackLayout=s.whiteLayout=s.generatedLayout=
+  s.black=imgs[0]->image;s.white=imgs[1]->image;
+  s.generated=imgs[2]->image;s.observedFinal=imgs[3]->image;
+  s.blackLayout=s.whiteLayout=s.generatedLayout=s.observedFinalLayout=
       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   s.generation=9;s.epoch=3;s.serial=1;
-  s.blackFenced=s.whiteFenced=s.generatedFenced=s.privateOwnersHeld=true;
+  s.blackFenced=s.whiteFenced=s.generatedFenced=
+      s.observedFinalFenced=s.privateOwnersHeld=true;
   auto& trace=s.witness;
   trace.generation=9;trace.epoch=3;trace.thread=27;trace.serial=1;
   trace.width=W;trace.height=H;trace.format=21;
@@ -92,6 +94,10 @@ int main(int argc,char** argv){
   if(wrong.valid())throw std::runtime_error("unfenced white accepted");
   wrong=s;wrong.generated=wrong.black;
   if(wrong.valid())throw std::runtime_error("aliased generated source accepted");
+  wrong=s;wrong.observedFinal=wrong.white;
+  if(wrong.valid())throw std::runtime_error("aliased game-final source accepted");
+  wrong=s;wrong.observedFinalFenced=false;
+  if(wrong.valid())throw std::runtime_error("unfenced game-final source accepted");
   Converter gpu;
   gpu.init(s,Ops::load(d.device,vkGetDeviceProcAddr),
            memory,code.data(),code.size());
@@ -156,6 +162,10 @@ int main(int argc,char** argv){
     if(gpu.poll(slots[i],wrongFrame))
      throw std::runtime_error("wrong frame producer fence accepted");
     ++wrongFramePollDenied;
+    Source wrongObserved=item;
+    wrongObserved.observedFinal=wrongObserved.generated;
+    if(gpu.poll(slots[i],wrongObserved))
+     throw std::runtime_error("wrong original-final source accepted");
     if(!gpu.poll(slots[i],item))
      throw std::runtime_error("same-frame GPU producer fence missed");
     Output out{};
@@ -258,6 +268,7 @@ int main(int argc,char** argv){
            <<" independent_private_reader_fences=9"
            <<" early_gpu_reader_recycles_denied=9"
            <<" wrong_frame_poll_denied=9"
+           <<" independent_final_source_checked=9"
            <<" no_exact_consumer_sharing_claim=1"
            <<" input_replay_proof_required=1"
            <<" no_generated_present=1 validation_errors=0\n";
