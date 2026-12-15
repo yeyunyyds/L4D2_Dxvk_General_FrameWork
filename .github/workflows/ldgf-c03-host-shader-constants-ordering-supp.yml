@@ -1,0 +1,84 @@
+name: LDGF C03 real Win64 23-method MinHook render sampler shader constant ordering
+on:
+  push:
+    branches: [research/ldgf-c03-host-shader-constants-state-ordering-supp]
+    paths:
+      - 'tools/host_extension/host.cpp'
+      - 'tools/host_extension/fsr_c03_blackwhite_gpu.h'
+      - 'tools/host_extension/fsr_c03_shadow_alpha_host.h'
+      - 'tools/host_extension/fsr_c03_host_shadow_draw.h'
+      - 'tools/host_extension/fsr_c03_shadow_mutation_hooks.h'
+      - 'tests/semantic_fsr_c03_shadow_mutation_detour_windows.cpp'
+      - '.github/workflows/ldgf-c03-host-shader-constants-ordering-supp.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: c03-host-shader-constants-ordering-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  host-actual-x64-dll:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: doitsujin/dxvk
+          ref: 2b1a284f8453baa2bd193709b67e5183074c74ba
+          path: dxvk-upstream
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan-headers
+          persist-credentials: false
+      - name: Reuse known pinned native Host shader inputs (no repeat GPU validation)
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned F7 private compositor shader
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48922176308
+          name: f7-private-compositor-shader-header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned residual shader; original blackwhite SPIR-V overwritten by exact new GPU artifact
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49055698949
+          name: LDGF-C03-Display-Validated-SPIRV-Header
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse exact-head validated C03 seven-binding embedded GPU shader
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49271595726
+          name: c03-seven-binding-rgba8-spv
+          github-token: ${{ github.token }}
+          path: build/host-deps
+      - name: Reuse pinned generated native Host DXVK headers
+        run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
+      - name: Full Host DLL and actual Win64 D3D9 23-method MinHook shader constant ordering regression
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          cmake -S tools/host_extension -B build/c03-rgba8-host-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
+          if($LASTEXITCODE -ne 0){throw 'Native Host x64 RGBA8 CMake configure failed'}
+          cmake --build build/c03-rgba8-host-x64 --config Release --target LDBHostExtension f7_c03_shadow_mutation_detour_test f7_c03_shadow_alpha_host_test --parallel
+          if($LASTEXITCODE -ne 0){throw 'Full native Host DLL x64 RGBA8 link failed'}
+          & build/c03-rgba8-host-x64/Release/f7_c03_shadow_alpha_host_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Native Host actual alpha adapter ABI regression'}
+          & build/c03-rgba8-host-x64/Release/f7_c03_shadow_mutation_detour_test.exe
+          if($LASTEXITCODE -ne 0){throw 'Real native MinHook render/sampler/shader constant setter ordering regression'}
+          Write-Host 'LDGF_C03_SHADER_CONSTANTS_ORDER_PASS full_host_dll_linked=1 real_minhook_23_detours=1 shader_constants_fib_vp=1 original_constant_buffer_pointers_preserved=1 real_cross_thread_pixel_constant_gate=1 no_native_ffx_submit=1'
