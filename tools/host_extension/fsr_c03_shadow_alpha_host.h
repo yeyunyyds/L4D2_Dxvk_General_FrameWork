@@ -69,12 +69,15 @@ inline B source(const Shadow& shadow,const Scene& scene,
  out.format=blackWhite.format;
  out.black=blackWhite.preAlpha;out.white=blackWhite.finalDisplay;
  out.generated=originalColors.preAlpha;
+ out.observedFinal=originalColors.finalDisplay;
  out.blackLayout=blackWhite.preLayout;
  out.whiteLayout=blackWhite.finalLayout;
  out.generatedLayout=originalColors.preLayout;
+ out.observedFinalLayout=originalColors.finalLayout;
  out.generation=shadow.generation;out.epoch=shadow.epoch;
  out.serial=shadow.serial;
- out.blackFenced=out.whiteFenced=out.generatedFenced=true;
+ out.blackFenced=out.whiteFenced=out.generatedFenced=
+   out.observedFinalFenced=true;
  out.privateOwnersHeld=true;
  out.researchOnlyUnproven=true;
  out.thirdIsOriginalPreHud=true;
