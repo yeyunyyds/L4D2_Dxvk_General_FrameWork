@@ -205,6 +205,16 @@ def overlay(run, data, *, fault=None):
         if fault is not None and i==fault:
             raise RuntimeError('synthetic interruption')
 
+def pinned_image(actual, expected):
+    # QueryFullProcessImageName can report 8.3 aliases for exactly the same
+    # isolated file. Compare canonical paths, but reject links/reparse first.
+    roots(actual.parent)
+    roots(expected.parent)
+    safe(actual,'file')
+    safe(expected,'file')
+    return key(actual.resolve(strict=True))==key(expected.resolve(strict=True))
+
+
 def matching_live(game):
     for _,pid,_ in names():
         try:
@@ -214,7 +224,10 @@ def matching_live(game):
                 continue
             raise
         try:
-            if p.live() and Path(key(p.path)).is_relative_to(Path(key(game))):
+            if not p.live():
+                continue
+            a=p.path.resolve(strict=True)
+            if Path(key(a)).is_relative_to(Path(key(game.resolve()))):
                 return True
         finally:
             p.close()
@@ -318,7 +331,7 @@ def pack(out,cap,logs,result):
                 z.write(p,'C16-first/'+n)
     os.replace(tmp,out)
 
-def wait_game(app, start_ns, game, cap, session, notify, stop, timeout=180):
+def wait_game(app, start_ns, game, cap, session, notify, stop, timeout=180, fixture=False):
     from export import read_live, export
     from result_gate import classify
     from trace_gate import assess
@@ -332,7 +345,7 @@ def wait_game(app, start_ns, game, cap, session, notify, stop, timeout=180):
     except OSError:
         return rn | {'state':'redirect-or-game-exited'},f,h
     try:
-        if proc.created_ns<start_ns or key(proc.path)!=key(game/GAME):
+        if proc.created_ns<start_ns or not pinned_image(proc.path,game/GAME):
             return rn | {'state':'game-path-or-launch-mismatch'},f,h
         trace='missing_startup'
         while time.monotonic()<limit:
@@ -360,8 +373,10 @@ def wait_game(app, start_ns, game, cap, session, notify, stop, timeout=180):
                 except OSError:
                     rn['state']='host-identity-unavailable'
                     break
-                observed = dict(live=p.live(), expected_path=key(p.path)==key(game/HOST),
+                observed = dict(live=p.live(), expected_path=pinned_image(p.path,game/HOST),
                                 new_enough=p.created_ns>=proc.created_ns, child=parent==app.pid)
+                if fixture and not observed['expected_path']:
+                    print('fixture-host actual:',str(p.path),'expected:',str(game/HOST))
                 if not all(observed.values()):
                     p.close()
                     rn.update(state='host-path-parent-or-time-mismatch',host_identity_checks=observed)
@@ -464,7 +479,7 @@ def collect(src, base, archive, results, notify, stop, *, fixture=False, timeout
         else:
             app=subprocess.Popen([str(game/GAME)],cwd=game,env=env,creationflags=FLAGS)
         notify('请进入一张本地地图；退出游戏前等本窗口提示。')
-        values,f,h=wait_game(app,t0,game,cap,session,notify,stop,timeout=timeout)
+        values,f,h=wait_game(app,t0,game,cap,session,notify,stop,timeout=timeout,fixture=fixture)
         result.update(values)
         logs={'LDGFF7Stage.log':f,'LDGFHost.log':h}
     except Block as exc:
