@@ -1,4 +1,4 @@
-import os, pathlib, shutil, struct, subprocess, sys, tempfile
+import os, pathlib, shutil, struct, subprocess, sys, tempfile, time
 from hashlib import sha256
 
 fixture=pathlib.Path(sys.argv[1]).resolve()
@@ -22,3 +22,6 @@ for case, n in (('success',2),('partial',1)):
         assert len(blob)==1136 and struct.unpack_from('<i5IQ',blob)==(1,1,2,7,30,31,4)
         assert sum(struct.unpack_from('<i',blob,i)[0]==1 for i in (32,584))==n,(case,done.stdout,done.stderr)
         print(f'{case}: exact shipped cmd wrote {n} published rows')
+        # The script intentionally leaves the game running until the user quits.
+        # Controlled emulator exits naturally; allow the fixture to release Windows file handles.
+        time.sleep(4)
