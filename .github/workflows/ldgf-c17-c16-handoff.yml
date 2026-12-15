@@ -1,0 +1,38 @@
+name: C17 C16 immutable payload handoff
+on:
+  push:
+    branches: [research/ldgf-c17-c16-bundle-handoff]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  handoff:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 49451734237
+          artifact-ids: 16838142583
+          github-token: ${{ github.token }}
+          path: pinned-c16
+      - name: Prepare and verify the immutable C16 input
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $z=@(Get-ChildItem -File -Recurse pinned-c16 -Filter 'LDGF-C16-CONSOLIDATED-CANDIDATE.zip')
+          if ($z.Count -ne 1) { throw 'Need one exact C16 candidate' }
+          python tools/research/c16/make_c17_handoff.py $z[0].FullName dist/LDGF-C17-INTEGRATION-INPUT-NOT-FOR-FIELD-USE.zip
+          if ($LASTEXITCODE) { throw 'C16 input or integration contract failed' }
+          python -c "import sys, zipfile; src=zipfile.ZipFile(sys.argv[1]); dst=zipfile.ZipFile('tampered.zip','w'); target='tools/export.py'; [dst.writestr(n,(src.read(n)+b' ') if n==target else src.read(n)) for n in src.namelist()]; dst.close()" $z[0].FullName
+          if ($LASTEXITCODE) { throw 'Fault-control setup failed' }
+          python tools/research/c16/make_c17_handoff.py tampered.zip wrong-output.zip
+          if ($LASTEXITCODE -eq 0 -or (Test-Path wrong-output.zip)) { throw 'Tampered test payload was accepted' }
+          exit 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C17-INTEGRATION-INPUT-NOT-FOR-FIELD-USE
+          path: dist/LDGF-C17-INTEGRATION-INPUT-NOT-FOR-FIELD-USE.zip
+          if-no-files-found: error
