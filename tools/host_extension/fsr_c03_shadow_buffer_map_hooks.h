@@ -14,6 +14,10 @@
 // Method 19/20 share vtable index but have DIFFERENT COM signatures:
 // incompatible or unexpected implementations MUST fail closed.
 // This does not certify already mapped pixels or GPU-side writers.
+// Additional independent LockRect/UnlockRect/GetDC/ReleaseDC on a
+// contained IDirect3DSurface9 and LockBox/UnlockBox on a contained
+// IDirect3DVolume9 MUST also be observed. Parent texture Lock* hooks
+// do not intercept an application holding a child mip/face interface.
 #include "fsr_c03_host_shadow_draw.h"
 #include <array>
 #include <cstdint>
@@ -36,12 +40,21 @@ using UnlockCube=HRESULT(STDMETHODCALLTYPE*)(
 using LockVolume=HRESULT(STDMETHODCALLTYPE*)(
     IDirect3DVolumeTexture9*,UINT,D3DLOCKED_BOX*,const D3DBOX*,DWORD);
 using UnlockVolume=HRESULT(STDMETHODCALLTYPE*)(IDirect3DVolumeTexture9*,UINT);
+using LockSurface=HRESULT(STDMETHODCALLTYPE*)(
+    IDirect3DSurface9*,D3DLOCKED_RECT*,const RECT*,DWORD);
+using UnlockSurface=HRESULT(STDMETHODCALLTYPE*)(IDirect3DSurface9*);
+using SurfaceGetDC=HRESULT(STDMETHODCALLTYPE*)(IDirect3DSurface9*,HDC*);
+using SurfaceReleaseDC=HRESULT(STDMETHODCALLTYPE*)(IDirect3DSurface9*,HDC);
+using LockVolumeLevel=HRESULT(STDMETHODCALLTYPE*)(
+    IDirect3DVolume9*,D3DLOCKED_BOX*,const D3DBOX*,DWORD);
+using UnlockVolumeLevel=HRESULT(STDMETHODCALLTYPE*)(IDirect3DVolume9*);
 class Hooks {
  IDirect3DDevice9* device_=nullptr;
  Capture* capture_=nullptr; // borrowed; detach before Capture shutdown
- std::array<void*,10> targets_{};
- std::array<void*,10> trampolines_{};
- static constexpr unsigned MaxStreams=16;
+ std::array<void*,16> targets_{};
+ std::array<void*,16> trampolines_{};
+ static constexpr unsigned MaxStreams=16,MaxMipLevels=16;
+ static constexpr std::uint32_t MaxSubresources=128;
  static bool executable(void* target)noexcept{
   MEMORY_BASIC_INFORMATION mbi{};
   if(!target||!VirtualQuery(target,&mbi,sizeof(mbi))||
@@ -197,6 +210,66 @@ class Hooks {
      return orig?orig(obj,level):D3DERR_INVALIDCALL;
     });
  }
+ // Public IDirect3DSurface9 vtable slots 13,14,15,16.
+ // GetDC/ReleaseDC can also expose mutable pixels outside LockRect.
+ static HRESULT STDMETHODCALLTYPE onSurfaceLock(
+     IDirect3DSurface9* surface,D3DLOCKED_RECT* out,
+     const RECT* rect,DWORD flags)noexcept{
+  auto& h=get();
+  return h.forward(ldgf_c03_shadow_mutation::Reason::SurfaceLevelMap,
+    [&]()noexcept{
+     auto original=reinterpret_cast<LockSurface>(h.trampolines_[10]);
+     return original?original(surface,out,rect,flags):D3DERR_INVALIDCALL;
+    });
+ }
+ static HRESULT STDMETHODCALLTYPE onSurfaceUnlock(
+     IDirect3DSurface9* surface)noexcept{
+  auto& h=get();
+  return h.forward(ldgf_c03_shadow_mutation::Reason::SurfaceLevelMap,
+    [&]()noexcept{
+     auto original=reinterpret_cast<UnlockSurface>(h.trampolines_[11]);
+     return original?original(surface):D3DERR_INVALIDCALL;
+    });
+ }
+ static HRESULT STDMETHODCALLTYPE onSurfaceGetDC(
+     IDirect3DSurface9* surface,HDC* dc)noexcept{
+  auto& h=get();
+  return h.forward(ldgf_c03_shadow_mutation::Reason::SurfaceLevelGdi,
+    [&]()noexcept{
+     auto original=reinterpret_cast<SurfaceGetDC>(h.trampolines_[12]);
+     return original?original(surface,dc):D3DERR_INVALIDCALL;
+    });
+ }
+ static HRESULT STDMETHODCALLTYPE onSurfaceReleaseDC(
+     IDirect3DSurface9* surface,HDC dc)noexcept{
+  auto& h=get();
+  return h.forward(ldgf_c03_shadow_mutation::Reason::SurfaceLevelGdi,
+    [&]()noexcept{
+     auto original=reinterpret_cast<SurfaceReleaseDC>(h.trampolines_[13]);
+     return original?original(surface,dc):D3DERR_INVALIDCALL;
+    });
+ }
+ // IDirect3DVolume9 is NOT VolumeTexture9: LockBox/UnlockBox occupy
+ // public slots 9 and 10 and have NO mip-level argument.
+ static HRESULT STDMETHODCALLTYPE onLevelVolumeLock(
+     IDirect3DVolume9* volume,D3DLOCKED_BOX* out,
+     const D3DBOX* box,DWORD flags)noexcept{
+  auto& h=get();
+  return h.forward(ldgf_c03_shadow_mutation::Reason::VolumeLevelMap,
+    [&]()noexcept{
+     auto original=reinterpret_cast<LockVolumeLevel>(h.trampolines_[14]);
+     return original?original(volume,out,box,flags):D3DERR_INVALIDCALL;
+    });
+ }
+ static HRESULT STDMETHODCALLTYPE onLevelVolumeUnlock(
+     IDirect3DVolume9* volume)noexcept{
+  auto& h=get();
+  return h.forward(ldgf_c03_shadow_mutation::Reason::VolumeLevelMap,
+    [&]()noexcept{
+     auto original=reinterpret_cast<UnlockVolumeLevel>(h.trampolines_[15]);
+     return original?original(volume):D3DERR_INVALIDCALL;
+    });
+ }
 public:
  static Hooks& get()noexcept{static Hooks h{};return h;}
  bool attach(IDirect3DDevice9* device,Capture* capture)noexcept{
@@ -213,21 +286,71 @@ public:
    watchSlot(b,11,2,reinterpret_cast<void*>(&onIndexLock))&&
    watchSlot(b,12,3,reinterpret_cast<void*>(&onIndexUnlock));
  }
- bool watchTexture(IDirect3DBaseTexture9* texture)noexcept{
+ // Probe the actual child surface/volume COM implementations BEFORE
+ // a private black/white draw. Existing parent texture LockRect and
+ // LockBox hooks cannot observe child LockRect/GetDC/LockBox. A hard
+ // 128-subresource total per Draw caps the repeated COM probing cost.
+ bool watchSurface(IDirect3DSurface9* surface)noexcept{
+  return surface&&device_&&capture_&&
+    watchSlot(surface,13,10,reinterpret_cast<void*>(&onSurfaceLock))&&
+    watchSlot(surface,14,11,reinterpret_cast<void*>(&onSurfaceUnlock))&&
+    watchSlot(surface,15,12,reinterpret_cast<void*>(&onSurfaceGetDC))&&
+    watchSlot(surface,16,13,reinterpret_cast<void*>(&onSurfaceReleaseDC));
+ }
+ bool watchVolumeLevel(IDirect3DVolume9* volume)noexcept{
+  return volume&&device_&&capture_&&
+    watchSlot(volume,9,14,reinterpret_cast<void*>(&onLevelVolumeLock))&&
+    watchSlot(volume,10,15,reinterpret_cast<void*>(&onLevelVolumeUnlock));
+ }
+ bool watchTexture(IDirect3DBaseTexture9* texture,
+                   std::uint32_t& scanned)noexcept{
   if(!texture||!device_||!capture_)return false;
-  switch(texture->GetType()){
-   case D3DRTYPE_TEXTURE:
-    return watchSlot(texture,19,4,reinterpret_cast<void*>(&on2DLock))&&
-           watchSlot(texture,20,5,reinterpret_cast<void*>(&on2DUnlock));
-   case D3DRTYPE_CUBETEXTURE:
-    return watchSlot(texture,19,6,reinterpret_cast<void*>(&onCubeLock))&&
-           watchSlot(texture,20,7,reinterpret_cast<void*>(&onCubeUnlock));
-   case D3DRTYPE_VOLUMETEXTURE:
-    return watchSlot(texture,19,8,reinterpret_cast<void*>(&onVolumeLock))&&
-           watchSlot(texture,20,9,reinterpret_cast<void*>(&onVolumeUnlock));
-   default:
-    return false; // unknown class means no private source replay
-  }
+  const auto type=texture->GetType();
+  if(type!=D3DRTYPE_TEXTURE&&type!=D3DRTYPE_CUBETEXTURE&&
+     type!=D3DRTYPE_VOLUMETEXTURE)return false;
+  const std::uint32_t levels=texture->GetLevelCount();
+  const std::uint32_t faces=type==D3DRTYPE_CUBETEXTURE?6u:1u;
+  if(!levels||levels>MaxMipLevels||
+     scanned>MaxSubresources||
+     levels*faces>MaxSubresources-scanned)return false;
+  // Always cover both parent and child resource write entrypoints.
+  const bool parent=type==D3DRTYPE_TEXTURE?
+    (watchSlot(texture,19,4,reinterpret_cast<void*>(&on2DLock))&&
+     watchSlot(texture,20,5,reinterpret_cast<void*>(&on2DUnlock))):
+    type==D3DRTYPE_CUBETEXTURE?
+    (watchSlot(texture,19,6,reinterpret_cast<void*>(&onCubeLock))&&
+     watchSlot(texture,20,7,reinterpret_cast<void*>(&onCubeUnlock))):
+    (watchSlot(texture,19,8,reinterpret_cast<void*>(&onVolumeLock))&&
+     watchSlot(texture,20,9,reinterpret_cast<void*>(&onVolumeUnlock)));
+  if(!parent)return false;
+  for(std::uint32_t face=0;face<faces;++face)
+   for(std::uint32_t level=0;level<levels;++level){
+    bool observed=false;
+    if(type==D3DRTYPE_VOLUMETEXTURE){
+     IDirect3DVolume9* volume=nullptr;
+     const HRESULT hr=static_cast<IDirect3DVolumeTexture9*>(
+       texture)->GetVolumeLevel(level,&volume);
+     if(SUCCEEDED(hr)&&volume)observed=watchVolumeLevel(volume);
+     if(volume)volume->Release();
+    }else{
+     IDirect3DSurface9* surface=nullptr;
+     const HRESULT hr=type==D3DRTYPE_TEXTURE?
+       static_cast<IDirect3DTexture9*>(texture)->GetSurfaceLevel(
+         level,&surface):
+       static_cast<IDirect3DCubeTexture9*>(texture)->GetCubeMapSurface(
+         static_cast<D3DCUBEMAP_FACES>(face),level,&surface);
+     if(SUCCEEDED(hr)&&surface)observed=watchSurface(surface);
+     if(surface)surface->Release();
+    }
+    if(!observed)return false;
+    ++scanned;
+   }
+  return true;
+ }
+ // For independent native tests only; the real production probe uses a
+ // single frame-bounded shared budget across all 20 sampler stages.
+ bool watchTexture(IDirect3DBaseTexture9* texture)noexcept{
+  std::uint32_t scanned=0;return watchTexture(texture,scanned);
  }
  // Capture::perform invokes this under its exclusive shadow gate, before
  // touching a private render target. Failure means forward ONLY the game
@@ -257,12 +380,13 @@ public:
   // texture stages. Unknown object type/ABI, failed GetTexture, or
   // any unhookable bound resource blocks replay; normal Draw still
   // executes once. Captured Bindings::matches() guards identity.
+  std::uint32_t scanned=0;
   for(std::uint32_t i=0;i<20;++i){
    IDirect3DBaseTexture9* texture=nullptr;
    const DWORD sampler=i<16?i:D3DVERTEXTEXTURESAMPLER0+(i-16u);
    const HRESULT result=d->GetTexture(sampler,&texture);
    if(FAILED(result)){if(texture)texture->Release();return false;}
-   const bool safe=!texture||h.watchTexture(texture);
+   const bool safe=!texture||h.watchTexture(texture,scanned);
    if(texture)texture->Release();
    if(!safe)return false;
   }
