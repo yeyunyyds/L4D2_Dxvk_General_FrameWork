@@ -39,6 +39,29 @@ def main():
         try:read_packet(zpath,mpath)
         except ValueError:pass
         else:raise AssertionError('oversized metadata admitted')
+    # Exercise the actual standalone Steam format through the ZIP entry point.
+    local=log.replace(b'\n',b' launch_scope=steam_f7_only\n',1)
+    def marker(digest, serial=2):
+        return (f'LDGF_C18_QUERY_OWNER launch={nonce} epoch=3 serial={serial} '
+                f'owner_status=image module_base_name=dxvk_d3d9.dll backing_file_sha256={digest} '
+                'slot=IUnknown_QueryInterface downstream_unknown=1\n').encode()
+    with TemporaryDirectory() as tmp:
+        folder=Path(tmp);zpath=folder/'manual.zip';mpath=folder/'build.json'
+        mpath.write_text(json.dumps(manifest))
+        def packet(rows, metadata=status()):
+            with ZipFile(zpath,'w') as z:
+                z.writestr('manual-status.json',json.dumps(metadata))
+                z.writestr('LDGFF7Stage.log',local+rows)
+            return read_packet(zpath,mpath)
+        for digest, match in ((a,True),('c'*64,False),('unknown',None)):
+            result=packet(marker(digest))
+            assert result['current_f7_verified'] and result['launch_scope']=='steam_f7_only'
+            assert result['client']=='matching_file_loaded' and result['first']['hr']=='80004002'
+            assert result['query_entry_client_match'] is match and result['downstream_unknown']
+        for rows, meta in ((marker(a,3),status()),(marker(a)+marker(a),status()),
+                           (marker(a),status(game_created_ft='43'))):
+            result=packet(rows,meta)
+            assert result['query_owner'] is None and result['query_entry_client_match'] is None
     print('PASS Steam route intake; provider presence distinct from device owner, stale F7 refused')
 
 if __name__=='__main__':

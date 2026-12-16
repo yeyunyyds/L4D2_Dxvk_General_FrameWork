@@ -16,7 +16,7 @@ def classify(status, manifest, log):
     route=status.get('steam_route') if isinstance(status,dict) else None
     result=dict(inventory='not_observed',vulkan=None,client='unknown',
                 current_f7_verified=False,first=None,query_owner=None,
-                downstream_unknown=True)
+                downstream_unknown=True, query_entry_client_match=None)
     if not isinstance(route,dict) or status.get('format')!='ldgf-manual-v1':
         return result
     if route.get('state')!='game_identity_verified':
@@ -62,7 +62,14 @@ def classify(status, manifest, log):
     result['current_f7_verified']=True
     obs=producer_observation(launch,log)
     result['first']=obs['first']
-    result['query_owner']=obs.get('query_owner')
+    owner=obs.get('query_owner')
+    result['query_owner']=owner
+    # This verifies a backing-file fingerprint for the immediate entry only.
+    # An outer wrapper may forward to the expected provider afterward.
+    if owner and owner['status']=='image':
+        digest=owner['backing_file_sha256']
+        if is_hash(digest):
+            result['query_entry_client_match']=digest==expected[CLIENT]
     return result
 
 def read_packet(path,manifest_path):
