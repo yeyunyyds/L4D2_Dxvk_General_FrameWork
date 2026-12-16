@@ -12,7 +12,8 @@ log=(f'LDGF_C18_START role=f7 launch={nonce} pid=33 created_ft=42 module_sha256=
 root=dict(name='d3d9.dll',location='game_root',backing_file_sha256='c'*64)
 client=dict(name='dxvk_d3d9.dll',location='game_bin',backing_file_sha256=a)
 route=dict(state='game_identity_verified',game_pid=33,game_created_ft='42',modules_state='observed',
-           modules=[root,client],flags_state='observed',flags={'vulkan':True})
+           modules=[root,client],flags_state='observed',flags={'vulkan':True},
+           flags_evidence='windows_argv_tokens',module_location_evidence='exact_parent_v2')
 
 def status(**changes):
     return dict(format='ldgf-manual-v1',steam_route=dict(route,**changes))
@@ -28,6 +29,19 @@ def main():
     assert classify(status(modules_state='query_error'),manifest,log)['client']=='unknown'
     assert classify(status(modules=[dict(client,backing_file_sha256=b)]),manifest,log)['client']=='different_file_loaded'
     assert classify(status(state='game_not_found'),manifest,log)['first'] is None
+    old=status()
+    old['steam_route'].pop('flags_evidence')
+    old['steam_route'].pop('module_location_evidence')
+    historical=classify(old,manifest,log)
+    assert historical['vulkan'] is None and historical['legacy_vulkan_text_match'] is True
+    assert historical['client']=='matching_file_in_bin_tree'
+    assert historical['module_location_scope']=='legacy_bin_tree'
+    assert historical['first']['hr']=='80004002'  # coarser inventory cannot erase local evidence
+    nested=classify(status(modules=[dict(client,location='game_bin_subdir')]),manifest,log)
+    assert nested['nested_dxvk_d3d9_listed'] and nested['client']=='not_listed'
+    unexpected=classify(status(flags_evidence='unknown',module_location_evidence='unknown'),
+                        manifest,log)
+    assert unexpected['vulkan'] is None and unexpected['client']=='matching_file_in_bin_tree'
     with TemporaryDirectory() as tmp:
         folder=Path(tmp);zpath=folder/'manual.zip';mpath=folder/'build.json'
         mpath.write_text(json.dumps(manifest))

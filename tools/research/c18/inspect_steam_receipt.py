@@ -14,7 +14,8 @@ def is_hash(x):
 
 def classify(status, manifest, log):
     route=status.get('steam_route') if isinstance(status,dict) else None
-    result=dict(inventory='not_observed',vulkan=None,client='unknown',
+    result=dict(inventory='not_observed',vulkan=None,legacy_vulkan_text_match=None,
+                client='unknown',module_location_scope='unknown',
                 current_f7_verified=False,first=None,query_owner=None,
                 downstream_unknown=True, query_entry_client_match=None)
     if not isinstance(route,dict) or status.get('format')!='ldgf-manual-v1':
@@ -25,7 +26,10 @@ def classify(status, manifest, log):
     flags=route.get('flags')
     if (route.get('flags_state')=='observed' and isinstance(flags,dict)
         and type(flags.get('vulkan')) is bool):
-        result['vulkan']=flags['vulkan']
+        if route.get('flags_evidence')=='windows_argv_tokens':
+            result['vulkan']=flags['vulkan']
+        else:
+            result['legacy_vulkan_text_match']=flags['vulkan']
     expected=manifest.get('expected') if isinstance(manifest,dict) else None
     if not isinstance(expected,dict) or not is_hash(expected.get(CLIENT)) or not is_hash(expected.get(MODULE['f7'])):
         result['inventory']='invalid_manifest'
@@ -33,13 +37,22 @@ def classify(status, manifest, log):
     mods=route.get('modules')
     if route.get('modules_state')=='observed' and isinstance(mods,list) and all(isinstance(m,dict) for m in mods):
         result['inventory']='observed'
+        exact=route.get('module_location_evidence')=='exact_parent_v2'
+        result['module_location_scope']='exact_parent' if exact else 'legacy_bin_tree'
+        if exact:
+            result['nested_dxvk_d3d9_listed']=any(
+                str(m.get('name')).lower()=='dxvk_d3d9.dll' and m.get('location')=='game_bin_subdir'
+                for m in mods)
         pinned=[m for m in mods if str(m.get('name')).lower()=='dxvk_d3d9.dll' and m.get('location')=='game_bin']
         root=[m for m in mods if str(m.get('name')).lower()=='d3d9.dll' and m.get('location')=='game_root']
         result['game_root_d3d9_loaded']=bool(root)
         digest=pinned[0].get('backing_file_sha256') if len(pinned)==1 else None
         if len(pinned)>1: result['client']='multiple_candidates'
         elif is_hash(digest):
-            result['client']='matching_file_loaded' if digest==expected[CLIENT] else 'different_file_loaded'
+            if exact:
+                result['client']='matching_file_loaded' if digest==expected[CLIENT] else 'different_file_loaded'
+            else:
+                result['client']='matching_file_in_bin_tree' if digest==expected[CLIENT] else 'different_file_in_bin_tree'
         elif pinned: result['client']='loaded_digest_unavailable'
         else: result['client']='not_listed'
     # Manual ZIP can include logs from another run. Only use F7 evidence from
