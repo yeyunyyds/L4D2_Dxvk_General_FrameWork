@@ -37,11 +37,20 @@ def main(cmdfile):
                 assert z.read(hlog.name)==hlog.read_bytes()
                 assert z.read(flog.name)==flog.read_bytes()
                 if host_pid:
-                    data=z.read('C16-Manual.bin')
+                    if expected.startswith('unpaired_'):
+                        name=f'C16-Unpaired-{host_pid}.bin'
+                        assert report['unpaired_capture'] is True
+                        assert report['host_path_matches_expected'] is False
+                    else:
+                        name='C16-Manual.bin'
+                        assert report['unpaired_capture'] is False
+                        assert report['host_path_matches_expected'] is True
+                    data=z.read(name)
                     assert len(data)==1136 and report['rows']==2 and report['host_pid']==host_pid
                     assert report['capture_sha256']==hashlib.sha256(data).hexdigest()
                 else:
-                    assert 'C16-Manual.bin' not in z.namelist() and report['rows']==0
+                    assert not any(n.startswith('C16-') and n.endswith('.bin') for n in z.namelist())
+                    assert report['rows']==0
         run_check('host_not_found')
         src=root/'host.cs'
         src.write_text('''using System; using System.IO; using System.IO.MemoryMappedFiles;
@@ -65,5 +74,21 @@ v.Write(32,1); v.Write(584,1); v.Write(0,1); File.WriteAllText(a[0],"ready"); Th
             if p.poll() is None:
                 p.terminate()
             p.wait(timeout=8)
-        print('PASS exact CMD: logs-only without Host; two-row read-only live mailbox export with matched PID')
+        other_dir=root/'other'
+        other_dir.mkdir()
+        other=other_dir/'L4D2Bridge64.exe'
+        shutil.copy2(host,other)
+        ready2=root/'ready2'
+        p2=subprocess.Popen([str(other),str(ready2)],cwd=root)
+        try:
+            end=time.monotonic()+10
+            while not ready2.exists() and time.monotonic()<end:
+                time.sleep(.1)
+            assert ready2.exists()
+            run_check('unpaired_path_mismatch_two_rows',p2.pid)
+        finally:
+            if p2.poll() is None:
+                p2.terminate()
+            p2.wait(timeout=8)
+        print('PASS exact CMD: logs-only without Host; matched and explicitly unpaired live mailbox exports')
 if __name__=='__main__': main(Path(sys.argv[1]).resolve())
