@@ -79,7 +79,7 @@ exit /b %LDGF_MANUAL_RC%
 ::PS  $info.sample=if($info.rows -eq 2){'two_rows'}else{'one_row'}
 ::PS }
 ::PS try {
-::PS  try{Read-HostPage}catch{$info.sample='mailbox_read_error';$info.rows=0}
+::PS  try{Read-HostPage}catch{$info.sample='mailbox_read_error';$info.rows=0;$info.mailbox_error=$_.Exception.GetType().Name+': '+$_.Exception.Message;$info.mailbox_error_line=$_.InvocationInfo.ScriptLineNumber}
 ::PS  Save-Fallback (Join-Path $bin '.l4d2bridge\HostPlugins\LDGFHost.log') 'LDGFHost.log' 2097152
 ::PS  Save-Fallback (Join-Path $bin 'neko\plugins\LDGFF7Stage.log') 'LDGFF7Stage.log' 2097152
 ::PS  $newest=Get-ChildItem -LiteralPath $bin -Filter 'C18-*.json' -File | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
