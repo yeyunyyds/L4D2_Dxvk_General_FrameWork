@@ -74,8 +74,10 @@ exit /b %LDGF_MANUAL_RC%
 ::PS   $info.sample='host_identity_changed';$info.rows=0;return
 ::PS  }
 ::PS  $raw=Join-Path $stage 'C16-Manual.bin'
+::PS  $hasher=[Security.Cryptography.SHA256]::Create()
+::PS  try{$digest=[BitConverter]::ToString($hasher.ComputeHash([byte[]]$best)).Replace('-','').ToLowerInvariant()}finally{$hasher.Dispose()}
 ::PS  [IO.File]::WriteAllBytes($raw,$best)
-::PS  $info.capture_sha256=(Get-FileHash -LiteralPath $raw -Algorithm SHA256).Hash.ToLowerInvariant()
+::PS  $info.capture_sha256=$digest
 ::PS  $info.sample=if($info.rows -eq 2){'two_rows'}else{'one_row'}
 ::PS }
 ::PS try {
