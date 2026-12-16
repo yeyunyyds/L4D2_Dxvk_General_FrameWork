@@ -33,3 +33,4 @@ add_executable(C18SteamOwnerOptInTest EXCLUDE_FROM_ALL c18_steam_owner_opt_in_te
 target_compile_features(C18SteamOwnerOptInTest PRIVATE cxx_std_17)
 target_compile_definitions(C18SteamOwnerOptInTest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(C18SteamOwnerOptInTest PRIVATE bcrypt)
+target_include_directories(C18SteamOwnerOptInTest PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../integration/host_extension")
