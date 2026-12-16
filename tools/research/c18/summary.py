@@ -10,7 +10,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.extend([str(ROOT/'c16'), str(ROOT/'c16_raw')])
-from collect import F7LOG, HOSTLOG, HOST, fresh, host_rows, matching_pid
+from collect import F7LOG, HOSTLOG, HOST, fresh, host_rows
 from verify_install import check_expected
 
 MODULE = {'f7':'bin/neko/plugins/LDGFF7Stage.dll',
@@ -145,19 +145,50 @@ def summarize(nonce, logs, expected, identities, disk, end, source):
     return result
 
 
+def host_candidate(rows, expected, started_ns):
+    """Return a unique current Host candidate, without exposing other paths."""
+    if not isinstance(rows,list) or not all(isinstance(row,dict) for row in rows):
+        return None,'probe_error'
+    if not rows:
+        return None,'host_process_absent'
+    base=os.path.normcase(str(expected))
+    same=[row for row in rows if isinstance(row.get('exe'),str) and
+          os.path.normcase(os.path.abspath(row['exe']))==base]
+    if not same:
+        return None,('host_path_unavailable' if any(not row.get('exe') for row in rows)
+                     else 'host_path_mismatch')
+    good=[(row['pid'],row['started']) for row in same if type(row.get('pid')) is int
+          and 0<row['pid']<2**32 and type(row.get('started')) is int]
+    if len(good)!=len(same):
+        return None,'host_start_unavailable'
+    active=[(pid,ms) for pid,ms in good if ms>=started_ns//1_000_000]
+    if not active:
+        return None,'host_predates_launch'
+    if len(active)!=1:
+        return None,'host_ambiguous'
+    return active[0],'candidate'
+
+
 def probe_host(root, start):
     """A failed process probe is unknown, not an instruction to discard F7."""
     try:
-        pid=matching_pid(host_rows(),(root/HOST).resolve(),start//1_000_000)
-        if not pid:
-            return None,'no_unique_host'
+        candidate,state=host_candidate(host_rows(),(root/HOST).resolve(),start)
+        if not candidate:
+            return None,state
+        pid,listed_ms=candidate
         # Revalidate the current instance and image path at the second lookup.
         ps=f"$p=Get-Process -Id {pid} -ErrorAction Stop; if($p.Path -eq (Resolve-Path '{HOST}').Path){{$p.StartTime.ToUniversalTime().ToFileTimeUtc()}}"
         r=subprocess.run(['powershell.exe','-NoProfile','-Command',ps],
                          capture_output=True,text=True,timeout=8)
-        if r.returncode==0 and r.stdout.strip().isdigit() and int(r.stdout.strip())>0:
-            return (pid,int(r.stdout.strip())),'observed'
-        return None,'instance_unavailable'
+        ft=uint(r.stdout.strip()) if r.returncode==0 else None
+        if not ft:
+            return None,'instance_unavailable'
+        ns=(ft-116444736000000000)*100
+        # CIM is millisecond-resolution. Do not accept a reused PID just
+        # because it refers to another executable instance at the same path.
+        if ns<start or abs(ns//1_000_000-listed_ms)>1:
+            return None,'host_instance_changed'
+        return (pid,ft),'observed'
     except (OSError,ValueError,subprocess.SubprocessError):
         return None,'probe_error'
 

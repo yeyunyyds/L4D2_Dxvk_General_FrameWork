@@ -68,7 +68,7 @@ def test_probe_isolation():
         r=observe()
         assert not r['linked'] and r['host_probe']=='no_unique_host'
         assert r['producer_only']['first']['hr']=='80004002'
-    with patch.object(module,'matching_pid',return_value=22), patch.object(module,'host_rows',return_value=[]), patch.object(module.subprocess,'run',return_value=subprocess.CompletedProcess([],1,stdout='5678')):
+    with patch.object(module,'host_candidate',return_value=((22,0),'candidate')), patch.object(module,'host_rows',return_value=[]), patch.object(module.subprocess,'run',return_value=subprocess.CompletedProcess([],1,stdout='5678')):
         assert module.probe_host(root,1)==(None,'instance_unavailable')
 
 
