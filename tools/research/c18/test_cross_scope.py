@@ -39,6 +39,29 @@ def main():
     partial['producer_only']['first_failure']=None
     partial['producer_only']['first']['hr']=None
     assert 'conflicts' not in fold(partial,changed)['retained_evidence']
+    # A differing serial cannot turn a truncated HRESULT into a conflict.
+    for kind in ('first','first_failure'):
+        known=deepcopy(sample())
+        for missing in (True,False):
+            incomplete=deepcopy(known)
+            incomplete[kind]['serial']='10'
+            if missing:
+                incomplete[kind].pop('hr')
+            else:
+                incomplete[kind]['hr']='not-a-code'
+            kept=fold(known,incomplete)['retained_evidence']
+            assert 'conflicting_'+kind not in kept
+            assert kept['paired'][kind]==incomplete[kind]
+        different=deepcopy(known)
+        different[kind]['serial']='10'
+        assert fold(known,different)['retained_evidence']['conflicting_'+kind]
+        same=deepcopy(known)
+        same[kind]['hr']=same[kind]['hr'].upper()
+        assert 'conflicting_'+kind not in fold(known,same)['retained_evidence']
+    # A complete exception receipt explicitly records that no HRESULT returned.
+    exception=deepcopy(sample())
+    exception['first'].update(stage='exception',returned='0',hr=None)
+    assert fold(sample(),exception)['retained_evidence']['conflicting_first']
     return result
 
 if __name__=='__main__':
