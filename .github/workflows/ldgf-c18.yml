@@ -1,7 +1,7 @@
 name: C18 paired diagnostic bin
 on:
   push:
-    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch, research/ldgf-c18-bind-capture, research/ldgf-c18-query-owner]
+    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch, research/ldgf-c18-bind-capture, research/ldgf-c18-query-owner, research/ldgf-c18-owner-receipt]
 permissions:
   contents: read
   actions: read
@@ -92,6 +92,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'late receipt tests failed'}
           python -B tools/research/c18/test_bind_capture.py
           if($LASTEXITCODE -ne 0){throw 'capture association tests failed'}
+          python -B tools/research/c18/test_query_owner.py
+          if($LASTEXITCODE -ne 0){throw 'query owner correlation failed'}
           python -B tools/research/c18/test_assemble.py raw-base/downloads/LDGF-C16-bin.zip
           if($LASTEXITCODE -ne 0){throw 'pure-bin assembly tests failed'}
           python tools/research/c18/assemble.py raw-base/downloads/LDGF-C16-bin.zip build/f7/Release/LDGFF7Stage.dll build/c03-integrated-x64/Release/LDBHostExtension.dll dist/C18Summary.exe $env:GITHUB_SHA dist/LDGF-C18-bin.zip

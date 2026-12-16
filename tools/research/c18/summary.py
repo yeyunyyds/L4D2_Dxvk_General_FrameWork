@@ -35,6 +35,33 @@ def uint(value, bits=64):
     return n if n < (1 << bits) else None
 
 
+def query_owner(nonce, data, first):
+    """Match a single immediate-entry observation to a complete first receipt."""
+    if not comparable_receipt(first):
+        return None
+    matches=[r for r in fields(data,'LDGF_C18_QUERY_OWNER')
+             if r.get('launch')==nonce and r.get('epoch')==first['epoch']
+             and r.get('serial')==first['serial']]
+    if len(matches)!=1:
+        return None
+    row=matches[0]
+    status,name,digest=(row.get(key,'') for key in
+                        ('owner_status','module_base_name','backing_file_sha256'))
+    if row.get('slot')!='IUnknown_QueryInterface' or row.get('downstream_unknown')!='1':
+        return None
+    if status=='image':
+        if not re.fullmatch(r'[a-zA-Z0-9_.-]{1,127}',name):
+            return None
+        if digest!='unknown' and not re.fullmatch('[0-9a-f]{64}',digest):
+            return None
+    elif (status not in ('mapping_unavailable','non_image','module_unavailable')
+          or name!='unknown' or digest!='unknown'):
+        return None
+    return dict(status=status,module=None if name=='unknown' else name,
+                backing_file_sha256=None if digest=='unknown' else digest,
+                epoch=first['epoch'],serial=first['serial'],downstream_unknown=True)
+
+
 def producer_observation(nonce, data):
     """Local F7 evidence only; never infer Host arrival or activation cause."""
     out=dict(first=None,first_failure=None,counts=None,state='no_first_receipt')
@@ -60,6 +87,8 @@ def producer_observation(nonce, data):
         if all(v is not None for v in counts.values()):
             out['counts']=counts
     first=out['first']
+    owner=query_owner(nonce,data,first)
+    if owner is not None:out['query_owner']=owner
     if first:
         out['state']='sent_host_unknown' if first['stage']=='type8_submit' and first['hr']=='00000000' else first['stage']+'_failed'
     elif out['counts'] and out['counts']['attempted']==0 and not sends:
@@ -104,6 +133,7 @@ def summarize(nonce, logs, expected, identities, disk, end, source):
     local=producer_observation(nonce,logs['f7'])
     for key in ('first','first_failure','counts'):
         result[key]=local[key]
+    if 'query_owner' in local:result['query_owner']=local['query_owner']
     result['window']=bool(list(fields(logs['host'],'LDGF_C16_WINDOW_ARM')))
     result['state']=local['state']
     first=result['first']
@@ -198,6 +228,7 @@ def retain_verified(retained, observation, poll):
                   host_received=received,window=window,
                   f7_instance={'pid':f7['pid'],'created_ft':f7['created_ft'],
                                'build_match':f7['build_match'],'module_sha256':f7.get('module_sha256')})
+    if 'query_owner' in data:snapshot['query_owner']=data['query_owner']
     if paired:
         snapshot['host_instance']={'pid':host['pid'],'created_ft':host['created_ft'],
                                    'build_match':host['build_match']}
@@ -229,7 +260,7 @@ def retain_verified(retained, observation, poll):
     def strength(item):
         return (int(item['first'] is not None),int(item['host_received'] is True),
                 int(item['first_failure'] is not None),int(item['counts'] is not None),
-                int(item['window'] is True))
+                int(item['window'] is True),int('query_owner' in item))
     if previous is None or strength(snapshot)>=strength(previous):
         retained[scope]=snapshot
 
