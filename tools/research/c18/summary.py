@@ -280,7 +280,7 @@ def run(a):
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for name in ('game-pid','game-ft','start-ft'):p.add_argument('--'+name,type=int,required=True)
-    p.add_argument('--launcher-status',choices=('started','start_failed','identity_unavailable'),default='started')
+    p.add_argument('--launcher-status',choices=('started','start_failed','identity_unavailable','root_d3d9_present'),default='started')
     args=p.parse_args()
     try: result=run(args)
     except Exception as exc:

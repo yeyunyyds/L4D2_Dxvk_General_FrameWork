@@ -18,7 +18,7 @@ internal static class C18Fixture {
      Environment.GetEnvironmentVariable("C18_FIXTURE_"+role.ToUpperInvariant()));
   }
  }
- static int Main() {
+ static int Main(string[] args) {
   if (String.IsNullOrEmpty(Nonce)||Nonce.Length!=32) return 2;
   var host=Path.Combine("bin",".l4d2bridge","L4D2Bridge64.exe");
   var since=Stopwatch.StartNew();
@@ -39,6 +39,8 @@ internal static class C18Fixture {
    }
    return 3;
   }
+  if (Array.IndexOf(args,"-vulkan")<0 || Array.IndexOf(args,"-insecure")<0 ||
+       Array.IndexOf(args,"-windowed")<0) return 5;
   File.WriteAllLines(Path.Combine("bin","neko","plugins","LDGFF7Stage.log"), new[]{
    Identity("f7"),
    "LDGF_C18_SEND launch="+Nonce+" kind=first stage=type8_submit returned=1 hr=00000000 epoch=3 serial=9 attempted=1 sent=1 failed=0"

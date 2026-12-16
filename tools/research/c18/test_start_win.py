@@ -59,7 +59,39 @@ def verify_win(package):
         r=json.loads((root/'bin'/('C18-'+other+'.json')).read_text(encoding='utf-8'))
         assert r['launch']==other
         no_launch(r,'identity_unavailable')
-    print('PASS packaged CMD invalid-image failure, inherited nonce, and missing creation-time receipt')
+        prior=set((root/'bin').glob('C18-*.json'))
+        root_dll=root/'d3d9.dll'
+        sentinel=b'untouched root provider'
+        root_dll.write_bytes(sentinel)
+        conflict=subprocess.run(['cmd.exe','/d','/c',r'bin\Start-C16.cmd'],cwd=root,
+                                input='\n',capture_output=True,text=True,errors='replace',timeout=80)
+        assert 'root d3d9.dll present' in conflict.stdout, conflict.stdout
+        assert 'Enter a local map' not in conflict.stdout and root_dll.read_bytes()==sentinel
+        deadline=time.monotonic()+60
+        while time.monotonic()<deadline:
+            new=set((root/'bin').glob('C18-*.json'))-prior
+            if len(new)==1:
+                try:
+                    stopped=json.loads(next(iter(new)).read_text(encoding='utf-8'))
+                except (OSError,ValueError):
+                    pass
+                else:
+                    no_launch(stopped,'root_d3d9_present')
+                    break
+            time.sleep(0.2)
+        else:
+            raise AssertionError('root conflict receipt missing')
+        # One-file process can still own its image briefly after JSON flush.
+        deadline=time.monotonic()+12
+        while True:
+            try:
+                (root/'bin/LDGF-C18/C18Summary.exe').unlink()
+                break
+            except PermissionError:
+                if time.monotonic()>=deadline:
+                    raise
+                time.sleep(0.1)
+    print('PASS packaged CMD invalid-image, bounded root conflict and missing creation-time cases')
 
 if __name__=='__main__':
     verify_win(sys.argv[1])

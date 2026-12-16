@@ -44,6 +44,8 @@ def main(base):
         assert cmd.count('C18Summary.exe') == 1
         assert cmd.index('LDGF_C18_LAUNCH=') < cmd.index("Start-Process '.\\left4dead2.exe'")
         assert cmd.index("Start-Process '.\\left4dead2.exe'") < cmd.index('C18Summary.exe')
+        assert " -ArgumentList @('-vulkan','-insecure','-windowed')" in cmd
+        assert cmd.index("root_d3d9_present") < cmd.index("Start-Process '.\\left4dead2.exe'")
         meta = json.loads(packed[manifest])
         assert meta == {'build': tag, 'expected': {
             name: hashlib.sha256(data).hexdigest()
