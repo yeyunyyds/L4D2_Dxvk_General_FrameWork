@@ -14,25 +14,57 @@ exit /b %LDGF_MANUAL_RC%
 ::PS $out=Join-Path $bin ('LDGF-Manual-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+$id.Substring(0,8)+'.zip')
 ::PS $null=[IO.Directory]::CreateDirectory($stage)
 ::PS $info=[ordered]@{format='ldgf-manual-v1'; utc=[DateTime]::UtcNow.ToString('o'); sample='not_attempted'; rows=0; host_pid=$null; host_created_ft=$null; capture_sha256=$null; paired_launch_proven=$false; inputs=[ordered]@{}}
-::PS function Save-Fallback($path,$name,$limit) {
+::PS function Read-LogSlice($from,$offset,$n) {
+::PS  $null=$from.Seek($offset,[IO.SeekOrigin]::Begin)
+::PS  $buf=New-Object byte[] $n
+::PS  $used=0
+::PS  while($used -lt $n){
+::PS   $r=$from.Read($buf,$used,$n-$used)
+::PS   if($r -eq 0){throw 'Log shrank during capture'}
+::PS   $used+=$r
+::PS  }
+::PS  return ,$buf
+::PS }
+::PS function Save-Fallback($path,$name,$limit,$keepHead=$false) {
 ::PS  if (!(Test-Path -LiteralPath $path -PathType Leaf)) { $info.inputs[$name]='missing'; return }
 ::PS  try {
 ::PS   $share=[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
 ::PS   $from=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,$share)
 ::PS   try{
-::PS    $n=[int][Math]::Min($from.Length,$limit)
-::PS    $tail=$from.Length -gt $limit
-::PS    if($tail){$null=$from.Seek(-$n,[IO.SeekOrigin]::End)}
-::PS    $bytes=New-Object byte[] $n
-::PS    $used=0
-::PS    while($used -lt $n){
-::PS     $r=$from.Read($bytes,$used,$n-$used)
-::PS     if($r -eq 0){break}
-::PS     $used+=$r
+::PS    $length=$from.Length
+::PS    $tail=$length -gt $limit
+::PS    $layout='full'
+::PS    $prefix=$null
+::PS    $prefixEnd=0
+::PS    $start=0
+::PS    $marker=[Text.Encoding]::ASCII.GetBytes("LDGF_MANUAL_MIDDLE_OMITTED`n")
+::PS    $n=[int][Math]::Min($length,$limit)
+::PS    if($tail -and $keepHead){
+::PS     $layout='head_and_tail'
+::PS     $head=[int][Math]::Floor(($limit-$marker.Length)/2)
+::PS     [byte[]]$prefix=Read-LogSlice $from 0 $head
+::PS     $prefixEnd=[Array]::LastIndexOf($prefix,[byte]10)+1
+::PS     $n=$limit-$head-$marker.Length
+::PS    }elseif($tail){$layout='tail'}
+::PS    [byte[]]$bytes=Read-LogSlice $from ($length-$n) $n
+::PS    $end=$bytes.Length
+::PS    if($tail -and $keepHead){
+::PS     $first=[Array]::IndexOf($bytes,[byte]10)
+::PS     $start=if($first -ge 0){$first+1}else{$end}
+::PS     $end=[Math]::Max($start,([Array]::LastIndexOf($bytes,[byte]10)+1))
 ::PS    }
+::PS    if($from.Length -lt $length){throw 'Log shrank during capture'}
 ::PS    $to=[IO.File]::Create((Join-Path $stage $name))
-::PS    try{$to.Write($bytes,0,$used)}finally{$to.Dispose()}
-::PS    $info.inputs[$name]=@{bytes=$used; tail_only=$tail; source_last_write_utc=(Get-Item -LiteralPath $path).LastWriteTimeUtc.ToString('o'); same_launch_not_assumed=$true}
+::PS    $used=$end-$start
+::PS    try{
+::PS     if($layout -eq 'head_and_tail'){
+::PS      if($prefixEnd){$to.Write($prefix,0,$prefixEnd)}
+::PS      $to.Write($marker,0,$marker.Length)
+::PS      $used+=$prefixEnd+$marker.Length
+::PS     }
+::PS     $to.Write($bytes,$start,($end-$start))
+::PS    }finally{$to.Dispose()}
+::PS    $info.inputs[$name]=@{bytes=$used; tail_only=($layout -eq 'tail'); layout=$layout; source_last_write_utc=(Get-Item -LiteralPath $path).LastWriteTimeUtc.ToString('o'); same_launch_not_assumed=$true}
 ::PS   }finally{$from.Dispose()}
 ::PS  }catch{$info.inputs[$name]='unreadable_or_changed'}
 ::PS }
@@ -162,7 +194,7 @@ exit /b %LDGF_MANUAL_RC%
 ::PS  Collect-SteamRoute
 ::PS  try{Read-HostPage}catch{$info.sample='mailbox_read_error';$info.rows=0;$info.mailbox_error=$_.Exception.GetType().Name+': '+$_.Exception.Message;$info.mailbox_error_line=$_.InvocationInfo.ScriptLineNumber}
 ::PS  Save-Fallback (Join-Path $bin '.l4d2bridge\HostPlugins\LDGFHost.log') 'LDGFHost.log' 2097152
-::PS  Save-Fallback (Join-Path $bin 'neko\plugins\LDGFF7Stage.log') 'LDGFF7Stage.log' 2097152
+::PS  Save-Fallback (Join-Path $bin 'neko\plugins\LDGFF7Stage.log') 'LDGFF7Stage.log' 2097152 $true
 ::PS  $newest=Get-ChildItem -LiteralPath $bin -Filter 'C18-*.json' -File | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 ::PS  if($newest -and $newest.Name -match '^C18-[0-9a-f]{32}\.json$'){
 ::PS   Save-Fallback $newest.FullName $newest.Name 262144

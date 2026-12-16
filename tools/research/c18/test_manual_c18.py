@@ -23,7 +23,7 @@ def main(cmdfile):
         cmd=bin/'Manual-C18.cmd'
         shutil.copyfile(cmdfile,cmd)
         env=dict(os.environ,LDGF_MANUAL_NO_PAUSE='1')
-        def run_check(expected,host_pid=None):
+        def run_check(expected,host_pid=None,large=False):
             before=set(bin.glob('LDGF-Manual-*.zip'))
             p=subprocess.run(['cmd.exe','/d','/c',cmd.name],cwd=bin,env=env,
                              capture_output=True,text=True,errors='replace',timeout=25)
@@ -35,7 +35,17 @@ def main(cmdfile):
                 assert report['sample']==expected,report
                 assert not report['paired_launch_proven']
                 assert z.read(hlog.name)==hlog.read_bytes()
-                assert z.read(flog.name)==flog.read_bytes()
+                payload=z.read(flog.name)
+                if large:
+                    stats=report['inputs'][flog.name]
+                    assert stats['layout']=='head_and_tail' and not stats['tail_only'],stats
+                    assert len(payload)==stats['bytes'] and len(payload)<=2097152
+                    assert payload.startswith(b'LDGF_C18_START synthetic\r\nLDGF_C18_SEND first\r\n')
+                    assert b'\nLDGF_MANUAL_MIDDLE_OMITTED\n' in payload
+                    assert payload.endswith(b'LDGF_F7_STATS last_complete\r\n')
+                    assert b'PARTIAL END' not in payload and b'MIDDLE_ONLY' not in payload
+                else:
+                    assert payload==flog.read_bytes()
                 if host_pid:
                     data=z.read('C16-Manual.bin')
                     assert len(data)==1136 and report['rows']==2 and report['host_pid']==host_pid
@@ -45,6 +55,14 @@ def main(cmdfile):
                 assert b'PRIVATE-ARG-SENTINEL' not in z.read('manual-status.json')
                 return report
         assert run_check('host_not_found')['steam_route']['state']=='game_not_found'
+        small=flog.read_bytes()
+        times=17000
+        section=b'a'*79+b'\r\n'
+        flog.write_bytes(b'LDGF_C18_START synthetic\r\nLDGF_C18_SEND first\r\n'
+                         +section*times+b'MIDDLE_ONLY\r\n'+section*times
+                         +b'LDGF_F7_STATS last_complete\r\nPARTIAL END')
+        run_check('host_not_found',large=True)
+        flog.write_bytes(small)
         src=root/'host.cs'
         src.write_text('''using System; using System.IO; using System.IO.MemoryMappedFiles;
 using System.Diagnostics; using System.Threading; using System.Runtime.InteropServices;
