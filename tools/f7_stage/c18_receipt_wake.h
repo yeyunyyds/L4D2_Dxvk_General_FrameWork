@@ -11,12 +11,14 @@ struct Record {
  bool returned;
  std::uint32_t epoch;
  std::uint64_t serial;
+ std::uintptr_t query_entry=0;
 };
 
 class Slot {
  std::atomic<int> state{0};
  Record value{};
 public:
+ bool unrecorded() const noexcept { return state.load(std::memory_order_relaxed)==0; }
  bool record(Record incoming) noexcept {
   int empty=0;
   if(!state.compare_exchange_strong(empty,1,std::memory_order_relaxed))return false;

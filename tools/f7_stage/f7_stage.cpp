@@ -19,6 +19,7 @@
 #include "../../integration/host_extension/f7_camera_witness.h"
 #include "f7_camera_claim.h"
 #include "c18_receipt_wake.h"
+#include "c18_query_owner.h"
 #include "../../integration/host_extension/f7_prehud_witness.h"
 #include "f7_alpha_blend_audit.h"
 
@@ -48,9 +49,10 @@ ldgf_c03_blend_audit::Probe g_alphaAudit{}; // only render owner thread
 std::uint64_t g_alphaAuditSamples=0,g_alphaAuditEligible=0;
 ldgf_c18_receipt::Slot c18First,c18Failure;
 ldgf_c18_receipt::Wake c18Wake;
-void c18Result(const char* where,HRESULT hr,bool known,uint32_t epoch,uint64_t serial,bool ok){
+void c18Result(const char* where,HRESULT hr,bool known,uint32_t epoch,uint64_t serial,bool ok,
+               std::uintptr_t queryEntry=0){
  if(!ldgf_c18::launch[0])return;
- ldgf_c18_receipt::stage(c18First,c18Failure,c18Wake,{where,hr,known,epoch,serial},ok);
+ ldgf_c18_receipt::stage(c18First,c18Failure,c18Wake,{where,hr,known,epoch,serial,queryEntry},ok);
 }
 void c18Emit(ldgf_c18_receipt::Slot& slot,const char* kind){
  const auto* record=slot.pending();
@@ -59,7 +61,15 @@ void c18Emit(ldgf_c18_receipt::Slot& slot,const char* kind){
    ldgf_c18::launch,kind,record->stage,unsigned(record->returned),static_cast<unsigned long>(record->hr),
    record->epoch,static_cast<unsigned long long>(record->serial),static_cast<unsigned long long>(g_attempted.load()),
    static_cast<unsigned long long>(g_sent.load()),static_cast<unsigned long long>(g_failed.load()));
- std::fflush(g_log);slot.emitted();
+ std::fflush(g_log); // Preserve the return code even if module resolution is slow.
+ if(record->query_entry&&std::strcmp(kind,"first")==0){
+  const auto owner=ldgf_c18_query_owner::describe(record->query_entry);
+  std::fprintf(g_log,"LDGF_C18_QUERY_OWNER launch=%s epoch=%u serial=%llu slot=IUnknown_QueryInterface owner_status=%s module_base_name=%s backing_file_sha256=%s downstream_unknown=1\n",
+   ldgf_c18::launch,record->epoch,static_cast<unsigned long long>(record->serial),
+   owner.status,owner.name,owner.sha256);
+  std::fflush(g_log);
+ }
+ slot.emitted();
 }
 int hex(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
 bool shaModule(HMODULE module,const char* expectedHash) noexcept {
@@ -272,11 +282,13 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   msg.epoch=epoch;msg.width=width;msg.height=height;
   msg.serial=serial;msg.thread=now;
   ldb_extension::IStream* stream=nullptr;
+  const auto queryEntry=ldgf_c18::launch[0]&&c18First.unrecorded()
+      ? ldgf_c18_query_owner::snapshot(d) : 0;
   const auto hr=d->QueryInterface(ldb_extension::StreamGuid,
                                  reinterpret_cast<void**>(&stream));
   if(FAILED(hr)||!stream) {
    g_failed.fetch_add(1,std::memory_order_relaxed);
-   c18Result(FAILED(hr)?"query_interface":"query_no_stream",hr,true,epoch,serial,false);
+   c18Result(FAILED(hr)?"query_interface":"query_no_stream",hr,true,epoch,serial,false,queryEntry);
    return;
   }
   const auto active=stream->Activate(ldb_extension::Version);
@@ -296,7 +308,7 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   if(result==S_OK)g_sent.fetch_add(1,std::memory_order_relaxed);
   else g_failed.fetch_add(1,std::memory_order_relaxed);
   wireAccounted=true;
-  c18Result(active==S_OK?"type8_submit":"activate",active==S_OK?result:active,true,epoch,serial,result==S_OK);
+  c18Result(active==S_OK?"type8_submit":"activate",active==S_OK?result:active,true,epoch,serial,result==S_OK,queryEntry);
   stream->Release();
   if(result==S_OK){
    // Only a successfully transported Type8 stage may authorize Type10.

@@ -1,7 +1,7 @@
 name: C18 paired diagnostic bin
 on:
   push:
-    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch, research/ldgf-c18-bind-capture]
+    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch, research/ldgf-c18-bind-capture, research/ldgf-c18-query-owner]
 permissions:
   contents: read
   actions: read
@@ -60,10 +60,12 @@ jobs:
         run: |
           cmake -S tools/f7_stage -B build/f7 -A Win32
           if($LASTEXITCODE -ne 0){throw 'F7 configure failed'}
-          cmake --build build/f7 --config Release --target LDGFF7Stage C18ReceiptWakeTest
+          cmake --build build/f7 --config Release --target LDGFF7Stage C18ReceiptWakeTest C18QueryOwnerTest
           if($LASTEXITCODE -ne 0){throw 'F7 compile failed'}
           & ./build/f7/Release/C18ReceiptWakeTest.exe
           if($LASTEXITCODE -ne 0){throw 'F7 prompt receipt control failed'}
+          & ./build/f7/Release/C18QueryOwnerTest.exe
+          if($LASTEXITCODE -ne 0){throw 'F7 query owner control failed'}
       - uses: actions/checkout@v4
         with:
           ref: 12fc60bb8299595155a554b0867be4add57671ed

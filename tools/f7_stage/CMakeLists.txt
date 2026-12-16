@@ -23,3 +23,8 @@ endif()
 add_executable(C18ReceiptWakeTest EXCLUDE_FROM_ALL c18_receipt_wake_test.cpp)
 target_compile_features(C18ReceiptWakeTest PRIVATE cxx_std_17)
 target_compile_definitions(C18ReceiptWakeTest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+add_executable(C18QueryOwnerTest EXCLUDE_FROM_ALL c18_query_owner_test.cpp)
+target_compile_features(C18QueryOwnerTest PRIVATE cxx_std_17)
+target_compile_definitions(C18QueryOwnerTest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(C18QueryOwnerTest PRIVATE bcrypt)
