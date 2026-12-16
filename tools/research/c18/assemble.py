@@ -32,6 +32,31 @@ def assemble(base, f7, host, collector, build, out):
            "-ArgumentList @('--game-pid',$pidHint,'--game-ft',$ft,'--start-ft',$start,"
            "'--launcher-status',$launchStatus) -ErrorAction Stop; "
            "if($launchStatus -ne 'started'){Write-Host 'C18: no verified game start; see bin C18 JSON.'; exit 2};")
+    # Bind the read-only raw page to the exact Host instance and this launch.
+    # If an update is interrupted, mismatched or missing metadata must not pair.
+    bind_points={
+        "try{$m=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting":
+          "try{$hostFt=$p[0].StartTime.ToUniversalTime().ToFileTimeUtc(); "
+          "$m=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting",
+        "('bin\\C16-'+(Get-Date -Format yyyyMMdd-HHmmss)+'.bin')":
+          "('bin\\C16-'+$env:LDGF_C18_LAUNCH+'.bin')",
+        "[IO.File]::WriteAllBytes($file,$buf); $best=$n;":
+          "$live=Get-Process -Id $p[0].Id -ErrorAction SilentlyContinue; "
+          "try{if(!$live -or $live.Path -ne $exe -or "
+          "$live.StartTime.ToUniversalTime().ToFileTimeUtc() -ne $hostFt){continue}}catch{continue}; "
+          "[IO.File]::WriteAllBytes($file,$buf); "
+          "$hasher=[Security.Cryptography.SHA256]::Create(); "
+          "try{$hash=[BitConverter]::ToString($hasher.ComputeHash($buf)).Replace('-','').ToLowerInvariant()}"
+          "finally{$hasher.Dispose()}; "
+          "$receipt=@{version='c18-c16-capture-v1';launch=$env:LDGF_C18_LAUNCH;"
+          "host_pid=$p[0].Id;host_created_ft=[string]$hostFt;sha256=$hash;size=$buf.Length;rows=$n}; "
+          "[IO.File]::WriteAllText(($file+'.json'),(ConvertTo-Json -InputObject $receipt -Compress)); "
+          "$best=$n;",
+    }
+    for needle, replacement in bind_points.items():
+        if cmd.count(needle)!=1:
+            raise ValueError('unexpected C16 writer version')
+        cmd=cmd.replace(needle,replacement)
     files['bin/Start-C16.cmd']=cmd.replace(original,start).encode('ascii')
     files[MODULE['f7']]=Path(f7).read_bytes()
     files[MODULE['host']]=Path(host).read_bytes()

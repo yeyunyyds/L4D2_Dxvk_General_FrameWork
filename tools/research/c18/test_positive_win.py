@@ -13,6 +13,7 @@ import sys
 import time
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
+from bind_capture import check
 
 MODULES={
     'f7':'bin/neko/plugins/LDGFF7Stage.dll',
@@ -88,6 +89,9 @@ def verify(package):
         wait_exit(endpoints['host']['pid'])
         wait_exit(endpoints['f7']['pid'])
         stage,=list((root/'bin').glob('C16-*.bin'))
+        assert stage.name=='C16-'+nonce+'.bin'
+        bound=check(report_path,stage)
+        assert bound['same_capture_session'] and bound['rows']==2 and not bound['pixels_verified'], bound
         data=stage.read_bytes()
         assert len(data)==1136 and all(struct.unpack_from('<i',data,i)[0]==1 for i in (0,32,584))
         # PyInstaller's one-file parent can still own the executable after JSON flush.
