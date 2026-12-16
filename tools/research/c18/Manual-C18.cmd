@@ -68,8 +68,48 @@ exit /b %LDGF_MANUAL_RC%
 ::PS   }finally{$from.Dispose()}
 ::PS  }catch{$info.inputs[$name]='unreadable_or_changed'}
 ::PS }
+::PS function Get-RouteFlags([string]$commandLine) {
+::PS  if(-not ('LdgfC18RouteArgs' -as [type])){
+::PS   Add-Type -TypeDefinition @'
+::PS using System;
+::PS using System.Runtime.InteropServices;
+::PS public static class LdgfC18RouteArgs {
+::PS   [DllImport("shell32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+::PS   static extern IntPtr CommandLineToArgvW(string command, out int count);
+::PS   [DllImport("kernel32.dll", ExactSpelling=true)]
+::PS   static extern IntPtr LocalFree(IntPtr ptr);
+::PS   public static bool[] Observe(string line) {
+::PS     int count;
+::PS     IntPtr argv=CommandLineToArgvW(line,out count);
+::PS     if(argv==IntPtr.Zero) throw new InvalidOperationException("Argument split failed");
+::PS     try {
+::PS       string[] flags={"-vulkan","-insecure","-windowed"};
+::PS       bool[] observed=new bool[flags.Length];
+::PS       for(int i=1;i<count;i++) {
+::PS         string arg=Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,i*IntPtr.Size));
+::PS         for(int k=0;k<flags.Length;k++)
+::PS           if(String.Equals(arg,flags[k],StringComparison.OrdinalIgnoreCase)) observed[k]=true;
+::PS       }
+::PS       return observed;
+::PS     } finally { LocalFree(argv); }
+::PS   }
+::PS }
+::PS '@
+::PS  }
+::PS  $flags=[LdgfC18RouteArgs]::Observe($commandLine)
+::PS  return [ordered]@{vulkan=$flags[0];insecure=$flags[1];windowed=$flags[2]}
+::PS }
+::PS function Get-RouteLocation($path,$bin,$root,$win){
+::PS  $full=[IO.Path]::GetFullPath($path)
+::PS  $parent=[IO.Path]::GetDirectoryName($full)
+::PS  if([string]::Equals($parent,$bin,[StringComparison]::OrdinalIgnoreCase)){return 'game_bin'}
+::PS  if($full.StartsWith(($bin.TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){return 'game_bin_subdir'}
+::PS  if([string]::Equals($parent,$root,[StringComparison]::OrdinalIgnoreCase)){return 'game_root'}
+::PS  if($win -and $full.StartsWith(($win.TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){return 'windows_system'}
+::PS  return 'outside_game'
+::PS }
 ::PS function Collect-SteamRoute {
-::PS  $route=[ordered]@{state='not_observed';game_pid=$null;game_created_ft=$null;flags_state='not_observed'; flags=$null; modules_state='not_observed';modules=@();disk_candidates=@(); actual_device_owner_proven=$false}
+::PS  $route=[ordered]@{state='not_observed';game_pid=$null;game_created_ft=$null;flags_state='not_observed'; flags=$null; flags_evidence='windows_argv_tokens'; module_location_evidence='exact_parent_v2'; modules_state='not_observed';modules=@();disk_candidates=@(); actual_device_owner_proven=$false}
 ::PS  $info.steam_route=$route
 ::PS  $gameExe=Join-Path $root 'left4dead2.exe'
 ::PS  $knownPaths=@('d3d9.dll','dxvk_d3d9.dll','bin\d3d9.dll','bin\dxvk_d3d9.dll')
@@ -89,11 +129,8 @@ exit /b %LDGF_MANUAL_RC%
 ::PS   try{
 ::PS    $row=Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId='+$game.Id) -OperationTimeoutSec 5 -ErrorAction Stop
 ::PS    if($row -and $row.ExecutablePath -eq $gameExe -and $row.CommandLine){
-::PS     $flags=[ordered]@{}
-::PS     foreach($key in @('vulkan','insecure','windowed')){
-::PS      $flags[$key]=[Regex]::IsMatch($row.CommandLine,('(?i)(?:^|\s)"?-'+$key+'"?(?=\s|$)'))
-::PS     }
-::PS     $route.flags=$flags;$route.flags_state='observed'
+::PS     $route.flags=Get-RouteFlags $row.CommandLine
+::PS     $route.flags_state='observed'
 ::PS    }else{$route.flags_state='unavailable'}
 ::PS   }catch{$route.flags_state='query_error'}
 ::PS   try{
@@ -117,12 +154,9 @@ exit /b %LDGF_MANUAL_RC%
 ::PS     $name=$mod.ModuleName
 ::PS     if($name -notmatch '^(?i:(?:d3d9|dxvk_d3d9|d3d9vk_x86|d3d9vk_x64|reshade(?:32|64)?|left4neko|L4D2Bridge|LDBBridge)\.dll)$'){continue}
 ::PS     $path=$mod.FileName
-::PS     $location='outside_game'
-::PS     if($path.StartsWith(($bin.TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){$location='game_bin'}
-::PS     elseif([IO.Path]::GetDirectoryName($path) -eq $root){$location='game_root'}
-::PS     elseif($env:windir -and $path.StartsWith(($env:windir.TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){$location='windows_system'}
+::PS     $location=Get-RouteLocation $path $bin $root $env:windir
 ::PS     $digest=$null
-::PS     if($location -eq 'game_bin' -or $location -eq 'game_root'){$digest=Get-RouteDigest $path}
+::PS     if($location -in @('game_bin','game_bin_subdir','game_root')){$digest=Get-RouteDigest $path}
 ::PS     $mods+=@{name=$name;location=$location;backing_file_sha256=$digest}
 ::PS    }
 ::PS    $route.modules=$mods;$route.modules_state='observed'

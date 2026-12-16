@@ -63,6 +63,27 @@ def main(cmdfile):
                          +b'LDGF_F7_STATS last_complete\r\nPARTIAL END')
         run_check('host_not_found',large=True)
         flog.write_bytes(small)
+        # Exercise the exact helper used by the CMD, without loading arbitrary modules.
+        helpers=root/'helpers.ps1'
+        helper_lines=[line[5:] for line in cmd.read_text().splitlines() if line.startswith('::PS ')]
+        first=helper_lines.index('function Get-RouteFlags([string]$commandLine) {')
+        last=helper_lines.index('function Collect-SteamRoute {')
+        helper_test=r"""
+$f=Get-RouteFlags '"C:\Games Folder\left4dead2.exe" +name "Cloud -vulkan sample" "-WINDOWED"'
+if($f.vulkan -or $f.insecure -or !$f.windowed){throw 'quoted data mistaken for flag'}
+$f=Get-RouteFlags '"C:\Games Folder\left4dead2.exe" "-VULKAN" -insecure'
+if(!$f.vulkan -or !$f.insecure -or $f.windowed){throw 'standalone argv token missed'}
+$base='C:\Games Folder\L4D2'
+$bin=Join-Path $base 'bin'
+if((Get-RouteLocation "$bin\dxvk_d3d9.dll" $bin $base $env:windir) -ne 'game_bin'){throw 'direct bin'}
+if((Get-RouteLocation "$bin\legacy\dxvk_d3d9.dll" $bin $base $env:windir) -ne 'game_bin_subdir'){throw 'subdirectory'}
+if((Get-RouteLocation "$base\bin2\dxvk_d3d9.dll" $bin $base $env:windir) -ne 'outside_game'){throw 'prefix sibling'}
+if((Get-RouteLocation "$base\d3d9.dll" $bin $base $env:windir) -ne 'game_root'){throw 'game root'}
+"""
+        helpers.write_text("$ErrorActionPreference='Stop'\n"+'\n'.join(helper_lines[first:last])+helper_test,
+                           encoding='utf-8')
+        subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',
+                        '& ([ScriptBlock]::Create([IO.File]::ReadAllText($env:LDGF_HELPER_TEST)))'],check=True,timeout=25,env=dict(env,LDGF_HELPER_TEST=str(helpers)))
         src=root/'host.cs'
         src.write_text('''using System; using System.IO; using System.IO.MemoryMappedFiles;
 using System.Diagnostics; using System.Threading; using System.Runtime.InteropServices;
@@ -105,6 +126,8 @@ v.Write(32,1); v.Write(584,1); v.Write(0,1); File.WriteAllText(a[0],"ready"); Th
             route=run_check('host_not_found')['steam_route']
             assert route['state']=='game_identity_verified' and route['game_pid']==game_proc.pid,route
             assert route['flags_state']=='observed',route
+            assert route['flags_evidence']=='windows_argv_tokens'
+            assert route['module_location_evidence']=='exact_parent_v2'
             assert route['flags']=={'vulkan':True,'insecure':False,'windowed':True},route
             assert route['modules_state']=='observed',route
             assert any(m['name'].lower()=='d3d9.dll' and m['location']=='windows_system'
