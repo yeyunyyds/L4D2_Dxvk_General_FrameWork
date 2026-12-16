@@ -1,7 +1,7 @@
 name: C18 paired diagnostic bin
 on:
   push:
-    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt]
+    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch]
 permissions:
   contents: read
   actions: read
@@ -94,6 +94,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'assembly failed'}
       - name: Verify packaged CMD and companion failure receipt on Windows
         run: python -B tools/research/c18/test_start_win.py dist/LDGF-C18-bin.zip
+      - name: Verify paired diagnostic launch with controlled Windows endpoints
+        run: python -B tools/research/c18/test_positive_win.py dist/LDGF-C18-bin.zip
       - uses: actions/upload-artifact@v4
         with:
           name: LDGF-C18-bin
