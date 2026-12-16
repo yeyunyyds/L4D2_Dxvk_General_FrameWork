@@ -258,8 +258,13 @@ def run(a):
         result=observe_once(root,nonce,meta['expected'],game_identity,disk,start,end)
         polls+=1
         retain_verified(retained,result,polls)
-        if result['linked'] and result['first'] and result['counts'] and result['window']:
-            end='observed';break
+        first=result['first']
+        if result['linked'] and first and result['counts'] and result['window']:
+            # A successful Type8 return is not proof its matching Host receipt
+            # has reached the readable log. Keep polling within the same bound.
+            submitted=first['stage']=='type8_submit' and first['hr']=='00000000'
+            if not submitted or result['host_received'] is True:
+                end='observed';break
         if time.monotonic()>=deadline:
             break
         time.sleep(1)
