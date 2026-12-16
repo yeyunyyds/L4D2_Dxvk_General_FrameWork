@@ -1,7 +1,7 @@
 name: C18 manual collection
 on:
   push:
-    branches: [research/ldgf-c18-manual-collect]
+    branches: [research/ldgf-c18-manual-collect, research/ldgf-c18-steam-route-observer]
 permissions:
   contents: read
 jobs:

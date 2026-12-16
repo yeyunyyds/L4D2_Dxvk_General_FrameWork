@@ -42,11 +42,20 @@ def main(cmdfile):
                     assert report['capture_sha256']==hashlib.sha256(data).hexdigest()
                 else:
                     assert 'C16-Manual.bin' not in z.namelist() and report['rows']==0
-        run_check('host_not_found')
+                assert b'PRIVATE-ARG-SENTINEL' not in z.read('manual-status.json')
+                return report
+        assert run_check('host_not_found')['steam_route']['state']=='game_not_found'
         src=root/'host.cs'
         src.write_text('''using System; using System.IO; using System.IO.MemoryMappedFiles;
-using System.Diagnostics; using System.Threading;
-class Host { static void Main(string[] a) {
+using System.Diagnostics; using System.Threading; using System.Runtime.InteropServices;
+class Host { 
+[DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
+static extern IntPtr LoadLibrary(string name);
+static void Main(string[] a) {
+if (a.Length>1) {
+ if (LoadLibrary(Path.Combine(Environment.SystemDirectory,"d3d9.dll"))==IntPtr.Zero) Environment.Exit(9);
+ File.WriteAllText(a[0],"ready"); Thread.Sleep(35000); return;
+}
 using(var m=MemoryMappedFile.CreateNew(@"Local\\LDGF-C16-"+Process.GetCurrentProcess().Id,1136))
 using(var v=m.CreateViewAccessor()) {
 v.Write(32,1); v.Write(584,1); v.Write(0,1); File.WriteAllText(a[0],"ready"); Thread.Sleep(35000);
@@ -65,5 +74,27 @@ v.Write(32,1); v.Write(584,1); v.Write(0,1); File.WriteAllText(a[0],"ready"); Th
             if p.poll() is None:
                 p.terminate()
             p.wait(timeout=8)
-        print('PASS exact CMD: logs-only without Host; two-row read-only live mailbox export with matched PID')
+        game=root/'left4dead2.exe'
+        subprocess.run([str(csc),'/nologo','/target:exe','/platform:x86','/out:'+str(game),str(src)],check=True)
+        game_ready=root/'game-ready'
+        args=[str(game),str(game_ready),'-vulkan','-windowed','PRIVATE-ARG-SENTINEL']
+        game_proc=subprocess.Popen(args,cwd=root)
+        try:
+            end=time.monotonic()+10
+            while not game_ready.exists() and time.monotonic()<end:
+                time.sleep(.1)
+            assert game_ready.exists(),game_proc.poll()
+            route=run_check('host_not_found')['steam_route']
+            assert route['state']=='game_identity_verified' and route['game_pid']==game_proc.pid,route
+            assert route['flags_state']=='observed',route
+            assert route['flags']=={'vulkan':True,'insecure':False,'windowed':True},route
+            assert route['modules_state']=='observed',route
+            assert any(m['name'].lower()=='d3d9.dll' and m['location']=='windows_system'
+                       for m in route['modules']),route
+            assert not route['actual_device_owner_proven']
+        finally:
+            if game_proc.poll() is None:
+                game_proc.terminate()
+            game_proc.wait(timeout=8)
+        print('PASS native CMD: logs-only, two-row mailbox, x86 game flags and read-only module inventory')
 if __name__=='__main__': main(Path(sys.argv[1]).resolve())

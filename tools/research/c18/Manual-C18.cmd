@@ -36,6 +36,69 @@ exit /b %LDGF_MANUAL_RC%
 ::PS   }finally{$from.Dispose()}
 ::PS  }catch{$info.inputs[$name]='unreadable_or_changed'}
 ::PS }
+::PS function Collect-SteamRoute {
+::PS  $route=[ordered]@{state='not_observed';game_pid=$null;game_created_ft=$null;flags_state='not_observed'; flags=$null; modules_state='not_observed';modules=@();disk_candidates=@(); actual_device_owner_proven=$false}
+::PS  $info.steam_route=$route
+::PS  $gameExe=Join-Path $root 'left4dead2.exe'
+::PS  $knownPaths=@('d3d9.dll','dxvk_d3d9.dll','bin\d3d9.dll','bin\dxvk_d3d9.dll')
+::PS  foreach($rel in $knownPaths){
+::PS   $path=Join-Path $root $rel
+::PS   if(Test-Path -LiteralPath $path -PathType Leaf){
+::PS    $route.disk_candidates+=@{relative=$rel;on_disk_sha256=(Get-RouteDigest $path)}
+::PS   }
+::PS  }
+::PS  try{
+::PS   $games=@(Get-Process -Name left4dead2 -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $gameExe})
+::PS   if($games.Count -eq 0){$route.state='game_not_found';return}
+::PS   if($games.Count -ne 1){$route.state='ambiguous_game';return}
+::PS   $game=$games[0]
+::PS   $stamp=$game.StartTime.ToUniversalTime().ToFileTimeUtc()
+::PS   $route.game_pid=$game.Id;$route.game_created_ft=[string]$stamp
+::PS   try{
+::PS    $row=Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId='+$game.Id) -OperationTimeoutSec 5 -ErrorAction Stop
+::PS    if($row -and $row.ExecutablePath -eq $gameExe -and $row.CommandLine){
+::PS     $flags=[ordered]@{}
+::PS     foreach($key in @('vulkan','insecure','windowed')){
+::PS      $flags[$key]=[Regex]::IsMatch($row.CommandLine,('(?i)(?:^|\s)"?-'+$key+'"?(?=\s|$)'))
+::PS     }
+::PS     $route.flags=$flags;$route.flags_state='observed'
+::PS    }else{$route.flags_state='unavailable'}
+::PS   }catch{$route.flags_state='query_error'}
+::PS   try{
+::PS    $mods=@()
+::PS    foreach($mod in $game.Modules){
+::PS     $name=$mod.ModuleName
+::PS     if($name -notmatch '^(?i:(?:d3d9|dxvk_d3d9|d3d9vk_x86|d3d9vk_x64|reshade(?:32|64)?|left4neko|L4D2Bridge|LDBBridge)\.dll)$'){continue}
+::PS     $path=$mod.FileName
+::PS     $location='outside_game'
+::PS     if($path.StartsWith(($bin.TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){$location='game_bin'}
+::PS     elseif([IO.Path]::GetDirectoryName($path) -eq $root){$location='game_root'}
+::PS     elseif($env:windir -and $path.StartsWith(($env:windir.TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){$location='windows_system'}
+::PS     $digest=$null
+::PS     if($location -eq 'game_bin' -or $location -eq 'game_root'){$digest=Get-RouteDigest $path}
+::PS     $mods+=@{name=$name;location=$location;backing_file_sha256=$digest}
+::PS    }
+::PS    $route.modules=$mods;$route.modules_state='observed'
+::PS   }catch{$route.modules_state='query_error'}
+::PS   $same=Get-Process -Id $game.Id -ErrorAction SilentlyContinue
+::PS   if(!$same -or $same.Path -ne $gameExe -or $same.StartTime.ToUniversalTime().ToFileTimeUtc() -ne $stamp){throw 'game identity changed'}
+::PS   $route.state='game_identity_verified'
+::PS  }catch{
+::PS   $route.state='identity_unverified';$route.flags=$null;$route.modules=@()
+::PS   $route.flags_state='unverified';$route.modules_state='unverified'
+::PS  }
+::PS }
+::PS function Get-RouteDigest($path){
+::PS  try{
+::PS   $share=[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+::PS   $file=[IO.File]::Open($path,[IO.FileMode]::Open,[IO.FileAccess]::Read,$share)
+::PS   try{
+::PS    if($file.Length -gt 33554432){return $null}
+::PS    $hash=[Security.Cryptography.SHA256]::Create()
+::PS    try{return [BitConverter]::ToString($hash.ComputeHash($file)).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
+::PS   }finally{$file.Dispose()}
+::PS  }catch{return $null}
+::PS }
 ::PS function Read-HostPage {
 ::PS  $exe=Join-Path $bin '.l4d2bridge\L4D2Bridge64.exe'
 ::PS  $matches=@(Get-Process -Name L4D2Bridge64 -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe})
@@ -81,6 +144,7 @@ exit /b %LDGF_MANUAL_RC%
 ::PS  $info.sample=if($info.rows -eq 2){'two_rows'}else{'one_row'}
 ::PS }
 ::PS try {
+::PS  Collect-SteamRoute
 ::PS  try{Read-HostPage}catch{$info.sample='mailbox_read_error';$info.rows=0;$info.mailbox_error=$_.Exception.GetType().Name+': '+$_.Exception.Message;$info.mailbox_error_line=$_.InvocationInfo.ScriptLineNumber}
 ::PS  Save-Fallback (Join-Path $bin '.l4d2bridge\HostPlugins\LDGFHost.log') 'LDGFHost.log' 2097152
 ::PS  Save-Fallback (Join-Path $bin 'neko\plugins\LDGFF7Stage.log') 'LDGFF7Stage.log' 2097152
