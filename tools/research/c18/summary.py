@@ -87,15 +87,18 @@ def summarize(nonce, logs, expected, identities, disk, end, source):
             created_ft=created or None,instance_verified=match,module_sha256=digest,
             build_match=bool(match and digest and expected.get(MODULE[role])==digest),
             effective={tag:effective(tag) for tag in CONFIG[role]})
-    linked=all(e['instance_verified'] for e in endpoints.values())
+    # The disk manifest alone cannot identify the binaries already loaded.
+    linked=all(e['build_match'] for e in endpoints.values())
+    wrong_build=any(e['instance_verified'] and not e['build_match']
+                    for e in endpoints.values())
     result=dict(version='c18-v1',source=source,launch=nonce,end=end,disk=disk,
         endpoints=endpoints,linked=linked,requested={'continuous':1,'prehud':1},
         first=None,first_failure=None,counts=None,host_received=None,window=None,
-        pixels='unexamined',state='unassociated')
+        pixels='unexamined',state='loaded_build_unverified' if wrong_build else 'unassociated')
     # The producer can be independently authenticated even when the Host
     # extension never starts. Preserve local evidence without pairing logs.
     if not linked:
-        if endpoints.get('f7',{}).get('instance_verified'):
+        if endpoints['f7']['build_match']:
             result['producer_only']=producer_observation(nonce,logs['f7'])
         return result
     local=producer_observation(nonce,logs['f7'])
