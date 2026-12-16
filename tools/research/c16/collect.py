@@ -22,11 +22,58 @@ HOSTLOG = 'bin/.l4d2bridge/HostPlugins/LDGFHost.log'
 LIMIT = 4 * 1024 * 1024
 
 
+def _windows_log_api():
+    from ctypes import WinDLL
+    from ctypes import wintypes as w
+    k=WinDLL('kernel32',use_last_error=True)
+    k.CreateFileW.argtypes=[w.LPCWSTR,w.DWORD,w.DWORD,w.LPVOID,w.DWORD,w.DWORD,w.HANDLE]
+    k.CreateFileW.restype=w.HANDLE
+    k.GetFileType.argtypes=[w.HANDLE]
+    k.GetFileType.restype=w.DWORD
+    k.CloseHandle.argtypes=[w.HANDLE]
+    k.CloseHandle.restype=w.BOOL
+    return k
+
+
+def _open_shared_log(path):
+    import ctypes as c
+    import msvcrt
+    k=_windows_log_api()
+    # Let the writer keep its read/write/delete sharing. This does not bypass
+    # its access rules. The same handle is used for timestamp and bytes.
+    handle=k.CreateFileW(str(path),0x80000000,7,None,3,0x80,None)
+    if handle==c.c_void_p(-1).value:
+        raise c.WinError(c.get_last_error())
+    try:
+        if k.GetFileType(handle)!=1:
+            return None
+        fd=msvcrt.open_osfhandle(handle,os.O_RDONLY|os.O_BINARY)
+        handle=None
+        try:
+            return os.fdopen(fd,'rb')
+        except BaseException:
+            os.close(fd)
+            raise
+    finally:
+        if handle is not None:
+            k.CloseHandle(handle)
+
+
 def fresh(path, started_ns):
-    if not path.is_file() or path.stat().st_mtime_ns < started_ns:
+    if not path.is_file():
         return b''
-    with path.open('rb') as f:
-        return f.read(LIMIT)
+    try:
+        f=_open_shared_log(path) if os.name=='nt' else path.open('rb')
+        if f is None:
+            return b''
+        with f:
+            if os.fstat(f.fileno()).st_mtime_ns < started_ns:
+                return b''
+            return f.read(LIMIT)
+    except OSError as err:
+        if isinstance(err,FileNotFoundError) or getattr(err,'winerror',None) in (2,3):
+            return b''
+        raise
 
 
 def matching_pid(rows, expected, started_ms):
