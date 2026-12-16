@@ -151,6 +151,26 @@ def observe_once(root, nonce, expected, game_identity, disk, start, end):
 
 
 
+def comparable_receipt(value):
+    # A truncated receipt is missing evidence, not a contradictory outcome.
+    if not isinstance(value, dict) or not all(k in value for k in
+            ('stage','returned','hr','epoch','serial')):
+        return None
+    stage, returned, hr = value['stage'], value['returned'], value['hr']
+    if stage not in ('query_interface','query_no_stream','activate','type8_submit','exception'):
+        return None
+    if returned == '1':
+        if not isinstance(hr,str) or not re.fullmatch('[0-9a-fA-F]{8}',hr):
+            return None
+        hr=hr.lower()
+    elif returned != '0' or hr is not None:
+        return None
+    epoch, serial = uint(value['epoch'],32), uint(value['serial'])
+    if not epoch or not serial:
+        return None
+    return dict(stage=stage,returned=returned,hr=hr,epoch=epoch,serial=serial)
+
+
 def retain_verified(retained, observation, poll):
     """Bounded historical receipts. Do not change the latest poll's association."""
     endpoints=observation.get('endpoints',{})
@@ -188,11 +208,12 @@ def retain_verified(retained, observation, poll):
             if not old or old.get('launch')!=snapshot['launch'] or old['f7_instance']!=instance:
                 continue
             for field in ('first','first_failure'):
-                before=old.get(field) or {}
-                after=snapshot[field] or {}
-                differing=[key for key in ('stage','returned','hr','epoch','serial')
-                           if before.get(key) is not None and after.get(key) is not None
-                           and before[key]!=after[key]]
+                before=old.get(field)
+                after=snapshot[field]
+                lhs, rhs = comparable_receipt(before), comparable_receipt(after)
+                if lhs is None or rhs is None:
+                    continue
+                differing=[key for key in lhs if lhs[key]!=rhs[key]]
                 if differing:
                     retained['conflicting_'+field]=True
                     # Keep one witness per kind even if the strongest scope changes later.
