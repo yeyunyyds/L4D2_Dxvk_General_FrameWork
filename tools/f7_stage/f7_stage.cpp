@@ -18,6 +18,7 @@
 #include "../../integration/host_extension/f7_stage_witness.h"
 #include "../../integration/host_extension/f7_camera_witness.h"
 #include "f7_camera_claim.h"
+#include "c18_receipt_wake.h"
 #include "../../integration/host_extension/f7_prehud_witness.h"
 #include "f7_alpha_blend_audit.h"
 
@@ -45,28 +46,20 @@ std::atomic<std::uint64_t> g_preHudSent{0},g_preHudFailed{0};
 std::atomic<bool> g_alphaAuditWanted{false};
 ldgf_c03_blend_audit::Probe g_alphaAudit{}; // only render owner thread
 std::uint64_t g_alphaAuditSamples=0,g_alphaAuditEligible=0;
-struct C18Send {
- std::atomic<int> state{0};
- const char* stage=nullptr;HRESULT hr=S_OK;bool returned=false;
- uint32_t epoch=0;uint64_t serial=0;
- void record(const char* where,HRESULT result,bool known,uint32_t e,uint64_t n){
-  if(!ldgf_c18::launch[0])return;
-  int empty=0;if(!state.compare_exchange_strong(empty,1))return;
-  stage=where;hr=result;returned=known;epoch=e;serial=n;state.store(2);
- }
- void emit(const char* kind){
-  if(state.load()!=2)return;
-  std::fprintf(g_log,"LDGF_C18_SEND launch=%s kind=%s stage=%s returned=%u hr=%08lx epoch=%u serial=%llu attempted=%llu sent=%llu failed=%llu\n",
-    ldgf_c18::launch,kind,stage,unsigned(returned),static_cast<unsigned long>(hr),epoch,
-    static_cast<unsigned long long>(serial),static_cast<unsigned long long>(g_attempted.load()),
-    static_cast<unsigned long long>(g_sent.load()),static_cast<unsigned long long>(g_failed.load()));
-  std::fflush(g_log);state.store(3);
- }
-};
-C18Send c18First,c18Failure;
+ldgf_c18_receipt::Slot c18First,c18Failure;
+ldgf_c18_receipt::Wake c18Wake;
 void c18Result(const char* where,HRESULT hr,bool known,uint32_t epoch,uint64_t serial,bool ok){
- c18First.record(where,hr,known,epoch,serial);
- if(!ok)c18Failure.record(where,hr,known,epoch,serial);
+ if(!ldgf_c18::launch[0])return;
+ ldgf_c18_receipt::stage(c18First,c18Failure,c18Wake,{where,hr,known,epoch,serial},ok);
+}
+void c18Emit(ldgf_c18_receipt::Slot& slot,const char* kind){
+ const auto* record=slot.pending();
+ if(!record)return;
+ std::fprintf(g_log,"LDGF_C18_SEND launch=%s kind=%s stage=%s returned=%u hr=%08lx epoch=%u serial=%llu attempted=%llu sent=%llu failed=%llu\n",
+   ldgf_c18::launch,kind,record->stage,unsigned(record->returned),static_cast<unsigned long>(record->hr),
+   record->epoch,static_cast<unsigned long long>(record->serial),static_cast<unsigned long long>(g_attempted.load()),
+   static_cast<unsigned long long>(g_sent.load()),static_cast<unsigned long long>(g_failed.load()));
+ std::fflush(g_log);slot.emitted();
 }
 int hex(char c){return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;}
 bool shaModule(HMODULE module,const char* expectedHash) noexcept {
@@ -235,6 +228,7 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
        g_reportCap.load(std::memory_order_relaxed)))return;
  g_calls.fetch_add(1,std::memory_order_relaxed);
  uint32_t attemptEpoch=0;uint64_t attemptSerial=0;
+ bool wireAccounted=false;
  try {
   auto* d=g_device.load(std::memory_order_acquire);
   const uint32_t epoch=g_epoch.load(std::memory_order_acquire);
@@ -281,8 +275,9 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   const auto hr=d->QueryInterface(ldb_extension::StreamGuid,
                                  reinterpret_cast<void**>(&stream));
   if(FAILED(hr)||!stream) {
+   g_failed.fetch_add(1,std::memory_order_relaxed);
    c18Result(FAILED(hr)?"query_interface":"query_no_stream",hr,true,epoch,serial,false);
-   g_failed.fetch_add(1,std::memory_order_relaxed);return;
+   return;
   }
   const auto active=stream->Activate(ldb_extension::Version);
   // Emit camera candidate before Type 8, on the exact same producer
@@ -297,17 +292,22 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   const auto result=active==S_OK?
       stream->Submit(ldgf_bridge::Channel,ldgf_bridge::F7StageType,
                      &msg,static_cast<uint32_t>(sizeof(msg))):E_FAIL;
+  // Publish counters before waking the reader of this known wire result.
+  if(result==S_OK)g_sent.fetch_add(1,std::memory_order_relaxed);
+  else g_failed.fetch_add(1,std::memory_order_relaxed);
+  wireAccounted=true;
   c18Result(active==S_OK?"type8_submit":"activate",active==S_OK?result:active,true,epoch,serial,result==S_OK);
   stream->Release();
   if(result==S_OK){
-   g_sent.fetch_add(1,std::memory_order_relaxed);
    // Only a successfully transported Type8 stage may authorize Type10.
    g_lastStagedEpoch.store(epoch,std::memory_order_release);
    g_lastStagedSerial.store(serial,std::memory_order_release);
-  }else g_failed.fetch_add(1,std::memory_order_relaxed);
+  }
  }catch(...) {
-  if(attemptSerial)c18Result("exception",S_OK,false,attemptEpoch,attemptSerial,false);
-  g_failed.fetch_add(1,std::memory_order_relaxed);
+  if(!wireAccounted){
+   g_failed.fetch_add(1,std::memory_order_relaxed);
+   if(attemptSerial)c18Result("exception",S_OK,false,attemptEpoch,attemptSerial,false);
+  }
  }
 }
 namespace {
@@ -582,7 +582,10 @@ DWORD WINAPI worker(void*) {
  }
  status=MH_CreateHook(target,reinterpret_cast<void*>(&LDGFAfterSceneThunk),
                       &g_f7_trampoline);
- if(status==MH_OK)status=MH_EnableHook(target);
+ if(status==MH_OK){
+  if(ldgf_c18::launch[0])c18Wake.initialize();
+  status=MH_EnableHook(target);
+ }
  if(status!=MH_OK||!g_f7_trampoline) {
   std::fprintf(g_log,"LDGF_F7_INTERNAL_REFUSED reason=postcall_hook status=%d\n",int(status));
   MH_RemoveHook(target);MH_Uninitialize();
@@ -599,8 +602,11 @@ DWORD WINAPI worker(void*) {
  // Continuous mode keeps one sleeping diagnostic worker until process
  // exit. No growing RAM ledger, source cap, or six-minute logging expiry.
  for(uint64_t n=0;g_hooked.load(std::memory_order_acquire);++n){
-  Sleep(5000);
-  c18First.emit("first");c18Failure.emit("first_failure");
+  const auto tick=GetTickCount64()+5000;
+  while(c18Wake.waitUntil(tick)){
+   c18Emit(c18First,"first");c18Emit(c18Failure,"first_failure");
+  }
+  c18Emit(c18First,"first");c18Emit(c18Failure,"first_failure");
   if(g_preHudWanted.load(std::memory_order_acquire)&&
      !preHudInstallAttempted){
    auto* d=g_device.load(std::memory_order_acquire);

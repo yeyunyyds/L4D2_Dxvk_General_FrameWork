@@ -18,3 +18,8 @@ set_target_properties(LDGFF7Stage PROPERTIES OUTPUT_NAME LDGFF7Stage)
 if(MSVC)
  target_compile_options(LDGFF7Stage PRIVATE /W4 /permissive-)
 endif()
+
+# Offline native test of the same receipt staging and Win32 event code.
+add_executable(C18ReceiptWakeTest EXCLUDE_FROM_ALL c18_receipt_wake_test.cpp)
+target_compile_features(C18ReceiptWakeTest PRIVATE cxx_std_17)
+target_compile_definitions(C18ReceiptWakeTest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
