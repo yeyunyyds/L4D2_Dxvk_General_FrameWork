@@ -21,10 +21,17 @@ def assemble(base, f7, host, collector, build, out):
     original="Start-Process '.\\left4dead2.exe' -WorkingDirectory (Get-Location).Path;"
     if cmd.count(original)!=1:raise ValueError('unexpected launcher version')
     start=("$env:LDGF_C18_LAUNCH=[Guid]::NewGuid().ToString('N'); "
-           "$start=[DateTime]::UtcNow.ToFileTimeUtc(); $app="+original[:-1]+" -PassThru; "
+           "$start=[DateTime]::UtcNow.ToFileTimeUtc(); $pidHint=0; $ft=0; "
+           "$launchStatus='start_failed'; "
+           "try { $app="+original[:-1]+" -PassThru -ErrorAction Stop; "
+           "$pidHint=$app.Id; $launchStatus='identity_unavailable'; "
            "$ft=$app.StartTime.ToUniversalTime().ToFileTimeUtc(); "
+           "if($pidHint -gt 0 -and $ft -ge $start){$launchStatus='started'} "
+           "} catch { Write-Host ('C18 launcher: '+$launchStatus) }; "
            "Start-Process '.\\bin\\LDGF-C18\\C18Summary.exe' -WorkingDirectory (Get-Location).Path "
-           "-ArgumentList @('--game-pid',$app.Id,'--game-ft',$ft,'--start-ft',$start);")
+           "-ArgumentList @('--game-pid',$pidHint,'--game-ft',$ft,'--start-ft',$start,"
+           "'--launcher-status',$launchStatus) -ErrorAction Stop; "
+           "if($launchStatus -ne 'started'){Write-Host 'C18: no verified game start; see bin C18 JSON.'; exit 2};")
     files['bin/Start-C16.cmd']=cmd.replace(original,start).encode('ascii')
     files[MODULE['f7']]=Path(f7).read_bytes()
     files[MODULE['host']]=Path(host).read_bytes()

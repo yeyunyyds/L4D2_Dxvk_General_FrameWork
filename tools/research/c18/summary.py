@@ -238,6 +238,14 @@ def retain_verified(retained, observation, poll):
 def run(a):
     root=Path.cwd()
     nonce=os.environ['LDGF_C18_LAUNCH']
+    launcher_status=getattr(a,'launcher_status','started')
+    if launcher_status!='started' or a.game_pid<=0 or a.game_ft<a.start_ft:
+        # Never fall back to a similarly named live process or stale log.
+        reason=launcher_status if launcher_status!='started' else 'identity_unavailable'
+        return dict(version='c18-v1',launch=nonce,source='runtime',
+                    state='game_start_unverified',launcher_status=reason,linked=False,
+                    first=None,first_failure=None,host_received=None,window=None,
+                    pixels='unexamined',observations=0)
     meta=json.loads((root/'bin/LDGF-C18/build.json').read_text(encoding='utf-8-sig'))
     disk=check_expected(root,meta['expected'])
     start=(int(a.start_ft)-116444736000000000)*100
@@ -267,6 +275,7 @@ def run(a):
 if __name__=='__main__':
     p=argparse.ArgumentParser()
     for name in ('game-pid','game-ft','start-ft'):p.add_argument('--'+name,type=int,required=True)
+    p.add_argument('--launcher-status',choices=('started','start_failed','identity_unavailable'),default='started')
     args=p.parse_args()
     try: result=run(args)
     except Exception as exc:

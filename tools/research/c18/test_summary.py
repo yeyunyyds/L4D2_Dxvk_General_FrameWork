@@ -158,8 +158,8 @@ def test_retained_across_polls():
 
     # End-to-end bounded run: two observations, final probe/read failure.
     # Final state must remain unassociated, historical evidence separate.
-    launch_args=SimpleNamespace(game_pid=11,game_ft=1234,
-                                 start_ft=116444736000000000+1234)
+    launch_args=SimpleNamespace(game_pid=11,game_ft=116444736000000100,
+                                 start_ft=116444736000000000)
     meta={'build':'synthetic','expected':expected}
     with patch.dict(module.os.environ,{'LDGF_C18_LAUNCH':nonce}), \
          patch.object(module.Path,'read_text',return_value=json.dumps(meta)), \
