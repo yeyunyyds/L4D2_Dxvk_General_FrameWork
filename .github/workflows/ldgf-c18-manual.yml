@@ -1,0 +1,14 @@
+name: C18 manual collection
+on:
+  push:
+    branches: [research/ldgf-c18-manual-collect]
+permissions:
+  contents: read
+jobs:
+  manual:
+    runs-on: windows-2022
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact CMD with absent and live Host
+        run: python -B tools/research/c18/test_manual_c18.py tools/research/c18/Manual-C18.cmd
