@@ -37,48 +37,62 @@ exit /b %LDGF_MANUAL_RC%
 ::PS  }catch{$info.inputs[$name]='unreadable_or_changed'}
 ::PS }
 ::PS function Read-HostPage {
-::PS  $exe=Join-Path $bin '.l4d2bridge\L4D2Bridge64.exe'
-::PS  $matches=@(Get-Process -Name L4D2Bridge64 -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe})
-::PS  if($matches.Count -ne 1){$info.sample=if($matches.Count -eq 0){'host_not_found'}else{'host_ambiguous'};return}
-::PS  $hostProcess=$matches[0]
-::PS  $info.host_pid=$hostProcess.Id
-::PS  $info.host_created_ft=[string]$hostProcess.StartTime.ToUniversalTime().ToFileTimeUtc()
-::PS  $info.sample='mailbox_not_available'
-::PS  $best=$null
-::PS  for($i=0;$i -lt 12;$i++){
-::PS   $map=$null
-::PS   try{$map=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting(('Local\LDGF-C16-'+$hostProcess.Id),[IO.MemoryMappedFiles.MemoryMappedFileRights]::Read)}catch{}
-::PS   if($map){
-::PS    try{
-::PS     $view=$map.CreateViewAccessor(0,1136,[IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+::PS  $exe=[IO.Path]::GetFullPath((Join-Path $bin '.l4d2bridge\L4D2Bridge64.exe'))
+::PS  $all=@(Get-CimInstance Win32_Process -Filter "Name='L4D2Bridge64.exe'" -ErrorAction Stop | ForEach-Object {
+::PS   [pscustomobject]@{Id=[int]$_.ProcessId;Path=[string]$_.ExecutablePath;Created=[string]([DateTimeOffset]$_.CreationDate).ToFileTime()}
+::PS  })
+::PS  $exact=@($all | Where-Object {$_.Path -and [IO.Path]::GetFullPath($_.Path) -ieq $exe})
+::PS  $unpaired=$false
+::PS  if($exact.Count -gt 1){$info.sample='host_ambiguous';$info.host_candidates=$exact.Count;return}
+::PS  if($exact.Count -eq 1){$candidates=$exact}
+::PS  elseif($all.Count -eq 0){$info.sample='host_not_found';$info.host_candidates=0;return}
+::PS  else{$candidates=$all;$unpaired=$true;$info.host_path_matches=0;$info.host_candidates=$all.Count}
+::PS  $pages=@()
+::PS  foreach($candidate in $candidates){
+::PS   $best=$null;$rows=0
+::PS   for($i=0;$i -lt 12;$i++){
+::PS    $map=$null
+::PS    try{$map=[IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting(('Local\LDGF-C16-'+$candidate.Id),[IO.MemoryMappedFiles.MemoryMappedFileRights]::Read)}catch{}
+::PS    if($map){
 ::PS     try{
-::PS      if(!$best){$info.sample='mailbox_present_no_rows'}
-::PS      if($view.ReadInt32(0) -eq 1){
-::PS       $buf=New-Object byte[] 1136
-::PS       $null=$view.ReadArray(0,$buf,0,32)
-::PS       $n=0
-::PS       foreach($offset in 32,584){
-::PS        if($view.ReadInt32($offset) -eq 1){$null=$view.ReadArray($offset,$buf,$offset,552);$n++}
+::PS      $view=$map.CreateViewAccessor(0,1136,[IO.MemoryMappedFiles.MemoryMappedFileAccess]::Read)
+::PS      try{
+::PS       if(!$best){$info.sample='mailbox_present_no_rows'}
+::PS       if($view.ReadInt32(0) -eq 1){
+::PS        $buf=New-Object byte[] 1136
+::PS        $null=$view.ReadArray(0,$buf,0,32)
+::PS        $n=0
+::PS        foreach($offset in 32,584){if($view.ReadInt32($offset) -eq 1){$null=$view.ReadArray($offset,$buf,$offset,552);$n++}}
+::PS        if($n -gt $rows){$best=$buf;$rows=$n}
 ::PS       }
-::PS       if($n -gt $info.rows){$best=$buf;$info.rows=$n}
-::PS      }
-::PS     }finally{$view.Dispose()}
-::PS    }finally{$map.Dispose()}
+::PS      }finally{$view.Dispose()}
+::PS     }finally{$map.Dispose()}
+::PS    }
+::PS    if($rows -eq 2){break}
+::PS    Start-Sleep -Milliseconds 250
 ::PS   }
-::PS   if($info.rows -eq 2){break}
-::PS   Start-Sleep -Milliseconds 250
+::PS   if($best){$pages+=,[pscustomobject]@{candidate=$candidate;bytes=$best;rows=$rows}}
 ::PS  }
-::PS  if(!$best){return}
-::PS  $live=Get-Process -Id $hostProcess.Id -ErrorAction SilentlyContinue
-::PS  if(!$live -or $live.Path -ne $exe -or [string]$live.StartTime.ToUniversalTime().ToFileTimeUtc() -ne $info.host_created_ft){
+::PS  if($pages.Count -eq 0){if($unpaired){$info.sample='host_path_mismatch_no_mailbox'}elseif($info.sample -eq 'not_attempted'){$info.sample='mailbox_not_available'};return}
+::PS  if($pages.Count -ne 1){$info.sample='host_ambiguous_mailboxes';$info.host_candidates_with_mailbox=$pages.Count;return}
+::PS  $item=$pages[0];$candidate=$item.candidate;$best=[byte[]]$item.bytes
+::PS  $live=Get-CimInstance Win32_Process -Filter "ProcessId=$($candidate.Id)" -ErrorAction SilentlyContinue
+::PS  if(!$live -or [string]$live.ExecutablePath -ne $candidate.Path -or [string]([DateTimeOffset]$live.CreationDate).ToFileTime() -ne $candidate.Created){
 ::PS   $info.sample='host_identity_changed';$info.rows=0;return
 ::PS  }
-::PS  $raw=Join-Path $stage 'C16-Manual.bin'
+::PS  $info.host_pid=$candidate.Id
+::PS  $info.host_created_ft=[string]$candidate.Created
+::PS  $info.host_path_matches_expected=(!$unpaired)
+::PS  $info.rows=$item.rows
+::PS  $info.unpaired_capture=[bool]$unpaired
+::PS  $rawName=if($unpaired){'C16-Unpaired-'+$candidate.Id+'.bin'}else{'C16-Manual.bin'}
+::PS  $raw=Join-Path $stage $rawName
 ::PS  $hasher=[Security.Cryptography.SHA256]::Create()
-::PS  try{$digest=[BitConverter]::ToString($hasher.ComputeHash([byte[]]$best)).Replace('-','').ToLowerInvariant()}finally{$hasher.Dispose()}
+::PS  try{$digest=[BitConverter]::ToString($hasher.ComputeHash($best)).Replace('-','').ToLowerInvariant()}finally{$hasher.Dispose()}
 ::PS  [IO.File]::WriteAllBytes($raw,$best)
 ::PS  $info.capture_sha256=$digest
-::PS  $info.sample=if($info.rows -eq 2){'two_rows'}else{'one_row'}
+::PS  if($unpaired){$info.sample=if($item.rows -eq 2){'unpaired_path_mismatch_two_rows'}else{'unpaired_path_mismatch_one_row'}}
+::PS  else{$info.sample=if($item.rows -eq 2){'two_rows'}else{'one_row'}}
 ::PS }
 ::PS try {
 ::PS  try{Read-HostPage}catch{$info.sample='mailbox_read_error';$info.rows=0;$info.mailbox_error=$_.Exception.GetType().Name+': '+$_.Exception.Message;$info.mailbox_error_line=$_.InvocationInfo.ScriptLineNumber}
