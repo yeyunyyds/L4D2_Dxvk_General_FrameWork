@@ -117,7 +117,10 @@ def summarize(nonce, logs, expected, identities, disk, end, source):
             build_match=bool(match and digest and expected.get(MODULE[role])==digest),
             effective={tag:effective(tag) for tag in CONFIG[role]})
     # The disk manifest alone cannot identify the binaries already loaded.
-    linked=all(e['build_match'] for e in endpoints.values())
+    scoped={role:[row.get('launch_scope','shared_env') for row in fields(logs.get(role,b''),'LDGF_C18_START')]
+            for role in MODULE}
+    linked=all(e['build_match'] for e in endpoints.values()) and all(
+        tags==['shared_env'] for tags in scoped.values())
     wrong_build=any(e['instance_verified'] and not e['build_match']
                     for e in endpoints.values())
     result=dict(version='c18-v1',source=source,launch=nonce,end=end,disk=disk,

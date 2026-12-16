@@ -55,6 +55,10 @@ def classify(status, manifest, log):
     launch=start.get('launch','')
     if not re.fullmatch('[0-9a-f]{32}',launch) or start.get('module_sha256')!=expected[MODULE['f7']]:
         return result
+    scope=start.get('launch_scope','shared_env')
+    if scope not in ('shared_env','steam_f7_only'):
+        return result
+    result['launch_scope']=scope
     result['current_f7_verified']=True
     obs=producer_observation(launch,log)
     result['first']=obs['first']
