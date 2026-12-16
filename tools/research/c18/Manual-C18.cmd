@@ -65,8 +65,23 @@ exit /b %LDGF_MANUAL_RC%
 ::PS    }else{$route.flags_state='unavailable'}
 ::PS   }catch{$route.flags_state='query_error'}
 ::PS   try{
+::PS    # Use a 32-bit observer for the 32-bit game. The x64 .NET module view
+::PS    # can enumerate only WOW64 infrastructure and hide the game DLLs.
+::PS    $ps32=Join-Path $env:windir 'SysWOW64\WindowsPowerShell\v1.0\powershell.exe'
+::PS    if(!(Test-Path -LiteralPath $ps32 -PathType Leaf)){throw 'x86 module observer unavailable'}
+::PS    $env:LDGF_OBS_PID=[string]$game.Id
+::PS    $env:LDGF_OBS_CREATED=[string]$stamp
+::PS    $moduleCommand='$p=Get-Process -Id ([int]$env:LDGF_OBS_PID) -ErrorAction Stop; if([string]$p.StartTime.ToUniversalTime().ToFileTimeUtc() -ne $env:LDGF_OBS_CREATED){exit 3}; $a=@($p.Modules | ForEach-Object {@{ModuleName=$_.ModuleName;FileName=$_.FileName}}); ConvertTo-Json -InputObject $a -Compress'
+::PS    try {
+::PS     $reply=(& $ps32 -NoProfile -NonInteractive -Command $moduleCommand) -join [Environment]::NewLine
+::PS     if($LASTEXITCODE -ne 0 -or !$reply){throw 'x86 module query failed'}
+::PS     $nativeMods=ConvertFrom-Json -InputObject $reply
+::PS    }finally {
+::PS     Remove-Item Env:LDGF_OBS_PID -ErrorAction SilentlyContinue
+::PS     Remove-Item Env:LDGF_OBS_CREATED -ErrorAction SilentlyContinue
+::PS    }
 ::PS    $mods=@()
-::PS    foreach($mod in $game.Modules){
+::PS    foreach($mod in @($nativeMods)){
 ::PS     $name=$mod.ModuleName
 ::PS     if($name -notmatch '^(?i:(?:d3d9|dxvk_d3d9|d3d9vk_x86|d3d9vk_x64|reshade(?:32|64)?|left4neko|L4D2Bridge|LDBBridge)\.dll)$'){continue}
 ::PS     $path=$mod.FileName
