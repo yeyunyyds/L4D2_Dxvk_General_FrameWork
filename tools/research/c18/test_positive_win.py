@@ -90,6 +90,18 @@ def verify(package):
         stage,=list((root/'bin').glob('C16-*.bin'))
         data=stage.read_bytes()
         assert len(data)==1136 and all(struct.unpack_from('<i',data,i)[0]==1 for i in (0,32,584))
+        # PyInstaller's one-file parent can still own the executable after JSON flush.
+        # Wait for this exact fixture file to unlock, without touching other processes.
+        collector=root/'bin/LDGF-C18/C18Summary.exe'
+        deadline=time.monotonic()+12
+        while True:
+            try:
+                collector.unlink()
+                break
+            except PermissionError:
+                if time.monotonic()>=deadline:
+                    raise
+                time.sleep(0.1)
     print('PASS packaged CMD, real Win32 identities and inherited nonce, synthetic paired receipts and C16 export')
 
 if __name__=='__main__':
