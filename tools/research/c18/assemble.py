@@ -1,13 +1,21 @@
 """Refresh the two diagnostic modules and Start-C16 entry from the pinned raw bin."""
 import hashlib
+import io
 import json
 from pathlib import Path
 import sys
 import zipfile
 from summary import MODULE
 
+# Exact user-selected pure-bin archive at 12fc60bb.
+BASE_SHA256 = "a25b144c80e2a1df89c102266d30c48fe7e9a05316ee97b1f49afa3cf59577b3"
+
 def assemble(base, f7, host, collector, build, out):
-    with zipfile.ZipFile(base) as z:
+    # Parse the same bytes that were verified; do not reopen a mutable path.
+    raw = Path(base).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != BASE_SHA256:
+        raise ValueError('C18 base must be the pinned C16 pure-bin archive')
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
         files={n:z.read(n) for n in z.namelist() if not n.endswith('/')}
     cmd=files['bin/Start-C16.cmd'].decode('ascii')
     original="Start-Process '.\\left4dead2.exe' -WorkingDirectory (Get-Location).Path;"
