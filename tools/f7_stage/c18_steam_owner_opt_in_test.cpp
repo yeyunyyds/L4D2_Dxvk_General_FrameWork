@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "c18_launch.h"
 #include "live_log.h"
+#include "c18_draw_census.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -93,5 +94,14 @@ int main(){
  if(GetLastError()!=ERROR_SHARING_VIOLATION)return 30;
  std::fclose(stream);
  DeleteFileW(live.c_str());
+ ldgf_f7_draw::Census census;
+ using V=ldgf_f7_draw::Verdict;
+ if(census.record(V::wrong_thread,false)!=V::wrong_thread||
+    census.read(static_cast<std::size_t>(V::wrong_thread)))return 31;
+ census.record(V::depth_enabled,true);
+ census.record(V::candidate,true);
+ census.record(V::depth_enabled,true);
+ if(census.read(static_cast<std::size_t>(V::depth_enabled))!=2||
+    census.read(static_cast<std::size_t>(V::candidate))!=1)return 32;
  std::puts("PASS opt-in for Steam F7 only, missing/invalid marker and environment precedence");
 }

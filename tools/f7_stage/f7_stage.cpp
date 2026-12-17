@@ -21,6 +21,7 @@
 #include "f7_camera_claim.h"
 #include "c18_receipt_wake.h"
 #include "c18_query_owner.h"
+#include "c18_draw_census.h"
 #include "../../integration/host_extension/f7_prehud_witness.h"
 #include "f7_alpha_blend_audit.h"
 
@@ -343,6 +344,9 @@ DrawPrimitiveUpFn g_drawUp=nullptr;
 DrawIndexedUpFn g_drawIndexedUp=nullptr;
 void* g_drawTargets[4]{};
 thread_local bool g_preHudReentrant=false;
+std::atomic<bool> g_drawCensusEnabled{false};
+ldgf_f7_draw::Census g_drawCensus;
+using DrawVerdict=ldgf_f7_draw::Verdict;
 bool sameIdentity(IDirect3DSurface9* a,IDirect3DSurface9* b)noexcept{
  if(!a||!b)return false;
  IUnknown *left=nullptr,*right=nullptr;
@@ -389,19 +393,26 @@ void observeAlphaTail(IDirect3DDevice9* d)noexcept{
  g_alphaAudit.observe(z);
 }
 void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
- if(!g_preHudInstalled.load(std::memory_order_acquire)||
-    g_preHudReentrant||!d||
-    d!=g_device.load(std::memory_order_acquire)||
-    GetCurrentThreadId()!=g_ownerThread.load(std::memory_order_relaxed))
-   return;
+ const bool census=g_drawCensusEnabled.load(std::memory_order_relaxed);
+ const auto note=[&](DrawVerdict v){return g_drawCensus.record(v,census);};
+ if(!g_preHudInstalled.load(std::memory_order_acquire)||g_preHudReentrant||!d){
+  note(DrawVerdict::not_ready); return;
+ }
+ if(d!=g_device.load(std::memory_order_acquire)){
+  note(DrawVerdict::wrong_device); return;
+ }
+ if(GetCurrentThreadId()!=g_ownerThread.load(std::memory_order_relaxed)){
+  note(DrawVerdict::wrong_thread); return;
+ }
  const auto serial=g_lastStagedSerial.load(std::memory_order_acquire);
  const auto epoch=g_lastStagedEpoch.load(std::memory_order_acquire);
- if(!serial||!epoch)return;
+ if(!serial||!epoch){note(DrawVerdict::no_stage);return;}
  const bool alreadyCandidate=
     g_lastPreHudSerial.load(std::memory_order_relaxed)>=serial;
  g_preHudReentrant=true;
  struct Guard{~Guard(){g_preHudReentrant=false;}} guard;
  if(alreadyCandidate){
+  note(DrawVerdict::already_marked);
   observeAlphaTail(d);
   return;
  }
@@ -409,23 +420,27 @@ void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
  D3DVIEWPORT9 viewport{};D3DSURFACE_DESC bd{},rd{};
  DWORD blend=0,depth=1;
  try{
-  const bool candidate=SUCCEEDED(d->GetViewport(&viewport))&&
-    SUCCEEDED(d->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))&&
-    SUCCEEDED(d->GetRenderState(D3DRS_ZENABLE,&depth))&&
-    blend!=FALSE&&depth==D3DZB_FALSE&&
-    !viewport.X&&!viewport.Y&&viewport.MinZ==0.f&&
-    viewport.MaxZ==1.f&&
-    SUCCEEDED(d->GetRenderTarget(0,&rt))&&rt&&
-    SUCCEEDED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back&&
-    SUCCEEDED(rt->GetDesc(&rd))&&SUCCEEDED(back->GetDesc(&bd))&&
-    sameIdentity(rt,back)&&rd.Format==bd.Format&&
-    rd.Width==viewport.Width&&rd.Height==viewport.Height&&
-    bd.Width==viewport.Width&&bd.Height==viewport.Height&&
-    rd.MultiSampleType==D3DMULTISAMPLE_NONE&&
-    bd.MultiSampleType==D3DMULTISAMPLE_NONE&&
-    viewport.Width>=64&&viewport.Height>=64&&
-    viewport.Width<=4096&&viewport.Height<=4096&&
-    ldgf_bridge::f7DisplayColor(std::uint32_t(bd.Format));
+  // Count only the first rejection. Keep the predicate and COM query order.
+  const auto classify=[&]{
+   if(FAILED(d->GetViewport(&viewport))||
+      FAILED(d->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))||
+      FAILED(d->GetRenderState(D3DRS_ZENABLE,&depth)))return DrawVerdict::state_query;
+   if(blend==FALSE)return DrawVerdict::blend_disabled;
+   if(depth!=D3DZB_FALSE)return DrawVerdict::depth_enabled;
+   if(viewport.X||viewport.Y||viewport.MinZ!=0.f||
+      viewport.MaxZ!=1.f)return DrawVerdict::viewport_shape;
+   if(FAILED(d->GetRenderTarget(0,&rt))||!rt||
+      FAILED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))||!back||
+      FAILED(rt->GetDesc(&rd))||FAILED(back->GetDesc(&bd)))return DrawVerdict::target_query;
+   if(!sameIdentity(rt,back))return DrawVerdict::different_target;
+   if(!(rd.Format==bd.Format&&rd.Width==viewport.Width&&rd.Height==viewport.Height&&
+      bd.Width==viewport.Width&&bd.Height==viewport.Height&&
+      rd.MultiSampleType==D3DMULTISAMPLE_NONE&&bd.MultiSampleType==D3DMULTISAMPLE_NONE&&
+      viewport.Width>=64&&viewport.Height>=64&&viewport.Width<=4096&&viewport.Height<=4096&&
+      ldgf_bridge::f7DisplayColor(std::uint32_t(bd.Format))))return DrawVerdict::format_or_extent;
+   return DrawVerdict::candidate;
+  };
+  const bool candidate=note(classify())==DrawVerdict::candidate;
   if(candidate){
    // One candidate per successful source-serial. Never resample the
    // possibly modified backbuffer after a failed or delayed Submit.
@@ -540,6 +555,7 @@ DWORD WINAPI worker(void*) {
  const auto capture=ldgf_c18::f7CaptureConfig(g_module);
  const bool continuous=capture.continuous;
  const bool preHudRequested=capture.preHudRequested;
+ g_drawCensusEnabled.store(capture.steamMarker,std::memory_order_release);
  std::fprintf(g_log,"LDGF_C18_CAPTURE_OPT_IN source=%s continuous=%u prehud=%u generated_present=0\n",
   capture.steamMarker?"steam_pixel_marker":"existing_flags",unsigned(continuous),unsigned(continuous&&preHudRequested));
  g_preHudWanted.store(continuous&&preHudRequested,std::memory_order_release);
@@ -651,6 +667,13 @@ DWORD WINAPI worker(void*) {
       static_cast<unsigned long long>(g_preHudSent.load()),
       static_cast<unsigned long long>(g_preHudFailed.load()),
       static_cast<unsigned long long>(g_lastPreHudSerial.load()));
+   if(g_drawCensusEnabled.load(std::memory_order_relaxed)){
+    std::fprintf(g_log,"LDGF_F7_PREHUD_CENSUS schema=1 cumulative=1");
+    for(std::size_t i=0;i<ldgf_f7_draw::names.size();++i)
+     std::fprintf(g_log," %s=%llu",ldgf_f7_draw::names[i],
+        static_cast<unsigned long long>(g_drawCensus.read(i)));
+    std::fputc('\n',g_log);
+   }
    std::fflush(g_log);
   }
   if(finishedLegacy||(!continuous&&n>=71u))break;
