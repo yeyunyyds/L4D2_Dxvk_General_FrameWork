@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "c18_launch.h"
+#include "live_log.h"
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -62,5 +63,35 @@ int main(){
  DeleteFileW(pixel.c_str());
  std::fclose(log);
  DeleteFileW(path.c_str()); // disposable native fixture only
+ std::wstring live(exe,n);
+ live.resize(live.find_last_of(L"\\/")+1);
+ live+=L"c18-native-live-log.tmp";
+ FILE* stream=nullptr;
+ if(_wfopen_s(&stream,live.c_str(),L"w")||!stream)return 22;
+ auto reader=[&]{
+  return CreateFileW(live.c_str(),GENERIC_READ,
+    FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,
+    OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+ };
+ const auto denied=reader();
+ if(denied!=INVALID_HANDLE_VALUE){CloseHandle(denied);return 23;}
+ if(GetLastError()!=ERROR_SHARING_VIOLATION)return 24;
+ std::fclose(stream);
+ stream=ldgf_live_log::open(live.c_str());
+ if(!stream)return 25;
+ if(std::fputs("first receipt",stream)<0||std::fflush(stream))return 26;
+ const auto rd=reader();
+ if(rd==INVALID_HANDLE_VALUE)return 27;
+ char buf[64]{};DWORD got=0;
+ const bool readable=ReadFile(rd,buf,sizeof(buf),&got,nullptr)!=0;
+ CloseHandle(rd);
+ if(!readable||got!=13||std::memcmp(buf,"first receipt",13))return 28;
+ const auto second=CreateFileW(live.c_str(),GENERIC_WRITE,
+    FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,
+    OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+ if(second!=INVALID_HANDLE_VALUE){CloseHandle(second);return 29;}
+ if(GetLastError()!=ERROR_SHARING_VIOLATION)return 30;
+ std::fclose(stream);
+ DeleteFileW(live.c_str());
  std::puts("PASS opt-in for Steam F7 only, missing/invalid marker and environment precedence");
 }

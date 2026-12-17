@@ -1,3 +1,4 @@
+#include "../../integration/host_extension/live_log.h"
 // SPDX-License-Identifier: MIT
 #include "../../integration/host_extension/host_extension_api.h"
 #include "../../integration/host_extension/c18_launch.h"
@@ -3050,10 +3051,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
         ldgf_c16::armFromWarmup(s->id,s->generation,observed.epoch,observed.serial,
           matches&&e->result==S_OK&&ordered&&observed.originalPresentSucceeded&&
           observed.presentUid==e->uid&&observed.beforePresentUid==e->uid,
-          observed.finalDisplayColorCopied))
+          observed.finalDisplayColorCopied)){
       std::fprintf(logFile,"LDGF_C16_WINDOW_ARM device=%u generation=%u epoch=%u after_serial=%llu present_uid=%u allowance=%u world_verified=0 ui_verified=0 generated_present=0\n",
        s->id,s->generation,observed.epoch,static_cast<unsigned long long>(observed.serial),
        e->uid,ldgf_c16::kPresentAdmissionLimit);
+      std::fflush(logFile);
+     }
      ldgf_c03_prehud::Receipt older{},newer{};
      const bool pair=s->f7PreHud->pair(older,newer);
      const auto gpuCopy=s->f7PreHud->copyStatus();
@@ -3698,7 +3701,8 @@ bool openLog(){
  if(!n||n>=32768)return false;
  wchar_t* tail=wcsrchr(path,L'\\');
  if(!tail||wcscpy_s(tail+1,32768-static_cast<size_t>(tail+1-path),L"LDGFHost.log"))return false;
- if(_wfopen_s(&logFile,path,L"w")||!logFile)return false;
+ logFile=ldgf_live_log::open(path);
+ if(!logFile)return false;
  ldgf_c18::begin(logFile,module,"host");
 #if defined(LDGF_HOST_WIRE_PRESENT)
  wirePresentPilot=requestedWirePresentPilot();

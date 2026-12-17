@@ -1,4 +1,5 @@
 #include "../../integration/host_extension/c18_launch.h"
+#include "../../integration/host_extension/live_log.h"
 // SPDX-License-Identifier: MIT
 // LDGF standalone x86 F7/post-scene witness. No DangoMusic dependency.
 // Research-only: one SHA-pinned, POST-call MinHook; zero GPU submissions.
@@ -533,7 +534,8 @@ DWORD WINAPI worker(void*) {
  if(!slash)return 0;
  if(wcscpy_s(slash+1,32768-static_cast<size_t>(slash+1-path),
              L"LDGFF7Stage.log")!=0)return 0;
- if(_wfopen_s(&g_log,path,L"w")!=0||!g_log)return 0;
+ g_log=ldgf_live_log::open(path);
+ if(!g_log)return 0;
  ldgf_c18::begin(g_log,g_module,"f7",true);
  const auto capture=ldgf_c18::f7CaptureConfig(g_module);
  const bool continuous=capture.continuous;
@@ -567,6 +569,7 @@ DWORD WINAPI worker(void*) {
   g_reportCap.load());
  std::fprintf(g_log,"LDGF_F7_INTERNAL schema=1 mode=postcall x86=1 "
   "dango_dependency=0 world_certified=0 gpu_copy_submitted=0\n");
+ std::fflush(g_log);
  HMODULE client=nullptr;
  for(unsigned i=0;i<120&&!client;++i) {
   client=GetModuleHandleW(L"client.dll");

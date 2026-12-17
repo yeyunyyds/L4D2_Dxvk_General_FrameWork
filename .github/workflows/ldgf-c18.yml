@@ -1,7 +1,7 @@
 name: C18 paired diagnostic bin
 on:
   push:
-    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch, research/ldgf-c18-bind-capture, research/ldgf-c18-query-owner, research/ldgf-c18-owner-receipt, research/ldgf-c18-shared-log-read, research/ldgf-c18-steam-intake, research/ldgf-c18-host-admission, research/ldgf-c18-steam-f7-opt-in, research/ldgf-c18-steam-pixel-opt-in]
+    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch, research/ldgf-c18-bind-capture, research/ldgf-c18-query-owner, research/ldgf-c18-owner-receipt, research/ldgf-c18-shared-log-read, research/ldgf-c18-steam-intake, research/ldgf-c18-host-admission, research/ldgf-c18-steam-f7-opt-in, research/ldgf-c18-steam-pixel-opt-in, research/ldgf-c18-live-plugin-logs]
 permissions:
   contents: read
   actions: read
