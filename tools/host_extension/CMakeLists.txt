@@ -354,3 +354,9 @@ target_compile_features(f7_continuous_source_test PRIVATE cxx_std_17)
 target_compile_definitions(f7_continuous_source_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 set_property(TARGET f7_continuous_source_test PROPERTY MSVC_RUNTIME_LIBRARY
   "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+add_executable(c16_auto_snapshot_test EXCLUDE_FROM_ALL ../../tests/c16_auto_snapshot.cpp)
+target_compile_features(c16_auto_snapshot_test PRIVATE cxx_std_17)
+if(MSVC)
+ target_compile_options(c16_auto_snapshot_test PRIVATE /UNDEBUG)
+endif()
