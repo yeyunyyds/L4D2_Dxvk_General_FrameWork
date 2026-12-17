@@ -2,7 +2,7 @@
 #include <d3d9.h>
 #include <cassert>
 #include <cstring>
-#include "../tools/host_extension/c16_auto_snapshot.h"
+#include "../tools/host_extension/c16_auto_worker.h"
 int main() {
  using namespace ldgf_c16;
  Page src{},copy{};
@@ -42,4 +42,26 @@ int main() {
  assert(ReadFile(file,&loaded,sizeof(loaded),&got,nullptr)&&got==sizeof(loaded));
  CloseHandle(file);assert(DeleteFileW(final));
  assert(!std::memcmp(&loaded,&old,sizeof(loaded)));
+ assert(!autosave::submit(false,&src)&&autosave::current()==0);
+ Page incomplete=src;incomplete.rows[1].ready=0;
+ assert(!autosave::submit(true,&incomplete)&&autosave::current()==0);
+ assert(autosave::submit(true,&src));
+ assert(!autosave::submit(true,&src));
+ for(int i=0;i<1000&&autosave::current()==1;++i)Sleep(10);
+ assert(autosave::current()==2);
+ wchar_t autoFile[4096]{};
+ const auto m=GetModuleFileNameW(nullptr,autoFile,4096);
+ assert(m>0&&m<4096);
+ auto* name=wcsrchr(autoFile,L'\\');assert(name);++name;
+ FILETIME born{},exit{},kernel{},user{};
+ assert(GetProcessTimes(GetCurrentProcess(),&born,&exit,&kernel,&user));
+ const uint64_t stamp=(uint64_t(born.dwHighDateTime)<<32)|born.dwLowDateTime;
+ assert(swprintf_s(name,4096-static_cast<size_t>(name-autoFile),L"LDGF-C16-Auto-%lu-%llu-%llu.bin",
+   GetCurrentProcessId(),static_cast<unsigned long long>(stamp),
+   static_cast<unsigned long long>(src.serial))>0);
+ file=CreateFileW(autoFile,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+ assert(file!=INVALID_HANDLE_VALUE);
+ assert(ReadFile(file,&loaded,sizeof(loaded),&got,nullptr)&&got==sizeof(loaded));
+ CloseHandle(file);assert(DeleteFileW(autoFile));
+ assert(!std::memcmp(&loaded,&src,sizeof(loaded)));
 }

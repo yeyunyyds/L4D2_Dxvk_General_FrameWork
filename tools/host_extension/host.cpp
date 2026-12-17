@@ -34,6 +34,7 @@
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_async_gpu_capture.h"
+#include "c16_auto_worker.h"
 #include "fsr_c03_prehud_color.h"
 #include "fsr_c03_deferred_handoff.h"
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
@@ -307,6 +308,7 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
  if(final)final->Release();
  if(pre)pre->Release();
 }
+void c16ServiceAutoSave() noexcept;
 void c03ServiceResidual(State& s,IDirect3DDevice9* d,uint32_t uid)noexcept{
  if(s.f7DisplayGpuDisabled||!d||!s.f7PreHud)return;
  for(auto& item:s.f7ResidualFrames){
@@ -322,7 +324,10 @@ void c03ServiceResidual(State& s,IDirect3DDevice9* d,uint32_t uid)noexcept{
     item.quarantined=true;s.f7DisplayGpuDisabled=true;continue;
    }
    if(ldgf_c16::matches(s.id,item.receipt.generation,item.receipt.epoch,item.receipt.serial,item.receipt.stageUid)&&
-      ldgf_c16::page->presentUid==item.receipt.presentUid)item.snapshot->publishC16(uid);
+      ldgf_c16::page->presentUid==item.receipt.presentUid){
+     item.snapshot->publishC16(uid);
+     c16ServiceAutoSave();
+    }
    const auto resources=item.snapshot->colorPairResources();
    auto source=ldgf_c03_display_host::source(item.receipt,resources);
    if(!source.valid()){
@@ -773,6 +778,18 @@ bool f7NativeV2SessionPilot=false;
 bool f7PreHudPilot=false,f7ShadowPilot=false;
 bool f7ColorTicketPilot=false;
 bool f7DisplayResidualPilot=false;
+bool c16AutoSavePilot=false;
+LONG c16AutoSaveReported=0;
+void c16ServiceAutoSave() noexcept {
+ if(!c16AutoSavePilot)return;
+ ldgf_c16::autosave::submit(true,ldgf_c16::page);
+ const LONG status=ldgf_c16::autosave::current();
+ if(status&&status!=c16AutoSaveReported){
+  c16AutoSaveReported=status;
+  const char* state=status==1?"queued":status==2?"saved":"failed";
+  std::fprintf(logFile,"LDGF_C16_AUTO_SAVE state=%s roi_only=1 generated_present=0\n",state);
+ }
+}
 bool requestedF7StreamConvertPilot(const wchar_t* key=L"F7StreamConvert") noexcept {
  wchar_t path[32768]{};
  const DWORD n=GetModuleFileNameW(module,path,32768);
@@ -2759,7 +2776,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
      if(ldgf_c16::matches(s->id,receipt.generation,receipt.sourceEpoch,receipt.serial,receipt.stageUid)){
       auto* page=ldgf_c16::page;
       if(!page->present){page->presentUid=receipt.presentUid;InterlockedExchange(&page->present,1);}
-      if(page->presentUid==receipt.presentUid)s->f7AsyncGpu->publishC16(slot,e->uid);
+      if(page->presentUid==receipt.presentUid){
+       s->f7AsyncGpu->publishC16(slot,e->uid);
+       c16ServiceAutoSave();
+      }
      }
      auto& logged=s->loggedSources[slot];
      if(f7ClonePilot){
@@ -3089,6 +3109,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
     }
     if(f7DisplayResidualPilot)c03ServiceResidual(*s,e->device,e->uid);
+    c16ServiceAutoSave();
    }
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
    if(f7ShadowAlphaJoinPilot)
@@ -3759,6 +3780,8 @@ bool openLog(){
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
  ldgf_c16::open(requestedF7StreamConvertPilot(L"C16RegionEvidence"));
+ c16AutoSavePilot=ldgf_c16::enabled&&requestedF7StreamConvertPilot(L"C16RegionAutoSave");
+ if(c16AutoSavePilot)std::fprintf(logFile,"LDGF_C16_AUTO_SAVE_CFG enabled=1 max_exports=1 generated_present=0\n");
  f7ColorTicketPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7C03TicketBind");
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
