@@ -35,12 +35,14 @@ inline bool moduleDigest(HMODULE module,std::array<unsigned char,32>& digest) no
 }
 // Read an explicit marker beside F7; a missing/invalid marker leaves normal
 // Steam launch unchanged, and Host never opts into this process-local scope.
-inline bool steamOwnerOptIn(HMODULE module) noexcept {
+template<std::size_t N,std::size_t M>
+inline bool adjacentOptIn(HMODULE module,const wchar_t (&filename)[N],
+                         const char (&token)[M]) noexcept {
+ static_assert(M>1&&M+1<40);
  wchar_t path[32768]{};
  DWORD n=GetModuleFileNameW(module,path,32768);
  if(!n||n>=32768)return false;
  while(n&&path[n-1]!=L'\\'&&path[n-1]!=L'/')--n;
- constexpr wchar_t filename[]=L"LDGF-C18-STEAM-OWNER.enable";
  if(!n||n+sizeof(filename)/sizeof(wchar_t)>32768)return false;
  std::memcpy(path+n,filename,sizeof(filename));
  const auto file=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,
@@ -50,10 +52,30 @@ inline bool steamOwnerOptIn(HMODULE module) noexcept {
  DWORD got=0;
  const bool read=ReadFile(file,contents,sizeof(contents),&got,nullptr)!=0;
  CloseHandle(file);
- constexpr char token[]="C18_STEAM_F7_ONLY";
- constexpr size_t len=sizeof(token)-1;
+ constexpr size_t len=M-1;
  return read&&(got==len+1||got==len+2)&&!std::memcmp(contents,token,len)&&
    contents[got-1]=='\n'&&(got==len+1||contents[len]=='\r');
+}
+inline bool steamOwnerOptIn(HMODULE module) noexcept {
+ return adjacentOptIn(module,L"LDGF-C18-STEAM-OWNER.enable","C18_STEAM_F7_ONLY");
+}
+struct CaptureConfig {
+ bool continuous, preHudRequested, steamMarker;
+};
+inline CaptureConfig f7CaptureConfig(HMODULE module) noexcept {
+ wchar_t continuous[4]{},prehud[4]{};
+ SetLastError(ERROR_SUCCESS);
+ const auto cn=GetEnvironmentVariableW(L"LDGF_F7_CONTINUOUS",continuous,4);
+ const bool cMissing=!cn&&GetLastError()==ERROR_ENVVAR_NOT_FOUND;
+ SetLastError(ERROR_SUCCESS);
+ const auto pn=GetEnvironmentVariableW(L"LDGF_F7_PREHUD",prehud,4);
+ const bool pMissing=!pn&&GetLastError()==ERROR_ENVVAR_NOT_FOUND;
+ // Either explicit environment setting, including 0 or an invalid value,
+ // owns this pair. Never silently combine a partial override with a marker.
+ if(cMissing&&pMissing&&adjacentOptIn(module,L"LDGF-C18-STEAM-PIXEL.enable",
+                                    "C18_STEAM_PIXEL_TEST"))
+  return {true,true,true};
+ return {cn==1&&continuous[0]==L'1',pn==1&&prehud[0]==L'1',false};
 }
 inline char launch[33]{};
 inline bool begin(FILE* log,HMODULE module,const char* role,bool allowSteamOwner=false){
