@@ -1,7 +1,7 @@
 name: C18 paired diagnostic bin
 on:
   push:
-    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch, research/ldgf-c18-bind-capture, research/ldgf-c18-query-owner, research/ldgf-c18-owner-receipt, research/ldgf-c18-shared-log-read, research/ldgf-c18-steam-intake, research/ldgf-c18-host-admission, research/ldgf-c18-steam-f7-opt-in, research/ldgf-c18-steam-pixel-opt-in, research/ldgf-c18-live-plugin-logs, research/ldgf-c18-hud-census, research/ldgf-c16-auto-snapshot-core, research/ldgf-c16-auto-save]
+    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch, research/ldgf-c18-bind-capture, research/ldgf-c18-query-owner, research/ldgf-c18-owner-receipt, research/ldgf-c18-shared-log-read, research/ldgf-c18-steam-intake, research/ldgf-c18-host-admission, research/ldgf-c18-steam-f7-opt-in, research/ldgf-c18-steam-pixel-opt-in, research/ldgf-c18-live-plugin-logs, research/ldgf-c18-hud-census, research/ldgf-c16-auto-snapshot-core, research/ldgf-c16-auto-save, research/ldgf-c16-mailbox-observability]
 permissions:
   contents: read
   actions: read
@@ -52,10 +52,12 @@ jobs:
         run: |
           cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
           if($LASTEXITCODE -ne 0){throw 'C03 Host configure failed'}
-          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension c16_auto_snapshot_test --parallel
+          cmake --build build/c03-integrated-x64 --config Release --target LDBHostExtension c16_auto_snapshot_test c16_mailbox_state_test --parallel
           if($LASTEXITCODE -ne 0){throw 'Host link failed'}
           & ./build/c03-integrated-x64/Release/c16_auto_snapshot_test.exe
           if($LASTEXITCODE -ne 0){throw 'C16 auto snapshot fixture failed'}
+          & ./build/c03-integrated-x64/Release/c16_mailbox_state_test.exe
+          if($LASTEXITCODE -ne 0){throw 'C16 mailbox state fixture failed'}
           Get-FileHash build/c03-integrated-x64/Release/*.dll
 
       - name: Build paired F7 x86

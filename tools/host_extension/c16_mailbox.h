@@ -32,16 +32,23 @@ inline void viewport(Row& row,IDirect3DDevice9* d){
   row.vx=v.X;row.vy=v.Y;row.vw=v.Width;row.vh=v.Height;row.viewportKnown=1;
  }
 }
-inline void open(bool requested){
- if(!requested||page)return;
+struct OpenResult {const char* state; DWORD win32;};
+inline OpenResult open(bool requested){
+ if(!requested)return {"disabled",0};
+ if(page)return {"already_mapped",0};
  wchar_t name[64]{};
  swprintf_s(name,L"Local\\LDGF-C16-%lu",GetCurrentProcessId());
  HANDLE h=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,sizeof(Page),name);
- if(!h)return;
- if(GetLastError()!=ERROR_ALREADY_EXISTS)
-  page=static_cast<Page*>(MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Page)));
+ if(!h)return {"create_failed",GetLastError()};
+ if(GetLastError()==ERROR_ALREADY_EXISTS){
+  CloseHandle(h);
+  return {"name_conflict",ERROR_ALREADY_EXISTS};
+ }
+ page=static_cast<Page*>(MapViewOfFile(h,FILE_MAP_WRITE,0,0,sizeof(Page)));
+ const DWORD error=page?0:GetLastError();
  CloseHandle(h);
  enabled=page!=nullptr;
+ return enabled?OpenResult{"ready",0}:OpenResult{"map_failed",error};
 }
 // The window bounds admission only. The one claimed group can still
 // reach its exact Present and publish asynchronously completed CPU bytes.

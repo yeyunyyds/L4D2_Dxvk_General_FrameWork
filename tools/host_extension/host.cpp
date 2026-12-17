@@ -3779,7 +3779,9 @@ bool openLog(){
     requestedF7StreamConvertPilot(L"F7NativeV2Session");
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
- ldgf_c16::open(requestedF7StreamConvertPilot(L"C16RegionEvidence"));
+ const auto captureConfig=ldgf_c16::open(requestedF7StreamConvertPilot(L"C16RegionEvidence"));
+ std::fprintf(logFile,"LDGF_C16_MAILBOX state=%s win32=%lu enabled=%u generated_present=0\n",
+   captureConfig.state,captureConfig.win32,unsigned(ldgf_c16::enabled));
  c16AutoSavePilot=ldgf_c16::enabled&&requestedF7StreamConvertPilot(L"C16RegionAutoSave");
  if(c16AutoSavePilot)std::fprintf(logFile,"LDGF_C16_AUTO_SAVE_CFG enabled=1 max_exports=1 generated_present=0\n");
  f7ColorTicketPilot=f7PreHudPilot&&

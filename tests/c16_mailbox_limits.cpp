@@ -2,13 +2,26 @@
 #include <d3d9.h>
 #include "../tools/host_extension/c16_mailbox.h"
 #include <cassert>
+#include <cstring>
 int main(){
  using namespace ldgf_c16;
- open(false);
+ const auto disabled=open(false);
+ assert(!std::strcmp(disabled.state,"disabled")&&!disabled.win32);
  observePrimaryBeforePresent(1,2);
  assert(!enabled&&!page&&presents==0&&!reserve(1,2,7,4,30));
  assert(!armFromWarmup(1,2,7,3,true,true)&&!wantsFinalViewport(1,2));
- open(true);assert(enabled&&page);
+ wchar_t name[64]{};
+ swprintf_s(name,L"Local\\LDGF-C16-%lu",GetCurrentProcessId());
+ HANDLE collision=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,sizeof(Page),name);
+ assert(collision);
+ const auto occupied=open(true);
+ assert(!std::strcmp(occupied.state,"name_conflict")&&occupied.win32==ERROR_ALREADY_EXISTS);
+ assert(!enabled&&!page);
+ CloseHandle(collision);
+ const auto mapped=open(true);
+ assert(!std::strcmp(mapped.state,"ready")&&!mapped.win32&&enabled&&page);
+ const auto reopened=open(true);
+ assert(!std::strcmp(reopened.state,"already_mapped")&&!reopened.win32);
  // Ordinary startup/menu Presents and incomplete or mismatched witnesses
  // cannot arm the capture or spend a single slot.
  for(unsigned i=0;i<300;++i)observePrimaryBeforePresent(1,2);
