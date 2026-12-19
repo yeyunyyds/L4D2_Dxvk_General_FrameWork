@@ -1,7 +1,7 @@
 name: C18 paired diagnostic bin
 on:
   push:
-    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch, research/ldgf-c18-bind-capture]
+    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch, research/ldgf-c18-bind-capture, research/ldgf-c18-vulkan-paired-fix]
 permissions:
   contents: read
   actions: read
@@ -80,6 +80,8 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'collector build failed'}
           dist/C18Summary.exe --help
           if($LASTEXITCODE -ne 0){throw 'collector startup failed'}
+          python -B tools/research/c18/test_read_errors.py
+          if($LASTEXITCODE -ne 0){throw 'log error tests failed'}
           python -B tools/research/c18/test_summary.py
           if($LASTEXITCODE -ne 0){throw 'summary tests failed'}
           python -B tools/research/c18/test_cross_scope.py

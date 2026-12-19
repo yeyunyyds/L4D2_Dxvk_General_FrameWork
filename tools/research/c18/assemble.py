@@ -23,7 +23,7 @@ def assemble(base, f7, host, collector, build, out):
     start=("$env:LDGF_C18_LAUNCH=[Guid]::NewGuid().ToString('N'); "
            "$start=[DateTime]::UtcNow.ToFileTimeUtc(); $pidHint=0; $ft=0; "
            "$launchStatus='start_failed'; "
-           "try { $app="+original[:-1]+" -PassThru -ErrorAction Stop; "
+           "try { $app="+original[:-1]+" -ArgumentList '-vulkan -insecure -windowed' -PassThru -ErrorAction Stop; "
            "$pidHint=$app.Id; $launchStatus='identity_unavailable'; "
            "$ft=$app.StartTime.ToUniversalTime().ToFileTimeUtc(); "
            "if($pidHint -gt 0 -and $ft -ge $start){$launchStatus='started'} "

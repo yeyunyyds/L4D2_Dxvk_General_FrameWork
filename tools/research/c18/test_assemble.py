@@ -41,6 +41,8 @@ def main(base):
         assert all(packed[name] == data for name, data in placeholders.items())
         cmd = packed[launcher].decode('ascii')
         assert cmd.count('LDGF_C18_LAUNCH=') == 1
+        assert cmd.count("-ArgumentList '-vulkan -insecure -windowed' -PassThru") == 1
+        assert max(map(len,cmd.splitlines())) < 8191
         assert cmd.count('C18Summary.exe') == 1
         assert cmd.index('LDGF_C18_LAUNCH=') < cmd.index("Start-Process '.\\left4dead2.exe'")
         assert cmd.index("Start-Process '.\\left4dead2.exe'") < cmd.index('C18Summary.exe')

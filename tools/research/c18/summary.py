@@ -140,16 +140,20 @@ def observe_once(root, nonce, expected, game_identity, disk, start, end):
         identities['host']=host_identity
     logs={}
     reads={}
+    errors={}
     for role,path in [('f7',F7LOG),('host',HOSTLOG)]:
         try:
             logs[role]=fresh(root/path,start)
             reads[role]='observed' if logs[role] else 'not_observed'
-        except OSError:
+        except OSError as exc:
+            errors[role]={'errno':exc.errno,'winerror':getattr(exc,'winerror',None)}
             logs[role]=b''
             reads[role]='read_error'
     result=summarize(nonce,logs,expected,identities,disk,end,'runtime')
     result['host_probe']=probe
     result['log_reads']=reads
+    if errors:
+        result['log_errors']=errors
     return result
 
 
