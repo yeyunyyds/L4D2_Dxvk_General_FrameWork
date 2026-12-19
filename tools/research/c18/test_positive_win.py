@@ -56,6 +56,16 @@ def verify(package):
     with TemporaryDirectory(prefix='c18 positive test ') as tmp:
         root=Path(tmp)
         with ZipFile(package) as archive:
+            # Check the shipped bytes before replacing the Host with the fixture.
+            manifest='bin/LDGF-C18/build.json'
+            expected=json.loads(archive.read(manifest))['expected']
+            names=archive.namelist()
+            assert len(names)==len(set(names))
+            assert set(names)==set(expected)|{manifest}
+            assert set(MODULES.values())|{'bin/Start-C16.cmd','bin/LDGF-C18/C18Summary.exe'} <= set(expected)
+            for name,digest in expected.items():
+                assert hashlib.sha256(archive.read(name)).hexdigest()==digest, name
+            print('Verified packaged C18 hashes:',len(expected),flush=True)
             archive.extractall(root)
         code=Path(__file__).with_name('c18_launch_fixture.cs').resolve()
         csc=Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
