@@ -523,14 +523,10 @@ DWORD WINAPI worker(void*) {
              L"LDGFF7Stage.log")!=0)return 0;
  if(_wfopen_s(&g_log,path,L"w")!=0||!g_log)return 0;
  ldgf_c18::begin(g_log,g_module,"f7");
- wchar_t continuousFlag[4]{};
- const DWORD flagLength=GetEnvironmentVariableW(
-   L"LDGF_F7_CONTINUOUS",continuousFlag,4);
- const bool continuous=flagLength==1&&continuousFlag[0]==L'1';
- wchar_t preHudFlag[4]{};
- const DWORD preHudLength=GetEnvironmentVariableW(
-   L"LDGF_F7_PREHUD",preHudFlag,4);
- const bool preHudRequested=preHudLength==1&&preHudFlag[0]==L'1';
+ const auto capture=ldgf_c18::f7CaptureConfig(g_module);
+ const bool continuous=capture.continuous,preHudRequested=capture.preHudRequested;
+ std::fprintf(g_log,"LDGF_C19_CONFIG marker=%u continuous=%u prehud=%u\n",unsigned(capture.steamMarker),unsigned(continuous),unsigned(preHudRequested));
+ std::fflush(g_log);
  g_preHudWanted.store(continuous&&preHudRequested,std::memory_order_release);
  wchar_t alphaAuditFlag[4]{};
  const DWORD alphaAuditLen=GetEnvironmentVariableW(

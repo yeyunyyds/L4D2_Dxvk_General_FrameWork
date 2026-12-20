@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(C19Check LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_executable(check check.cpp)
+add_executable(left4dead2 check.cpp)

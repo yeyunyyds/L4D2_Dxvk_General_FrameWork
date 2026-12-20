@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../../integration/host_extension/host_extension_api.h"
 #include "../../integration/host_extension/c18_launch.h"
+#include "c19_tile.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/frame_envelope.h"
 #include "../../integration/host_extension/view_correlator.h"
@@ -321,7 +322,7 @@ void c03ServiceResidual(State& s,IDirect3DDevice9* d,uint32_t uid)noexcept{
     item.quarantined=true;s.f7DisplayGpuDisabled=true;continue;
    }
    if(ldgf_c16::matches(s.id,item.receipt.generation,item.receipt.epoch,item.receipt.serial,item.receipt.stageUid)&&
-      ldgf_c16::page->presentUid==item.receipt.presentUid)item.snapshot->publishC16(uid);
+      ldgf_c16::page->presentUid==item.receipt.presentUid){item.snapshot->publishC16(uid);ldgf_c19::emit(logFile,ldgf_c16::page,1);}
    const auto resources=item.snapshot->colorPairResources();
    auto source=ldgf_c03_display_host::source(item.receipt,resources);
    if(!source.valid()){
@@ -2758,7 +2759,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
      if(ldgf_c16::matches(s->id,receipt.generation,receipt.sourceEpoch,receipt.serial,receipt.stageUid)){
       auto* page=ldgf_c16::page;
       if(!page->present){page->presentUid=receipt.presentUid;InterlockedExchange(&page->present,1);}
-      if(page->presentUid==receipt.presentUid)s->f7AsyncGpu->publishC16(slot,e->uid);
+      if(page->presentUid==receipt.presentUid){s->f7AsyncGpu->publishC16(slot,e->uid);ldgf_c19::emit(logFile,page,0);}
      }
      auto& logged=s->loggedSources[slot];
      if(f7ClonePilot){
@@ -3755,6 +3756,8 @@ bool openLog(){
  f7PreHudPilot=f7ContinuousWire&&
     requestedF7StreamConvertPilot(L"F7PreHudCapture");
  ldgf_c16::open(requestedF7StreamConvertPilot(L"C16RegionEvidence"));
+ std::fprintf(logFile,"LDGF_C19_MAILBOX enabled=%u\n",unsigned(ldgf_c16::enabled));
+ std::fflush(logFile);
  f7ColorTicketPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7C03TicketBind");
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)

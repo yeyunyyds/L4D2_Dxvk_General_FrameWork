@@ -1,7 +1,7 @@
-name: C18 paired diagnostic bin
+name: C19 Steam plugin logs
 on:
   push:
-    branches: [research/ldgf-c18-evidence, research/ldgf-c18-pure-bin-base-gate, research/ldgf-c18-loaded-build-gate, research/ldgf-c18-launch-receipt, research/ldgf-c18-late-host-receipt, research/ldgf-c18-prompt-first-receipt, research/ldgf-c18-positive-launch, research/ldgf-c18-bind-capture, research/ldgf-c18-vulkan-paired-fix]
+    branches: [research/ldgf-c19-steam-logs]
 permissions:
   contents: read
   actions: read
@@ -73,35 +73,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify no-game summary and assemble pure bin
+      - name: Test plugin log association and capture without Steam
+        shell: pwsh
         run: |
-          python -m pip install pyinstaller==6.11.1
-          python -m PyInstaller --onefile --name C18Summary --paths tools/research/c16 --paths tools/research/c16_raw tools/research/c18/summary.py
-          if($LASTEXITCODE -ne 0){throw 'collector build failed'}
-          dist/C18Summary.exe --help
-          if($LASTEXITCODE -ne 0){throw 'collector startup failed'}
-          python -B tools/research/c18/test_read_errors.py
-          if($LASTEXITCODE -ne 0){throw 'log error tests failed'}
-          python -B tools/research/c18/test_summary.py
-          if($LASTEXITCODE -ne 0){throw 'summary tests failed'}
-          python -B tools/research/c18/test_cross_scope.py
-          if($LASTEXITCODE -ne 0){throw 'retained-evidence tests failed'}
-          python -B tools/research/c18/test_loaded_build.py
-          if($LASTEXITCODE -ne 0){throw 'loaded-build evidence tests failed'}
-          python -B tools/research/c18/test_late_receipt.py
-          if($LASTEXITCODE -ne 0){throw 'late receipt tests failed'}
-          python -B tools/research/c18/test_bind_capture.py
-          if($LASTEXITCODE -ne 0){throw 'capture association tests failed'}
-          python -B tools/research/c18/test_assemble.py raw-base/downloads/LDGF-C16-bin.zip
-          if($LASTEXITCODE -ne 0){throw 'pure-bin assembly tests failed'}
-          python tools/research/c18/assemble.py raw-base/downloads/LDGF-C16-bin.zip build/f7/Release/LDGFF7Stage.dll build/c03-integrated-x64/Release/LDBHostExtension.dll dist/C18Summary.exe $env:GITHUB_SHA dist/LDGF-C18-bin.zip
-          if($LASTEXITCODE -ne 0){throw 'assembly failed'}
-      - name: Verify packaged CMD and companion failure receipt on Windows
-        run: python -B tools/research/c18/test_start_win.py dist/LDGF-C18-bin.zip
-      - name: Verify paired diagnostic launch with controlled Windows endpoints
-        run: python -B tools/research/c18/test_positive_win.py dist/LDGF-C18-bin.zip
+          cmake -S tools/research/c19 -B build/check -A x64
+          if($LASTEXITCODE){throw 'configure'}
+          cmake --build build/check --config Release
+          if($LASTEXITCODE){throw 'build'}
+          python tools/research/c19/check.py
+          if($LASTEXITCODE){throw 'controls'}
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C18-bin
-          path: dist/LDGF-C18-bin.zip
+          name: LDGF-C19-bin
+          path: LDGF-C19-bin.zip
           if-no-files-found: error
