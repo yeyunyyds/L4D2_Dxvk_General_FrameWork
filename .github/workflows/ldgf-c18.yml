@@ -31,8 +31,13 @@ jobs:
       - name: Verify x86 Draw filters and repack
         run: |
           $rows = & ./build/f7/Release/C20DrawTest.exe
-          if($LASTEXITCODE -or @($rows -match '^LDGF_C20_EXAMPLE').Count -ne 5){throw 'Draw controls failed'}
           $rows
+          if($LASTEXITCODE){throw 'Draw controls failed'}
+          $examples = @($rows -match '^LDGF_C20_EXAMPLE')
+          if($examples.Count -ne 6){throw 'Unexpected sample count'}
+          foreach($reason in 'blend_disabled','depth_enabled','viewport_shape','identity_not_confirmed','format_or_extent','candidate'){
+            if(@($examples -match "first=$reason ").Count -ne 1){throw "Missing or repeated $reason"}
+          }
           python tools/f7_stage/c20_pack.py
           if($LASTEXITCODE){throw 'Overlay checks failed'}
       - uses: actions/upload-artifact@v4
