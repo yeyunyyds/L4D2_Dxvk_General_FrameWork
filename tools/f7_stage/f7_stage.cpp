@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include "c20_draw.h"
 #include <cstring>
 #include <iterator>
 #include "../../integration/host_extension/host_extension_client_api.h"
@@ -39,6 +40,9 @@ std::atomic<uint64_t> g_calls{0},g_valid{0},g_sent{0},g_failed{0};
 std::atomic<uint64_t> g_attempted{0};
 std::atomic<uint32_t> g_reportCap{24}; // 0 means unlimited continuous
 uint64_t g_lastSample=0; // Only accessed by render callback on one owner thread.
+using DrawVerdict=ldgf_f7_draw::Verdict;
+ldgf_f7_draw::Trace g_trace;
+std::atomic<bool> g_drawCensusEnabled{false};
 std::atomic<bool> g_preHudWanted{false},g_preHudInstalled{false};
 std::atomic<std::uint64_t> g_lastStagedSerial{0},g_lastPreHudSerial{0};
 std::atomic<std::uint32_t> g_lastStagedEpoch{0};
@@ -376,19 +380,27 @@ void observeAlphaTail(IDirect3DDevice9* d)noexcept{
  g_alphaAudit.observe(z);
 }
 void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
- if(!g_preHudInstalled.load(std::memory_order_acquire)||
-    g_preHudReentrant||!d||
-    d!=g_device.load(std::memory_order_acquire)||
-    GetCurrentThreadId()!=g_ownerThread.load(std::memory_order_relaxed))
-   return;
+ const bool census=g_drawCensusEnabled.load(std::memory_order_relaxed);
+ if(census&&kind>=1&&kind<=4)g_trace.calls[kind-1].fetch_add(1,std::memory_order_relaxed);
+ const auto note=[&](DrawVerdict v){return g_trace.census.record(v,census);};
+ if(!g_preHudInstalled.load(std::memory_order_acquire)||g_preHudReentrant||!d){
+  note(DrawVerdict::not_ready); return;
+ }
+ if(d!=g_device.load(std::memory_order_acquire)){
+  note(DrawVerdict::wrong_device); return;
+ }
+ if(GetCurrentThreadId()!=g_ownerThread.load(std::memory_order_relaxed)){
+  note(DrawVerdict::wrong_thread); return;
+ }
  const auto serial=g_lastStagedSerial.load(std::memory_order_acquire);
  const auto epoch=g_lastStagedEpoch.load(std::memory_order_acquire);
- if(!serial||!epoch)return;
+ if(!serial||!epoch){note(DrawVerdict::no_stage);return;}
  const bool alreadyCandidate=
     g_lastPreHudSerial.load(std::memory_order_relaxed)>=serial;
  g_preHudReentrant=true;
  struct Guard{~Guard(){g_preHudReentrant=false;}} guard;
  if(alreadyCandidate){
+  note(DrawVerdict::already_marked);
   observeAlphaTail(d);
   return;
  }
@@ -396,23 +408,11 @@ void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
  D3DVIEWPORT9 viewport{};D3DSURFACE_DESC bd{},rd{};
  DWORD blend=0,depth=1;
  try{
-  const bool candidate=SUCCEEDED(d->GetViewport(&viewport))&&
-    SUCCEEDED(d->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))&&
-    SUCCEEDED(d->GetRenderState(D3DRS_ZENABLE,&depth))&&
-    blend!=FALSE&&depth==D3DZB_FALSE&&
-    !viewport.X&&!viewport.Y&&viewport.MinZ==0.f&&
-    viewport.MaxZ==1.f&&
-    SUCCEEDED(d->GetRenderTarget(0,&rt))&&rt&&
-    SUCCEEDED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back&&
-    SUCCEEDED(rt->GetDesc(&rd))&&SUCCEEDED(back->GetDesc(&bd))&&
-    sameIdentity(rt,back)&&rd.Format==bd.Format&&
-    rd.Width==viewport.Width&&rd.Height==viewport.Height&&
-    bd.Width==viewport.Width&&bd.Height==viewport.Height&&
-    rd.MultiSampleType==D3DMULTISAMPLE_NONE&&
-    bd.MultiSampleType==D3DMULTISAMPLE_NONE&&
-    viewport.Width>=64&&viewport.Height>=64&&
-    viewport.Width<=4096&&viewport.Height<=4096&&
-    ldgf_bridge::f7DisplayColor(std::uint32_t(bd.Format));
+  // Count only the first rejection. Keep the predicate and COM query order.
+  const auto verdict=note(ldgf_f7_draw::classify(d,rt,back,viewport,rd,bd,blend,depth,sameIdentity,
+     [](std::uint32_t fmt){return ldgf_bridge::f7DisplayColor(fmt);}));
+  if(census)g_trace.remember(verdict,epoch,serial,kind,blend,depth,viewport,rd,bd);
+  const bool candidate=verdict==DrawVerdict::candidate;
   if(candidate){
    // One candidate per successful source-serial. Never resample the
    // possibly modified backbuffer after a failed or delayed Submit.
@@ -527,6 +527,7 @@ DWORD WINAPI worker(void*) {
  const bool continuous=capture.continuous,preHudRequested=capture.preHudRequested;
  std::fprintf(g_log,"LDGF_C19_CONFIG marker=%u continuous=%u prehud=%u\n",unsigned(capture.steamMarker),unsigned(continuous),unsigned(preHudRequested));
  std::fflush(g_log);
+ g_drawCensusEnabled.store(capture.steamMarker,std::memory_order_release);
  g_preHudWanted.store(continuous&&preHudRequested,std::memory_order_release);
  wchar_t alphaAuditFlag[4]{};
  const DWORD alphaAuditLen=GetEnvironmentVariableW(
@@ -635,6 +636,7 @@ DWORD WINAPI worker(void*) {
       static_cast<unsigned long long>(g_preHudSent.load()),
       static_cast<unsigned long long>(g_preHudFailed.load()),
       static_cast<unsigned long long>(g_lastPreHudSerial.load()));
+   if(g_drawCensusEnabled.load())g_trace.report(g_log);
    std::fflush(g_log);
   }
   if(finishedLegacy||(!continuous&&n>=71u))break;

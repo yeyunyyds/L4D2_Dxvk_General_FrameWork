@@ -23,3 +23,7 @@ endif()
 add_executable(C18ReceiptWakeTest EXCLUDE_FROM_ALL c18_receipt_wake_test.cpp)
 target_compile_features(C18ReceiptWakeTest PRIVATE cxx_std_17)
 target_compile_definitions(C18ReceiptWakeTest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+add_executable(C20DrawTest EXCLUDE_FROM_ALL c20_test.cpp)
+target_compile_features(C20DrawTest PRIVATE cxx_std_17)
+target_compile_definitions(C20DrawTest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
