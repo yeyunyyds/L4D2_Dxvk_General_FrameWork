@@ -30,6 +30,10 @@ def test(exe):
         log='LDGF_C24_BIND device=2 generation=2 epoch=1 serial=2 stage_uid=10 candidate_uid=20 present_uid=30 pre_bound=1\n'+subprocess.check_output([exe]+flag,text=True)
         r=parse(log)
         assert r[1][-1][0]==(1,0,0) and r[2][-1][0]==(0,0,1) and r[0][-1][0]==((1,0,0) if flag else (0,1,0))
+        if flag:
+            try:parse(log.replace('hex=003c','hex=007e',1))
+            except ValueError:pass
+            else:raise AssertionError('accepted NaN')
         for bad in [log.replace('row=2','row=1'),log.replace('serial=2','serial=3',1),log.replace('956,596','957,596'),log.replace('viewport_known=1','viewport_known=0'),log.strip()[:-2],log.replace('complete_uid=50','complete_uid=1'),log.replace('pre_bound=1','pre_bound=0')]:
             try:parse(bad)
             except ValueError:continue
