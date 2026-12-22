@@ -291,6 +291,7 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
      receipt.stageUid,receipt.candidateUid,receipt.presentUid,unsigned(hasPre));
    }
   }
+  if(ldgf_c16::enabled)snapshot->requestRegions();
   snapshot->beginColorPairAsync(d,pre,final,
                                receipt.width,receipt.height);
   ++s.c23Copies;
@@ -333,6 +334,7 @@ void c03ServiceResidual(State& s,IDirect3DDevice9* d,uint32_t uid)noexcept{
    if(ldgf_c16::matches(s.id,item.receipt.generation,item.receipt.epoch,item.receipt.serial,item.receipt.stageUid)&&
       ldgf_c16::page->presentUid==item.receipt.presentUid){item.snapshot->publishC16(uid);ldgf_c19::emit(logFile,ldgf_c16::page,1);
        ldgf_c19::emit(logFile,ldgf_c16::page,2,&ldgf_c16::preRow);}
+   item.snapshot->reportRegions(logFile,s.id,item.receipt,uid);
    const auto resources=item.snapshot->colorPairResources();
    auto source=ldgf_c03_display_host::source(item.receipt,resources);
    if(!source.valid()){
@@ -3116,6 +3118,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
       // Reserve capacity for the exact diagnostic frame while its EVENT is pending.
       const auto* page=ldgf_c16::page;
       const bool scoped=page&&page->device==s->id&&page->generation==s->generation&&page->epoch==source.epoch;
+      if(ldgf_c16::enabled&&!c25::sample(source.serial)&&!(scoped&&page->serial==source.serial))continue;
       if(!c23::select(s->c23Copies,source.serial,scoped?page->serial:0,scoped&&page->rows[1].ready==1))continue;
       auto n0=s->c23Copies;
       c03StartResidual(*s,e->device,source);

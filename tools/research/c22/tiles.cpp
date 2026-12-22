@@ -6,7 +6,27 @@
 #include "../../host_extension/c16_mailbox.h"
 namespace ldgf_c18 { const char launch[]="fixture"; }
 #include "../../host_extension/c19_tile.h"
+#include "../../host_extension/c25_regions.h"
 int main(int argc,char**){
+ unsigned char blocks[c25::bytes]{};
+ for(unsigned dim:{64u,1919u,1920u,4096u}){
+  for(unsigned i=0;i<c25::count;++i)for(unsigned axis=0;axis<2;++axis)
+   if(c25::origin(dim,i,axis)>dim-8)return 10;
+  if(c25::origin(dim,0,0)!=(dim-8)/2)return 11;
+ }
+ for(unsigned i=0;i<64;++i){
+  blocks[4*i+3]=255;
+  if(i%8>=2&&i%8<6&&i/8>=2&&i/8<6)blocks[4*i+1]=24;
+ }
+ auto diff=c25::compare(blocks,blocks+256);
+ if(diff.mask!=0x00003c3c3c3c0000ULL||diff.changed!=16||diff.peak!=24||diff.sum!=384)return 12;
+ for(unsigned i=1;i<c25::count;++i){
+  auto* p=blocks+c25::stride*i;
+  if(c25::compare(p,p+256).changed)return 13;
+  p[256+252]=255;
+  if(c25::compare(p,p+256).mask!=(1ULL<<63))return 14;
+ }
+ if(c25::sample(0)||!c25::sample(2)||c25::sample(9)||!c25::sample(128)||!c25::sample(129)||c25::sample(130))return 15;
  using namespace ldgf_c16;
  Page p{};p.device=2;p.generation=2;p.epoch=1;p.serial=2;p.stageUid=10;p.presentUid=30;
  Row pre{};

@@ -5,11 +5,12 @@
 #include "depth_gpu.h"
 #include "c16_mailbox.h"
 #include "c24_layout.h"
+#include "c25_regions.h"
 
 #include "fsr_source_pin.h"
 #include "fsr_source_return_gate.h"
 #include "fsr_f7_depth_pixels.h"
-static_assert(ldgf_f7_pixels::Bytes>=512);
+static_assert(ldgf_f7_pixels::Bytes>=c25::bytes);
 #include "host_fsr_inputs_spirv.h"
 // Input-stage SPIR-V is embedded in the isolated pilot binary. The private
 // snapshot alone does not execute this shader or establish FSR3 input leases.
@@ -56,6 +57,7 @@ class Snapshot {
  VkDeviceMemory tinyDepthMemory{};
  ldgf_c16::Row* c16Row=nullptr;
  ldgf_c16::Row* preTile=nullptr;
+ bool regionProbe=false,regionReported=false;
  bool tinyDepthRequested=false,tinyDepthQueued=false;
  bool pending=false, completed=false, colorOnly=false;
  bool asyncStarted=false,asyncReturnSubmitted=false,asyncFaulted=false;
@@ -287,12 +289,17 @@ class Snapshot {
                        0,0,nullptr,0,nullptr,1,&mid);
   if(!depthTiles&&!colorTile)return;
   if(colorTile){
-   VkBufferImageCopy region{};
-   region.bufferOffset=tileOffset;
-   region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-   region.imageOffset={int32_t((src.info.extent.width-8)/2),int32_t((src.info.extent.height-8)/2),0};
-   region.imageExtent={8,8,1};
-   vkCmdCopyImageToBuffer(cmd,dst.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,tinyDepthBuffer,1,&region);
+   VkBufferImageCopy regions[c25::count]{};
+   const auto n=regionProbe?c25::count:1u;
+   for(unsigned i=0;i<n;++i){
+    auto& region=regions[i];
+    region.bufferOffset=tileOffset+c25::stride*i;
+    region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+    region.imageOffset={int32_t(c25::origin(src.info.extent.width,i,0)),
+                        int32_t(c25::origin(src.info.extent.height,i,1)),0};
+    region.imageExtent={8,8,1};
+   }
+   vkCmdCopyImageToBuffer(cmd,dst.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,tinyDepthBuffer,n,regions);
   }else{
   ldgf_depth::require(tinyDepthBuffer!=VK_NULL_HANDLE&&
                      dst.format==VK_FORMAT_D24_UNORM_S8_UINT,
@@ -350,6 +357,32 @@ class Snapshot {
   p={};
  }
 public:
+ void requestRegions() noexcept {regionProbe=true;}
+ template<class Receipt> void reportRegions(FILE* log,unsigned deviceId,const Receipt& r,unsigned uid) noexcept {
+  if(!regionProbe||regionReported||!log||!asyncReady()||!tinyDepthMemory||!uid||
+     !r.originalPresentSucceeded||!r.gpuCopiesComplete||!r.finalDisplayColorCopied||
+     !r.stageUid||r.stageUid>=r.candidateUid||r.candidateUid>=r.presentUid||
+     r.beforePresentUid!=r.presentUid||r.presentUid>uid||
+     r.width!=snapshotWidth||r.height!=snapshotHeight)return;
+  regionReported=true;
+  void* mapped=nullptr;
+  if(vkMapMemory(device,tinyDepthMemory,0,c25::bytes,0,&mapped)!=VK_SUCCESS){
+   std::fprintf(log,"LDGF_C25_MAP_FAILED serial=%llu\n",static_cast<unsigned long long>(r.serial));return;
+  }
+  c25::Diff diffs[c25::count]{};
+  for(unsigned i=0;i<c25::count;++i){
+   auto p=static_cast<const unsigned char*>(mapped)+i*c25::stride;
+   diffs[i]=c25::compare(p,p+c24::preOffset);
+  }
+  vkUnmapMemory(device,tinyDepthMemory);
+  for(unsigned i=0;i<c25::count;++i){
+   auto& d=diffs[i];
+   std::fprintf(log,"LDGF_C25_DIFF device=%u generation=%u epoch=%u serial=%llu stage_uid=%u candidate_uid=%u present_uid=%u complete_uid=%u extent=%ux%u region=%u x=%u y=%u changed=%u peak=%u sum=%u mask=%016llx hud_verified=0 generated_present=0\n",
+    deviceId,r.generation,r.epoch,static_cast<unsigned long long>(r.serial),r.stageUid,r.candidateUid,r.presentUid,uid,
+    r.width,r.height,i,c25::origin(r.width,i,0),c25::origin(r.height,i,1),d.changed,d.peak,d.sum,static_cast<unsigned long long>(d.mask));
+  }
+  std::fflush(log);
+ }
  void requestC16(ldgf_c16::Row* row,ldgf_c16::Row* pre=nullptr){c16Row=row;preTile=pre;}
  void publishC16(uint32_t uid)noexcept{
   if(!c16Row||!asyncReady()||!tinyDepthMemory||!uid)return;
@@ -564,8 +597,14 @@ public:
     }
    }
   }
-  copy(a,privateColor,false,c16Row&&(secondIsDepth||preTile),preTile?c24::preOffset:0);
-  copy(b,privateDepth,false,c16Row&&!secondIsDepth);
+  if(regionProbe){
+   regionProbe=!secondIsDepth&&width>=64&&height>=64&&a.info.format==VK_FORMAT_B8G8R8A8_UNORM;
+   if(regionProbe&&!tinyDepthBuffer){
+    try{allocateTinyDepthBuffer();}catch(...){regionProbe=false;}
+   }
+  }
+  copy(a,privateColor,false,regionProbe||(c16Row&&(secondIsDepth||preTile)),(regionProbe||preTile)?c24::preOffset:0);
+  copy(b,privateDepth,false,regionProbe||(c16Row&&!secondIsDepth));
   ldgf_depth::check(vkEndCommandBuffer(cmd),"F7 async record end");
   snapshotWidth=width;snapshotHeight=height;asyncStarted=true;
   try{
