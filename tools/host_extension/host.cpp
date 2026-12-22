@@ -2,6 +2,7 @@
 #include "../../integration/host_extension/host_extension_api.h"
 #include "../../integration/host_extension/c18_launch.h"
 #include "c19_tile.h"
+#include "c23_startup.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/frame_envelope.h"
 #include "../../integration/host_extension/view_correlator.h"
@@ -156,6 +157,8 @@ struct State {
  std::array<F7ResidualFrame,ldgf_c03_display_gpu::Slots>
     f7ResidualFrames{};
  bool f7DisplayGpuDisabled=false;
+ c23::Startup c23Startup{};
+ unsigned c23Copies=0;
  // Per-device source admission watermark: a completed native color
  // receipt must never be submitted twice on later Presents.
  ldgf_c03_deferred::SourceWatermark f7ResidualWatermark{};
@@ -285,6 +288,7 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
   }
   snapshot->beginColorPairAsync(d,pre,final,
                                receipt.width,receipt.height);
+  ++s.c23Copies;
   free->snapshot=snapshot;
   free->receipt=receipt;
   // No image leases escape to FFX or native Layer.
@@ -2130,6 +2134,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  s->c23Startup.before(s->id,s->generation,e->uid,
+   f7DisplayResidualPilot&&f7AsyncGpuPilot&&f7ContinuousWire&&
+   e->device&&s->phaseDevice==e->device&&!s->f7DisplayGpuDisabled&&
+   !s->f7Continuous.counts().offered&&!s->f7Continuous.liveSlots()&&
+   !s->c23Copies&&c23::idle(*s));
+#endif
   if(f7StagePilot)std::fprintf(logFile,
    "LDGF_F7_STAGE_STOP schema=1 device=%u generation=%u offered=%u paired=%u complete=%u invalid=%u gpu_lease=0 sdk_dispatch=0\n",
    s->id,s->generation,s->f7Stage.offered(),s->f7Stage.paired(),
@@ -2268,6 +2279,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
   if(f7ContinuousWire){
    const bool rearmed=s->f7Continuous.reset(s->generation);
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+   s->c23Startup.ledger=rearmed;
+#endif
    std::fprintf(logFile,
     "LDGF_F7_CONTINUOUS_RESET schema=1 device=%u generation=%u rearmed=%u gpu_source_reused=0 native_present=0\n",
     s->id,s->generation,unsigned(rearmed));
@@ -2293,6 +2307,19 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->gpuBase=s->gpuBurstAttempts=s->gpuLastAttemptView=s->gpuPhaseKind=s->gpuPhaseCall=s->gpuPhaseFlags=s->gpuChecks=s->gpuViewAttempts=0;break;
  case ldb_host::AfterReset:
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+#if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+  if(f7DisplayResidualPilot){
+   const bool armed=s->c23Startup.uid!=0;
+   const bool clean=c23::idle(*s)&&!s->f7Continuous.liveSlots()&&
+      !s->f7Continuous.counts().offered&&s->f7DisplayGpuDisabled&&
+      f7AsyncGpuPilot&&e->device&&s->phaseDevice==e->device;
+   const bool reopen=s->c23Startup.finish(s->id,s->generation,e->uid,e->result==S_OK,clean);
+   if(reopen)s->f7DisplayGpuDisabled=false;
+   std::fprintf(logFile,"LDGF_C23_RESET device=%u generation=%u uid=%u startup=%u clean=%u reopened=%u old_resources_reused=0 generated_present=0\n",
+    s->id,s->generation,e->uid,unsigned(armed),unsigned(clean),unsigned(reopen));
+   std::fflush(logFile);
+  }
+#endif
   if(f7AdjacentMotionPilot){
    // The ordinary startup Reset happens before the first F7 image: the
    // old 'stop forever' policy made reason=7 on source_serial=1.
@@ -3079,14 +3106,31 @@ void WINAPI onEvent(const ldb_host::Event* e){
     const auto readyCount=s->f7PreHud->collectReady(readyColors);
     for(std::uint32_t n=0;n<readyCount;++n){
      const auto& source=readyColors[n];
-     if(f7DisplayResidualPilot&&!s->f7DisplayGpuDisabled)
+     if(f7DisplayResidualPilot&&!s->f7DisplayGpuDisabled&&s->c23Copies<32){
+      // Reserve capacity for the exact diagnostic frame while its EVENT is pending.
+      const auto* page=ldgf_c16::page;
+      const bool scoped=page&&page->device==s->id&&page->generation==s->generation&&page->epoch==source.epoch;
+      if(!c23::select(s->c23Copies,source.serial,scoped?page->serial:0,scoped&&page->rows[1].ready==1))continue;
+      auto n0=s->c23Copies;
       c03StartResidual(*s,e->device,source);
+      if(n0!=s->c23Copies)
+       std::fprintf(logFile,"LDGF_C23_READY generation=%u epoch=%u serial=%llu present_uid=%u observed_uid=%u count=%u limit=32 generated_present=0\n",
+        source.generation,source.epoch,static_cast<unsigned long long>(source.serial),source.presentUid,e->uid,s->c23Copies);
+     }
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
      if(f7ShadowAlphaJoinPilot&&!s->f7ShadowAlphaDisabled)
       c03AttachShadowScene(*s,e->device,source);
 #endif
     }
-    if(f7DisplayResidualPilot)c03ServiceResidual(*s,e->device,e->uid);
+    if(f7DisplayResidualPilot){
+     c03ServiceResidual(*s,e->device,e->uid);
+     if(entry.serial&&(entry.serial<=8||entry.serial%512==0)){
+      const auto* q=ldgf_c16::page;
+      std::fprintf(logFile,"LDGF_C23_PROGRESS generation=%u serial=%llu disabled=%u ready_count=%u copies=%u reserved=%llu hdr_ready=%ld final_ready=%ld generated_present=0\n",
+       s->generation,static_cast<unsigned long long>(entry.serial),unsigned(s->f7DisplayGpuDisabled),unsigned(readyCount),s->c23Copies,
+       q?static_cast<unsigned long long>(q->serial):0ull,q?q->rows[0].ready:0L,q?q->rows[1].ready:0L);
+     }
+    }
    }
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
    if(f7ShadowAlphaJoinPilot)
@@ -4044,6 +4088,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
         [&]() noexcept -> ldgf_c16::Row* {
          if(!ldgf_c16::reserve(s->id,s->generation,f.epoch,f.serial,m->uid))
           return nullptr;
+         std::fprintf(logFile,"LDGF_C23_RESERVED device=%u generation=%u epoch=%u serial=%llu stage_uid=%u\n",s->id,s->generation,f.epoch,static_cast<unsigned long long>(f.serial),m->uid);
          auto* roi=&ldgf_c16::page->rows[0];
          ldgf_c16::viewport(*roi,m->device);
          return roi;

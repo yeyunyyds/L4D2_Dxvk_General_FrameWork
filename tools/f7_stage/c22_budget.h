@@ -9,10 +9,10 @@ struct Budget {
  bool open(std::uint32_t e,std::uint64_t s) noexcept {
   if(!e||!s)return false;
   if(e!=epoch||s!=serial){epoch=e;serial=s;eligible=0;}
-  return eligible<128;
+  return eligible<(serial%128==0?128u:1u);
  }
  bool take() noexcept {
-  if(eligible>=128)return false;
+  if(eligible>=(serial%128==0?128u:1u))return false;
   ++eligible;
   return eligible==1||eligible==8||eligible==32||eligible==128;
  }

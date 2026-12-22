@@ -1,7 +1,7 @@
-name: C22 bounded Host candidates
+name: C23 clean startup recovery
 on:
   push:
-    branches: [research/ldgf-c22-host-candidates]
+    branches: [research/ldgf-c23-startup-rearm]
 permissions:
   contents: read
   actions: read
@@ -66,9 +66,9 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'F7 prompt receipt control failed'}
       - uses: actions/checkout@v4
         with:
-          ref: f41eb7eced0eaf36d5bb78d7b83dfb874b9f3446
+          ref: d0799b70ba79c1ef85540aab221bdadfd03533d9
           path: raw-base
-          sparse-checkout: downloads/LDGF-C21-bin.zip
+          sparse-checkout: downloads/LDGF-C22-bin.zip
           sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
@@ -96,6 +96,6 @@ jobs:
           if($LASTEXITCODE){throw 'Overlay checks failed'}
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C22-bin
-          path: LDGF-C22-bin.zip
+          name: LDGF-C23-bin
+          path: LDGF-C23-bin.zip
           if-no-files-found: error
