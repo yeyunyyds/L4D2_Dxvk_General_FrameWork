@@ -45,7 +45,7 @@ class Gate {
  std::uint64_t lastSerial_=0,lastNowNs_=0;
  bool waiting_=false,before_=false,history_=false,stopped_=false;
  bool gap_=true,preHudSeen_=false;
- std::uint32_t preHudUid_=0;
+ std::uint32_t preHudUid_=0,lastProposal_=0,attempts_=0;
  Counters counters_{};
  static void bump(std::uint32_t& counter) noexcept {
   if(counter!=UINT32_MAX)++counter; // telemetry saturates, stream does not
@@ -106,7 +106,7 @@ public:
   lastEpoch_=f.epoch;lastThread_=f.thread;
   lastWidth_=f.width;lastHeight_=f.height;
   lastSerial_=f.serial;
-  pending_=f;pendingUid_=uid;waiting_=true;
+  pending_=f;pendingUid_=uid;waiting_=true;lastProposal_=uid;attempts_=0;
   before_=preHudSeen_=false;preHudUid_=0;
   bump(counters_.offered);
   return Result::Accepted;
@@ -118,7 +118,7 @@ public:
                       const ldgf_bridge::F7PreHudWitness& f,
                       std::uint32_t* acceptedStageUid=nullptr)noexcept{
   if(!waiting_||before_||preHudSeen_||gen!=generation_||
-     !pendingUid_||uid<=pendingUid_||
+     !pendingUid_||uid<=lastProposal_||attempts_>=4||
      f.version!=ldgf_bridge::F7PreHudVersion||
      f.flags!=ldgf_bridge::F7PreHudCandidateFlags||
      !ldgf_bridge::f7DisplayColor(f.format)||
@@ -126,9 +126,14 @@ public:
      f.epoch!=pending_.epoch||f.thread!=pending_.thread||
      f.serial!=pending_.serial||f.width!=pending_.width||
      f.height!=pending_.height)return false;
-  preHudSeen_=true;preHudUid_=uid;
+  preHudSeen_=true;preHudUid_=uid;lastProposal_=uid;++attempts_;
   if(acceptedStageUid)*acceptedStageUid=pendingUid_;
   return true;
+ }
+ // Only call on a confirmed different backend target, before any copy.
+ bool discardDifferentTarget(std::uint32_t gen,std::uint32_t stage,std::uint32_t uid) noexcept {
+  if(!waiting_||before_||!preHudSeen_||gen!=generation_||stage!=pendingUid_||uid!=preHudUid_)return false;
+  preHudSeen_=false;preHudUid_=0;return true;
  }
  bool before(std::uint32_t gen,std::uint32_t uid)noexcept {
   if(!waiting_||before_||gen!=generation_||

@@ -5,8 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 namespace ldgf_f7_draw {
-enum class Verdict : std::size_t {not_ready, wrong_device, wrong_thread, no_stage, already_marked, state_query, blend_disabled, depth_enabled, viewport_shape, target_query, identity_not_confirmed, format_or_extent, candidate, count};
-inline constexpr std::array names{"not_ready", "wrong_device", "wrong_thread", "no_stage", "already_marked", "state_query", "blend_disabled", "depth_enabled", "viewport_shape", "target_query", "identity_not_confirmed", "format_or_extent", "candidate"};
+enum class Verdict : std::size_t {not_ready, wrong_device, wrong_thread, no_stage, already_marked, state_query, blend_disabled, depth_enabled, viewport_shape, target_query, identity_not_confirmed, format_or_extent, candidate, budget_skip, count};
+inline constexpr std::array names{"not_ready", "wrong_device", "wrong_thread", "no_stage", "already_marked", "state_query", "blend_disabled", "depth_enabled", "viewport_shape", "target_query", "identity_not_confirmed", "format_or_extent", "candidate","budget_skip"};
 static_assert(names.size()==static_cast<std::size_t>(Verdict::count));
 class Census {
  std::array<std::atomic<std::uint64_t>,names.size()> counts_{};
@@ -23,7 +23,7 @@ namespace ldgf_f7_draw {
 template<class Device,class Surface,class Identity,class Format>
 Verdict classify(Device* d,Surface*& rt,Surface*& back,D3DVIEWPORT9& viewport,
  D3DSURFACE_DESC& rd,D3DSURFACE_DESC& bd,DWORD& blend,DWORD& depth,
- Identity sameIdentity,Format display){
+ Identity sameIdentity,Format display, bool (*permit)()=nullptr){
  using DrawVerdict=Verdict;
    if(FAILED(d->GetViewport(&viewport))||
       FAILED(d->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))||
@@ -32,6 +32,7 @@ Verdict classify(Device* d,Surface*& rt,Surface*& back,D3DVIEWPORT9& viewport,
    if(depth!=D3DZB_FALSE)return DrawVerdict::depth_enabled;
    if(viewport.X||viewport.Y||viewport.MinZ!=0.f||
       viewport.MaxZ!=1.f)return DrawVerdict::viewport_shape;
+   if(permit&&!permit())return DrawVerdict::budget_skip;
    if(FAILED(d->GetRenderTarget(0,&rt))||!rt||
       FAILED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))||!back||
       FAILED(rt->GetDesc(&rd))||FAILED(back->GetDesc(&bd)))return DrawVerdict::target_query;

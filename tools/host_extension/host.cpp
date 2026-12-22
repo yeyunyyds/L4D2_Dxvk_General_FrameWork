@@ -3962,13 +3962,20 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   const bool matched=s->f7Continuous.preHudCandidate(
     s->generation,m->uid,candidate,&acceptedStageUid);
   bool copied=false;
+  unsigned reason=matched?10u:11u;
   if(matched){
    if(!s->f7PreHud)
     s->f7PreHud=new(std::nothrow) ldgf_c03_prehud::Capture;
    if(s->f7PreHud)copied=s->f7PreHud->capture(
      m->device,s->generation,
      // Use the actual ledger Type8 UID: commands can interleave.
-     acceptedStageUid,m->uid,candidate);
+     acceptedStageUid,m->uid,candidate,&reason);
+  }
+  const bool retry=reason==3&&!copied&&s->f7Continuous.discardDifferentTarget(s->generation,acceptedStageUid,m->uid);
+  const bool checkpoint=candidate.serial<=8u||candidate.serial%128u==0u;
+  if(checkpoint){
+   const char* labels[]={"queued","unavailable","query_failed","different_target","identity_unknown","state_mismatch","busy","allocation","copy_failed","quarantined","no_holder","gate_closed"};
+   std::fprintf(logFile,"LDGF_C22_HOST generation=%u epoch=%u serial=%llu stage_uid=%u uid=%u reason=%s discarded=%u hud_verified=0 generated_present=0\n",s->generation,candidate.epoch,static_cast<unsigned long long>(candidate.serial),acceptedStageUid,m->uid,labels[reason],unsigned(retry));
   }
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(f7ShadowPilot&&matched&&copied&&s->f7Shadow&&
@@ -3990,7 +3997,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   // Matching alone is insufficient: Host independently checks current
   // D3D9 backbuffer identity, viewport, blend/Z state and display format
   // before StretchRect submits one real nonblocking D3D9 color copy.
-  if(candidate.serial<=8u||candidate.serial%128u==0u||!matched||!copied)
+  if(checkpoint)
    std::fprintf(logFile,
     "LDGF_C03_PREHUD_COLOR schema=1 device=%u host_generation=%u candidate_uid=%u serial=%llu producer_epoch=%u width=%u height=%u format=%u draw_kind=%u stage_serial_matched=%u d3d9_before_draw_copy_queued=%u native_gpu_proven=0 first_ui_semantics_verified=0 final_tonemap_verified=0 independent_overlay_verified=0 layer_window_verified=0 sdk_dispatch=0 generated_present=0\n",
     s->id,s->generation,m->uid,

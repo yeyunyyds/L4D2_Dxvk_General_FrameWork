@@ -51,13 +51,14 @@ class Capture {
   e={};
  }
  static bool sameComIdentity(IDirect3DSurface9* a,
-                             IDirect3DSurface9* b)noexcept{
+                             IDirect3DSurface9* b,bool* known=nullptr)noexcept{
   if(!a||!b)return false;
   IUnknown *left=nullptr,*right=nullptr;
   const bool ok=SUCCEEDED(a->QueryInterface(
       IID_IUnknown,reinterpret_cast<void**>(&left)))&&left&&
      SUCCEEDED(b->QueryInterface(
       IID_IUnknown,reinterpret_cast<void**>(&right)))&&right;
+  if(known)*known=ok;
   const bool same=ok&&left==right;
   if(right)right->Release();
   if(left)left->Release();
@@ -158,7 +159,8 @@ public:
  }
  bool capture(IDirect3DDevice9* device,std::uint32_t generation,
               std::uint32_t stageUid,std::uint32_t candidateUid,
-              const ldgf_bridge::F7PreHudWitness& w)noexcept{
+              const ldgf_bridge::F7PreHudWitness& w,unsigned* reason=nullptr)noexcept{
+  if(reason)*reason=1;
   if(blocked_||!device||!generation||!stageUid||
      !candidateUid||candidateUid<=stageUid||pending_!=UINT32_MAX||
      !lastSource_.canClaim(generation,w.epoch,w.serial,generation,w.epoch)||
@@ -168,13 +170,17 @@ public:
                         if(rt)rt->Release();};
   D3DVIEWPORT9 vp{};D3DSURFACE_DESC rd{},bd{};
   DWORD blend=0,z=1;
+  bool known=false;
   const bool valid=SUCCEEDED(device->GetViewport(&vp))&&
      SUCCEEDED(device->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))&&
      SUCCEEDED(device->GetRenderState(D3DRS_ZENABLE,&z))&&
      SUCCEEDED(device->GetRenderTarget(0,&rt))&&rt&&
      SUCCEEDED(device->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back&&
      SUCCEEDED(rt->GetDesc(&rd))&&SUCCEEDED(back->GetDesc(&bd))&&
-     sameComIdentity(rt,back)&&blend!=FALSE&&z==D3DZB_FALSE&&
+     true;
+  if(!valid){if(reason)*reason=2;done();return false;}
+  if(!sameComIdentity(rt,back,&known)){if(reason)*reason=known?3u:4u;done();return false;}
+  const bool stateValid=blend!=FALSE&&z==D3DZB_FALSE&&
      !vp.X&&!vp.Y&&vp.MinZ==0.f&&vp.MaxZ==1.f&&
      vp.Width==w.width&&vp.Height==w.height&&
      rd.Width==w.width&&rd.Height==w.height&&
@@ -182,7 +188,8 @@ public:
      rd.Format==bd.Format&&std::uint32_t(bd.Format)==w.format&&
      rd.MultiSampleType==D3DMULTISAMPLE_NONE&&
      bd.MultiSampleType==D3DMULTISAMPLE_NONE;
-  if(!valid){done();return false;}
+  if(!stateValid){if(reason)*reason=5;done();return false;}
+  if(reason)*reason=6;
   std::uint32_t slot=UINT32_MAX;
   for(std::uint32_t i=0;i<Slots;++i)
    if(entries_[i].stage==Stage::Free){slot=i;break;}
@@ -203,10 +210,12 @@ public:
    release(entries_[slot]);
    --kept_;
   }
+  if(reason)*reason=7;
   if(FAILED(device->CreateRenderTarget(w.width,w.height,bd.Format,
        D3DMULTISAMPLE_NONE,0,FALSE,&copy,nullptr))||!copy){
    done();return false;
   }
+  if(reason)*reason=8;
   const HRESULT copied=device->StretchRect(
      back,nullptr,copy,nullptr,D3DTEXF_NONE);
   if(FAILED(copied)){done();return false;}
@@ -218,6 +227,7 @@ public:
        w.width,w.height,w.format,slot,w.serial,true,true,false,
        false,false,false,false,false};
   pending_=slot;
+  if(reason)*reason=9;
   // Commit only after the real D3D9 private-copy command was queued.
   // The upstream F7 continuity gate determines the active epoch; a
   // legal source epoch rollover must not be mistaken for serial replay.
@@ -226,6 +236,7 @@ public:
    // its private owner rather than permitting a false new source.
    blocked_=true;return false;
   }
+  if(reason)*reason=0;
   done();return true;
  }
  // A second independently queued D3D9 copy in the SAME original
