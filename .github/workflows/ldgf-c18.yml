@@ -1,7 +1,7 @@
-name: C26 spatial and temporal differences
+name: C27 integration / private D24 and motion
 on:
   push:
-    branches: [research/ldgf-c26-model]
+    branches: [research/ldgf-c27-integrate]
 permissions:
   contents: read
   actions: read
@@ -56,29 +56,28 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Host link failed'}
           Get-FileHash build/c03-integrated-x64/Release/*.dll
 
+  vulkan:
+    runs-on: ubuntu-24.04
+    steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ff9bcc9eb33372506bdddb26934619358fc9e11c
-          path: raw-base
-          sparse-checkout: downloads/LDGF-C25-bin.zip
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Verify nine regions and two scene formats and repack
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
+          mkdir -p build/asteria-lease
+      - name: Validate six native F7 stream clone submits with source-ready GPU semaphore signals
         run: |
-          cmake -S tools/research/c22 -B build/c22 -A x64
-          if($LASTEXITCODE){throw 'configure'}
-          cmake --build build/c22 --config Release
-          if($LASTEXITCODE){throw 'build'}
-          & ./build/c22/Release/check.exe
-          if($LASTEXITCODE){throw "gate controls failed $LASTEXITCODE"}
-          python tools/research/c22/read_c24.py --test build/c22/Release/tiles.exe
-          if($LASTEXITCODE){throw 'C24 tile controls failed'}
-          python tools/research/c22/pack.py
-          if($LASTEXITCODE){throw 'Overlay checks failed'}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: LDGF-C26-bin
-          path: LDGF-C26-bin.zip
-          if-no-files-found: error
+          set -euo pipefail
+          glslangValidator -V shaders/fsr_camera_inputs.comp -o build/asteria-lease/f7-camera.spv
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers \
+            -Itools tools/fsr_f7_stream_converter_vulkan_smoke.cpp \
+            -lvulkan -o build/asteria-lease/f7-stream-native
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          timeout 90s build/asteria-lease/f7-stream-native build/asteria-lease/f7-camera.spv | tee build/asteria-lease/f7-stream.log
+          grep -q 'LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6' build/asteria-lease/f7-stream.log
+          grep -q 'producer_binary_signals=2' build/asteria-lease/f7-stream.log
+          grep -q 'no_present=1 validation_errors=0' build/asteria-lease/f7-stream.log
+          g++ -DLDGF_C27_D24 -std=c++17 -O2 -Itools tools/fsr_f7_stream_converter_vulkan_smoke.cpp -lvulkan -o build/d24
+          timeout 90s build/d24 build/asteria-lease/f7-camera.spv | tee build/d24.log
+          grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/d24.log

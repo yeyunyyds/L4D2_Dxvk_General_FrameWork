@@ -68,6 +68,7 @@ struct Outputs {
  uint64_t previousSerial=0,currentSerial=0;
  uint32_t generation=0,epoch=0;
  bool fenceComplete=false,sourceOwnersStillHeld=false;
+ bool cameraRequested=false;
  bool cameraOnlyMotion=false,hudCertified=false,worldCertified=false;
  bool generatedPresent=false;
 };
@@ -129,6 +130,7 @@ class Converter {
   VkDescriptorSet descriptors[2]{};
   Source source{};
   ldgf_asteria_copy::Lease* clone=nullptr; // explicitly retired only on the owning live device
+  bool cameraRequested=false;
   bool used=false,pending=false,ready=false,leased=false,poisoned=false;
  };
  VkDevice device_{};
@@ -266,7 +268,10 @@ class Converter {
    b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
    b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
    b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-   b.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
+   // Combined formats require both aspects without separate depth/stencil layouts.
+   VkImageAspectFlags aspects=VK_IMAGE_ASPECT_DEPTH_BIT;
+   if(source.format!=VK_FORMAT_D32_SFLOAT)aspects|=VK_IMAGE_ASPECT_STENCIL_BIT;
+   b.subresourceRange={aspects,0,1,0,1};
    v_.CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
      VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&b);
   }
@@ -463,7 +468,7 @@ public:
    const VkResult result=v_.QueueSubmit(queue_,1,&submit,s.fence);
    if(unlock)unlock(queueOwner);
    checked(result,"stream VkQueueSubmit failed");
-   s.used=true;s.source=src;
+   s.used=true;s.source=src;s.cameraRequested=camera.flags[0]!=0;
    lastSerial_=src.newSerial;
    lastGeneration_=src.generation;lastEpoch_=src.epoch;
    ++submitted_;outputSlot=index;
@@ -497,7 +502,8 @@ public:
   out.generation=s.source.generation;out.epoch=s.source.epoch;
   out.fenceComplete=true;
   out.sourceOwnersStillHeld=false;
-  out.cameraOnlyMotion=true;
+  out.cameraRequested=s.cameraRequested;
+  out.cameraOnlyMotion=s.cameraRequested;
   return true;
  }
  // The slot command and fence are available after the converter fence signaled.

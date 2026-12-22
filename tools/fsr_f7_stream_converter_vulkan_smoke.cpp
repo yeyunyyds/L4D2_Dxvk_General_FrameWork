@@ -2,7 +2,7 @@
 // Execute the SAME 8x8 F7 camera-input compute shader used by the x64
 // Host on real Vulkan: six adjacent private depth pairs, three resident
 // converters, nine output image owners, six GPU fences. This test is
-// synthetic D32 rather than borrowed game DXVK D24/HDR scene content.
+// synthetic D32 or D24S8 rather than borrowed game DXVK D24/HDR scene content.
 #include "semantic_vulkan_fixture.h"
 #include "host_extension/fsr_f7_stream_converter.h"
 #include "host_extension/fsr_c03_native_ready_transaction.h"
@@ -12,6 +12,13 @@
 #include <cstring>
 #include <fstream>
 #include <vector>
+#ifdef LDGF_C27_D24
+constexpr auto fixtureFormat=VK_FORMAT_D24_UNORM_S8_UINT;
+constexpr VkImageAspectFlags fixtureAspects=VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT;
+#else
+constexpr auto fixtureFormat=VK_FORMAT_D32_SFLOAT;
+constexpr VkImageAspectFlags fixtureAspects=VK_IMAGE_ASPECT_DEPTH_BIT;
+#endif
 
 namespace {
 struct Depth {
@@ -20,7 +27,7 @@ struct Depth {
 Depth makeDepth(Driver& d){
  Depth result{};
  VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
- ci.imageType=VK_IMAGE_TYPE_2D;ci.format=VK_FORMAT_D32_SFLOAT;
+ ci.imageType=VK_IMAGE_TYPE_2D;ci.format=fixtureFormat;
  ci.extent={W,H,1};ci.mipLevels=ci.arrayLayers=1;
  ci.samples=VK_SAMPLE_COUNT_1_BIT;
  ci.tiling=VK_IMAGE_TILING_OPTIMAL;
@@ -132,16 +139,16 @@ int main(int argc,char** argv){
    const VkImage image=sources[i].image;
    barrier(d.cmd,image,VK_IMAGE_LAYOUT_UNDEFINED,
      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,0,VK_ACCESS_TRANSFER_WRITE_BIT,
-     VK_IMAGE_ASPECT_DEPTH_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+     fixtureAspects,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
      VK_PIPELINE_STAGE_TRANSFER_BIT);
    VkClearDepthStencilValue clear{};
    clear.depth=0.3f+float(i/2)*0.05f;
-   VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
+   VkImageSubresourceRange range{fixtureAspects,0,1,0,1};
    vkCmdClearDepthStencilImage(d.cmd,image,
       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&clear,1,&range);
    barrier(d.cmd,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_ACCESS_TRANSFER_WRITE_BIT,
-     VK_ACCESS_SHADER_READ_BIT,VK_IMAGE_ASPECT_DEPTH_BIT,
+     VK_ACCESS_SHADER_READ_BIT,fixtureAspects,
      VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
   }
   d.submit(); // source images are now independent, GPU-fenced Snapshots
@@ -152,7 +159,7 @@ int main(int argc,char** argv){
   Source sample{};
   sample.device=d.device;sample.physical=d.physical;sample.queue=d.queue;
   sample.family=d.family;sample.width=W;sample.height=H;
-  sample.format=VK_FORMAT_D32_SFLOAT;
+  sample.format=fixtureFormat;
   sample.oldLayout=sample.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   sample.generation=2;sample.epoch=7;
   sample.priorCopyFenced=sample.currentCopyFenced=true;
@@ -197,7 +204,7 @@ int main(int argc,char** argv){
   const size_t depthBytes=size_t(W)*H*4u;
   const size_t motionBytes=size_t(W)*H*8u;
   Buffer depthRead(d,depthBytes*3),motionRead(d,motionBytes*3);
-  uint32_t accepted=0,retired=0,zeroMotion=0,depthOk=0;
+  uint32_t accepted=0,retired=0,motionChecks=0,depthOk=0;
   uint32_t earlyPrivatePairs=0,orderedWithoutCpuWait=0;
   uint32_t actualEarlyCloneQueued=0,earlyLeaseTransferred=0;
   uint32_t finalGpuReadsCompleted=0;
@@ -223,17 +230,17 @@ int main(int argc,char** argv){
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_TRANSFER_WRITE_BIT,
-        VK_IMAGE_ASPECT_DEPTH_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        fixtureAspects,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_PIPELINE_STAGE_TRANSFER_BIT);
      VkClearDepthStencilValue value{};value.depth=0.613f;
-     VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1};
+     VkImageSubresourceRange range{fixtureAspects,0,1,0,1};
      vkCmdClearDepthStencilImage(d.cmd,sources[1].image,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&value,1,&range);
      barrier(d.cmd,sources[1].image,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
         VK_ACCESS_TRANSFER_WRITE_BIT,VK_ACCESS_SHADER_READ_BIT,
-        VK_IMAGE_ASPECT_DEPTH_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
+        fixtureAspects,VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
      vkcheck(vkEndCommandBuffer(d.cmd),"end queued private copy");
      VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
@@ -268,6 +275,10 @@ int main(int argc,char** argv){
     Push push{};
     push.flags[0]=1;
     push.rows[0]=push.rows[5]=push.rows[10]=push.rows[15]=1.f;
+#ifdef LDGF_C27_D24
+    push.rows[3]=4.f/float(W); // projected displacement +2 pixels
+    if(frame==5)push.flags[0]=0;
+#endif
     auto result=stream.submit(sample,push,nullptr,nullptr,nullptr,slots[i]);
     if(result!=Result::Submitted)throw std::runtime_error("stream submit refused");
     ++accepted;
@@ -436,11 +447,19 @@ int main(int argc,char** argv){
     const float expected=frame==0?0.613f:
       0.3f+float((frame+1u)/2u)*0.05f;
     if(std::fabs(depth[W*H/2]-expected)<.001f)++depthOk;
-    if(std::fabs(motion[W*H]-0.f)<.0001f&&
-       std::fabs(motion[W*H+1]-0.f)<.0001f)++zeroMotion;
+    float expectedX=0;
+#ifdef LDGF_C27_D24
+    if(frame==2||frame==4)expectedX=2;
+#endif
+    if(std::fabs(motion[W*H]-expectedX)<.0001f&&
+       std::fabs(motion[W*H+1]-0.f)<.0001f)++motionChecks;
     Outputs expectedOutput{};
     if(!stream.inspect(slots[i],expectedOutput))
      throw std::runtime_error("missing converter output");
+    #ifdef LDGF_C27_D24
+    if(expectedOutput.cameraRequested!=(frame!=5))throw std::runtime_error("camera provenance");
+    if(frame==4&&std::fabs(motion[2*(W-1)])>.0001f)throw std::runtime_error("edge rejection");
+#endif
     Outputs stale=expectedOutput;
     ++stale.epoch;
     if(stream.startClone(stale,clonePlan,nullptr,nullptr,nullptr)||
@@ -530,7 +549,7 @@ int main(int argc,char** argv){
     ++retired;
    }
   }
-  if(accepted!=6||retired!=6||depthOk!=6||zeroMotion!=6||
+  if(accepted!=6||retired!=6||depthOk!=6||motionChecks!=6||
      stream.reused()!=3||stream.occupied()!=0)
    throw std::runtime_error("F7 stream shader or reuse mismatch");
   if(!stream.closeOnLiveDevice(true))
@@ -548,6 +567,7 @@ int main(int argc,char** argv){
   if(validationErrors.load())
    throw std::runtime_error("F7 stream Vulkan synchronization validation");
   std::cout<<"LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6"
+           <<" source_format="<<int(fixtureFormat)<<" mock_layer=1"
            <<" resident_slots=3 reused=3 depth_readback=6"
            <<" motion_checked=6 early_private_pairs="<<earlyPrivatePairs
            <<" queued_without_cpu_wait="<<orderedWithoutCpuWait
