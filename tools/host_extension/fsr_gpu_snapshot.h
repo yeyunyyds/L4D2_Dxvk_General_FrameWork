@@ -358,7 +358,7 @@ class Snapshot {
  }
 public:
  void requestRegions() noexcept {regionProbe=true;}
- template<class Receipt> void reportRegions(FILE* log,unsigned deviceId,const Receipt& r,unsigned uid) noexcept {
+ template<class Receipt> void reportRegions(c26::Frame& prev,FILE* log,unsigned deviceId,const Receipt& r,unsigned uid) noexcept {
   if(!regionProbe||regionReported||!log||!asyncReady()||!tinyDepthMemory||!uid||
      !r.originalPresentSucceeded||!r.gpuCopiesComplete||!r.finalDisplayColorCopied||
      !r.stageUid||r.stageUid>=r.candidateUid||r.candidateUid>=r.presentUid||
@@ -367,6 +367,7 @@ public:
   regionReported=true;
   void* mapped=nullptr;
   if(vkMapMemory(device,tinyDepthMemory,0,c25::bytes,0,&mapped)!=VK_SUCCESS){
+   prev.serial=0;
    std::fprintf(log,"LDGF_C25_MAP_FAILED serial=%llu\n",static_cast<unsigned long long>(r.serial));return;
   }
   c25::Diff diffs[c25::count]{};
@@ -374,7 +375,17 @@ public:
    auto p=static_cast<const unsigned char*>(mapped)+i*c25::stride;
    diffs[i]=c25::compare(p,p+c24::preOffset);
   }
+  static_assert(c24::preOffset==256,"C26 pair layout");
+  const char* decision=c26::classify(diffs);
+  c26::Frame cur{deviceId,r.generation,r.epoch,r.width,r.height,r.serial,{}};
+  const bool local=std::strcmp(decision,"local")==0;
+  if(local)std::memcpy(cur.data,mapped,c25::bytes);
   vkUnmapMemory(device,tinyDepthMemory);
+  const bool paired=local&&c26::adjacent(prev,cur);
+  auto fit=paired?c26::check(prev.data,cur.data):c26::Counts{};
+  std::fprintf(log,"LDGF_C26_MODEL device=%u generation=%u epoch=%u serial=%llu present_uid=%u pattern=%s paired=%u weak=%u incompatible=%u compatible=%u alpha_certified=0 generated_present=0\n",
+    deviceId,r.generation,r.epoch,static_cast<unsigned long long>(r.serial),r.presentUid,decision,unsigned(paired),fit.weak,fit.rejected,fit.compatible);
+  if(local)prev=cur;else prev.serial=0;
   for(unsigned i=0;i<c25::count;++i){
    auto& d=diffs[i];
    std::fprintf(log,"LDGF_C25_DIFF device=%u generation=%u epoch=%u serial=%llu stage_uid=%u candidate_uid=%u present_uid=%u complete_uid=%u extent=%ux%u region=%u x=%u y=%u changed=%u peak=%u sum=%u mask=%016llx hud_verified=0 generated_present=0\n",

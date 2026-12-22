@@ -156,6 +156,7 @@ struct State {
  };
  std::array<F7ResidualFrame,ldgf_c03_display_gpu::Slots>
     f7ResidualFrames{};
+ c26::Frame previousRegions{};
  bool f7DisplayGpuDisabled=false;
  c23::Startup c23Startup{};
  unsigned c23Copies=0;
@@ -334,7 +335,7 @@ void c03ServiceResidual(State& s,IDirect3DDevice9* d,uint32_t uid)noexcept{
    if(ldgf_c16::matches(s.id,item.receipt.generation,item.receipt.epoch,item.receipt.serial,item.receipt.stageUid)&&
       ldgf_c16::page->presentUid==item.receipt.presentUid){item.snapshot->publishC16(uid);ldgf_c19::emit(logFile,ldgf_c16::page,1);
        ldgf_c19::emit(logFile,ldgf_c16::page,2,&ldgf_c16::preRow);}
-   item.snapshot->reportRegions(logFile,s.id,item.receipt,uid);
+   item.snapshot->reportRegions(s.previousRegions,logFile,s.id,item.receipt,uid);
    const auto resources=item.snapshot->colorPairResources();
    auto source=ldgf_c03_display_host::source(item.receipt,resources);
    if(!source.valid()){

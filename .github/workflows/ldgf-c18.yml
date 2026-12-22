@@ -1,7 +1,7 @@
-name: C25 spatial and temporal differences
+name: C26 spatial and temporal differences
 on:
   push:
-    branches: [research/ldgf-c25-regions]
+    branches: [research/ldgf-c26-model]
 permissions:
   contents: read
   actions: read
@@ -58,9 +58,9 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          ref: efae182b7b479f9b1c6159bebd9c4fba14b3b112
+          ref: ff9bcc9eb33372506bdddb26934619358fc9e11c
           path: raw-base
-          sparse-checkout: downloads/LDGF-C24-bin.zip
+          sparse-checkout: downloads/LDGF-C25-bin.zip
           sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
@@ -79,6 +79,6 @@ jobs:
           if($LASTEXITCODE){throw 'Overlay checks failed'}
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C25-bin
-          path: LDGF-C25-bin.zip
+          name: LDGF-C26-bin
+          path: LDGF-C26-bin.zip
           if-no-files-found: error

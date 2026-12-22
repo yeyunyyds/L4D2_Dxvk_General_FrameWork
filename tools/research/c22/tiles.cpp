@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 #include <atomic>
 #include <d3d9.h>
@@ -8,6 +9,23 @@ namespace ldgf_c18 { const char launch[]="fixture"; }
 #include "../../host_extension/c19_tile.h"
 #include "../../host_extension/c25_regions.h"
 int main(int argc,char**){
+ c25::Diff rows[9]{};
+ auto is=[&](const char* v){return std::strcmp(c26::classify(rows),v)==0;};
+ if(!is("empty"))return 40;
+ rows[0].changed=16;if(!is("local"))return 41;
+ rows[1].changed=1;if(!is("uncertain"))return 42;
+ for(auto& row:rows)row.changed=64;
+ if(!is("wide"))return 43;
+ c26::Frame a{},b{};a.serial=1;b.serial=2;
+ if(!c26::adjacent(a,b))return 44;
+ b.generation++;if(c26::adjacent(a,b))return 45;
+ b.generation--;b.serial++;if(c26::adjacent(a,b))return 46;
+ a.data[0]=b.data[0]=50;
+ if(c26::check(a.data,b.data).weak!=1)return 47;
+ b.data[256]=100;b.data[0]=100;
+ if(c26::check(a.data,b.data).compatible!=1)return 48;
+ b.data[1]=100;
+ if(c26::check(a.data,b.data).rejected!=1)return 49;
  unsigned char blocks[c25::bytes]{};
  for(unsigned dim:{64u,1919u,1920u,4096u}){
   for(unsigned i=0;i<c25::count;++i)for(unsigned axis=0;axis<2;++axis)
