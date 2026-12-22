@@ -27,3 +27,7 @@ target_compile_definitions(C18ReceiptWakeTest PRIVATE WIN32_LEAN_AND_MEAN NOMINM
 add_executable(C20DrawTest EXCLUDE_FROM_ALL c20_test.cpp)
 target_compile_features(C20DrawTest PRIVATE cxx_std_17)
 target_compile_definitions(C20DrawTest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+
+add_executable(C21IdentityTest EXCLUDE_FROM_ALL c21_test.cpp)
+target_compile_features(C21IdentityTest PRIVATE cxx_std_17)
+target_compile_definitions(C21IdentityTest PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

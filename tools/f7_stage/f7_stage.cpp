@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include "c20_draw.h"
+#include "c21_identity.h"
 #include <cstring>
 #include <iterator>
 #include "../../integration/host_extension/host_extension_client_api.h"
@@ -42,6 +43,7 @@ std::atomic<uint32_t> g_reportCap{24}; // 0 means unlimited continuous
 uint64_t g_lastSample=0; // Only accessed by render callback on one owner thread.
 using DrawVerdict=ldgf_f7_draw::Verdict;
 ldgf_f7_draw::Trace g_trace;
+c21::Trace g_identity;
 std::atomic<bool> g_drawCensusEnabled{false};
 std::atomic<bool> g_preHudWanted{false},g_preHudInstalled{false};
 std::atomic<std::uint64_t> g_lastStagedSerial{0},g_lastPreHudSerial{0};
@@ -409,7 +411,10 @@ void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
  DWORD blend=0,depth=1;
  try{
   // Count only the first rejection. Keep the predicate and COM query order.
-  const auto verdict=note(ldgf_f7_draw::classify(d,rt,back,viewport,rd,bd,blend,depth,sameIdentity,
+  const auto verdict=note(ldgf_f7_draw::classify(d,rt,back,viewport,rd,bd,blend,depth,
+     [&](IDirect3DSurface9* a,IDirect3DSurface9* b){
+      return census?g_identity.check(a,b,epoch,serial,kind):sameIdentity(a,b);
+     },
      [](std::uint32_t fmt){return ldgf_bridge::f7DisplayColor(fmt);}));
   if(census)g_trace.remember(verdict,epoch,serial,kind,blend,depth,viewport,rd,bd);
   const bool candidate=verdict==DrawVerdict::candidate;
@@ -636,7 +641,7 @@ DWORD WINAPI worker(void*) {
       static_cast<unsigned long long>(g_preHudSent.load()),
       static_cast<unsigned long long>(g_preHudFailed.load()),
       static_cast<unsigned long long>(g_lastPreHudSerial.load()));
-   if(g_drawCensusEnabled.load())g_trace.report(g_log);
+   if(g_drawCensusEnabled.load()){g_trace.report(g_log);g_identity.report(g_log);}
    std::fflush(g_log);
   }
   if(finishedLegacy||(!continuous&&n>=71u))break;

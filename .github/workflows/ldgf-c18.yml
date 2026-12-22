@@ -1,7 +1,7 @@
-name: C20 Steam Draw diagnostics
+name: C21 Steam identity diagnostics
 on:
   push:
-    branches: [research/ldgf-c20-steam-draw]
+    branches: [research/ldgf-c21-identity]
 permissions:
   contents: read
   actions: read
@@ -15,15 +15,15 @@ jobs:
         run: |
           cmake -S tools/f7_stage -B build/f7 -A Win32
           if($LASTEXITCODE -ne 0){throw 'F7 configure failed'}
-          cmake --build build/f7 --config Release --target LDGFF7Stage C18ReceiptWakeTest C20DrawTest
+          cmake --build build/f7 --config Release --target LDGFF7Stage C18ReceiptWakeTest C20DrawTest C21IdentityTest
           if($LASTEXITCODE -ne 0){throw 'F7 compile failed'}
           & ./build/f7/Release/C18ReceiptWakeTest.exe
           if($LASTEXITCODE -ne 0){throw 'F7 prompt receipt control failed'}
       - uses: actions/checkout@v4
         with:
-          ref: 7660a4f229fcad2717ac9eff4f25903aa312edae
+          ref: 0d383a86209a490511051f117d8053fa3f8bf805
           path: raw-base
-          sparse-checkout: downloads/LDGF-C19-bin.zip
+          sparse-checkout: downloads/LDGF-C20-bin.zip
           sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
@@ -38,10 +38,13 @@ jobs:
           foreach($reason in 'blend_disabled','depth_enabled','viewport_shape','identity_not_confirmed','format_or_extent','candidate'){
             if(@($examples -match "first=$reason ").Count -ne 1){throw "Missing or repeated $reason"}
           }
-          python tools/f7_stage/c20_pack.py
+          $ids = & ./build/f7/Release/C21IdentityTest.exe
+          if($LASTEXITCODE -or @($ids -match '^LDGF_C21_OWNER').Count -ne 16){throw 'Identity controls failed'}
+          $ids
+          python tools/f7_stage/c21_pack.py
           if($LASTEXITCODE){throw 'Overlay checks failed'}
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C20-bin
-          path: LDGF-C20-bin.zip
+          name: LDGF-C21-bin
+          path: LDGF-C21-bin.zip
           if-no-files-found: error
