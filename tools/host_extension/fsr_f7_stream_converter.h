@@ -279,7 +279,7 @@ class Converter {
   // previous GPU fence have retired. VkImages remain persistent.
   for(VkImage image:{slot.previous.image,slot.current.image,slot.motion.image})
    transition(cmd,image,VK_IMAGE_LAYOUT_UNDEFINED,0,
-      VK_ACCESS_SHADER_WRITE_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+      VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
   v_.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline_);
   v_.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,
       pipelineLayout_,0,1,&slot.descriptors[0],0,nullptr);
