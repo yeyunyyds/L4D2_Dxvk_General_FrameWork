@@ -81,3 +81,91 @@ jobs:
           g++ -DLDGF_C27_D24 -std=c++17 -O2 -Itools tools/fsr_f7_stream_converter_vulkan_smoke.cpp -lvulkan -o build/d24
           timeout 90s build/d24 build/asteria-lease/f7-camera.spv | tee build/d24.log
           grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/d24.log
+  full-native-x64-link:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Anokianx/L4D2-Asteria-Graphics-Enhancement
+          ref: 5c78e76b08171cfa1e797e4eece0b4a42bf9018b
+          path: pinned-asteria
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Patch exact upstream source, no L4D2 game source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          git -C pinned-asteria apply --check "$env:GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 source patch failed'}
+          git -C pinned-asteria apply "$env:GITHUB_WORKSPACE/integration/fg/asteria-x64.patch"
+          if($LASTEXITCODE -ne 0){throw 'Pinned Asteria x64 patch application failed'}
+      - name: Apply exact-pinned Layer SDK producer-ready queue wait overlay (research opt-in only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./scripts/c03-unified/apply_asteria_ready_wait_overlay.ps1 -SourceRoot pinned-asteria
+          # PowerShell script functions do not reset the prior native
+          # $LASTEXITCODE (git may leave 1 even after a successful script).
+          # The overlay itself uses ErrorActionPreference=Stop and throws.
+          if(-not $?){throw 'Exact Asteria x64 SDK ready queue wait overlay failed'}
+          $sdkCpp=Get-Content 'pinned-asteria/Runtime/FrameGeneration/Port/sources/FrameInterpolationSwapchain/FrameInterpolationSwapchainVK.cpp' -Raw
+          foreach($proof in @('ToWaitGameQueue.add(nativeProducerReady.graphics)',
+                              'ToWaitInterpolationQueue.add(nativeProducerReady.interpolation)',
+                              'nativeProducerReady.frameID != currentFrameID')){
+            if(!$sdkCpp.Contains($proof)){throw "Missing actual FFX queue wait boundary: $proof"}
+          }
+          Write-Host 'LDGF_C03_NATIVE_FFX_QUEUE_WAITS_SOURCE_PASS graphics_wait=1 interpolation_wait=1 exact_frame_guard=1 default_off=1'
+      - name: Apply exact Acquire native V2 source-ready ABI and default-OFF Layer FFX gating
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python ./scripts/c03-unified/apply_asteria_ready_ticket_overlay.py pinned-asteria
+          if($LASTEXITCODE -ne 0){throw 'Asteria Layer exact V2 ready source overlay refused'}
+          $layer = Get-Content 'pinned-asteria/Runtime/FrameGeneration/Layer/FrameGenerationRuntime.h' -Raw
+          $api = Get-Content 'pinned-asteria/Runtime/FrameGeneration/Layer/AsteriaFrameInputApi.h' -Raw
+          if(!$layer.Contains('IsNativeReadyWaitsRequested()') -or
+             !$layer.Contains('asteriaStageNativeProducerReadyWaitsFFX(') -or
+             !$api.Contains('AsteriaFrameInputReadyWaitsV1')){
+            throw 'Pinned Layer source readiness gate or native ABI missing'
+          }
+          Write-Host 'LDGF_C03_REAL_LAYER_READY_WAIT_SOURCE_PASS exact_acquire=1 accepted_v2_source=1 real_sdk_waits=2 opt_in_required=1'
+      - name: Compile and LINK exact pinned native Asteria x64 DLL with official FFX SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & ./scripts/c03-unified/build_asteria_layer_x64.ps1 -SourceRoot pinned-asteria -Output build/asteria-c03-x64
+          if($LASTEXITCODE -ne 0){throw "Asteria native x64 full link failed: $LASTEXITCODE"}
+      - name: Load actual linked x64 Layer DLL and reject invalid Acquire
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX /DUNICODE /D_UNICODE /Fe:build/asteria-c03-x64/LayerLoadProof.exe tests/native_c03_asteria_layer_load_windows.cpp
+          if($LASTEXITCODE -ne 0){throw "Asteria native load proof compile failed"}
+          $dll=(Resolve-Path 'build/asteria-c03-x64/AsteriaFrameGenerationLayer64.dll').Path
+          & ./build/asteria-c03-x64/LayerLoadProof.exe $dll
+          if($LASTEXITCODE -ne 0){throw "Asteria x64 native LoadLibrary + exact consumer export proof failed"}
+      - name: Exercise explicit Layer through real loader with software ICD
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $chrome=Get-ChildItem "$env:ProgramFiles/Google/Chrome/Application/*/vk_swiftshader_icd.json" | Select-Object -First 1
+          if(!$chrome){throw "Chrome software ICD unavailable"}
+          $loader=(Resolve-Path (Join-Path $chrome.DirectoryName 'vulkan-1.dll')).Path
+          Get-FileHash $loader,$chrome.FullName,(Join-Path $chrome.DirectoryName 'vk_swiftshader.dll')
+          $dir=(Resolve-Path build/asteria-c03-x64).Path
+          & cl.exe /nologo /std:c++17 /EHsc /Ipinned-asteria/Runtime/FrameGeneration/Layer/ThirdParty/Vulkan-Headers/include tests/c27_instance.cpp /Fe:build/asteria-c03-x64/instance.exe
+          if($LASTEXITCODE){throw 'instance proof build'}
+          $env:VK_LAYER_PATH=$dir
+          $env:VK_ICD_FILENAMES=$chrome.FullName
+          $env:VK_DRIVER_FILES=$chrome.FullName
+          $env:VK_LOADER_DEBUG='error,warn'
+          $manifest=@{file_format_version='1.1.2';layer=@{name='VK_LAYER_LDGF_c27';type='GLOBAL';library_path='./AsteriaFrameGenerationLayer64.dll';api_version='1.3.0';implementation_version='1';description='C27 isolated'}}
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content "$dir/c27.json" -Encoding utf8NoBOM
+          foreach($mode in @('off','on')){
+            & "$dir/instance.exe" $loader $mode
+            if($LASTEXITCODE){throw "loader $mode failed $LASTEXITCODE"}
+          }
