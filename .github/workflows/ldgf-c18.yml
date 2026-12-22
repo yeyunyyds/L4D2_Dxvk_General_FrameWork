@@ -64,6 +64,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
           mkdir -p build/asteria-lease
+      - name: Reuse pinned Host depth/shader build inputs
+        uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
+          run-id: 48705703358
+          name: ldgf-host-build-inputs
+          github-token: ${{ github.token }}
+          path: build/host-deps
       - name: Validate six native F7 stream clone submits with source-ready GPU semaphore signals
         run: |
           set -euo pipefail
@@ -81,6 +89,8 @@ jobs:
           g++ -DLDGF_C27_D24 -std=c++17 -O2 -Itools tools/fsr_f7_stream_converter_vulkan_smoke.cpp -lvulkan -o build/d24
           timeout 90s build/d24 build/asteria-lease/f7-camera.spv | tee build/d24.log
           grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/d24.log
+          timeout 90s build/d24 build/host-deps/host-fsr-inputs.spv | tee build/pinned.log
+          grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/pinned.log
   full-native-x64-link:
     runs-on: windows-2022
     timeout-minutes: 40
@@ -163,7 +173,7 @@ jobs:
           $env:VK_ICD_FILENAMES=$chrome.FullName
           $env:VK_DRIVER_FILES=$chrome.FullName
           $env:VK_LOADER_DEBUG='error,warn'
-          $manifest=@{file_format_version='1.1.2';layer=@{name='VK_LAYER_LDGF_c27';type='GLOBAL';library_path='./AsteriaFrameGenerationLayer64.dll';api_version='1.3.0';implementation_version='1';description='C27 isolated'}}
+          $manifest=[ordered]@{file_format_version='1.0.0';layer=[ordered]@{name='VK_LAYER_Asteria_FrameGeneration';type='GLOBAL';library_path='./AsteriaFrameGenerationLayer64.dll';api_version='1.3.0';implementation_version='1';description='C27 isolated'}}
           $manifest | ConvertTo-Json -Depth 5 | Set-Content "$dir/c27.json" -Encoding utf8NoBOM
           foreach($mode in @('off','on')){
             & "$dir/instance.exe" $loader $mode
