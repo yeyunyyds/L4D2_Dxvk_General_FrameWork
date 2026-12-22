@@ -283,7 +283,12 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
    if(!page->present){page->presentUid=receipt.presentUid;InterlockedExchange(&page->present,1);}
    if(page->present==1&&page->presentUid==receipt.presentUid){
     if(ldgf_c16::finalViewportUid!=receipt.presentUid)page->rows[1].viewportKnown=0;
-    snapshot->requestC16(&page->rows[1]);
+    const bool hasPre=ldgf_c16::preUid&&ldgf_c16::preUid==receipt.candidateUid&&
+     receipt.stageUid<receipt.candidateUid&&receipt.candidateUid<receipt.presentUid;
+    snapshot->requestC16(&page->rows[1],hasPre?&ldgf_c16::preRow:nullptr);
+    std::fprintf(logFile,"LDGF_C24_BIND device=%u generation=%u epoch=%u serial=%llu stage_uid=%u candidate_uid=%u present_uid=%u pre_bound=%u hud_verified=0\n",
+     s.id,receipt.generation,receipt.epoch,static_cast<unsigned long long>(receipt.serial),
+     receipt.stageUid,receipt.candidateUid,receipt.presentUid,unsigned(hasPre));
    }
   }
   snapshot->beginColorPairAsync(d,pre,final,
@@ -326,7 +331,8 @@ void c03ServiceResidual(State& s,IDirect3DDevice9* d,uint32_t uid)noexcept{
     item.quarantined=true;s.f7DisplayGpuDisabled=true;continue;
    }
    if(ldgf_c16::matches(s.id,item.receipt.generation,item.receipt.epoch,item.receipt.serial,item.receipt.stageUid)&&
-      ldgf_c16::page->presentUid==item.receipt.presentUid){item.snapshot->publishC16(uid);ldgf_c19::emit(logFile,ldgf_c16::page,1);}
+      ldgf_c16::page->presentUid==item.receipt.presentUid){item.snapshot->publishC16(uid);ldgf_c19::emit(logFile,ldgf_c16::page,1);
+       ldgf_c19::emit(logFile,ldgf_c16::page,2,&ldgf_c16::preRow);}
    const auto resources=item.snapshot->colorPairResources();
    auto source=ldgf_c03_display_host::source(item.receipt,resources);
    if(!source.valid()){
@@ -3126,9 +3132,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
      c03ServiceResidual(*s,e->device,e->uid);
      if(entry.serial&&(entry.serial<=8||entry.serial%512==0)){
       const auto* q=ldgf_c16::page;
-      std::fprintf(logFile,"LDGF_C23_PROGRESS generation=%u serial=%llu disabled=%u ready_count=%u copies=%u reserved=%llu hdr_ready=%ld final_ready=%ld generated_present=0\n",
+      std::fprintf(logFile,"LDGF_C23_PROGRESS generation=%u serial=%llu disabled=%u ready_count=%u copies=%u reserved=%llu scene_ready=%ld final_ready=%ld pre_ready=%ld generated_present=0\n",
        s->generation,static_cast<unsigned long long>(entry.serial),unsigned(s->f7DisplayGpuDisabled),unsigned(readyCount),s->c23Copies,
-       q?static_cast<unsigned long long>(q->serial):0ull,q?q->rows[0].ready:0L,q?q->rows[1].ready:0L);
+       q?static_cast<unsigned long long>(q->serial):0ull,q?q->rows[0].ready:0L,q?q->rows[1].ready:0L,ldgf_c16::preRow.ready);
      }
     }
    }
@@ -4014,6 +4020,12 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      m->device,s->generation,
      // Use the actual ledger Type8 UID: commands can interleave.
      acceptedStageUid,m->uid,candidate,&reason);
+  }
+  if(copied&&ldgf_c16::matches(s->id,s->generation,candidate.epoch,candidate.serial,acceptedStageUid)){
+   // Host capture already verified a full, zero-origin viewport before copying.
+   auto& r=ldgf_c16::preRow;
+   r.vx=r.vy=0;r.vw=candidate.width;r.vh=candidate.height;r.viewportKnown=1;
+   ldgf_c16::preUid=m->uid;
   }
   const bool retry=reason==3&&!copied&&s->f7Continuous.discardDifferentTarget(s->generation,acceptedStageUid,m->uid);
   const bool checkpoint=candidate.serial<=8u||candidate.serial%128u==0u;

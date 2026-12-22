@@ -4,9 +4,12 @@
 // The output remains private GPU memory and is NOT an FSR3 input lease.
 #include "depth_gpu.h"
 #include "c16_mailbox.h"
+#include "c24_layout.h"
+
 #include "fsr_source_pin.h"
 #include "fsr_source_return_gate.h"
 #include "fsr_f7_depth_pixels.h"
+static_assert(ldgf_f7_pixels::Bytes>=512);
 #include "host_fsr_inputs_spirv.h"
 // Input-stage SPIR-V is embedded in the isolated pilot binary. The private
 // snapshot alone does not execute this shader or establish FSR3 input leases.
@@ -52,6 +55,7 @@ class Snapshot {
  VkBuffer tinyDepthBuffer{};
  VkDeviceMemory tinyDepthMemory{};
  ldgf_c16::Row* c16Row=nullptr;
+ ldgf_c16::Row* preTile=nullptr;
  bool tinyDepthRequested=false,tinyDepthQueued=false;
  bool pending=false, completed=false, colorOnly=false;
  bool asyncStarted=false,asyncReturnSubmitted=false,asyncFaulted=false;
@@ -255,7 +259,7 @@ class Snapshot {
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
                        VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
  }
- void copy(const Source& src,const Private& dst,bool depthTiles=false,bool colorTile=false) {
+ void copy(const Source& src,const Private& dst,bool depthTiles=false,bool colorTile=false,VkDeviceSize tileOffset=0) {
   barrier(dst.image,dst.aspects);
   VkImageCopy imageCopy{};
   const VkImageAspectFlags copiedAspect=
@@ -284,6 +288,7 @@ class Snapshot {
   if(!depthTiles&&!colorTile)return;
   if(colorTile){
    VkBufferImageCopy region{};
+   region.bufferOffset=tileOffset;
    region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
    region.imageOffset={int32_t((src.info.extent.width-8)/2),int32_t((src.info.extent.height-8)/2),0};
    region.imageExtent={8,8,1};
@@ -345,15 +350,19 @@ class Snapshot {
   p={};
  }
 public:
- void requestC16(ldgf_c16::Row* row){c16Row=row;}
+ void requestC16(ldgf_c16::Row* row,ldgf_c16::Row* pre=nullptr){c16Row=row;preTile=pre;}
  void publishC16(uint32_t uid)noexcept{
   if(!c16Row||!asyncReady()||!tinyDepthMemory||!uid)return;
   auto* row=c16Row;c16Row=nullptr;
-  const size_t bytes=row->format==VK_FORMAT_R16G16B16A16_SFLOAT?512:256;
+  auto* pre=preTile;preTile=nullptr;
+  const unsigned bytes=pre?512u:c24::tileBytes(row->format,true);
+  if(!bytes)return;
   void* mapped=nullptr;
   if(vkMapMemory(device,tinyDepthMemory,0,bytes,0,&mapped)!=VK_SUCCESS)return;
-  std::memcpy(row->bytes,mapped,bytes);
+  const bool valid=c24::split(*row,pre,mapped,bytes);
   vkUnmapMemory(device,tinyDepthMemory);
+  if(!valid)return;
+  if(pre){pre->completeUid=uid;InterlockedExchange(&pre->ready,1);}
   row->completeUid=uid;InterlockedExchange(&row->ready,1);
  }
  struct ColorPairResources {
@@ -545,16 +554,17 @@ public:
   ldgf_depth::check(vkBeginCommandBuffer(cmd,&bi),"F7 async record begin");
   if(c16Row){
    const auto fmt=secondIsDepth?a.info.format:b.info.format;
-   if(fmt!=(secondIsDepth?VK_FORMAT_R16G16B16A16_SFLOAT:VK_FORMAT_B8G8R8A8_UNORM))c16Row=nullptr;
+   if(!c24::tileBytes(uint32_t(fmt),secondIsDepth)||width<8||height<8||(secondIsDepth&&preTile))c16Row=nullptr;
    else{
     try{if(!tinyDepthBuffer)allocateTinyDepthBuffer();}
     catch(...){c16Row=nullptr;} // Optional staging never disables the base copy.
     if(c16Row){
      c16Row->width=width;c16Row->height=height;c16Row->format=uint32_t(fmt);
+     if(preTile){preTile->width=width;preTile->height=height;preTile->format=uint32_t(fmt);}
     }
    }
   }
-  copy(a,privateColor,false,c16Row&&secondIsDepth);
+  copy(a,privateColor,false,c16Row&&(secondIsDepth||preTile),preTile?c24::preOffset:0);
   copy(b,privateDepth,false,c16Row&&!secondIsDepth);
   ldgf_depth::check(vkEndCommandBuffer(cmd),"F7 async record end");
   snapshotWidth=width;snapshotHeight=height;asyncStarted=true;

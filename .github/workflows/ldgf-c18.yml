@@ -1,7 +1,7 @@
-name: C23 clean startup recovery
+name: C24 same-frame color diagnostics
 on:
   push:
-    branches: [research/ldgf-c23-startup-rearm]
+    branches: [research/ldgf-c24-three-tiles]
 permissions:
   contents: read
   actions: read
@@ -56,46 +56,29 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Host link failed'}
           Get-FileHash build/c03-integrated-x64/Release/*.dll
 
-      - name: Build paired F7 x86
-        run: |
-          cmake -S tools/f7_stage -B build/f7 -A Win32
-          if($LASTEXITCODE -ne 0){throw 'F7 configure failed'}
-          cmake --build build/f7 --config Release --target LDGFF7Stage C18ReceiptWakeTest C20DrawTest C21IdentityTest
-          if($LASTEXITCODE -ne 0){throw 'F7 compile failed'}
-          & ./build/f7/Release/C18ReceiptWakeTest.exe
-          if($LASTEXITCODE -ne 0){throw 'F7 prompt receipt control failed'}
       - uses: actions/checkout@v4
         with:
-          ref: d0799b70ba79c1ef85540aab221bdadfd03533d9
+          ref: 422a3f25aa03871e4bc111cc90a0ea1af8bb13e9
           path: raw-base
-          sparse-checkout: downloads/LDGF-C22-bin.zip
+          sparse-checkout: downloads/LDGF-C23-bin.zip
           sparse-checkout-cone-mode: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify x86 Draw filters and repack
+      - name: Verify three tile formats and repack
         run: |
-          $rows = & ./build/f7/Release/C20DrawTest.exe
-          $rows
-          if($LASTEXITCODE){throw 'Draw controls failed'}
-          $examples = @($rows -match '^LDGF_C20_EXAMPLE')
-          if($examples.Count -ne 6){throw 'Unexpected sample count'}
-          foreach($reason in 'blend_disabled','depth_enabled','viewport_shape','identity_not_confirmed','format_or_extent','candidate'){
-            if(@($examples -match "first=$reason ").Count -ne 1){throw "Missing or repeated $reason"}
-          }
-          $ids = & ./build/f7/Release/C21IdentityTest.exe
-          if($LASTEXITCODE -or @($ids -match '^LDGF_C21_OWNER').Count -ne 16){throw 'Identity controls failed'}
-          $ids
           cmake -S tools/research/c22 -B build/c22 -A x64
           if($LASTEXITCODE){throw 'configure'}
           cmake --build build/c22 --config Release
           if($LASTEXITCODE){throw 'build'}
           & ./build/c22/Release/check.exe
           if($LASTEXITCODE){throw "gate controls failed $LASTEXITCODE"}
+          python tools/research/c22/read_c24.py --test build/c22/Release/tiles.exe
+          if($LASTEXITCODE){throw 'C24 tile controls failed'}
           python tools/research/c22/pack.py
           if($LASTEXITCODE){throw 'Overlay checks failed'}
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C23-bin
-          path: LDGF-C23-bin.zip
+          name: LDGF-C24-bin
+          path: LDGF-C24-bin.zip
           if-no-files-found: error

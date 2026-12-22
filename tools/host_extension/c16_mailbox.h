@@ -18,6 +18,9 @@ struct Page {
  Row rows[2];
 };
 static_assert(sizeof(Row)==552 && sizeof(Page)==1136);
+// Single-shot process-local companion. Preserve the original mapping layout.
+inline Row preRow{};
+inline uint32_t preUid=0;
 inline Page* page=nullptr;
 inline bool enabled=false;
 inline unsigned presents=0;
