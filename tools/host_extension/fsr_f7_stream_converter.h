@@ -658,10 +658,11 @@ public:
                          VkImage& depth,VkImage& motion,
                          VkSemaphore& graphics,VkSemaphore& interpolation)const noexcept{
   depth=motion=VK_NULL_HANDLE;graphics=interpolation=VK_NULL_HANDLE;
-  if(index>=Slots||!sameNative(exact)||!exact.currentPrePresentQualified||
+  if(index>=Slots||poisoned_||!exact.valid()||!sameNative(exact)||!exact.currentPrePresentQualified||
      !exact.currentGpuOrderedQueued||exact.currentPresented)return false;
   const auto& slot=slots_[index];
-  if(!slot.leased||!slot.clone||!slot.pending||
+  if(!slot.leased||!slot.clone||!slot.pending||slot.poisoned||
+     slot.source.oldDepth!=exact.oldDepth||slot.source.newDepth!=exact.newDepth||
      slot.source.generation!=exact.generation||
      slot.source.epoch!=exact.epoch||
      slot.source.oldSerial!=exact.oldSerial||

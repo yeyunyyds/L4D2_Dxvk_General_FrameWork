@@ -51,6 +51,41 @@ inline bool exactConsumer(const ConsumerExact& c,
    w.sharing.includes(c.graphicsFamily)&&
    w.sharing.includes(c.asyncComputeFamily);
 }
+// Build only the resource part of the V2 payload. No semantic flags,
+// camera parameters, callbacks, UI handles or presentation permission.
+// Re-read the pending slot rather than accepting caller-supplied handles.
+inline bool bindQueuedResources(
+    const ldgf_f7_stream_convert::Converter& converter,std::uint32_t slot,
+    const ldgf_f7_stream_convert::Source& source,
+    const ldgf_c03_layer_ready_window::Input& w,
+    ldgf_asteria_v2::Submission& out)noexcept{
+ out={};
+ using D=ldgf_c03_layer_ready_window::Decision;
+ const auto gate=ldgf_c03_layer_ready_window::assessBeforeSubmit(w);
+ if((gate!=D::CandidateOnly&&gate!=D::UnverifiedWorldUiMotion)||
+    !source.valid()||source.generation!=w.generation||
+    source.epoch!=w.epoch||source.newSerial!=w.serial||
+    source.width!=w.captured.width||source.height!=w.captured.height||
+    w.sharing.device!=reinterpret_cast<std::uintptr_t>(source.device)||
+    source.family!=w.sharing.producerFamily||
+    !w.proof.producerGpuQueuedOnExactQueue||
+    !w.proof.producerReadySignalsSubmitted)return false;
+ VkImage depth{},motion{};
+ VkSemaphore graphics{},interpolation{};
+ if(!converter.queuedCloneHandles(slot,source,depth,motion,graphics,interpolation)||
+    w.graphicsReadySemaphore!=nativeHandle(graphics)||
+    w.interpolationReadySemaphore!=nativeHandle(interpolation)||
+    w.proof.graphicsReadySemaphore!=nativeHandle(graphics)||
+    w.proof.interpolationReadySemaphore!=nativeHandle(interpolation))return false;
+ out.ticket=w.captured;
+ out.producerQueue=nativeHandle(source.queue);
+ out.depthImage=nativeHandle(depth);
+ out.motionImage=nativeHandle(motion);
+ out.depthFormat=ldgf_asteria_v2::FormatR32;
+ out.motionFormat=ldgf_asteria_v2::FormatRG32;
+ out.imageLayout=ldgf_asteria_v2::LayoutShaderReadOnly;
+ return true;
+}
 // Native Layer must have actually accepted/retained this exact source
 // before ArmReadyWaits; its SDK owns the two subsequent GPU queue waits.
 // On any failure AFTER acceptance, Vulkan images and owner are quarantined:
@@ -102,16 +137,11 @@ inline Result submitQueued(
     freshConsumer.asyncComputeFamily!=consumer.asyncComputeFamily||
     freshConsumer.flags!=consumer.flags)
    return Result::WrongExactConsumer;
- VkImage depth{},motion{};
- VkSemaphore graphics{},interpolation{};
- if(!converter.queuedCloneHandles(slot,source,depth,motion,graphics,interpolation)||
-    !depth||!motion||!graphics||!interpolation||
-    submission.depthImage!=nativeHandle(depth)||
-    submission.motionImage!=nativeHandle(motion)||
-    window.graphicsReadySemaphore!=nativeHandle(graphics)||
-    window.interpolationReadySemaphore!=nativeHandle(interpolation)||
-    window.proof.graphicsReadySemaphore!=nativeHandle(graphics)||
-    window.proof.interpolationReadySemaphore!=nativeHandle(interpolation))
+ ldgf_asteria_v2::Submission bound{};
+ if(!bindQueuedResources(converter,slot,source,window,bound)||
+    submission.depthImage!=bound.depthImage||submission.motionImage!=bound.motionImage||
+    submission.depthFormat!=bound.depthFormat||submission.motionFormat!=bound.motionFormat||
+    submission.imageLayout!=bound.imageLayout||submission.producerQueue!=bound.producerQueue)
    return Result::WrongProducerHandles;
  // Provider itself re-queries the authoritative exact native ticket and
  // requires the real Layer retain callback before reporting success.
@@ -137,8 +167,8 @@ inline Result submitQueued(
    quarantine();return Result::AcquireExpiredAfterSubmit;
  }
  ReadyWaits waits{};waits.ticket=fresh;
- waits.graphicsReadySemaphore=nativeHandle(graphics);
- waits.interpolationReadySemaphore=nativeHandle(interpolation);
+ waits.graphicsReadySemaphore=window.graphicsReadySemaphore;
+ waits.interpolationReadySemaphore=window.interpolationReadySemaphore;
  if(arm(&waits)!=ldgf_asteria_v2::Ok){
    quarantine();return Result::NativeArmRejected;
  }

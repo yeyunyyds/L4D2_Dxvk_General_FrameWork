@@ -3,6 +3,7 @@
 // Host on real Vulkan: six adjacent private depth pairs, three resident
 // converters, nine output image owners, six GPU fences. This test is
 // synthetic D32 or D24S8 rather than borrowed game DXVK D24/HDR scene content.
+#define LDGF_C27_TEST_COPY_FENCE 1
 #include "semantic_vulkan_fixture.h"
 #include "host_extension/fsr_f7_stream_converter.h"
 #include "host_extension/fsr_c03_native_ready_transaction.h"
@@ -143,6 +144,9 @@ int main(int argc,char** argv){
      VK_PIPELINE_STAGE_TRANSFER_BIT);
    VkClearDepthStencilValue clear{};
    clear.depth=0.3f+float(i/2)*0.05f;
+#ifdef LDGF_C27_D24
+   if(i==0)clear.depth=0.613f; // match the first queued current frame
+#endif
    VkImageSubresourceRange range{fixtureAspects,0,1,0,1};
    vkCmdClearDepthStencilImage(d.cmd,image,
       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,&clear,1,&range);
@@ -204,6 +208,7 @@ int main(int argc,char** argv){
   const size_t depthBytes=size_t(W)*H*4u;
   const size_t motionBytes=size_t(W)*H*8u;
   Buffer depthRead(d,depthBytes*3),motionRead(d,motionBytes*3);
+  Buffer finalDepth(d,depthBytes),finalMotion(d,motionBytes);
   uint32_t accepted=0,retired=0,motionChecks=0,depthOk=0;
   uint32_t earlyPrivatePairs=0,orderedWithoutCpuWait=0;
   uint32_t actualEarlyCloneQueued=0,earlyLeaseTransferred=0;
@@ -337,15 +342,22 @@ int main(int argc,char** argv){
      exact.graphicsFamily=d.family;exact.asyncComputeFamily=d.family;
      exact.flags=ldgf_c03_consumer_family::AsyncEnabled;
      ldgf_asteria_v2::Submission input{};
-     input.ticket=mockLayer.current;
-     input.depthImage=nativeHandle(earlyDepth);
-     input.motionImage=nativeHandle(earlyMotion);
+     auto swapped=sample;swapped.oldDepth=sample.newDepth;swapped.newDepth=sample.oldDepth;
+     auto mismatch=ready;++mismatch.captured.width;++mismatch.live.width;
+     auto staleWindow=ready;++staleWindow.live.acquireId;
+     if(bindQueuedResources(stream,slots[i],swapped,ready,input)||
+        bindQueuedResources(stream,slots[i],sample,mismatch,input)||
+        bindQueuedResources(stream,slots[i],sample,staleWindow,input))
+      throw std::runtime_error("foreign resource pair admitted");
+     auto unverified=ready;unverified.proof.trueWorldPhase=false;
+     if(!bindQueuedResources(stream,slots[i],sample,unverified,input)||
+        input.flags||input.uiImage||input.hudlessImage||input.motionSource||
+        input.depthImage!=nativeHandle(earlyDepth)||input.motionImage!=nativeHandle(earlyMotion)||
+        ldgf_asteria_v2::validateSubmission(input))
+      throw std::runtime_error("resource binding incorrectly inferred content");
+     // Only the mock test supplies the remaining synthetic semantic inputs.
      input.hudlessImage=0xCAB1u;input.uiImage=0xCAB2u;
-     input.producerQueue=nativeHandle(d.queue);
-     input.depthFormat=ldgf_asteria_v2::FormatR32;
-     input.motionFormat=ldgf_asteria_v2::FormatRG32;
      input.hudlessFormat=input.uiFormat=ldgf_asteria_v2::FormatRGBA8;
-     input.imageLayout=ldgf_asteria_v2::LayoutShaderReadOnly;
      input.motionSource=1u;
      input.flags=ldgf_asteria_v2::DepthScene|
         ldgf_asteria_v2::HudAbsent|ldgf_asteria_v2::GpuOrdered;
@@ -449,7 +461,7 @@ int main(int argc,char** argv){
     if(std::fabs(depth[W*H/2]-expected)<.001f)++depthOk;
     float expectedX=0;
 #ifdef LDGF_C27_D24
-    if(frame==2||frame==4)expectedX=2;
+    if(frame==0||frame==2||frame==4)expectedX=2;
 #endif
     if(std::fabs(motion[W*H]-expectedX)<.0001f&&
        std::fabs(motion[W*H+1]-0.f)<.0001f)++motionChecks;
@@ -490,7 +502,9 @@ int main(int argc,char** argv){
      VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
      vkcheck(vkCreateFence(d.device,&fi,nullptr,&lastReadFence),
              "create real final GPU read fence");
-     if(!clone->bindLastUse(earlyReceipt,d.device,lastReadFence)||
+     if(!clone->testCopyFence()||
+        clone->bindLastUse(earlyReceipt,d.device,clone->testCopyFence())||
+        !clone->bindLastUse(earlyReceipt,d.device,lastReadFence)||
         clone->bindLastUse(earlyReceipt,d.device,lastReadFence))
       throw std::runtime_error("unscoped or duplicate last-use fence");
      if(clone->releasedByPresenter(earlyReceipt))
@@ -505,7 +519,8 @@ int main(int argc,char** argv){
      if(clone->releasedByPresenter(earlyReceipt)||clone->retire())
       throw std::runtime_error("callback alone freed GPU-pending clone");
      d.begin();
-     barrier(d.cmd,clone->depthImage(),
+     const auto readImage=[&](VkImage image,VkBuffer dst){
+     barrier(d.cmd,image,
        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
        VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_TRANSFER_READ_BIT,
@@ -514,16 +529,22 @@ int main(int argc,char** argv){
      VkBufferImageCopy region{};
      region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
      region.imageExtent={W,H,1};
-     vkCmdCopyImageToBuffer(d.cmd,clone->depthImage(),
-       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,depthRead.buffer,1,&region);
-     barrier(d.cmd,clone->depthImage(),
+     vkCmdCopyImageToBuffer(d.cmd,image,
+       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,dst,1,&region);
+     barrier(d.cmd,image,
        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
        VK_ACCESS_TRANSFER_READ_BIT,VK_ACCESS_SHADER_READ_BIT,
        VK_IMAGE_ASPECT_COLOR_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+     };
+     readImage(clone->depthImage(),finalDepth.buffer);
+     readImage(clone->motionImage(),finalMotion.buffer);
      vkcheck(vkEndCommandBuffer(d.cmd),"end real final read");
      VkSubmitInfo read{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+     VkSemaphore signals[]={clone->nativeGraphicsReady(),clone->nativeInterpolationReady()};
+     VkPipelineStageFlags stages[]={VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
+     read.waitSemaphoreCount=2;read.pWaitSemaphores=signals;read.pWaitDstStageMask=stages;
      read.commandBufferCount=1;read.pCommandBuffers=&d.cmd;
      vkcheck(vkQueueSubmit(d.queue,1,&read,lastReadFence),
              "native final GPU read queue submit");
@@ -535,8 +556,11 @@ int main(int argc,char** argv){
         ldgf_asteria_handoff::retireQueued(*clone,mockProvider,earlyReceipt)||
         !mockProvider.unregisterWhenSafe())
       throw std::runtime_error("real final GPU read did not retire native Provider lease");
-     const float* nativeClone=static_cast<const float*>(depthRead.mapped);
-     if(std::fabs(nativeClone[W*H/2]-expected)>.001f)
+     const float* nativeClone=static_cast<const float*>(finalDepth.mapped);
+     const float* nativeMotion=static_cast<const float*>(finalMotion.mapped);
+     if(!(std::fabs(nativeClone[W*H/2]-expected)<.001f&&
+          std::fabs(nativeMotion[W*H]-expectedX)<.0001f&&
+          std::fabs(nativeMotion[W*H+1])<.0001f))
       throw std::runtime_error("queued clone GPU readback mismatch");
      ++finalGpuReadsCompleted;
      vkDestroyFence(d.device,lastReadFence,nullptr);
@@ -576,7 +600,7 @@ int main(int argc,char** argv){
            <<" gpu_reader_unreg_guard=1"
            <<" early_layer_callback_lease="<<earlyLeaseTransferred
            <<" real_final_gpu_reads="<<finalGpuReadsCompleted
-           <<" producer_binary_signals=2"
+           <<" producer_binary_signals=2 waited=2 final_images=2 alias_refused=1 binder=1"
            <<" no_present=1 validation_errors=0\n";
   return 0;
  }catch(const std::exception& e){

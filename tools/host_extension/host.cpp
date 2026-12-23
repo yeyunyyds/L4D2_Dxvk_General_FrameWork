@@ -2682,6 +2682,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
           proof.queueOwnershipResolved=plan.valid();
           proof.nativeAcquireAuthenticated=same;
           proof.explicitUserOptIn=f7NativeV2SessionPilot;
+          ldgf_asteria_v2::Submission resources{};
+          const bool bound=ldgf_c03_native_ready::bindQueuedResources(
+             *s->f7StreamConverter,outputSlot,entry.native,w,resources);
           // SourceProof{world,tonemap,preHud,ui,motion,camera,lease}
           // defaults FALSE because no source provenance was certified.
           const auto gate=
@@ -2691,8 +2694,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
           if(unsafe)s->f7StreamDisabled=true; // regression guard
           if(e->uid<=8u||e->uid%128u==0u||unsafe)
            std::fprintf(logFile,
-            "LDGF_C03_NATIVE_V2_PREFLIGHT schema=1 device=%u before_uid=%u registration=%llu same_acquire=%u gpu_signals=2 layer_ready_export=%u gate=%u world_ui_motion_certified=0 native_submit_attempted=0 generated_present=0 quarantine=%u\n",
-            s->id,e->uid,static_cast<unsigned long long>(
+            "LDGF_C03_NATIVE_V2_PREFLIGHT schema=2 resources_bound=%u device=%u before_uid=%u registration=%llu same_acquire=%u gpu_signals=2 layer_ready_export=%u gate=%u world_ui_motion_certified=0 native_submit_attempted=0 generated_present=0 quarantine=%u\n",
+            unsigned(bound),s->id,e->uid,static_cast<unsigned long long>(
               s->f7NativeV2Provider->registration()),
             unsigned(same),unsigned(proof.nativeReadyWaitsSupported),
             unsigned(gate),unsigned(unsafe));

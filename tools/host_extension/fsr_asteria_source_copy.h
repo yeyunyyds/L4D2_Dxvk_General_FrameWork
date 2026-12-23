@@ -355,6 +355,9 @@ public:
       stage_==Stage::Ready||stage_==Stage::Leased)?
        interpolationReady_:VK_NULL_HANDLE;
  }
+#if defined(LDGF_C27_TEST_COPY_FENCE)
+ VkFence testCopyFence()const noexcept{return copyCompletionFence_;}
+#endif
  VkFence nativeCopyFence()const noexcept{
   return stage_==Stage::Submitted?copyCompletionFence_:VK_NULL_HANDLE;
  }
@@ -404,7 +407,7 @@ public:
  bool bindLastUse(const ldgf_asteria_v2::CallbackLease& receipt,
                   VkDevice device,VkFence fence) noexcept{
   if(stage_!=Stage::Leased||presenterReceipt_!=&receipt||device!=device_||
-     !fence||lastUseFence_)return false;
+     !fence||fence==copyCompletionFence_||lastUseFence_)return false;
   lastUseFence_=fence;return true;
  }
  bool releasedByPresenter(const ldgf_asteria_v2::CallbackLease& receipt) noexcept {
