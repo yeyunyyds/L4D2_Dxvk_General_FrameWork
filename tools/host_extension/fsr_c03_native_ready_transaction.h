@@ -6,6 +6,7 @@
 // This adapter turns already-queued REAL Vulkan producer signals into an
 // exact V2 Submit -> V1 Arm chain, never a CPU-fence-completion claim.
 #include "fsr_c03_layer_ready_window.h"
+#include "c27_frame_join.h"
 #include "fsr_f7_stream_converter.h"
 #include "fsr_asteria_v2_provider.h"
 #include <cstdint>
@@ -144,6 +145,10 @@ inline Result submitQueued(
     submission.depthFormat!=bound.depthFormat||submission.motionFormat!=bound.motionFormat||
     submission.imageLayout!=bound.imageLayout||submission.producerQueue!=bound.producerQueue)
    return Result::WrongProducerHandles;
+ if(!(submission.flags&ldgf_asteria_v2::NoUiResources)&&
+    (!c27_join::bindColors(bound,submission.ticket,submission.hudlessImage,
+                          submission.uiImage,submission.hudlessFormat)||
+     bound.uiFormat!=submission.uiFormat))return Result::WrongProducerHandles;
  // Provider itself re-queries the authoritative exact native ticket and
  // requires the real Layer retain callback before reporting success.
  if(!layer.submit(submission,owner,window.proof)){

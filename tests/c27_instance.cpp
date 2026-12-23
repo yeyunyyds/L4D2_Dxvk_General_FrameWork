@@ -222,6 +222,9 @@ int wmain(int argc,wchar_t** argv){
      VkClearColorValue fill{};
      fill.float32[0]=j==0?.5f:j==1?2.f:j==2?1.f:0.f;
      fill.float32[1]=j==1?-1.f:j==3?1.f:0.f;
+     // Synthetic red scene and premultiplied green overlay at 0/50/100%.
+     if(j==2)fill.float32[3]=1.f;
+     if(j==3)fill.float32[1]=fill.float32[3]=float(k)*.5f;
      vkCmdClearColorImage(cmd[k],b.image,b.newLayout,&fill,1,&b.subresourceRange);
      b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
      b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
@@ -281,7 +284,9 @@ int wmain(int argc,wchar_t** argv){
     OK(vkMapMemory(dev,packet.readback,0,64,0,&data));
     auto values=static_cast<const float*>(data);
     auto bytes=static_cast<const unsigned char*>(data);
-    if(values[0]!=.5f||values[4]!=2.f||values[5]!=-1.f||bytes[32]!=255||bytes[49]!=255)return 57;
+    if(values[0]!=.5f||values[4]!=2.f||values[5]!=-1.f||bytes[32]!=255||bytes[35]!=255||
+       bytes[48]!=0||bytes[49]!=bytes[51]||bytes[50]!=0||
+       std::abs(int(bytes[51])*2-int(k)*255)>1)return 57;
     vkUnmapMemory(dev,packet.readback);
     if(packet.released)return 58;
     packet.consumed.reset();
@@ -312,7 +317,7 @@ int wmain(int argc,wchar_t** argv){
  DestroyWindow(window);
  if(request){
   if(local.checked!=6)return 55;
-  std::printf("C27_SESSION_V2_PASS camera_derived=6 local_only=1 submit=6 arm=6 consumed=6 four_image_reads=6 released=6 sdk_dispatch=0 generated_present=0\n");
+  std::printf("C27_SESSION_V2_PASS frame_join_controls=6 color_bound=6 camera_derived=6 local_only=1 submit=6 arm=6 consumed=6 four_image_reads=6 released=6 sdk_dispatch=0 generated_present=0\n");
   std::printf("C27_LOCAL_SESSION_PASS isolated=1 manually_driven=1 native_layer_tickets=0 checked=6 wrong_chain_rejected=6 expired=6 refused_close_guard=1\n");
   observer.close();
   if(observer.registration||observer.module||tickets+unavailable!=6)return 31;

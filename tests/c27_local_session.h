@@ -4,6 +4,7 @@
 // WSI handles and image indices are real; session event delivery is manual.
 #include <FrameInputBridge.h>
 #include "../tools/host_extension/c27_camera.h"
+#include "../tools/host_extension/c27_frame_join.h"
 namespace c27_local {
 namespace bridge=asteria_fg_runtime::input_bridge;
 using Ticket=ldgf_asteria_v2::Ticket;
@@ -57,6 +58,35 @@ inline bool fixtureCamera(ldgf_asteria_v2::Submission& in){
    std::abs(in.nearPlane-1)<.001&&std::abs(in.farPlane-256)<.01&&
    std::abs(in.verticalFov-.9272952f)<.0001;
 }
+// The WSI ticket comes from the isolated session. Draw keys are controls.
+inline bool checkJoin(const Ticket& ticket){
+ using namespace c27_join;
+ Key d{4,7,10,0,20,ticket.width,ticket.height,0,ticket.frame};
+ auto c=d;c.candidate=15;c.format=21;
+ Shadow replayed{c,true};
+ auto check=[&](const Key& key,const Shadow& r,const Ticket& t,bool active=true,bool camera=true){
+  return assess(d,key,r,ticket,t,ticket,active,camera);
+ };
+ if(check(c,replayed,ticket)!=Status::Aligned||check(c,replayed,ticket,false)!=Status::Closed||
+    check(c,replayed,ticket,true,false)!=Status::NoCamera||
+    check(c,Shadow{},ticket)!=Status::NoReplay)return false;
+ auto bad=c;++bad.stage;
+ if(check(bad,replayed,ticket)!=Status::SourceMismatch)return false;
+ bad=c;++bad.serial;
+ if(check(bad,replayed,ticket)!=Status::SourceMismatch)return false;
+ bad=c;bad.candidate=c.before;
+ if(check(bad,replayed,ticket)!=Status::SourceMismatch)return false;
+ auto other=replayed;++other.key.candidate;
+ if(check(c,other,ticket)!=Status::ReplayMismatch)return false;
+ other=replayed;++other.key.format;
+ if(check(c,other,ticket)!=Status::ReplayMismatch)return false;
+ auto wrong=ticket;++wrong.imageIndex;
+ if(check(c,replayed,wrong)!=Status::AcquireMismatch)return false;
+ wrong=ticket;++wrong.registration;
+ if(check(c,replayed,wrong)!=Status::AcquireMismatch)return false;
+ wrong=ticket;++wrong.generation;
+ return check(c,replayed,wrong)==Status::AcquireMismatch;
+}
 struct Check {
  ldgf_c01::TicketObserver reader{};
  std::shared_ptr<asteria_fg_runtime::FrameInputSession> session;
@@ -103,11 +133,17 @@ struct Check {
   in.ticket=last;
   in.depthImage=asteria_vk::Bits(p.image[0]);
   in.motionImage=asteria_vk::Bits(p.image[1]);
-  in.hudlessImage=asteria_vk::Bits(p.image[2]);
-  in.uiImage=asteria_vk::Bits(p.image[3]);
+  const auto scene=asteria_vk::Bits(p.image[2]),ui=asteria_vk::Bits(p.image[3]);
+  auto other=last;++other.acquireId;
+  if(!checkJoin(last)||c27_join::bindColors(in,other,scene,ui,FormatRGBA8)||
+     c27_join::bindColors(in,last,scene,in.depthImage,FormatRGBA8)||
+     c27_join::bindColors(in,last,in.motionImage,ui,FormatRGBA8)||
+     c27_join::bindColors(in,last,scene,scene,FormatRGBA8)||
+     c27_join::bindColors(in,last,scene,ui,FormatR32)||in.uiImage||in.hudlessImage||
+     !c27_join::bindColors(in,last,scene,ui,FormatRGBA8)||
+     c27_join::bindColors(in,last,scene,ui,FormatRGBA8))return false;
   in.producerQueue=asteria_vk::Bits(queue);
   in.depthFormat=FormatR32;in.motionFormat=FormatRG32;
-  in.hudlessFormat=in.uiFormat=FormatRGBA8;
   in.imageLayout=LayoutShaderReadOnly;
   in.motionSource=1;in.flags=DepthScene|GpuOrdered|HudAbsent;
   in.frameTimeMs=16.f;in.nearPlane=.1f;in.farPlane=1000.f;

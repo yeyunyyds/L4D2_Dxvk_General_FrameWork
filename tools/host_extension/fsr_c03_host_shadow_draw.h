@@ -350,7 +350,8 @@ public:
  }
  bool beforePresent(IDirect3DDevice9* d,std::uint32_t generation,
                     std::uint32_t uid,
-                    bool sourceBeforePresentAccepted)noexcept{
+                    bool sourceBeforePresentAccepted,Receipt* sealed=nullptr)noexcept{
+  if(sealed)*sealed={};
   auto gate=tryShadowGate();
   if(!gate.owns_lock())return false;
   if(active_>=Slots||d!=device_)return false;
@@ -366,6 +367,7 @@ public:
       r.originalHash==r.whiteHash&&f.black&&f.white;
   if(!okay){reject(f);return false;}
   f.receipt.presentUid=uid;
+  if(sealed)*sealed=f.receipt;
   f.stage=Stage::AwaitPresent;active_=UINT32_MAX;
   mutations_.close();
   return true;

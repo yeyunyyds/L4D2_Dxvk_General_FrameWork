@@ -2376,12 +2376,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
     s->f7Continuous.before(s->generation,e->uid);
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
+  ldgf_c03_host_shadow::Receipt sealedReplay{};
   if(f7ShadowPilot&&s->f7Shadow&&!s->f7ShadowDisabled){
    // Always close the shadow candidate even when the F7 source
    // window was rejected; otherwise a failed frame remains armed.
    const auto mutation=s->f7Shadow->mutationStatus();
    const bool sealed=s->f7Shadow->beforePresent(
-       e->device,s->generation,e->uid,f7SourceBefore);
+       e->device,s->generation,e->uid,f7SourceBefore,&sealedReplay);
    if(!sealed&&mutation.blocked&&
       (mutation.serial<=8u||mutation.serial%128u==0u))
     std::fprintf(logFile,
@@ -2688,6 +2689,21 @@ void WINAPI onEvent(const ldb_host::Event* e){
           const auto cameraResult=bound?c27_camera::derive(
              c27_camera::sample(early.previous),c27_camera::sample(current),
              true,resources):c27_camera::Result::Missing;
+          c27_join::Shadow replay{};
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+          replay=c27_join::replay(sealedReplay);
+#endif
+          const auto& color=c03TicketSource;
+          const c27_join::Key depthKey{current.generation,current.sourceEpoch,
+              current.stageUid,0,early.expectedCurrentPresentUid,current.width,current.height,0,current.serial};
+          const c27_join::Key colorKey{color.generation,color.epoch,color.stageUid,
+              color.candidateUid,color.beforePresentUid,color.width,color.height,color.format,color.serial};
+          const auto joinedInputs=bound&&c03TicketBound&&color.d3d9CopyIssued&&
+            color.finalDisplayColorCopied&&color.nativeTicketExactlyRequeried?
+            c27_join::assess(depthKey,colorKey,replay,ticket,color.nativeTicket,fresh,
+              w.currentBeforePresentActive&&!w.originalPresentReturned&&
+              !color.originalPresentSucceeded&&early.expectedCurrentPresentUid==e->uid,
+              cameraResult==c27_camera::Result::Candidate):c27_join::Status::Missing;
           // SourceProof{world,tonemap,preHud,ui,motion,camera,lease}
           // defaults FALSE because no source provenance was certified.
           const auto gate=
@@ -2695,9 +2711,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
           const bool unsafe=
              gate==ldgf_c03_layer_ready_window::Decision::CandidateOnly;
           if(unsafe)s->f7StreamDisabled=true; // regression guard
-          if(e->uid<=8u||e->uid%128u==0u||unsafe)
+          if(current.serial<=8u||current.serial%128u==0u||unsafe)
            std::fprintf(logFile,
-            "LDGF_C03_NATIVE_V2_PREFLIGHT schema=3 camera_result=%u host_interval_ms=%.3f camera_certified=0 resources_bound=%u device=%u before_uid=%u registration=%llu same_acquire=%u gpu_signals=2 layer_ready_export=%u gate=%u world_ui_motion_certified=0 native_submit_attempted=0 generated_present=0 quarantine=%u\n",
+            "LDGF_C03_NATIVE_V2_PREFLIGHT schema=4 serial=%llu input_join=%u color_borrowed=0 camera_result=%u host_interval_ms=%.3f camera_certified=0 resources_bound=%u device=%u before_uid=%u registration=%llu same_acquire=%u gpu_signals=2 layer_ready_export=%u gate=%u world_ui_motion_certified=0 native_submit_attempted=0 generated_present=0 quarantine=%u\n",
+            static_cast<unsigned long long>(current.serial),unsigned(joinedInputs),
             unsigned(cameraResult),double(resources.frameTimeMs),unsigned(bound),s->id,e->uid,static_cast<unsigned long long>(
               s->f7NativeV2Provider->registration()),
             unsigned(same),unsigned(proof.nativeReadyWaitsSupported),
