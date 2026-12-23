@@ -3,6 +3,7 @@
 // Executable-local Asteria session only. No DLL exports or SDK dispatch.
 // WSI handles and image indices are real; session event delivery is manual.
 #include <FrameInputBridge.h>
+#include "../tools/host_extension/c27_event_probe.h"
 #include "../tools/host_extension/c27_camera.h"
 #include "../tools/host_extension/c27_frame_join.h"
 namespace c27_local {
@@ -63,6 +64,29 @@ inline bool checkJoin(const Ticket& ticket){
  using namespace c27_join;
  Key d{4,7,10,0,20,ticket.width,ticket.height,0,ticket.frame};
  auto c=d;c.candidate=15;c.format=21;
+ // Controlled GetData responses only, never a game readiness claim.
+ struct Query {
+  HRESULT result; BOOL value; unsigned calls=0;
+  HRESULT GetData(void* out,DWORD size,DWORD flags){
+   ++calls;
+   if(flags||size!=sizeof(BOOL))return E_INVALIDARG;
+   *static_cast<BOOL*>(out)=value;return result;
+  }
+ };
+ using State=c27_event::State;
+ auto probe=[&](HRESULT hr,BOOL value,State want){
+  Query q{hr,value};bool checked=false;
+  auto stale=ticket;++stale.acquireId;
+  auto wrong=c;++wrong.serial;
+  auto read=[&](const Key& key,const Ticket& t,bool open=true){
+   return c27_event::observe(checked,&q,c,key,ticket,t,open);
+  };
+  return read(c,stale)==State::Unobserved&&read(wrong,ticket)==State::Unobserved&&
+   read(c,ticket,false)==State::Unobserved&&!checked&&!q.calls&&
+   read(c,ticket)==want&&read(c,ticket)==State::AlreadyChecked&&q.calls==1;
+ };
+ if(!probe(S_OK,TRUE,State::Complete)||!probe(S_FALSE,TRUE,State::Pending)||
+    !probe(S_OK,FALSE,State::QueryError)||!probe(E_FAIL,TRUE,State::QueryError))return false;
  Shadow replayed{c,true};
  auto check=[&](const Key& key,const Shadow& r,const Ticket& t,bool active=true,bool camera=true){
   return assess(d,key,r,ticket,t,ticket,active,camera);

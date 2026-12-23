@@ -8,6 +8,7 @@
 #include "fsr_c03_dual_color_contract.h"
 #include "fsr_c03_deferred_handoff.h"
 #include "fsr_asteria_v2_ticket.h"
+#include "c27_event_probe.h"
 #include <windows.h>
 #include <d3d9.h>
 #include <array>
@@ -35,6 +36,7 @@ class Capture {
   IDirect3DSurface9* sourceBackbuffer=nullptr;
   IDirect3DQuery9* copyCompletion=nullptr;
   bool completionFailed=false;
+  bool beforeEventChecked=false;
   Stage stage=Stage::Free;
   Receipt receipt{};
   std::uint32_t gpuReaders=0;
@@ -305,6 +307,20 @@ public:
   r.nativeTicketExactlyRequeried=true;
   if(bound)*bound=r;
   return true;
+ }
+ c27_event::State observeBeforeEvent(std::uint32_t slot,const c27_join::Key& expected,
+    const ldgf_asteria_v2::Ticket& live,bool open)noexcept{
+  if(slot>=Slots||slot!=pending_)return c27_event::State::Unobserved;
+  auto& item=entries_[slot];
+  const auto& r=item.receipt;
+  if(item.stage!=Stage::Pending||r.slot!=slot||!item.snapshot||!item.finalSnapshot||
+     !r.d3d9CopyIssued||!r.finalDisplayColorCopied||!r.nativeTicketExactlyRequeried||
+     r.originalPresentSucceeded||r.presentUid||item.completionFailed)
+    return c27_event::State::Unobserved;
+  const c27_join::Key held{r.generation,r.epoch,r.stageUid,r.candidateUid,
+      r.beforePresentUid,r.width,r.height,r.format,r.serial};
+  return c27_event::observe(item.beforeEventChecked,item.copyCompletion,held,expected,
+                            r.nativeTicket,live,open);
  }
  Receipt afterPresent(std::uint32_t gen,std::uint32_t uid,
                       bool success)noexcept{

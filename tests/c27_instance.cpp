@@ -410,7 +410,7 @@ int wmain(int argc,wchar_t** argv){
   if(local.checked!=6)return 55;
   if(immediate+pending!=6)return 72;
   std::printf("C27_PRIVATE_COPY_PASS local_only=1 one_shot=6 failed_and_expired_controls=6 split_batches=12 upstream_waits=12 downstream_waits=12 copies=12 producer_overwrite=12 immediate=%u pending=%u host_wait_before_present=0\n",immediate,pending);
-  std::printf("C27_SESSION_V2_PASS frame_join_controls=6 color_bound=6 camera_derived=6 local_only=1 submit=6 arm=6 consumed=6 four_image_reads=6 released=6 sdk_dispatch=0 generated_present=0\n");
+  std::printf("C27_SESSION_V2_PASS synthetic_event_controls=24 frame_join_controls=6 color_bound=6 camera_derived=6 local_only=1 submit=6 arm=6 consumed=6 four_image_reads=6 released=6 sdk_dispatch=0 generated_present=0\n");
   std::printf("C27_LOCAL_SESSION_PASS isolated=1 manually_driven=1 native_layer_tickets=0 checked=6 wrong_chain_rejected=6 expired=6 refused_close_guard=1\n");
   observer.close();
   if(observer.registration||observer.module||tickets+unavailable!=6)return 31;
