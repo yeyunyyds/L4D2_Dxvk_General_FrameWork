@@ -5,7 +5,8 @@
 # integration/fg/asteria-x64.patch to the locked upstream source tree.
 param(
   [string]$SourceRoot = "pinned-asteria",
-  [string]$Output = "build/asteria-c03-x64"
+  [string]$Output = "build/asteria-c03-x64",
+  [ValidateRange(1,4)][int]$CompileWorkers = 1
 )
 $ErrorActionPreference="Stop"
 Set-StrictMode -Version Latest
@@ -19,6 +20,21 @@ function Run([string]$command,[string[]]$options){
  & $command @options
  if($LASTEXITCODE -ne 0){throw "$command failed with exit $LASTEXITCODE"}
 }
+$pending=[Collections.Generic.List[object]]::new()
+function FinishCompiles {
+ if(!$pending.Count){return}
+ Write-Host "C27_COMPILE_BATCH count=$($pending.Count) workers=$CompileWorkers"
+ $results=@($pending | ForEach-Object -ThrottleLimit $CompileWorkers -Parallel {
+   $opts=$_.Options
+   & cl.exe @opts | Out-Host
+   [pscustomobject]@{ObjectName=$_.ObjectName;Code=$LASTEXITCODE}
+ })
+ if($results.Count -ne $pending.Count){throw "Incomplete compiler batch"}
+ foreach($result in $results){
+   if($result.Code -ne 0){throw "Compile failed: $($result.ObjectName) exit=$($result.Code)"}
+ }
+ $pending.Clear()
+}
 function NativeCompile([string]$source,[string]$object,[string[]]$includes,
                        [string[]]$definitions=@()){
  $compilerArgs=@('/nologo','/c','/EHsc','/std:c++17','/MT','/O2','/DNOMINMAX',
@@ -31,7 +47,8 @@ function NativeCompile([string]$source,[string]$object,[string[]]$includes,
    throw "Invalid native compilation source or args for $object : $source"
  }
  Write-Host "NATIVE_COMPILE source=$source args=$($compilerArgs.Count)"
- Run 'cl.exe' $compilerArgs
+ if($CompileWorkers -eq 1){Run 'cl.exe' $compilerArgs;return}
+ $pending.Add([pscustomobject]@{ObjectName=$object;Options=$compilerArgs})
 }
 $fg=Join-Path $root "Runtime/FrameGeneration"
 $sdk=Join-Path $fg "Research/sdk-v1.1.4/sdk"
@@ -82,11 +99,13 @@ $shaderObjects=@('ffx_shader_blobs.obj',
                  'ffx_frameinterpolation_shaderblobs.obj',
                  'ffx_opticalflow_shaderblobs.obj') |
                ForEach-Object {Join-Path $out $_}
+FinishCompiles
 Run 'lib.exe' (@('/nologo',('/out:'+$shaderLib))+$shaderObjects)
 $backendIncludes=@((Join-Path $port "include"),$vk,$includeSdk,$shared,$backShared)
 NativeCompile (Join-Path $port "sources/vk/ffx_vk.cpp") "ffx_vk.obj" $backendIncludes @('/DUNICODE','/D_UNICODE')
 NativeCompile (Join-Path $port "AsteriaVkHandles.cpp") "AsteriaVkHandles.obj" @((Join-Path $port "include"),$vk)
 $backendLib=Join-Path $out "AsteriaFGBackend-x64.lib"
+FinishCompiles
 Run 'lib.exe' @('/nologo',('/out:'+$backendLib),(Join-Path $out "ffx_vk.obj"),(Join-Path $out "AsteriaVkHandles.obj"))
 $presenterIncludes=@((Join-Path $port "include"),$vk,$includeSdk,$shared,$backShared)
 foreach($file in @('FrameInterpolationSwapchainVK.cpp',
@@ -101,6 +120,7 @@ $presenterObjects=@('FrameInterpolationSwapchainVK.obj',
                    'FrameInterpolationSwapchainVK_DebugPacing.obj',
                    'FrameInterpolationSwapchainVK_Helpers.obj') |
                   ForEach-Object {Join-Path $out $_}
+FinishCompiles
 Run 'lib.exe' (@('/nologo',('/out:'+$presenterLib))+$presenterObjects)
 $layerIncludes=@((Join-Path $layer "ThirdParty/Vulkan-Headers/include"),
                   (Join-Path $root "Runtime/sdk/json"),
@@ -119,6 +139,7 @@ if($nativeLinkArgs.Count -ne 14 -or !$nativeLinkArgs[4].StartsWith('/OUT:')){
  throw 'Native x64 Layer link arguments are malformed'
 }
 Write-Host "NATIVE_LINK_OUTPUT $dll args=$($nativeLinkArgs.Count)"
+FinishCompiles
 Run 'link.exe' $nativeLinkArgs
 if(!(Test-Path $dll)){throw "No linked x64 Layer DLL"}
 $exportTable=(& dumpbin.exe /nologo /exports $dll | Out-String)

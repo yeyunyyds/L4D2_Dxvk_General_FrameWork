@@ -57,6 +57,10 @@ jobs:
           Get-FileHash build/c03-integrated-x64/Release/*.dll
 
   vulkan:
+    strategy:
+      fail-fast: false
+      matrix:
+        depth: [d32, d24]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -65,6 +69,7 @@ jobs:
           sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
           mkdir -p build/asteria-lease
       - name: Reuse pinned Host depth/shader build inputs
+        if: matrix.depth == 'd24'
         uses: actions/download-artifact@v4
         with:
           repository: yeyunyyds/L4D2_Dxvk_General_FrameWork
@@ -76,6 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           glslangValidator -V shaders/fsr_camera_inputs.comp -o build/asteria-lease/f7-camera.spv
+          if [[ '${{ matrix.depth }}' == d32 ]]; then
           g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers \
             -Itools tools/fsr_f7_stream_converter_vulkan_smoke.cpp \
             -lvulkan -o build/asteria-lease/f7-stream-native
@@ -86,11 +92,13 @@ jobs:
           grep -q 'LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6' build/asteria-lease/f7-stream.log
           grep -q 'producer_binary_signals=2' build/asteria-lease/f7-stream.log
           grep -q 'no_present=1 validation_errors=0' build/asteria-lease/f7-stream.log
+          else
           g++ -DLDGF_C27_D24 -std=c++17 -O2 -Itools tools/fsr_f7_stream_converter_vulkan_smoke.cpp -lvulkan -o build/d24
           timeout 90s build/d24 build/asteria-lease/f7-camera.spv | tee build/d24.log
           grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/d24.log
           timeout 90s build/d24 build/host-deps/host-fsr-inputs.spv | tee build/pinned.log
           grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/pinned.log
+          fi
   full-native-x64-link:
     runs-on: windows-2022
     timeout-minutes: 40
@@ -149,7 +157,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          & ./scripts/c03-unified/build_asteria_layer_x64.ps1 -SourceRoot pinned-asteria -Output build/asteria-c03-x64
+          & ./scripts/c03-unified/build_asteria_layer_x64.ps1 -SourceRoot pinned-asteria -Output build/asteria-c03-x64 -CompileWorkers 4
           if($LASTEXITCODE -ne 0){throw "Asteria native x64 full link failed: $LASTEXITCODE"}
       - name: Load actual linked x64 Layer DLL and reject invalid Acquire
         shell: pwsh
@@ -177,12 +185,26 @@ jobs:
           $env:VK_LOADER_DEBUG='error,warn'
           $manifest=[ordered]@{file_format_version='1.0.0';layer=[ordered]@{name='VK_LAYER_Asteria_FrameGeneration';type='GLOBAL';library_path='./AsteriaFrameGenerationLayer64.dll';api_version='1.3.0';implementation_version='1';description='C27 isolated'}}
           $manifest | ConvertTo-Json -Depth 5 | Set-Content "$dir/c27.json" -Encoding utf8NoBOM
+          $runs=@{}
           foreach($mode in @('off','on','request')){
-            $env:ASTERIA_FG_ENABLE=if($mode -eq 'request'){'1'}else{'0'}
-            $env:ASTERIA_FG_PROBE_OUTPUT="$dir/probe-$mode.json"
-            & "$dir/instance.exe" $loader $mode
-            if($LASTEXITCODE){throw "loader $mode failed $LASTEXITCODE"}
+            $info=[Diagnostics.ProcessStartInfo]::new("$dir/instance.exe")
+            $info.UseShellExecute=$false
+            $info.ArgumentList.Add($loader)
+            $info.ArgumentList.Add($mode)
+            $info.Environment['ASTERIA_FG_ENABLE']=if($mode -eq 'request'){'1'}else{'0'}
+            $info.Environment['ASTERIA_FG_PROBE_OUTPUT']="$dir/probe-$mode.json"
+            $runs[$mode]=[Diagnostics.Process]::Start($info)
+            Write-Host "C27_START $mode pid=$($runs[$mode].Id)"
           }
+          $failed=@()
+          foreach($mode in $runs.Keys){
+            $proc=$runs[$mode]
+            if(!$proc.WaitForExit(90000)){ $proc.Kill($true); $proc.WaitForExit() }
+            Write-Host "C27_EXIT $mode result=$($proc.ExitCode)"
+            if($proc.ExitCode -ne 0){$failed+=$mode}
+            $proc.Dispose()
+          }
+          if($failed.Count){throw "Loader failed: $failed"}
           if(Test-Path "$dir/probe-off.json"){throw 'unexpected Layer activity in control'}
           $state=Get-Content "$dir/probe-on.json" -Raw | ConvertFrom-Json
           $state.calls | ConvertTo-Json
