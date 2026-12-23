@@ -160,7 +160,9 @@ int wmain(int argc,wchar_t** argv){
   OK(vkAllocateCommandBuffers(dev,&alloc,cmd));
   VkSemaphore ready[frames]{},done[frames]{};
   c27_local::Check::Payload payload[frames]{};
-  VkCommandBuffer reads[frames]{};
+  VkCommandBuffer reads[frames]{},colors[frames]{};
+  VkSemaphore upstream[frames][2]{};
+  if(request)OK(vkAllocateCommandBuffers(dev,&alloc,colors));
   if(request)OK(vkAllocateCommandBuffers(dev,&alloc,reads));
   VkFence fence[frames]{},produced[frames]{};
   VkImage source[frames][2]{};
@@ -208,7 +210,10 @@ int wmain(int argc,wchar_t** argv){
     for(auto& signal:packet.signals)OK(vkCreateSemaphore(dev,&sem,nullptr,&signal));
     VkFormat formats4[]={VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R8G8B8A8_UNORM};
     VkMemoryRequirements req{};
+    for(auto& signal:upstream[k])OK(vkCreateSemaphore(dev,&sem,nullptr,&signal));
+    OK(vkBeginCommandBuffer(colors[k],&begin));
     for(unsigned j=0;j<4;++j){
+     const VkCommandBuffer record=j<2?cmd[k]:colors[k];
      VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
      ic.imageType=VK_IMAGE_TYPE_2D;ic.format=formats4[j];
      ic.extent={sc.imageExtent.width,sc.imageExtent.height,1};
@@ -221,7 +226,7 @@ int wmain(int argc,wchar_t** argv){
      b.image=packet.image[j];b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;
      b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
      b.srcAccessMask=0;b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
-     vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+     vkCmdPipelineBarrier(record,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
      VkClearColorValue fill{};
      fill.float32[0]=j==0?.5f:j==1?2.f:j==2?1.f:0.f;
      fill.float32[1]=j==1?-1.f:j==3?1.f:0.f;
@@ -229,7 +234,7 @@ int wmain(int argc,wchar_t** argv){
      if(j==2)fill.float32[3]=1.f;
      if(j==3)fill.float32[1]=fill.float32[3]=float(k)*.5f;
      if(j<2){
-      vkCmdClearColorImage(cmd[k],b.image,b.newLayout,&fill,1,&b.subresourceRange);
+      vkCmdClearColorImage(record,b.image,b.newLayout,&fill,1,&b.subresourceRange);
      }else{
       // Independent synthetic producer. Overwrite it before signaling availability.
       auto& src=source[k][j-2];
@@ -240,27 +245,28 @@ int wmain(int argc,wchar_t** argv){
       OK(vkBindImageMemory(dev,src,mem,0));
       auto sb=b;sb.image=src;
       auto barrier=[&](){
-       vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&sb);
+       vkCmdPipelineBarrier(record,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&sb);
       };
       barrier();
-      vkCmdClearColorImage(cmd[k],src,sb.newLayout,&fill,1,&sb.subresourceRange);
+      vkCmdClearColorImage(record,src,sb.newLayout,&fill,1,&sb.subresourceRange);
       sb.oldLayout=sb.newLayout;sb.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
       sb.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;sb.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
       barrier();
       VkImageCopy region{};
       region.srcSubresource=region.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
       region.extent=ic.extent;
-      vkCmdCopyImage(cmd[k],src,sb.newLayout,b.image,b.newLayout,1,&region);
+      vkCmdCopyImage(record,src,sb.newLayout,b.image,b.newLayout,1,&region);
       sb.oldLayout=sb.newLayout;sb.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
       sb.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;sb.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
       barrier();
       VkClearColorValue poison{};poison.float32[2]=1.f;
-      vkCmdClearColorImage(cmd[k],src,sb.newLayout,&poison,1,&sb.subresourceRange);
+      vkCmdClearColorImage(record,src,sb.newLayout,&poison,1,&sb.subresourceRange);
      }
      b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
      b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
-     vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&b);
+     vkCmdPipelineBarrier(record,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&b);
     }
+    OK(vkEndCommandBuffer(colors[k]));
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bi.size=64;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     OK(vkCreateBuffer(dev,&bi,nullptr,&packet.buffer));
     vkGetBufferMemoryRequirements(dev,packet.buffer,&req);
@@ -273,9 +279,27 @@ int wmain(int argc,wchar_t** argv){
    sub.waitSemaphoreCount=1;sub.pWaitSemaphores=&ready[k];sub.pWaitDstStageMask=&stage;
    sub.commandBufferCount=1;sub.pCommandBuffers=&cmd[k];
    sub.signalSemaphoreCount=1;sub.pSignalSemaphores=&done[k];
-   if(request){sub.signalSemaphoreCount=2;sub.pSignalSemaphores=packet.signals;}
-   if(request)OK(vkCreateFence(dev,&fc,nullptr,&produced[k]));
-   OK(vkQueueSubmit(queue,1,&sub,request?produced[k]:fence[k]));
+   if(!request){
+    OK(vkQueueSubmit(queue,1,&sub,fence[k]));
+   }else{
+    // Same queue only. The depth/motion signals are private to the join.
+    // Each binary semaphore has exactly one waiter. Only the second pair
+    // may be passed to the local consumer. Never forward upstream twice.
+    const auto distinct=[](VkSemaphore a,VkSemaphore b,VkSemaphore c,VkSemaphore d){
+     return a&&b&&c&&d&&a!=b&&a!=c&&a!=d&&b!=c&&b!=d&&c!=d;
+    };
+    auto* u=upstream[k];auto* v=packet.signals;
+    if(!distinct(u[0],u[1],v[0],v[1])||distinct(u[0],u[1],u[0],v[1])||
+       distinct(u[0],u[1],v[0],v[0])||distinct(u[0],u[1],v[0],VK_NULL_HANDLE))return 73;
+    sub.signalSemaphoreCount=2;sub.pSignalSemaphores=u;
+    VkPipelineStageFlags stages[]={VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
+    VkSubmitInfo batches[]={sub,sub};
+    batches[1].pCommandBuffers=&colors[k];
+    batches[1].waitSemaphoreCount=2;batches[1].pWaitSemaphores=u;
+    batches[1].pWaitDstStageMask=stages;batches[1].pSignalSemaphores=v;
+    OK(vkCreateFence(dev,&fc,nullptr,&produced[k]));
+    OK(vkQueueSubmit(queue,2,batches,produced[k]));
+   }
    if(request){
     // One observation only. Consumer always waits on both GPU signals.
     const auto status=vkGetFenceStatus(dev,produced[k]);
@@ -330,6 +354,7 @@ int wmain(int argc,wchar_t** argv){
     if(packet.released)return 58;
     packet.consumed.reset();
     if(packet.retained!=1||packet.released!=1)return 59;
+    for(auto signal:upstream[k])vkDestroySemaphore(dev,signal,nullptr);
     for(auto signal:packet.signals)vkDestroySemaphore(dev,signal,nullptr);
     for(unsigned j=0;j<4;++j){
      vkDestroyImage(dev,packet.image[j],nullptr);vkFreeMemory(dev,packet.memory[j],nullptr);
@@ -365,7 +390,7 @@ int wmain(int argc,wchar_t** argv){
  if(request){
   if(local.checked!=6)return 55;
   if(immediate+pending!=6)return 72;
-  std::printf("C27_PRIVATE_COPY_PASS local_only=1 copies=12 producer_overwrite=12 immediate=%u pending=%u host_wait_before_present=0\n",immediate,pending);
+  std::printf("C27_PRIVATE_COPY_PASS local_only=1 split_batches=12 upstream_waits=12 downstream_waits=12 copies=12 producer_overwrite=12 immediate=%u pending=%u host_wait_before_present=0\n",immediate,pending);
   std::printf("C27_SESSION_V2_PASS frame_join_controls=6 color_bound=6 camera_derived=6 local_only=1 submit=6 arm=6 consumed=6 four_image_reads=6 released=6 sdk_dispatch=0 generated_present=0\n");
   std::printf("C27_LOCAL_SESSION_PASS isolated=1 manually_driven=1 native_layer_tickets=0 checked=6 wrong_chain_rejected=6 expired=6 refused_close_guard=1\n");
   observer.close();
