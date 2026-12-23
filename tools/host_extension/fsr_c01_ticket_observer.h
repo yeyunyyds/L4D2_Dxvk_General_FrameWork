@@ -21,9 +21,11 @@ struct TicketObserver {
  // observer remains a read-only borrower of the same registration.
  bool nativeProviderOwnsRegistration=false;
  bool attempted=false;
+ bool quarantined=false;
  const char* reason="unobserved";
 
  bool connect() noexcept {
+  if(quarantined)return false;
   if(registration)return true;
   if(attempted)return false;
   HMODULE loaded{};
@@ -150,7 +152,7 @@ struct TicketObserver {
  // Export the actual loaded Layer's V2 function table without another
  // Register call. Missing exports yield an intentionally incomplete table.
  ldgf_asteria_v2::Functions nativeFunctions()const noexcept{
-  if(!module||!registration)return {};
+  if(quarantined||!module||!registration)return {};
   return {
    reinterpret_cast<ldgf_asteria_v2::RegisterFn>(
      GetProcAddress(module,"AsteriaRegisterFrameInputProviderV1")),
@@ -182,24 +184,31 @@ struct TicketObserver {
  bool closeWithNativeProvider(ldgf_asteria_v2::Provider& provider)noexcept{
   if(!nativeProviderOwnsRegistration||!module||!registration||
      provider.registration()!=registration)return false;
+  if(quarantined)return false;
   if(!provider.unregisterWhenSafe()){
+   quarantined=true;
    reason="native_provider_pending_lease_or_gpu_reader";
    return false;
   }
-  registration=0;nativeProviderOwnsRegistration=false;
-  FreeLibrary(module);module=nullptr;
+  FreeLibrary(module);
+  *this=TicketObserver{};
   reason="native_provider_closed";
   return true;
  }
  void close() noexcept {
+  if(quarantined)return;
   if(nativeProviderOwnsRegistration){
    reason="native_provider_is_sole_unregister_owner";
    return; // Critical: never unregister/FreeLibrary behind V2 callbacks.
   }
-  if(registration&&unregisterProvider(registration)==ldgf_asteria_v2::Ok){
-   registration=0;FreeLibrary(module);module=nullptr;
+  if(!registration)return;
+  if(!module||!unregisterProvider||unregisterProvider(registration)!=ldgf_asteria_v2::Ok){
+   // Keep the module pinned but never reuse the ambiguous ID.
+   quarantined=true;reason="unregister_uncertain";return;
   }
-  // On ambiguous unregister retain the module reference for process lifetime.
+  FreeLibrary(module);
+  *this=TicketObserver{};
+  reason="observer_closed";
  }
 };
 } // namespace ldgf_c01

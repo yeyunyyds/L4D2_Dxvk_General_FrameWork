@@ -2003,6 +2003,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
  auto* s=find(e->deviceId,e->kind==ldb_host::DeviceCreated);if(!s)return;
  switch(e->kind){
  case ldb_host::DeviceCreated:
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  // Register the already-loaded Layer before the first Acquire when possible.
+  // No ownership transfer until queryExact and exact consumer verification.
+  if(f7NativeV2SessionPilot){
+   const bool connected=s->ticketObserver.connect();
+   std::fprintf(logFile,"LDGF_C27_OBSERVER device=%u generation=%u phase=create connected=%u reason=%s native_submit=0\n",
+    s->id,s->generation,unsigned(connected),connected?"registered":s->ticketObserver.reason);
+  }
+#endif
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(f7ShadowPilot){
    s->f7Shadow=new(std::nothrow) ldgf_c03_host_shadow::Capture;
@@ -2315,6 +2324,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
   // cannot reuse a previous view/phase/texture.
   s->gpuBase=s->gpuBurstAttempts=s->gpuLastAttemptView=s->gpuPhaseKind=s->gpuPhaseCall=s->gpuPhaseFlags=s->gpuChecks=s->gpuViewAttempts=0;break;
  case ldb_host::AfterReset:
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  // Never restart a stopped converter or a quarantined provider.
+  if(f7NativeV2SessionPilot&&e->result==S_OK&&f7AsyncGpuPilot&&f7StreamConvertPilot&&
+     !s->f7StreamDisabled&&!s->f7NativeV2Provider&&!s->ticketObserver.registration&&
+     !s->ticketObserver.quarantined){
+   const bool connected=s->ticketObserver.connect();
+   std::fprintf(logFile,"LDGF_C27_OBSERVER device=%u generation=%u phase=reset connected=%u reason=%s native_submit=0\n",
+    s->id,s->generation,unsigned(connected),connected?"registered":s->ticketObserver.reason);
+  }
+#endif
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
   if(f7DisplayResidualPilot){

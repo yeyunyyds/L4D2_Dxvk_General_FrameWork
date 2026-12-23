@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <vector>
 #include <AsteriaFrameInputApi.h>
+#include "../tools/host_extension/fsr_c01_ticket_observer.h"
 #include <cstring>
 int wmain(int argc,wchar_t** argv){
  if(argc!=3)return 1;
@@ -35,15 +36,16 @@ int wmain(int argc,wchar_t** argv){
  auto layer=loaded();
  if(!destroy||!enumerate||bool(layer)!=on)return 6;
  if(on&&!GetProcAddress(layer,"AsteriaArmFrameInputReadyV1"))return 7;
- uint64_t registration=0;
- PFN_AsteriaQueryFrameInputTicketV1 query=nullptr;
- PFN_AsteriaUnregisterFrameInputProviderV1 unregisterProvider=nullptr;
+ ldgf_c01::TicketObserver observer{};
+ if(!on&&observer.connect())return 40;
+ if(request&&(!observer.connect()||!observer.nativeFunctions().complete()||
+              !observer.queryConsumerExactFn))return 15;
+ uint64_t registration=observer.registration;
+ auto query=observer.queryTicket;
  if(request){
-  auto reg=(PFN_AsteriaRegisterFrameInputProviderV1)GetProcAddress(layer,"AsteriaRegisterFrameInputProviderV1");
-  query=(PFN_AsteriaQueryFrameInputTicketV1)GetProcAddress(layer,"AsteriaQueryFrameInputTicketV1");
-  unregisterProvider=(PFN_AsteriaUnregisterFrameInputProviderV1)GetProcAddress(layer,"AsteriaUnregisterFrameInputProviderV1");
-  AsteriaFrameInputRegistrationV1 info{sizeof(info),ASTERIA_FG_INPUT_API_V1,3,0};
-  if(!reg||!query||!unregisterProvider||reg(&info,&registration)!=0||!registration)return 15;
+  ldgf_c01::TicketObserver rival{};
+  if(rival.connect()||rival.registration||std::strcmp(rival.reason,"registration_refused"))return 41;
+  if(!observer.connect()||observer.registration!=registration)return 42;
  }
  uint32_t n=0;
  if(enumerate(instance,&n,nullptr)!=VK_SUCCESS||!n)return 8;
@@ -147,16 +149,18 @@ int wmain(int argc,wchar_t** argv){
    uint32_t index=UINT32_MAX;
    OK(vkAcquireNextImageKHR(dev,swap,5000000000ULL,ready[k],VK_NULL_HANDLE,&index));
    if(index>=count)return 28;
-   auto ticket=[&](AsteriaFrameInputTicketV1& value){
-    value={sizeof(value),ASTERIA_FG_INPUT_API_V1};
+   auto ticket=[&](ldgf_asteria_v2::Ticket& value){
+    value=ldgf_asteria_v2::Ticket{};
     return query(registration,reinterpret_cast<uint64_t>(dev),reinterpret_cast<uint64_t>(swap),&value);
    };
    if(request){
-    AsteriaFrameInputTicketV1 v{};
+    ldgf_asteria_v2::Ticket v{};
     int rc=ticket(v);
-    if(rc==ASTERIA_FG_INPUT_UNAVAILABLE)++unavailable;
-    else if(rc==0&&v.registration==registration&&v.device==reinterpret_cast<uint64_t>(dev)&&
-       v.swapchain==reinterpret_cast<uint64_t>(swap)&&v.image_index==index&&v.acquire_id&&
+    ldgf_asteria_v2::Ticket exact{};
+    const bool observed=observer.queryExact(reinterpret_cast<uint64_t>(dev),exact);
+    if(rc==ASTERIA_FG_INPUT_UNAVAILABLE&&!observed)++unavailable;
+    else if(rc==0&&observed&&ldgf_c03_exact_ticket::equalIdentity(v,exact)&&v.registration==registration&&v.device==reinterpret_cast<uint64_t>(dev)&&
+       v.swapchain==reinterpret_cast<uint64_t>(swap)&&v.imageIndex==index&&v.acquireId&&
        v.generation&&v.width==sc.imageExtent.width&&v.height==sc.imageExtent.height)++tickets;
     else return 29;
    }
@@ -186,7 +190,7 @@ int wmain(int argc,wchar_t** argv){
    present.swapchainCount=1;present.pSwapchains=&swap;present.pImageIndices=&index;present.pResults=&perSwap;
    OK(vkQueuePresentKHR(queue,&present));OK(perSwap);
    if(request){
-    AsteriaFrameInputTicketV1 stale{};
+    ldgf_asteria_v2::Ticket stale{};
     if(ticket(stale)!=ASTERIA_FG_INPUT_UNAVAILABLE)return 30;
    }
   }
@@ -200,12 +204,21 @@ int wmain(int argc,wchar_t** argv){
   }
   vkDestroyCommandPool(dev,pool,nullptr);
   vkDestroySwapchainKHR(dev,swap,nullptr);
+  if(request&&cycle==0){
+   observer.close();
+   if(observer.registration||observer.module||observer.queryTicket||observer.attempted||
+      !observer.connect()||!observer.registration||registration==observer.registration)return 43;
+   registration=observer.registration;
+   query=observer.queryTicket;
+  }
   std::printf("C27_WSI layer=%u cycle=%u extent=%ux%u acquire=3 submit=3 present=3 fence=3\n",unsigned(on),cycle,sc.imageExtent.width,sc.imageExtent.height);
  }
  vkDestroySurfaceKHR(instance,surface,nullptr);
  DestroyWindow(window);
  if(request){
-  if(unregisterProvider(registration)!=0||tickets+unavailable!=6)return 31;
+  observer.close();
+  if(observer.registration||observer.module||tickets+unavailable!=6)return 31;
+  std::printf("C27_OBSERVER_PASS singleton=1 fresh_registration=1 exact_queries=6\n");
   std::printf("C27_TICKETS matched=%u unavailable=%u after_present_unavailable=6 unregistered=1\n",tickets,unavailable);
  }
  drop(dev,nullptr);
