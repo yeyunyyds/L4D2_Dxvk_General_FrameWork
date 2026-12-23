@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "fsr_asteria_v2_ticket.h"
+#include "c27_camera.h"
 // REAL native DXVK F7 post-scene color+depth asynchronous GPU captures.
 // Single Host callback owner, three non-overwriting private GPU source slots.
 // Stage receipts do NOT establish actual world/HUD semantics or an
@@ -55,6 +56,8 @@ struct Receipt {
  // Keep the two matrices by value with the private source lease.
  std::array<float,16> worldToScreen{},worldToView{};
  bool cameraCandidate=false;
+ std::uint32_t cameraThread=0;
+ c27_camera::Clock::time_point cameraTime{};
  ldgf_asteria_v2::Ticket observedTicket{};
  bool exactTicketRequeried=false;
  // Captured ONLY inside the same authoritative BeforePresent as the
@@ -201,7 +204,8 @@ public:
  // Matrices are carried only for private GPU converter trials.
  bool attachStageCamera(std::uint32_t gen,std::uint32_t stageUid,
                         std::uint32_t epoch,std::uint64_t serial,
-                        const float* worldClip,const float* worldView)noexcept{
+                        const float* worldClip,const float* worldView,
+                        std::uint32_t thread=0,c27_camera::Clock::time_point arrival={})noexcept{
   if(waitingSlot_==UINT32_MAX||!worldClip||!worldView)return false;
   auto& item=entries_[waitingSlot_];
   auto& r=item.receipt;
@@ -219,6 +223,7 @@ public:
      !ldgf_depth::transform(worldView,worldView,identity))return false;
   std::memcpy(r.worldToScreen.data(),worldClip,sizeof(float)*16);
   std::memcpy(r.worldToView.data(),worldView,sizeof(float)*16);
+  r.cameraThread=thread;r.cameraTime=arrival;
   r.cameraCandidate=true;
   return true;
  }

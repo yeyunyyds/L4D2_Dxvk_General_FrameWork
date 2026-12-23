@@ -2685,6 +2685,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
           ldgf_asteria_v2::Submission resources{};
           const bool bound=ldgf_c03_native_ready::bindQueuedResources(
              *s->f7StreamConverter,outputSlot,entry.native,w,resources);
+          const auto cameraResult=bound?c27_camera::derive(
+             c27_camera::sample(early.previous),c27_camera::sample(current),
+             true,resources):c27_camera::Result::Missing;
           // SourceProof{world,tonemap,preHud,ui,motion,camera,lease}
           // defaults FALSE because no source provenance was certified.
           const auto gate=
@@ -2694,8 +2697,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
           if(unsafe)s->f7StreamDisabled=true; // regression guard
           if(e->uid<=8u||e->uid%128u==0u||unsafe)
            std::fprintf(logFile,
-            "LDGF_C03_NATIVE_V2_PREFLIGHT schema=2 resources_bound=%u device=%u before_uid=%u registration=%llu same_acquire=%u gpu_signals=2 layer_ready_export=%u gate=%u world_ui_motion_certified=0 native_submit_attempted=0 generated_present=0 quarantine=%u\n",
-            unsigned(bound),s->id,e->uid,static_cast<unsigned long long>(
+            "LDGF_C03_NATIVE_V2_PREFLIGHT schema=3 camera_result=%u host_interval_ms=%.3f camera_certified=0 resources_bound=%u device=%u before_uid=%u registration=%llu same_acquire=%u gpu_signals=2 layer_ready_export=%u gate=%u world_ui_motion_certified=0 native_submit_attempted=0 generated_present=0 quarantine=%u\n",
+            unsigned(cameraResult),double(resources.frameTimeMs),unsigned(bound),s->id,e->uid,static_cast<unsigned long long>(
               s->f7NativeV2Provider->registration()),
             unsigned(same),unsigned(proof.nativeReadyWaitsSupported),
             unsigned(gate),unsigned(unsafe));
@@ -2963,6 +2966,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
         s->f7AsyncGpu->retireUnreferencedBefore(
            s->f7StreamLastSubmittedSerial):0u;
       if(!sourceReleased)s->f7StreamDisabled=true;
+      if(converted&&(output.currentSerial<=8u||output.currentSerial%128u==0u)){
+       ldgf_asteria_v2::Submission view{};
+       const auto result=c27_camera::derive(c27_camera::sample(item.sources.previous),
+          c27_camera::sample(item.sources.current),item.sources.privateEarlyConversion,view);
+       std::fprintf(logFile,
+        "LDGF_C27_CAMERA device=%u generation=%u epoch=%u serial=%llu camera_result=%u host_interval_ms=%.3f near=%.6g far=%.6g vfov=%.6g camera_certified=0 sdk_dispatch=0\n",
+        s->id,output.generation,output.epoch,static_cast<unsigned long long>(output.currentSerial),
+        unsigned(result),double(view.frameTimeMs),double(view.nearPlane),double(view.farPlane),double(view.verticalFov));
+      }
       if(f7ClonePilot||item.sources.current.serial<=8u||
           item.sources.current.serial%128u==0u||
           s->f7StreamDisabled)
@@ -4121,6 +4133,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
    if(f7AsyncGpuPilot&&result==ldgf_f7_continuous::Result::Accepted){
     if(!s->f7AsyncGpu)s->f7AsyncGpu=new(std::nothrow) ldgf_f7_async_gpu::Capture;
     if(s->f7AsyncGpu){
+     const auto cameraArrival=c27_camera::Clock::now();
      const auto status=s->f7AsyncGpu->capture(
         m->device,s->generation,m->uid,f.epoch,f.serial,f.width,f.height,
         [&]() noexcept -> ldgf_c16::Row* {
@@ -4146,7 +4159,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
         status==ldgf_f7_async_gpu::Result::Captured&&sameSourceCamera&&
         s->f7AsyncGpu->attachStageCamera(
           s->generation,m->uid,f.epoch,f.serial,
-          cameraStamp.worldToScreen,cameraStamp.worldToView);
+          cameraStamp.worldToScreen,cameraStamp.worldToView,f.thread,cameraArrival);
      if(f.serial<=8u||f.serial%128u==0u)
       std::fprintf(logFile,
        "LDGF_F7_STREAM_CAMERA_STAMP schema=1 device=%u generation=%u stage_uid=%u epoch=%u serial=%llu exact_stage_match=%u camera_candidate_stored=%u shader_projection_verified=0 dynamic_motion_verified=0 native_present=0\n",

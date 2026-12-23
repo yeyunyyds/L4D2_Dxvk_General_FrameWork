@@ -3,6 +3,7 @@
 // Executable-local Asteria session only. No DLL exports or SDK dispatch.
 // WSI handles and image indices are real; session event delivery is manual.
 #include <FrameInputBridge.h>
+#include "../tools/host_extension/c27_camera.h"
 namespace c27_local {
 namespace bridge=asteria_fg_runtime::input_bridge;
 using Ticket=ldgf_asteria_v2::Ticket;
@@ -12,6 +13,49 @@ inline int32_t read(uint64_t id,uint64_t dev,uint64_t swap,Ticket* out){
  static_assert(sizeof(raw)==sizeof(Ticket));
  if(rc==ASTERIA_FG_INPUT_OK)std::memcpy(out,&raw,sizeof(raw));
  return rc;
+}
+// Synthetic translated, rotated camera through the same Host path.
+inline bool fixtureCamera(ldgf_asteria_v2::Submission& in){
+ using namespace c27_camera;
+ auto make=[&](unsigned id,float sign,float x){
+  Sample s{};
+  s.generation=4;s.epoch=7;s.thread=11;s.uid=id*5;s.serial=id;
+  s.cameraCandidate=true;s.presented=id==1;
+  s.time=Clock::time_point{}+std::chrono::milliseconds(id*16);
+  s.width=in.ticket.width;s.height=in.ticket.height;
+  s.worldToView={0,1,0,-4, -1,0,0,x, 0,0,1,-5, 0,0,0,1};
+  const float y=2.f,z=256.f/255.f;
+  float projection[]={y*s.height/s.width,0,0,0, 0,y,0,0, 0,0,sign*z,-z, 0,0,sign,0};
+  for(int r=0;r<4;++r)for(int c=0;c<4;++c)for(int k=0;k<4;++k)
+   s.worldToScreen[4*r+c]+=projection[4*r+k]*s.worldToView[4*k+c];
+  return s;
+ };
+ auto a=make(1,1,2),b=make(2,1,3);
+ ldgf_asteria_v2::Submission scratch{};
+ auto reject=[&](const Sample& x){
+  return derive(a,x,true,scratch)!=Result::Candidate&&scratch.frameTimeMs==0;
+ };
+ auto bad=b;bad.thread++;if(!reject(bad))return false;
+ bad=b;bad.epoch++;if(!reject(bad))return false;
+ bad=b;bad.serial++;if(!reject(bad))return false;
+ bad=b;bad.generation++;if(!reject(bad))return false;
+ bad=b;bad.time=a.time;if(!reject(bad))return false;
+ bad=b;bad.time+=std::chrono::seconds(1);if(!reject(bad))return false;
+ bad=b;bad.worldToView[0]=.5f;if(!reject(bad))return false;
+ bad=b;bad.worldToScreen[0]=.2f;if(!reject(bad))return false;
+ bad=b;bad.worldToScreen[10]=0;if(!reject(bad))return false;
+ bad=b;bad.presented=true;if(!reject(bad))return false;
+ if(derive(a,bad,false,scratch)!=Result::Candidate)return false;
+ scratch={};scratch.ticket.width=b.width+1;scratch.ticket.height=b.height;
+ if(derive(a,b,true,scratch)!=Result::Extent)return false;
+ scratch={};
+ if(derive(make(1,-1,2),make(2,-1,3),true,scratch)!=Result::Candidate||
+    scratch.forward[2]!=-1||scratch.metersPerUnit||scratch.motionScale[0]||scratch.flags)return false;
+ if(derive(a,b,true,in)!=Result::Candidate)return false;
+ return in.frameTimeMs==16&&in.position[0]==3&&in.position[1]==4&&in.position[2]==5&&
+   in.right[1]==1&&in.up[0]==-1&&in.forward[2]==1&&
+   std::abs(in.nearPlane-1)<.001&&std::abs(in.farPlane-256)<.01&&
+   std::abs(in.verticalFov-.9272952f)<.0001;
 }
 struct Check {
  ldgf_c01::TicketObserver reader{};
@@ -85,7 +129,7 @@ struct Check {
   std::memcpy(&waits,&w,sizeof(w));
   if(bridge::ArmNativeReady(waits)!=ASTERIA_FG_INPUT_UNAVAILABLE)return false;
   if(cameraFieldsValid(in)||send(in)!=ASTERIA_FG_INPUT_INVALID_ARGUMENT)return false;
-  in.right[0]=in.up[1]=in.forward[2]=1.f;
+  if(!fixtureCamera(in))return false;
   in.motionScale[0]=in.motionScale[1]=1.f;
   auto invalid=in;invalid.forward[1]=1.f;
   if(cameraFieldsValid(invalid)||send(invalid)!=ASTERIA_FG_INPUT_INVALID_ARGUMENT)return false;
@@ -104,6 +148,8 @@ struct Check {
      p.consumed->graphicsReadySemaphore!=w.graphicsReadySemaphore||
      p.consumed->interpolationReadySemaphore!=w.interpolationReadySemaphore||
      !asteria_fg_runtime::ValidFrameInputs(*p.consumed,device,last.frame,last.width,last.height))return false;
+  if(p.consumed->position[0]!=3||p.consumed->deltaMilliseconds!=16||
+     p.consumed->verticalFovRadians!=in.verticalFov)return false;
   ++checked;
   return !reader.queryExact(device,stale)&&!p.released;
  }

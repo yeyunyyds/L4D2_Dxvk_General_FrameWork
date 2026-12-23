@@ -312,7 +312,7 @@ int wmain(int argc,wchar_t** argv){
  DestroyWindow(window);
  if(request){
   if(local.checked!=6)return 55;
-  std::printf("C27_SESSION_V2_PASS local_only=1 submit=6 arm=6 consumed=6 four_image_reads=6 released=6 sdk_dispatch=0 generated_present=0\n");
+  std::printf("C27_SESSION_V2_PASS camera_derived=6 local_only=1 submit=6 arm=6 consumed=6 four_image_reads=6 released=6 sdk_dispatch=0 generated_present=0\n");
   std::printf("C27_LOCAL_SESSION_PASS isolated=1 manually_driven=1 native_layer_tickets=0 checked=6 wrong_chain_rejected=6 expired=6 refused_close_guard=1\n");
   observer.close();
   if(observer.registration||observer.module||tickets+unavailable!=6)return 31;
