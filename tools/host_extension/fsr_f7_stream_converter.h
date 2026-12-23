@@ -251,6 +251,18 @@ class Converter {
    v_.UpdateDescriptorSets(device_,4,writes,0,nullptr);
   }
  }
+ // A device match alone is insufficient: a later pair may reuse the slot.
+ // Both sources must be the ones retained at QueueSubmit. valid() also
+ // enforces layouts, private ownership and the corresponding fence mode.
+ bool samePair(const Slot& slot,const Source& exact)const noexcept{
+  const auto& owner=slot.source;
+  return exact.valid()&&sameNative(exact)&&
+   owner.generation==exact.generation&&owner.epoch==exact.epoch&&
+   owner.oldSerial==exact.oldSerial&&owner.newSerial==exact.newSerial&&
+   owner.oldDepth==exact.oldDepth&&owner.newDepth==exact.newDepth&&
+   owner.currentPrePresentQualified==exact.currentPrePresentQualified&&
+   owner.currentGpuOrderedQueued==exact.currentGpuOrderedQueued;
+ }
  void record(Slot& slot,const Push& camera,const Source& source){
   auto cmd=slot.command;
   checked(v_.ResetCommandBuffer(cmd,0),"stream cmd reset");
@@ -477,9 +489,9 @@ public:
    s.poisoned=true;poisoned_=true;return Result::Poisoned;
   }
  }
- bool poll(uint32_t slot,const Source& sameLiveDevice)noexcept{
+ bool poll(uint32_t slot,const Source& exact)noexcept{
   if(slot>=Slots||!slots_[slot].pending||poisoned_||
-     !sameNative(sameLiveDevice))return false;
+     !samePair(slots_[slot],exact))return false;
   auto& s=slots_[slot];
   const VkResult r=v_.GetFenceStatus(device_,s.fence);
   if(r==VK_NOT_READY)return false;
@@ -658,15 +670,10 @@ public:
                          VkImage& depth,VkImage& motion,
                          VkSemaphore& graphics,VkSemaphore& interpolation)const noexcept{
   depth=motion=VK_NULL_HANDLE;graphics=interpolation=VK_NULL_HANDLE;
-  if(index>=Slots||poisoned_||!exact.valid()||!sameNative(exact)||!exact.currentPrePresentQualified||
-     !exact.currentGpuOrderedQueued||exact.currentPresented)return false;
+  if(index>=Slots||poisoned_||!samePair(slots_[index],exact)||
+     !exact.currentPrePresentQualified||!exact.currentGpuOrderedQueued)return false;
   const auto& slot=slots_[index];
-  if(!slot.leased||!slot.clone||!slot.pending||slot.poisoned||
-     slot.source.oldDepth!=exact.oldDepth||slot.source.newDepth!=exact.newDepth||
-     slot.source.generation!=exact.generation||
-     slot.source.epoch!=exact.epoch||
-     slot.source.oldSerial!=exact.oldSerial||
-     slot.source.newSerial!=exact.newSerial)return false;
+  if(!slot.leased||!slot.clone||!slot.pending||slot.poisoned)return false;
   depth=slot.clone->queuedDepthImage();
   motion=slot.clone->queuedMotionImage();
   graphics=slot.clone->nativeGraphicsReady();
@@ -710,12 +717,9 @@ public:
  }
  // Transfer the independent image owner only after its exact copy fence.
  ldgf_asteria_copy::Lease* takeClone(uint32_t index,const Source& source)noexcept{
-  if(index>=Slots||poisoned_||!sameNative(source))return nullptr;
+  if(index>=Slots||poisoned_||!samePair(slots_[index],source))return nullptr;
   auto& slot=slots_[index];
-  if(!slot.ready||slot.pending||!slot.leased||!slot.clone||
-     slot.source.generation!=source.generation||
-     slot.source.epoch!=source.epoch||slot.source.oldSerial!=source.oldSerial||
-     slot.source.newSerial!=source.newSerial)return nullptr;
+  if(!slot.ready||slot.pending||!slot.leased||!slot.clone||slot.poisoned)return nullptr;
   // Poll the CLONE's own real fence, never the reusable converter-slot
   // fence. A normal unsignaled result is bounded backpressure, not poison.
   if(!slot.clone->completed(source.newSerial)){

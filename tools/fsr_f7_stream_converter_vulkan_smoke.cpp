@@ -220,6 +220,7 @@ int main(int argc,char** argv){
   VkFence queuedCopyFence=VK_NULL_HANDLE,queuedReturnFence=VK_NULL_HANDLE;
   for(uint32_t batch=0;batch<2;++batch){
    std::array<uint32_t,3> slots{};
+   std::array<Source,3> submittedSources{};
    for(uint32_t i=0;i<3;++i){
     const uint32_t frame=batch*3u+i;
     sample.oldDepth=sources[frame].image;
@@ -284,6 +285,7 @@ int main(int argc,char** argv){
     push.rows[3]=4.f/float(W); // projected displacement +2 pixels
     if(frame==5)push.flags[0]=0;
 #endif
+    submittedSources[i]=sample;
     auto result=stream.submit(sample,push,nullptr,nullptr,nullptr,slots[i]);
     if(result!=Result::Submitted)throw std::runtime_error("stream submit refused");
     ++accepted;
@@ -418,7 +420,11 @@ int main(int argc,char** argv){
    d.begin();
    for(uint32_t i=0;i<3;++i){
     const uint32_t slot=slots[i];
-    if(!stream.poll(slot,sample))
+    auto swappedPair=submittedSources[i];
+    std::swap(swappedPair.oldDepth,swappedPair.newDepth);
+    if(stream.poll(slot,swappedPair)||stream.poll(slot,submittedSources[(i+1)%3]))
+     throw std::runtime_error("unrelated source polled another slot");
+    if(!stream.poll(slot,submittedSources[i]))
       throw std::runtime_error("nonblocking converter output fence missing");
     Outputs output{};
     if(!stream.inspect(slot,output)||!output.fenceComplete||
@@ -479,13 +485,16 @@ int main(int argc,char** argv){
                                        nullptr,nullptr,nullptr))||
        stream.retire(slots[i],frame+2u))
      throw std::runtime_error("invalid clone source lease transition");
-    Source expectedSource=sample;
-    expectedSource.oldSerial=frame+1u;expectedSource.newSerial=frame+2u;
+    const Source& expectedSource=submittedSources[i];
     Source wrong=expectedSource;
     ++wrong.generation;
     if(stream.takeClone(slots[i],wrong))
      throw std::runtime_error("clone escaped generation");
     vkcheck(vkQueueWaitIdle(d.queue),"fixture clone fence wait only");
+    wrong=expectedSource;
+    std::swap(wrong.oldDepth,wrong.newDepth);
+    if(stream.takeClone(slots[i],wrong))
+     throw std::runtime_error("clone detached with reversed depth owners");
     auto* clone=stream.takeClone(slots[i],expectedSource);
     if(!clone||!clone->depthImage()||!clone->motionImage()||
        !clone->nativeGraphicsReady()||!clone->nativeInterpolationReady()||
@@ -600,7 +609,7 @@ int main(int argc,char** argv){
            <<" gpu_reader_unreg_guard=1"
            <<" early_layer_callback_lease="<<earlyLeaseTransferred
            <<" real_final_gpu_reads="<<finalGpuReadsCompleted
-           <<" producer_binary_signals=2 waited=2 final_images=2 alias_refused=1 binder=1"
+           <<" producer_binary_signals=2 waited=2 final_images=2 alias_refused=1 binder=1 owner_rejections=18"
            <<" no_present=1 validation_errors=0\n";
   return 0;
  }catch(const std::exception& e){
