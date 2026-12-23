@@ -66,6 +66,7 @@ int wmain(int argc,wchar_t** argv){
  unsigned queues=0;
  for(auto& e:q)if(e.queueFlags&(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT))queues+=e.queueCount;
  std::printf("C27_CAPS requested=%u registered=%u graphics_compute_queues=%u\n",unsigned(request),unsigned(registration!=0),queues);
+ unsigned immediate=0,pending=0;
  unsigned tickets=0,unavailable=0;
  float priority=1;
  VkDeviceQueueCreateInfo qc{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -93,7 +94,7 @@ int wmain(int argc,wchar_t** argv){
  D(vkAcquireNextImageKHR);D(vkQueuePresentKHR);D(vkQueueSubmit);D(vkQueueWaitIdle);
  D(vkCreateCommandPool);D(vkDestroyCommandPool);D(vkAllocateCommandBuffers);
  D(vkBeginCommandBuffer);D(vkEndCommandBuffer);D(vkCmdPipelineBarrier);D(vkCmdClearColorImage);
- D(vkCreateFence);D(vkDestroyFence);D(vkWaitForFences);
+ D(vkCreateFence);D(vkDestroyFence);D(vkWaitForFences);D(vkGetFenceStatus);D(vkCmdCopyImage);
  I(vkGetPhysicalDeviceMemoryProperties);
  D(vkCreateImage);D(vkDestroyImage);D(vkGetImageMemoryRequirements);
  D(vkCreateBuffer);D(vkDestroyBuffer);D(vkGetBufferMemoryRequirements);
@@ -161,7 +162,9 @@ int wmain(int argc,wchar_t** argv){
   c27_local::Check::Payload payload[frames]{};
   VkCommandBuffer reads[frames]{};
   if(request)OK(vkAllocateCommandBuffers(dev,&alloc,reads));
-  VkFence fence[frames]{};
+  VkFence fence[frames]{},produced[frames]{};
+  VkImage source[frames][2]{};
+  VkDeviceMemory backing[frames][2]{};
   for(unsigned k=0;k<frames;++k){
    VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
    VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
@@ -225,7 +228,35 @@ int wmain(int argc,wchar_t** argv){
      // Synthetic red scene and premultiplied green overlay at 0/50/100%.
      if(j==2)fill.float32[3]=1.f;
      if(j==3)fill.float32[1]=fill.float32[3]=float(k)*.5f;
-     vkCmdClearColorImage(cmd[k],b.image,b.newLayout,&fill,1,&b.subresourceRange);
+     if(j<2){
+      vkCmdClearColorImage(cmd[k],b.image,b.newLayout,&fill,1,&b.subresourceRange);
+     }else{
+      // Independent synthetic producer. Overwrite it before signaling availability.
+      auto& src=source[k][j-2];
+      auto& mem=backing[k][j-2];
+      OK(vkCreateImage(dev,&ic,nullptr,&src));
+      vkGetImageMemoryRequirements(dev,src,&req);
+      OK(allocate(req,0,&mem));
+      OK(vkBindImageMemory(dev,src,mem,0));
+      auto sb=b;sb.image=src;
+      auto barrier=[&](){
+       vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&sb);
+      };
+      barrier();
+      vkCmdClearColorImage(cmd[k],src,sb.newLayout,&fill,1,&sb.subresourceRange);
+      sb.oldLayout=sb.newLayout;sb.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+      sb.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;sb.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+      barrier();
+      VkImageCopy region{};
+      region.srcSubresource=region.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+      region.extent=ic.extent;
+      vkCmdCopyImage(cmd[k],src,sb.newLayout,b.image,b.newLayout,1,&region);
+      sb.oldLayout=sb.newLayout;sb.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+      sb.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;sb.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+      barrier();
+      VkClearColorValue poison{};poison.float32[2]=1.f;
+      vkCmdClearColorImage(cmd[k],src,sb.newLayout,&poison,1,&sb.subresourceRange);
+     }
      b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
      b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
      vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&b);
@@ -243,7 +274,15 @@ int wmain(int argc,wchar_t** argv){
    sub.commandBufferCount=1;sub.pCommandBuffers=&cmd[k];
    sub.signalSemaphoreCount=1;sub.pSignalSemaphores=&done[k];
    if(request){sub.signalSemaphoreCount=2;sub.pSignalSemaphores=packet.signals;}
-   OK(vkQueueSubmit(queue,1,&sub,request?VK_NULL_HANDLE:fence[k]));
+   if(request)OK(vkCreateFence(dev,&fc,nullptr,&produced[k]));
+   OK(vkQueueSubmit(queue,1,&sub,request?produced[k]:fence[k]));
+   if(request){
+    // One observation only. Consumer always waits on both GPU signals.
+    const auto status=vkGetFenceStatus(dev,produced[k]);
+    if(status==VK_SUCCESS)++immediate;
+    else if(status==VK_NOT_READY)++pending;
+    else return 71;
+   }
    VkResult perSwap=VK_NOT_READY;
    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
    present.waitSemaphoreCount=1;present.pWaitSemaphores=&done[k];
@@ -297,6 +336,14 @@ int wmain(int argc,wchar_t** argv){
     }
     vkDestroyBuffer(dev,packet.buffer,nullptr);vkFreeMemory(dev,packet.readback,nullptr);
    }
+   if(request){
+    OK(vkGetFenceStatus(dev,produced[k]));
+    vkDestroyFence(dev,produced[k],nullptr);
+    for(unsigned j=0;j<2;++j){
+     vkDestroyImage(dev,source[k][j],nullptr);
+     vkFreeMemory(dev,backing[k][j],nullptr);
+    }
+   }
    vkDestroyFence(dev,fence[k],nullptr);
    vkDestroySemaphore(dev,ready[k],nullptr);
    vkDestroySemaphore(dev,done[k],nullptr);
@@ -317,6 +364,8 @@ int wmain(int argc,wchar_t** argv){
  DestroyWindow(window);
  if(request){
   if(local.checked!=6)return 55;
+  if(immediate+pending!=6)return 72;
+  std::printf("C27_PRIVATE_COPY_PASS local_only=1 copies=12 producer_overwrite=12 immediate=%u pending=%u host_wait_before_present=0\n",immediate,pending);
   std::printf("C27_SESSION_V2_PASS frame_join_controls=6 color_bound=6 camera_derived=6 local_only=1 submit=6 arm=6 consumed=6 four_image_reads=6 released=6 sdk_dispatch=0 generated_present=0\n");
   std::printf("C27_LOCAL_SESSION_PASS isolated=1 manually_driven=1 native_layer_tickets=0 checked=6 wrong_chain_rejected=6 expired=6 refused_close_guard=1\n");
   observer.close();
