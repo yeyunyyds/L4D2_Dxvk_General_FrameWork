@@ -9,6 +9,7 @@
 #include <AsteriaFrameInputApi.h>
 #include "../tools/host_extension/fsr_c01_ticket_observer.h"
 #include <cstring>
+#include "c27_local_session.h"
 int wmain(int argc,wchar_t** argv){
  if(argc!=3)return 1;
  const bool request=wcscmp(argv[2],L"request")==0;
@@ -104,6 +105,8 @@ int wmain(int argc,wchar_t** argv){
  VkBool32 supports=VK_FALSE;
  OK(vkGetPhysicalDeviceSurfaceSupportKHR(gpu[0],f,surface,&supports));
  if(!supports)return 24;
+ c27_local::Check local;
+ if(!c27_local::refusedClose())return 50;
  for(unsigned cycle=0;cycle<2;++cycle){
   if(cycle&&!SetWindowPos(window,nullptr,0,0,256,160,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE))return 25;
   VkSurfaceCapabilitiesKHR caps{};
@@ -133,6 +136,7 @@ int wmain(int argc,wchar_t** argv){
   poolInfo.queueFamilyIndex=f;
   VkCommandPool pool{};
   OK(vkCreateCommandPool(dev,&poolInfo,nullptr,&pool));
+  if(request&&!local.open(dev,swap,sc.imageExtent))return 51;
   constexpr uint32_t frames=3;
   VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   alloc.commandPool=pool;alloc.commandBufferCount=frames;alloc.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
@@ -149,6 +153,7 @@ int wmain(int argc,wchar_t** argv){
    uint32_t index=UINT32_MAX;
    OK(vkAcquireNextImageKHR(dev,swap,5000000000ULL,ready[k],VK_NULL_HANDLE,&index));
    if(index>=count)return 28;
+   if(request&&!local.acquired(index,k+1))return 52;
    auto ticket=[&](ldgf_asteria_v2::Ticket& value){
     value=ldgf_asteria_v2::Ticket{};
     return query(registration,reinterpret_cast<uint64_t>(dev),reinterpret_cast<uint64_t>(swap),&value);
@@ -188,6 +193,7 @@ int wmain(int argc,wchar_t** argv){
    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
    present.waitSemaphoreCount=1;present.pWaitSemaphores=&done[k];
    present.swapchainCount=1;present.pSwapchains=&swap;present.pImageIndices=&index;present.pResults=&perSwap;
+   if(request&&!local.begin(index))return 53;
    OK(vkQueuePresentKHR(queue,&present));OK(perSwap);
    if(request){
     ldgf_asteria_v2::Ticket stale{};
@@ -202,6 +208,7 @@ int wmain(int argc,wchar_t** argv){
    vkDestroySemaphore(dev,ready[k],nullptr);
    vkDestroySemaphore(dev,done[k],nullptr);
   }
+  if(request&&!local.close())return 54;
   vkDestroyCommandPool(dev,pool,nullptr);
   vkDestroySwapchainKHR(dev,swap,nullptr);
   if(request&&cycle==0){
@@ -216,6 +223,8 @@ int wmain(int argc,wchar_t** argv){
  vkDestroySurfaceKHR(instance,surface,nullptr);
  DestroyWindow(window);
  if(request){
+  if(local.checked!=6)return 55;
+  std::printf("C27_LOCAL_SESSION_PASS isolated=1 manually_driven=1 native_layer_tickets=0 checked=6 wrong_chain_rejected=6 expired=6 refused_close_guard=1\n");
   observer.close();
   if(observer.registration||observer.module||tickets+unavailable!=6)return 31;
   std::printf("C27_OBSERVER_PASS singleton=1 fresh_registration=1 exact_queries=6\n");

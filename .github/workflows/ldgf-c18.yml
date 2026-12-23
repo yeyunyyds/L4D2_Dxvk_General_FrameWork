@@ -169,7 +169,7 @@ jobs:
           $loader=(Resolve-Path (Join-Path $chrome.DirectoryName 'vulkan-1.dll')).Path
           Get-FileHash $loader,$chrome.FullName,(Join-Path $chrome.DirectoryName 'vk_swiftshader.dll')
           $dir=(Resolve-Path build/asteria-c03-x64).Path
-          & cl.exe /nologo /std:c++17 /EHsc /Ipinned-asteria/Runtime/FrameGeneration/Layer /Ipinned-asteria/Runtime/FrameGeneration/Layer/ThirdParty/Vulkan-Headers/include tests/c27_instance.cpp user32.lib /Fe:build/asteria-c03-x64/instance.exe
+          & cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX /D_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR /Ipinned-asteria/Runtime/FrameGeneration/Research/sdk-v1.1.4/sdk/include /Ipinned-asteria/Runtime/FrameGeneration/Port/include /Ipinned-asteria/Runtime/FrameGeneration/Layer /Ipinned-asteria/Runtime/FrameGeneration/Layer/ThirdParty/Vulkan-Headers/include tests/c27_instance.cpp build/asteria-c03-x64/AsteriaVkHandles.obj user32.lib /Fe:build/asteria-c03-x64/instance.exe
           if($LASTEXITCODE){throw 'instance proof build'}
           $env:VK_LAYER_PATH=$dir
           $env:VK_ICD_FILENAMES=$chrome.FullName
