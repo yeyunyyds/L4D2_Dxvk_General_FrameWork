@@ -6,10 +6,12 @@
 #include <vulkan/vulkan.h>
 #include <cstdio>
 #include <vector>
+#include <AsteriaFrameInputApi.h>
 #include <cstring>
 int wmain(int argc,wchar_t** argv){
  if(argc!=3)return 1;
- const bool on=wcscmp(argv[2],L"on")==0;
+ const bool request=wcscmp(argv[2],L"request")==0;
+ const bool on=request||wcscmp(argv[2],L"on")==0;
  auto loaded=[](){return GetModuleHandleW(L"AsteriaFrameGenerationLayer64.dll");};
  auto loader=LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
  if(!loader||loaded())return 2;
@@ -33,6 +35,16 @@ int wmain(int argc,wchar_t** argv){
  auto layer=loaded();
  if(!destroy||!enumerate||bool(layer)!=on)return 6;
  if(on&&!GetProcAddress(layer,"AsteriaArmFrameInputReadyV1"))return 7;
+ uint64_t registration=0;
+ PFN_AsteriaQueryFrameInputTicketV1 query=nullptr;
+ PFN_AsteriaUnregisterFrameInputProviderV1 unregisterProvider=nullptr;
+ if(request){
+  auto reg=(PFN_AsteriaRegisterFrameInputProviderV1)GetProcAddress(layer,"AsteriaRegisterFrameInputProviderV1");
+  query=(PFN_AsteriaQueryFrameInputTicketV1)GetProcAddress(layer,"AsteriaQueryFrameInputTicketV1");
+  unregisterProvider=(PFN_AsteriaUnregisterFrameInputProviderV1)GetProcAddress(layer,"AsteriaUnregisterFrameInputProviderV1");
+  AsteriaFrameInputRegistrationV1 info{sizeof(info),ASTERIA_FG_INPUT_API_V1,3,0};
+  if(!reg||!query||!unregisterProvider||reg(&info,&registration)!=0||!registration)return 15;
+ }
  uint32_t n=0;
  if(enumerate(instance,&n,nullptr)!=VK_SUCCESS||!n)return 8;
  std::vector<VkPhysicalDevice> gpu(n);
@@ -48,6 +60,10 @@ int wmain(int argc,wchar_t** argv){
  uint32_t f=0;
  while(f<families&&!(q[f].queueFlags&VK_QUEUE_GRAPHICS_BIT))++f;
  if(f==families)return 11;
+ unsigned queues=0;
+ for(auto& e:q)if(e.queueFlags&(VK_QUEUE_GRAPHICS_BIT|VK_QUEUE_COMPUTE_BIT))queues+=e.queueCount;
+ std::printf("C27_CAPS requested=%u registered=%u graphics_compute_queues=%u\n",unsigned(request),unsigned(registration!=0),queues);
+ unsigned tickets=0,unavailable=0;
  float priority=1;
  VkDeviceQueueCreateInfo qc{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
  qc.queueFamilyIndex=f;qc.queueCount=1;qc.pQueuePriorities=&priority;
@@ -130,6 +146,19 @@ int wmain(int argc,wchar_t** argv){
    uint32_t index=UINT32_MAX;
    OK(vkAcquireNextImageKHR(dev,swap,5000000000ULL,ready[k],VK_NULL_HANDLE,&index));
    if(index>=count)return 28;
+   auto ticket=[&](AsteriaFrameInputTicketV1& value){
+    value={sizeof(value),ASTERIA_FG_INPUT_API_V1};
+    return query(registration,reinterpret_cast<uint64_t>(dev),reinterpret_cast<uint64_t>(swap),&value);
+   };
+   if(request){
+    AsteriaFrameInputTicketV1 v{};
+    int rc=ticket(v);
+    if(rc==ASTERIA_FG_INPUT_UNAVAILABLE)++unavailable;
+    else if(rc==0&&v.registration==registration&&v.device==reinterpret_cast<uint64_t>(dev)&&
+       v.swapchain==reinterpret_cast<uint64_t>(swap)&&v.image_index==index&&v.acquire_id&&
+       v.generation&&v.width==sc.imageExtent.width&&v.height==sc.imageExtent.height)++tickets;
+    else return 29;
+   }
    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
    OK(vkBeginCommandBuffer(cmd[k],&begin));
    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -155,6 +184,10 @@ int wmain(int argc,wchar_t** argv){
    present.waitSemaphoreCount=1;present.pWaitSemaphores=&done[k];
    present.swapchainCount=1;present.pSwapchains=&swap;present.pImageIndices=&index;present.pResults=&perSwap;
    OK(vkQueuePresentKHR(queue,&present));OK(perSwap);
+   if(request){
+    AsteriaFrameInputTicketV1 stale{};
+    if(ticket(stale)!=ASTERIA_FG_INPUT_UNAVAILABLE)return 30;
+   }
   }
   // Offline fixture teardown only. Never called from the game.
   OK(vkWaitForFences(dev,frames,fence,VK_TRUE,5000000000ULL));
@@ -170,6 +203,10 @@ int wmain(int argc,wchar_t** argv){
  }
  vkDestroySurfaceKHR(instance,surface,nullptr);
  DestroyWindow(window);
+ if(request){
+  if(unregisterProvider(registration)!=0||tickets+unavailable!=6)return 31;
+  std::printf("C27_TICKETS matched=%u unavailable=%u after_present_unavailable=6 unregistered=1\n",tickets,unavailable);
+ }
  drop(dev,nullptr);
  destroy(instance,nullptr);
  std::printf("C27_INSTANCE_PASS layer=%u devices=%u graphics_queue=1 destroyed=1 swapchains=2 sdk_dispatch=0 generated_present=0\n",unsigned(on),n);
