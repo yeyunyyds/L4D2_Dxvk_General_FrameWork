@@ -74,8 +74,9 @@ inline bool bindQueuedResources(
  VkImage depth{},motion{};
  VkSemaphore graphics{},interpolation{};
  if(!converter.queuedCloneHandles(slot,source,depth,motion,graphics,interpolation)||
-    w.graphicsReadySemaphore!=nativeHandle(graphics)||
-    w.interpolationReadySemaphore!=nativeHandle(interpolation)||
+    !c27_join::Producer{w.captured,nativeHandle(source.queue),nativeHandle(depth),
+      nativeHandle(motion),{nativeHandle(graphics),nativeHandle(interpolation)}}.matchesSource(
+      w.live,nativeHandle(source.queue),{w.graphicsReadySemaphore,w.interpolationReadySemaphore})||
     w.proof.graphicsReadySemaphore!=nativeHandle(graphics)||
     w.proof.interpolationReadySemaphore!=nativeHandle(interpolation))return false;
  out.ticket=w.captured;

@@ -285,12 +285,30 @@ int wmain(int argc,wchar_t** argv){
     // Same queue only. The depth/motion signals are private to the join.
     // Each binary semaphore has exactly one waiter. Only the second pair
     // may be passed to the local consumer. Never forward upstream twice.
-    const auto distinct=[](VkSemaphore a,VkSemaphore b,VkSemaphore c,VkSemaphore d){
-     return a&&b&&c&&d&&a!=b&&a!=c&&a!=d&&b!=c&&b!=d&&c!=d;
-    };
     auto* u=upstream[k];auto* v=packet.signals;
-    if(!distinct(u[0],u[1],v[0],v[1])||distinct(u[0],u[1],u[0],v[1])||
-       distinct(u[0],u[1],v[0],v[0])||distinct(u[0],u[1],v[0],VK_NULL_HANDLE))return 73;
+    using asteria_vk::Bits;
+    const c27_join::Signals waitsIn{Bits(u[0]),Bits(u[1])},outputs{Bits(v[0]),Bits(v[1])};
+    const c27_join::Producer src{local.last,Bits(queue),Bits(packet.image[0]),Bits(packet.image[1]),waitsIn};
+    const auto world=Bits(packet.image[2]),overlay=Bits(packet.image[3]);
+    ldgf_asteria_v2::Ticket live{};
+    if(!local.reader.queryExact(local.device,live))return 73;
+    auto stale=live;++stale.acquireId;
+    auto reserve=[&](c27_join::SignalChain& chain,const auto& t,c27_join::Signals pair){
+     return chain.reserve(src,t,Bits(queue),waitsIn,pair,world,overlay);
+    };
+    c27_join::SignalChain failed,expired;
+    ldgf_asteria_v2::Submission check{};
+    check.ticket=live;check.producerQueue=src.queue;check.depthImage=src.depth;
+    check.motionImage=src.motion;check.hudlessImage=world;check.uiImage=overlay;
+    ldgf_asteria_v2::ReadyWaits unused{};
+    if(!reserve(failed,live,outputs)||failed.submitted(false)||failed.submitted(true)||
+       failed.take(live,check,outputs,unused)||!reserve(expired,live,outputs)||
+       !expired.submitted(true)||expired.take(stale,check,outputs,unused)||
+       expired.take(live,check,outputs,unused)||reserve(packet.chain,stale,outputs)||
+       reserve(packet.chain,live,{Bits(u[0]),Bits(v[1])})||
+       reserve(packet.chain,live,{Bits(v[0]),Bits(v[0])})||
+       reserve(packet.chain,live,{Bits(v[0]),0})||
+       !reserve(packet.chain,live,outputs)||reserve(packet.chain,live,outputs))return 74;
     sub.signalSemaphoreCount=2;sub.pSignalSemaphores=u;
     VkPipelineStageFlags stages[]={VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
     VkSubmitInfo batches[]={sub,sub};
@@ -298,7 +316,8 @@ int wmain(int argc,wchar_t** argv){
     batches[1].waitSemaphoreCount=2;batches[1].pWaitSemaphores=u;
     batches[1].pWaitDstStageMask=stages;batches[1].pSignalSemaphores=v;
     OK(vkCreateFence(dev,&fc,nullptr,&produced[k]));
-    OK(vkQueueSubmit(queue,2,batches,produced[k]));
+    const auto submitted=vkQueueSubmit(queue,2,batches,produced[k]);
+    if(!packet.chain.submitted(submitted==VK_SUCCESS))return 75;
    }
    if(request){
     // One observation only. Consumer always waits on both GPU signals.
@@ -390,7 +409,7 @@ int wmain(int argc,wchar_t** argv){
  if(request){
   if(local.checked!=6)return 55;
   if(immediate+pending!=6)return 72;
-  std::printf("C27_PRIVATE_COPY_PASS local_only=1 split_batches=12 upstream_waits=12 downstream_waits=12 copies=12 producer_overwrite=12 immediate=%u pending=%u host_wait_before_present=0\n",immediate,pending);
+  std::printf("C27_PRIVATE_COPY_PASS local_only=1 one_shot=6 failed_and_expired_controls=6 split_batches=12 upstream_waits=12 downstream_waits=12 copies=12 producer_overwrite=12 immediate=%u pending=%u host_wait_before_present=0\n",immediate,pending);
   std::printf("C27_SESSION_V2_PASS frame_join_controls=6 color_bound=6 camera_derived=6 local_only=1 submit=6 arm=6 consumed=6 four_image_reads=6 released=6 sdk_dispatch=0 generated_present=0\n");
   std::printf("C27_LOCAL_SESSION_PASS isolated=1 manually_driven=1 native_layer_tickets=0 checked=6 wrong_chain_rejected=6 expired=6 refused_close_guard=1\n");
   observer.close();

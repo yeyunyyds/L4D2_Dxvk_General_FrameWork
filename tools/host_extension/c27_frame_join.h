@@ -56,4 +56,61 @@ inline bool bindColors(ldgf_asteria_v2::Submission& out,const Ticket& owner,
  out.hudlessImage=scene;out.uiImage=ui;out.hudlessFormat=format;out.uiFormat=FormatRGBA8;
  return true;
 }
+
+// Same-queue dependency identity only. No ownership or completion claim.
+struct Signals {
+ std::uint64_t graphics=0,interpolation=0;
+ bool valid()const noexcept{return graphics&&interpolation&&graphics!=interpolation;}
+ bool same(Signals s)const noexcept{return graphics==s.graphics&&interpolation==s.interpolation;}
+};
+struct Producer {
+ Ticket ticket{};
+ std::uint64_t queue=0,depth=0,motion=0;
+ Signals signals{};
+ bool matchesSource(const Ticket& live,std::uint64_t actualQueue,Signals observed)const noexcept{
+  ldgf_live_handoff::NativeTicket checked{};
+  return queue&&queue==actualQueue&&depth&&motion&&depth!=motion&&
+   signals.valid()&&signals.same(observed)&&
+   ldgf_asteria_v2::validateTicket(ticket,ticket.registration,ticket.device,ticket.swapchain,
+    ticket.generation,ticket.frame,ticket.width,ticket.height,checked)&&
+   ldgf_c03_exact_ticket::equalIdentity(ticket,live);
+ }
+};
+// One per private frame slot. Never retry ambiguous submission or stale handoff.
+// The owner must retain all GPU objects through final use independently.
+class SignalChain {
+ enum class Phase {Empty,Reserved,Queued,Spent,Isolated};
+ Phase phase=Phase::Empty;
+ Producer source{};
+ std::uint64_t scene=0,ui=0;
+ Signals next{};
+public:
+ SignalChain()=default;
+ SignalChain(const SignalChain&)=delete;
+ SignalChain& operator=(const SignalChain&)=delete;
+ bool reserve(const Producer& p,const Ticket& live,std::uint64_t queue,Signals waits,
+              Signals outputs,std::uint64_t world,std::uint64_t overlay)noexcept{
+  if(phase!=Phase::Empty||!p.matchesSource(live,queue,waits)||!outputs.valid()||
+     waits.graphics==outputs.graphics||waits.graphics==outputs.interpolation||
+     waits.interpolation==outputs.graphics||waits.interpolation==outputs.interpolation||
+     !world||!overlay||world==overlay||world==p.depth||world==p.motion||
+     overlay==p.depth||overlay==p.motion)return false;
+  source=p;next=outputs;scene=world;ui=overlay;phase=Phase::Reserved;return true;
+ }
+ bool submitted(bool ok)noexcept{
+  if(phase!=Phase::Reserved)return false;
+  phase=ok?Phase::Queued:Phase::Isolated;return ok;
+ }
+ bool take(const Ticket& live,const ldgf_asteria_v2::Submission& in,Signals actual,
+           ldgf_asteria_v2::ReadyWaits& out)noexcept{
+  if(phase!=Phase::Queued)return false;
+  phase=Phase::Isolated;
+  if(!source.matchesSource(live,in.producerQueue,source.signals)||
+     !ldgf_c03_exact_ticket::equalIdentity(in.ticket,live)||!next.same(actual)||
+     in.depthImage!=source.depth||in.motionImage!=source.motion||
+     in.hudlessImage!=scene||in.uiImage!=ui)return false;
+  out={};out.ticket=live;out.graphicsReadySemaphore=next.graphics;
+  out.interpolationReadySemaphore=next.interpolation;phase=Phase::Spent;return true;
+ }
+};
 }

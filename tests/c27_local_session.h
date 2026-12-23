@@ -122,6 +122,7 @@ struct Check {
   VkImage image[4]{};
   VkDeviceMemory memory[4]{};
   VkSemaphore signals[2]{};
+  c27_join::SignalChain chain{};
   VkBuffer buffer{};
   VkDeviceMemory readback{};
   unsigned retained=0,released=0;
@@ -157,9 +158,11 @@ struct Check {
    std::memcpy(&api,&value,sizeof(api));
    return bridge::Submit(api);
   };
-  ReadyWaits w{};w.ticket=last;
-  w.graphicsReadySemaphore=asteria_vk::Bits(p.signals[0]);
-  w.interpolationReadySemaphore=asteria_vk::Bits(p.signals[1]);
+  ReadyWaits w{},duplicate{};
+  Ticket live{};
+  const c27_join::Signals actual{asteria_vk::Bits(p.signals[0]),asteria_vk::Bits(p.signals[1])};
+  if(!reader.queryExact(device,live)||!p.chain.take(live,in,actual,w)||
+     p.chain.take(live,in,actual,duplicate))return false;
   AsteriaFrameInputReadyWaitsV1 waits{};
   static_assert(sizeof(waits)==sizeof(w));
   std::memcpy(&waits,&w,sizeof(w));
