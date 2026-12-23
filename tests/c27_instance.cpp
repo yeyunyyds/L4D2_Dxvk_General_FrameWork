@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Explicit layer discovery and activation in an isolated Windows process.
 #define VK_NO_PROTOTYPES
+#define VK_USE_PLATFORM_WIN32_KHR
 #include <windows.h>
 #include <vulkan/vulkan.h>
 #include <cstdio>
@@ -20,6 +21,8 @@ int wmain(int argc,wchar_t** argv){
  VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
  app.pApplicationName="C27 offline";app.apiVersion=VK_API_VERSION_1_1;
  VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+ const char* extensions[]={"VK_KHR_surface","VK_KHR_win32_surface"};
+ ci.enabledExtensionCount=2;ci.ppEnabledExtensionNames=extensions;
  ci.pApplicationInfo=&app;
  if(on){ci.enabledLayerCount=1;ci.ppEnabledLayerNames=&name;}
  VkInstance instance{};
@@ -49,6 +52,8 @@ int wmain(int argc,wchar_t** argv){
  VkDeviceQueueCreateInfo qc{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
  qc.queueFamilyIndex=f;qc.queueCount=1;qc.pQueuePriorities=&priority;
  VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+ const char* swapExt="VK_KHR_swapchain";
+ dc.enabledExtensionCount=1;dc.ppEnabledExtensionNames=&swapExt;
  dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&qc;
  VkDevice dev{};
  if(make(gpu[0],&dc,nullptr,&dev)!=VK_SUCCESS||!dev)return 12;
@@ -58,8 +63,115 @@ int wmain(int argc,wchar_t** argv){
  VkQueue queue{};
  getQueue(dev,f,0,&queue);
  if(!queue)return 14;
+#define I(fn) auto fn=(PFN_##fn)get(instance,#fn); if(!fn)return 20
+#define D(fn) auto fn=(PFN_##fn)gdpa(dev,#fn); if(!fn)return 21
+#define OK(expr) do { VkResult r_=(expr); if(r_!=VK_SUCCESS){std::fprintf(stderr,"C27 failed %s result=%d line=%d\n",#expr,int(r_),__LINE__);return 22;} }while(0)
+ I(vkCreateWin32SurfaceKHR);I(vkDestroySurfaceKHR);
+ I(vkGetPhysicalDeviceSurfaceCapabilitiesKHR);I(vkGetPhysicalDeviceSurfaceFormatsKHR);
+ I(vkGetPhysicalDeviceSurfaceSupportKHR);
+ D(vkCreateSwapchainKHR);D(vkDestroySwapchainKHR);D(vkGetSwapchainImagesKHR);
+ D(vkAcquireNextImageKHR);D(vkQueuePresentKHR);D(vkQueueSubmit);D(vkQueueWaitIdle);
+ D(vkCreateCommandPool);D(vkDestroyCommandPool);D(vkAllocateCommandBuffers);
+ D(vkBeginCommandBuffer);D(vkEndCommandBuffer);D(vkCmdPipelineBarrier);D(vkCmdClearColorImage);
+ D(vkCreateFence);D(vkDestroyFence);D(vkWaitForFences);
+ D(vkCreateSemaphore);D(vkDestroySemaphore);
+ HINSTANCE module=GetModuleHandleW(nullptr);
+ HWND window=CreateWindowExW(0,L"STATIC",L"C27",WS_POPUP,0,0,192,128,nullptr,nullptr,module,nullptr);
+ if(!window)return 23;
+ VkWin32SurfaceCreateInfoKHR win{VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR};
+ win.hinstance=module;win.hwnd=window;
+ VkSurfaceKHR surface{};
+ OK(vkCreateWin32SurfaceKHR(instance,&win,nullptr,&surface));
+ VkBool32 supports=VK_FALSE;
+ OK(vkGetPhysicalDeviceSurfaceSupportKHR(gpu[0],f,surface,&supports));
+ if(!supports)return 24;
+ for(unsigned cycle=0;cycle<2;++cycle){
+  if(cycle&&!SetWindowPos(window,nullptr,0,0,256,160,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE))return 25;
+  VkSurfaceCapabilitiesKHR caps{};
+  OK(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu[0],surface,&caps));
+  uint32_t count=0;
+  OK(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu[0],surface,&count,nullptr));
+  if(!count||!(caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_DST_BIT))return 26;
+  std::vector<VkSurfaceFormatKHR> formats(count);
+  OK(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu[0],surface,&count,formats.data()));
+  VkSwapchainCreateInfoKHR sc{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+  sc.surface=surface;sc.minImageCount=caps.minImageCount;
+  sc.imageFormat=formats[0].format==VK_FORMAT_UNDEFINED?VK_FORMAT_B8G8R8A8_UNORM:formats[0].format;
+  sc.imageColorSpace=formats[0].colorSpace;
+  sc.imageExtent=caps.currentExtent;
+  if(sc.imageExtent.width==UINT32_MAX)sc.imageExtent=cycle?VkExtent2D{256,160}:VkExtent2D{192,128};
+  sc.imageArrayLayers=1;sc.imageUsage=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  sc.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;sc.preTransform=caps.currentTransform;
+  sc.compositeAlpha=VkCompositeAlphaFlagBitsKHR(caps.supportedCompositeAlpha&-caps.supportedCompositeAlpha);
+  sc.presentMode=VK_PRESENT_MODE_FIFO_KHR;sc.clipped=VK_TRUE;
+  VkSwapchainKHR swap{};
+  OK(vkCreateSwapchainKHR(dev,&sc,nullptr,&swap));
+  OK(vkGetSwapchainImagesKHR(dev,swap,&count,nullptr));
+  if(!count)return 27;
+  std::vector<VkImage> images(count);
+  OK(vkGetSwapchainImagesKHR(dev,swap,&count,images.data()));
+  VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  poolInfo.queueFamilyIndex=f;
+  VkCommandPool pool{};
+  OK(vkCreateCommandPool(dev,&poolInfo,nullptr,&pool));
+  constexpr uint32_t frames=3;
+  VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  alloc.commandPool=pool;alloc.commandBufferCount=frames;alloc.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  VkCommandBuffer cmd[frames]{};
+  OK(vkAllocateCommandBuffers(dev,&alloc,cmd));
+  VkSemaphore ready[frames]{},done[frames]{};
+  VkFence fence[frames]{};
+  for(unsigned k=0;k<frames;++k){
+   VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+   VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+   OK(vkCreateSemaphore(dev,&sem,nullptr,&ready[k]));
+   OK(vkCreateSemaphore(dev,&sem,nullptr,&done[k]));
+   OK(vkCreateFence(dev,&fc,nullptr,&fence[k]));
+   uint32_t index=UINT32_MAX;
+   OK(vkAcquireNextImageKHR(dev,swap,5000000000ULL,ready[k],VK_NULL_HANDLE,&index));
+   if(index>=count)return 28;
+   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+   OK(vkBeginCommandBuffer(cmd[k],&begin));
+   VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+   b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   b.image=images[index];b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+   b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+   b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+   vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+   VkClearColorValue color{};color.float32[k]=1; color.float32[3]=1;
+   vkCmdClearColorImage(cmd[k],b.image,b.newLayout,&color,1,&b.subresourceRange);
+   b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+   b.srcAccessMask=b.dstAccessMask;b.dstAccessMask=0;
+   vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&b);
+   OK(vkEndCommandBuffer(cmd[k]));
+   VkPipelineStageFlags stage=VK_PIPELINE_STAGE_TRANSFER_BIT;
+   VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   sub.waitSemaphoreCount=1;sub.pWaitSemaphores=&ready[k];sub.pWaitDstStageMask=&stage;
+   sub.commandBufferCount=1;sub.pCommandBuffers=&cmd[k];
+   sub.signalSemaphoreCount=1;sub.pSignalSemaphores=&done[k];
+   OK(vkQueueSubmit(queue,1,&sub,fence[k]));
+   VkResult perSwap=VK_NOT_READY;
+   VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+   present.waitSemaphoreCount=1;present.pWaitSemaphores=&done[k];
+   present.swapchainCount=1;present.pSwapchains=&swap;present.pImageIndices=&index;present.pResults=&perSwap;
+   OK(vkQueuePresentKHR(queue,&present));OK(perSwap);
+  }
+  // Offline fixture teardown only. Never called from the game.
+  OK(vkWaitForFences(dev,frames,fence,VK_TRUE,5000000000ULL));
+  OK(vkQueueWaitIdle(queue));
+  for(unsigned k=0;k<frames;++k){
+   vkDestroyFence(dev,fence[k],nullptr);
+   vkDestroySemaphore(dev,ready[k],nullptr);
+   vkDestroySemaphore(dev,done[k],nullptr);
+  }
+  vkDestroyCommandPool(dev,pool,nullptr);
+  vkDestroySwapchainKHR(dev,swap,nullptr);
+  std::printf("C27_WSI layer=%u cycle=%u extent=%ux%u acquire=3 submit=3 present=3 fence=3\n",unsigned(on),cycle,sc.imageExtent.width,sc.imageExtent.height);
+ }
+ vkDestroySurfaceKHR(instance,surface,nullptr);
+ DestroyWindow(window);
  drop(dev,nullptr);
  destroy(instance,nullptr);
- std::printf("C27_INSTANCE_PASS layer=%u devices=%u graphics_queue=1 destroyed=1 swapchain=0 sdk_dispatch=0 generated_present=0\n",unsigned(on),n);
+ std::printf("C27_INSTANCE_PASS layer=%u devices=%u graphics_queue=1 destroyed=1 swapchains=2 sdk_dispatch=0 generated_present=0\n",unsigned(on),n);
  return 0;
 }

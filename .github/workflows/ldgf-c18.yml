@@ -167,7 +167,7 @@ jobs:
           $loader=(Resolve-Path (Join-Path $chrome.DirectoryName 'vulkan-1.dll')).Path
           Get-FileHash $loader,$chrome.FullName,(Join-Path $chrome.DirectoryName 'vk_swiftshader.dll')
           $dir=(Resolve-Path build/asteria-c03-x64).Path
-          & cl.exe /nologo /std:c++17 /EHsc /Ipinned-asteria/Runtime/FrameGeneration/Layer/ThirdParty/Vulkan-Headers/include tests/c27_instance.cpp /Fe:build/asteria-c03-x64/instance.exe
+          & cl.exe /nologo /std:c++17 /EHsc /Ipinned-asteria/Runtime/FrameGeneration/Layer/ThirdParty/Vulkan-Headers/include tests/c27_instance.cpp user32.lib /Fe:build/asteria-c03-x64/instance.exe
           if($LASTEXITCODE){throw 'instance proof build'}
           $env:VK_LAYER_PATH=$dir
           $env:VK_ICD_FILENAMES=$chrome.FullName
@@ -176,6 +176,12 @@ jobs:
           $manifest=[ordered]@{file_format_version='1.0.0';layer=[ordered]@{name='VK_LAYER_Asteria_FrameGeneration';type='GLOBAL';library_path='./AsteriaFrameGenerationLayer64.dll';api_version='1.3.0';implementation_version='1';description='C27 isolated'}}
           $manifest | ConvertTo-Json -Depth 5 | Set-Content "$dir/c27.json" -Encoding utf8NoBOM
           foreach($mode in @('off','on')){
+            $env:ASTERIA_FG_PROBE_OUTPUT="$dir/probe-$mode.json"
             & "$dir/instance.exe" $loader $mode
             if($LASTEXITCODE){throw "loader $mode failed $LASTEXITCODE"}
           }
+          if(Test-Path "$dir/probe-off.json"){throw 'unexpected Layer activity in control'}
+          $state=Get-Content "$dir/probe-on.json" -Raw | ConvertFrom-Json
+          $state.calls | ConvertTo-Json
+          if($state.calls.successful_acquires -ne 6 -or $state.calls.queue_present -ne 6 -or $state.calls.successful_present_calls -ne 6){throw 'unmatched Layer receipts'}
+          Write-Host 'C27_LAYER_WSI_PASS acquire=6 present=6 generated_present=0'
