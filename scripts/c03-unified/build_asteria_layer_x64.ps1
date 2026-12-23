@@ -66,6 +66,24 @@ $cm=$cm.Replace('ffx_frameinterpolation_x86 ffx_opticalflow_x86',
                 'ffx_frameinterpolation_x64 ffx_opticalflow_x64')
 Set-Content -Path $researchCmake -Value $cm -Encoding utf8
 $fxBuild=Join-Path $out "ffx-core"
+# Layer TU uses only the already patched and pinned source headers.
+# Compile alongside the SDK; no generated SDK library is needed until link.
+$includeSdk=Join-Path $sdk "include"
+$layerIncludes=@((Join-Path $layer "ThirdParty/Vulkan-Headers/include"),
+                  (Join-Path $root "Runtime/sdk/json"),
+                  (Join-Path $port "include"),
+                  (Join-Path $port "sources"),$includeSdk)
+NativeCompile (Join-Path $layer "AsteriaFrameGenerationLayer.cpp") "AsteriaFrameGenerationLayer.obj" $layerIncludes
+$early=$null
+if($CompileWorkers -gt 1){
+ $info=[Diagnostics.ProcessStartInfo]::new('cl.exe')
+ $info.UseShellExecute=$false
+ foreach($arg in $pending[0].Options){$info.ArgumentList.Add($arg)}
+ $early=[Diagnostics.Process]::Start($info)
+ $pending.Clear()
+ Write-Host "C27_LAYER_OVERLAP pid=$($early.Id)"
+}
+try {
 Run 'cmake' @('-S',$research,'-B',$fxBuild,'-G','Ninja',
              '-DCMAKE_BUILD_TYPE=Release')
 Run 'cmake' @('--build',$fxBuild,'--config','Release','--parallel','4',
@@ -83,7 +101,7 @@ foreach($lib in @($coreFI,$coreOF)){
  }
 }
 $vk=Join-Path $research "vulkan-headers-v1.3.250/include"
-$includeSdk=Join-Path $sdk "include"
+
 $shared=Join-Path $sdk "src/shared"
 $backShared=Join-Path $sdk "src/backends/shared"
 $component=Join-Path $sdk "src/components"
@@ -122,11 +140,6 @@ $presenterObjects=@('FrameInterpolationSwapchainVK.obj',
                   ForEach-Object {Join-Path $out $_}
 FinishCompiles
 Run 'lib.exe' (@('/nologo',('/out:'+$presenterLib))+$presenterObjects)
-$layerIncludes=@((Join-Path $layer "ThirdParty/Vulkan-Headers/include"),
-                  (Join-Path $root "Runtime/sdk/json"),
-                  (Join-Path $port "include"),
-                  (Join-Path $port "sources"),$includeSdk)
-NativeCompile (Join-Path $layer "AsteriaFrameGenerationLayer.cpp") "AsteriaFrameGenerationLayer.obj" $layerIncludes
 NativeCompile (Join-Path $port "sources/VulkanShim.cpp") "VulkanShim.obj" $layerIncludes
 $dll=Join-Path $out "AsteriaFrameGenerationLayer64.dll"
 $nativeLinkArgs=@('/NOLOGO','/DLL','/MACHINE:X64','/INCREMENTAL:NO',
@@ -140,6 +153,15 @@ if($nativeLinkArgs.Count -ne 14 -or !$nativeLinkArgs[4].StartsWith('/OUT:')){
 }
 Write-Host "NATIVE_LINK_OUTPUT $dll args=$($nativeLinkArgs.Count)"
 FinishCompiles
+} finally {
+ if($null -ne $early){
+  $early.WaitForExit()
+  $exitCode=$early.ExitCode
+  $early.Dispose()
+  if($exitCode -ne 0){throw "Layer compilation failed: $exitCode"}
+  Write-Host 'C27_LAYER_JOIN_OK'
+ }
+}
 Run 'link.exe' $nativeLinkArgs
 if(!(Test-Path $dll)){throw "No linked x64 Layer DLL"}
 $exportTable=(& dumpbin.exe /nologo /exports $dll | Out-String)
