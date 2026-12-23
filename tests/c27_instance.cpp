@@ -72,7 +72,8 @@ int wmain(int argc,wchar_t** argv){
  dc.enabledExtensionCount=1;dc.ppEnabledExtensionNames=&swapExt;
  dc.queueCreateInfoCount=1;dc.pQueueCreateInfos=&qc;
  VkDevice dev{};
- if(make(gpu[0],&dc,nullptr,&dev)!=VK_SUCCESS||!dev)return 12;
+ VkResult made=make(gpu[0],&dc,nullptr,&dev);
+ if(made!=VK_SUCCESS||!dev){std::printf("C27_DEVICE_FAILED result=%d\n",int(made));return 12;}
  auto getQueue=(PFN_vkGetDeviceQueue)gdpa(dev,"vkGetDeviceQueue");
  auto drop=(PFN_vkDestroyDevice)gdpa(dev,"vkDestroyDevice");
  if(!getQueue||!drop)return 13;

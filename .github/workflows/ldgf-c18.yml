@@ -143,6 +143,8 @@ jobs:
             throw 'Pinned Layer source readiness gate or native ABI missing'
           }
           Write-Host 'LDGF_C03_REAL_LAYER_READY_WAIT_SOURCE_PASS exact_acquire=1 accepted_v2_source=1 real_sdk_waits=2 opt_in_required=1'
+      - name: Preserve native device if the four-queue requirement cannot be met
+        run: python scripts/c03-unified/c27_queue_guard.py pinned-asteria
       - name: Compile and LINK exact pinned native Asteria x64 DLL with official FFX SDK
         shell: pwsh
         run: |
@@ -189,5 +191,7 @@ jobs:
           $requested=Get-Content "$dir/probe-request.json" -Raw | ConvertFrom-Json
           if($requested.calls.successful_acquires -ne 6 -or $requested.calls.successful_present_calls -ne 6 -or $requested.calls.destroy_swapchain -ne 2){throw 'requested path lost native continuity'}
           foreach($device in $requested.devices.PSObject.Properties.Value){
-            $device | Select-Object frame_generation_requested,frame_generation_queues_available,frame_input_provider_available,frame_generation_device_status | ConvertTo-Json
+            if(!$device.frame_generation_requested -or !$device.frame_input_provider_available){throw 'missing requested provider'}
+            if($device.c27_candidate_queues -lt 4 -and ($device.frame_generation_device_status -ne 'insufficient_candidate_queues' -or $device.frame_generation_queues_available)){throw 'queue guard bypass'}
+            $device | Select-Object c27_candidate_queues,frame_generation_requested,frame_generation_queues_available,frame_input_provider_available,frame_generation_device_status | ConvertTo-Json
           }
