@@ -6,6 +6,7 @@
 // The actual Presenter uses V2 source-input submission to RUN ITS OWN FFX.
 // It is NOT a generated-output Present API. Do not dispatch FXX twice.
 #include <cstdint>
+#include <cmath>
 #include "fsr_live_handoff.h"
 namespace ldgf_asteria_v2 {
 inline constexpr uint32_t Version=1,SubmissionVersion=2;
@@ -96,6 +97,26 @@ inline bool validateTicket(const Ticket& t,uint64_t registration,
 // V2 submission goes to the replacement swapchain's OWN official FFX.
 // Only a fully sourced, genuinely acquired frame may be submitted.
 // HUD flags are NOT display authorization without a real overlay image.
+// Mirrors the numeric contract of the pinned Asteria ValidFrameInputs.
+// Passing does not establish the provenance of a game camera.
+inline bool cameraFieldsValid(const Submission& s)noexcept {
+ if(!std::isfinite(s.frameTimeMs)||s.frameTimeMs<=0||s.frameTimeMs>250||
+    !std::isfinite(s.nearPlane)||s.nearPlane<=0||
+    !std::isfinite(s.farPlane)||s.farPlane<=s.nearPlane||
+    !std::isfinite(s.verticalFov)||s.verticalFov<=0||s.verticalFov>=3.14f||
+    !std::isfinite(s.metersPerUnit)||s.metersPerUnit<=0||
+    (s.motionSource!=1u&&s.motionSource!=2u))return false;
+ for(float x:s.motionScale)if(!std::isfinite(x)||x<=0)return false;
+ for(unsigned i=0;i<3;++i)
+  if(!std::isfinite(s.position[i])||!std::isfinite(s.up[i])||
+     !std::isfinite(s.right[i])||!std::isfinite(s.forward[i]))return false;
+ const auto dot=[](const float* a,const float* b){
+  return double(a[0])*b[0]+double(a[1])*b[1]+double(a[2])*b[2];
+ };
+ return std::abs(dot(s.up,s.up)-1)<.001&&std::abs(dot(s.right,s.right)-1)<.001&&
+        std::abs(dot(s.forward,s.forward)-1)<.001&&std::abs(dot(s.up,s.right))<.001&&
+        std::abs(dot(s.up,s.forward))<.001&&std::abs(dot(s.right,s.forward))<.001;
+}
 inline bool validateSubmission(const Submission& s)noexcept {
  if(s.size!=sizeof(Submission)||s.version!=SubmissionVersion||
     s.reserved||s.ticket.reserved||!s.producerQueue||

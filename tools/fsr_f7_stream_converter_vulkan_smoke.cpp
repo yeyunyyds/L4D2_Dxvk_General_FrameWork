@@ -366,6 +366,11 @@ int main(int argc,char** argv){
      input.frameTimeMs=16.67f;input.nearPlane=0.1f;
      input.farPlane=1000.f;input.verticalFov=1.2f;
      input.metersPerUnit=0.0254f;
+     if(submitQueued(stream,slots[i],sample,ready,exact,&mockExactConsumer,mockProvider,
+                     input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::WrongSourceIdentity)
+      throw std::runtime_error("zero camera accepted");
+     input.right[0]=input.up[1]=input.forward[2]=1.f;
+     input.motionScale[0]=input.motionScale[1]=1.f;
      auto expired=ready;expired.currentBeforePresentActive=false;
      if(submitQueued(stream,slots[i],sample,expired,exact,&mockExactConsumer,mockProvider,
                      input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::RefusedPreflight)

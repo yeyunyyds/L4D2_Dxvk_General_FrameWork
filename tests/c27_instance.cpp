@@ -94,6 +94,21 @@ int wmain(int argc,wchar_t** argv){
  D(vkCreateCommandPool);D(vkDestroyCommandPool);D(vkAllocateCommandBuffers);
  D(vkBeginCommandBuffer);D(vkEndCommandBuffer);D(vkCmdPipelineBarrier);D(vkCmdClearColorImage);
  D(vkCreateFence);D(vkDestroyFence);D(vkWaitForFences);
+ I(vkGetPhysicalDeviceMemoryProperties);
+ D(vkCreateImage);D(vkDestroyImage);D(vkGetImageMemoryRequirements);
+ D(vkCreateBuffer);D(vkDestroyBuffer);D(vkGetBufferMemoryRequirements);
+ D(vkAllocateMemory);D(vkFreeMemory);D(vkBindImageMemory);D(vkBindBufferMemory);
+ D(vkMapMemory);D(vkUnmapMemory);D(vkCmdCopyImageToBuffer);
+ VkPhysicalDeviceMemoryProperties propsMem{};
+ vkGetPhysicalDeviceMemoryProperties(gpu[0],&propsMem);
+ auto allocate=[&](VkMemoryRequirements req,VkMemoryPropertyFlags flags,VkDeviceMemory* mem){
+  VkMemoryAllocateInfo a{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};a.allocationSize=req.size;
+  for(unsigned i=0;i<propsMem.memoryTypeCount;++i)
+   if((req.memoryTypeBits&(1u<<i))&&(propsMem.memoryTypes[i].propertyFlags&flags)==flags){
+    a.memoryTypeIndex=i;return vkAllocateMemory(dev,&a,nullptr,mem);
+   }
+  return VK_ERROR_FEATURE_NOT_PRESENT;
+ };
  D(vkCreateSemaphore);D(vkDestroySemaphore);
  HINSTANCE module=GetModuleHandleW(nullptr);
  HWND window=CreateWindowExW(0,L"STATIC",L"C27",WS_POPUP,0,0,192,128,nullptr,nullptr,module,nullptr);
@@ -143,6 +158,9 @@ int wmain(int argc,wchar_t** argv){
   VkCommandBuffer cmd[frames]{};
   OK(vkAllocateCommandBuffers(dev,&alloc,cmd));
   VkSemaphore ready[frames]{},done[frames]{};
+  c27_local::Check::Payload payload[frames]{};
+  VkCommandBuffer reads[frames]{};
+  if(request)OK(vkAllocateCommandBuffers(dev,&alloc,reads));
   VkFence fence[frames]{};
   for(unsigned k=0;k<frames;++k){
    VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -182,18 +200,72 @@ int wmain(int argc,wchar_t** argv){
    b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
    b.srcAccessMask=b.dstAccessMask;b.dstAccessMask=0;
    vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&b);
+   auto& packet=payload[k];
+   if(request){
+    for(auto& signal:packet.signals)OK(vkCreateSemaphore(dev,&sem,nullptr,&signal));
+    VkFormat formats4[]={VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R8G8B8A8_UNORM};
+    VkMemoryRequirements req{};
+    for(unsigned j=0;j<4;++j){
+     VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+     ic.imageType=VK_IMAGE_TYPE_2D;ic.format=formats4[j];
+     ic.extent={sc.imageExtent.width,sc.imageExtent.height,1};
+     ic.mipLevels=ic.arrayLayers=1;ic.samples=VK_SAMPLE_COUNT_1_BIT;
+     ic.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+     OK(vkCreateImage(dev,&ic,nullptr,&packet.image[j]));
+     vkGetImageMemoryRequirements(dev,packet.image[j],&req);
+     OK(allocate(req,0,&packet.memory[j]));
+     OK(vkBindImageMemory(dev,packet.image[j],packet.memory[j],0));
+     b.image=packet.image[j];b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+     b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+     b.srcAccessMask=0;b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+     vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+     VkClearColorValue fill{};
+     fill.float32[0]=j==0?.5f:j==1?2.f:j==2?1.f:0.f;
+     fill.float32[1]=j==1?-1.f:j==3?1.f:0.f;
+     vkCmdClearColorImage(cmd[k],b.image,b.newLayout,&fill,1,&b.subresourceRange);
+     b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+     b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+     vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&b);
+    }
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bi.size=64;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    OK(vkCreateBuffer(dev,&bi,nullptr,&packet.buffer));
+    vkGetBufferMemoryRequirements(dev,packet.buffer,&req);
+    OK(allocate(req,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,&packet.readback));
+    OK(vkBindBufferMemory(dev,packet.buffer,packet.readback,0));
+   }
    OK(vkEndCommandBuffer(cmd[k]));
    VkPipelineStageFlags stage=VK_PIPELINE_STAGE_TRANSFER_BIT;
    VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    sub.waitSemaphoreCount=1;sub.pWaitSemaphores=&ready[k];sub.pWaitDstStageMask=&stage;
    sub.commandBufferCount=1;sub.pCommandBuffers=&cmd[k];
    sub.signalSemaphoreCount=1;sub.pSignalSemaphores=&done[k];
-   OK(vkQueueSubmit(queue,1,&sub,fence[k]));
+   if(request){sub.signalSemaphoreCount=2;sub.pSignalSemaphores=packet.signals;}
+   OK(vkQueueSubmit(queue,1,&sub,request?VK_NULL_HANDLE:fence[k]));
    VkResult perSwap=VK_NOT_READY;
    VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
    present.waitSemaphoreCount=1;present.pWaitSemaphores=&done[k];
    present.swapchainCount=1;present.pSwapchains=&swap;present.pImageIndices=&index;present.pResults=&perSwap;
-   if(request&&!local.begin(index))return 53;
+   if(request){
+    if(!local.begin(index,queue,packet))return 53;
+    const auto& frame=*packet.consumed;
+    void* boxes[]={frame.depth.resource,frame.motion.resource,frame.hudless.resource,frame.ui.resource};
+    OK(vkBeginCommandBuffer(reads[k],&begin));
+    for(unsigned j=0;j<4;++j){
+     b.image=asteria_vk::Decode<VkImage>(boxes[j],dev,asteria_vk::HandleKind::Image);
+     if(!b.image||b.image!=packet.image[j])return 56;
+     b.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+     b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+     vkCmdPipelineBarrier(reads[k],VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+     VkBufferImageCopy copy{};copy.bufferOffset=j*16;
+     copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={1,1,1};
+     vkCmdCopyImageToBuffer(reads[k],b.image,b.newLayout,packet.buffer,1,&copy);
+    }
+    OK(vkEndCommandBuffer(reads[k]));
+    VkPipelineStageFlags waits[]={VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
+    sub.waitSemaphoreCount=2;sub.pWaitSemaphores=packet.signals;sub.pWaitDstStageMask=waits;
+    sub.pCommandBuffers=&reads[k];sub.signalSemaphoreCount=1;sub.pSignalSemaphores=&done[k];
+    OK(vkQueueSubmit(queue,1,&sub,fence[k]));
+   }
    OK(vkQueuePresentKHR(queue,&present));OK(perSwap);
    if(request){
     ldgf_asteria_v2::Ticket stale{};
@@ -204,6 +276,22 @@ int wmain(int argc,wchar_t** argv){
   OK(vkWaitForFences(dev,frames,fence,VK_TRUE,5000000000ULL));
   OK(vkQueueWaitIdle(queue));
   for(unsigned k=0;k<frames;++k){
+   if(request){
+    auto& packet=payload[k];void* data=nullptr;
+    OK(vkMapMemory(dev,packet.readback,0,64,0,&data));
+    auto values=static_cast<const float*>(data);
+    auto bytes=static_cast<const unsigned char*>(data);
+    if(values[0]!=.5f||values[4]!=2.f||values[5]!=-1.f||bytes[32]!=255||bytes[49]!=255)return 57;
+    vkUnmapMemory(dev,packet.readback);
+    if(packet.released)return 58;
+    packet.consumed.reset();
+    if(packet.retained!=1||packet.released!=1)return 59;
+    for(auto signal:packet.signals)vkDestroySemaphore(dev,signal,nullptr);
+    for(unsigned j=0;j<4;++j){
+     vkDestroyImage(dev,packet.image[j],nullptr);vkFreeMemory(dev,packet.memory[j],nullptr);
+    }
+    vkDestroyBuffer(dev,packet.buffer,nullptr);vkFreeMemory(dev,packet.readback,nullptr);
+   }
    vkDestroyFence(dev,fence[k],nullptr);
    vkDestroySemaphore(dev,ready[k],nullptr);
    vkDestroySemaphore(dev,done[k],nullptr);
@@ -224,6 +312,7 @@ int wmain(int argc,wchar_t** argv){
  DestroyWindow(window);
  if(request){
   if(local.checked!=6)return 55;
+  std::printf("C27_SESSION_V2_PASS local_only=1 submit=6 arm=6 consumed=6 four_image_reads=6 released=6 sdk_dispatch=0 generated_present=0\n");
   std::printf("C27_LOCAL_SESSION_PASS isolated=1 manually_driven=1 native_layer_tickets=0 checked=6 wrong_chain_rejected=6 expired=6 refused_close_guard=1\n");
   observer.close();
   if(observer.registration||observer.module||tickets+unavailable!=6)return 31;

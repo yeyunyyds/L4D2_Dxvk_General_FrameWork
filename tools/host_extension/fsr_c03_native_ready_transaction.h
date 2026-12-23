@@ -120,6 +120,7 @@ inline Result submitQueued(
     !ldgf_c03_exact_ticket::equalIdentity(submission.ticket,window.captured)||
     submission.producerQueue!=nativeHandle(source.queue)||
     !window.proof.matchesSubmissionSync(submission.flags)||
+    !ldgf_asteria_v2::cameraFieldsValid(submission)||
     !ldgf_asteria_v2::validateSubmission(
          [&](){ auto s=submission; s.leaseContext=&owner;
                 s.retain=&ldgf_asteria_v2::CallbackLease::retain;

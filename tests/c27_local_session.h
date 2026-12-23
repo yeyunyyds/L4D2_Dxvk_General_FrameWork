@@ -43,12 +43,69 @@ struct Check {
      reader.query(device,swapchain^1ull,wrong))return false;
   last=t;return true;
  }
- bool begin(uint32_t image){
+ // Private WSI test only. Real resources, synthetic camera and content.
+ struct Payload {
+  VkImage image[4]{};
+  VkDeviceMemory memory[4]{};
+  VkSemaphore signals[2]{};
+  VkBuffer buffer{};
+  VkDeviceMemory readback{};
+  unsigned retained=0,released=0;
+  std::shared_ptr<const asteria_fg_runtime::FrameInputs> consumed;
+ };
+ bool begin(uint32_t image,VkQueue queue,Payload& p){
+  using namespace ldgf_asteria_v2;
+  Submission in{};
+  in.ticket=last;
+  in.depthImage=asteria_vk::Bits(p.image[0]);
+  in.motionImage=asteria_vk::Bits(p.image[1]);
+  in.hudlessImage=asteria_vk::Bits(p.image[2]);
+  in.uiImage=asteria_vk::Bits(p.image[3]);
+  in.producerQueue=asteria_vk::Bits(queue);
+  in.depthFormat=FormatR32;in.motionFormat=FormatRG32;
+  in.hudlessFormat=in.uiFormat=FormatRGBA8;
+  in.imageLayout=LayoutShaderReadOnly;
+  in.motionSource=1;in.flags=DepthScene|GpuOrdered|HudAbsent;
+  in.frameTimeMs=16.f;in.nearPlane=.1f;in.farPlane=1000.f;
+  in.verticalFov=1.2f;in.metersPerUnit=.0254f;
+  in.leaseContext=&p;
+  in.retain=[](void* c){++static_cast<Payload*>(c)->retained;};
+  in.release=[](void* c){++static_cast<Payload*>(c)->released;};
+  const auto send=[](const Submission& value){
+   AsteriaFrameInputSubmissionV2 api{};
+   static_assert(sizeof(api)==sizeof(value));
+   std::memcpy(&api,&value,sizeof(api));
+   return bridge::Submit(api);
+  };
+  ReadyWaits w{};w.ticket=last;
+  w.graphicsReadySemaphore=asteria_vk::Bits(p.signals[0]);
+  w.interpolationReadySemaphore=asteria_vk::Bits(p.signals[1]);
+  AsteriaFrameInputReadyWaitsV1 waits{};
+  static_assert(sizeof(waits)==sizeof(w));
+  std::memcpy(&waits,&w,sizeof(w));
+  if(bridge::ArmNativeReady(waits)!=ASTERIA_FG_INPUT_UNAVAILABLE)return false;
+  if(cameraFieldsValid(in)||send(in)!=ASTERIA_FG_INPUT_INVALID_ARGUMENT)return false;
+  in.right[0]=in.up[1]=in.forward[2]=1.f;
+  in.motionScale[0]=in.motionScale[1]=1.f;
+  auto invalid=in;invalid.forward[1]=1.f;
+  if(cameraFieldsValid(invalid)||send(invalid)!=ASTERIA_FG_INPUT_INVALID_ARGUMENT)return false;
+  invalid=in;++invalid.ticket.acquireId;
+  if(send(invalid)!=ASTERIA_FG_INPUT_STALE_TICKET||p.retained||p.released)return false;
+  if(!cameraFieldsValid(in)||!validateSubmission(in)||send(in)!=0||
+     send(in)!=ASTERIA_FG_INPUT_BUSY||p.retained!=1||p.released)return false;
+  auto staleWait=waits;++staleWait.ticket.acquire_id;
+  if(bridge::ArmNativeReady(staleWait)!=ASTERIA_FG_INPUT_STALE_TICKET||
+     bridge::ArmNativeReady(waits)!=0||bridge::ArmNativeReady(waits)!=ASTERIA_FG_INPUT_BUSY)return false;
   session->BeginPresent(image);
   Ticket stale{};
-  if(reader.queryExact(device,stale)||session->Acquire(last.frame))return false;
+  if(reader.queryExact(device,stale))return false;
+  p.consumed=session->Acquire(last.frame);
+  if(!p.consumed||!p.consumed->nativeGpuV2||!p.consumed->readyWaitsArmed||
+     p.consumed->graphicsReadySemaphore!=w.graphicsReadySemaphore||
+     p.consumed->interpolationReadySemaphore!=w.interpolationReadySemaphore||
+     !asteria_fg_runtime::ValidFrameInputs(*p.consumed,device,last.frame,last.width,last.height))return false;
   ++checked;
-  return !reader.queryExact(device,stale);
+  return !reader.queryExact(device,stale)&&!p.released;
  }
  bool close(){
   priorGeneration=last.generation;
