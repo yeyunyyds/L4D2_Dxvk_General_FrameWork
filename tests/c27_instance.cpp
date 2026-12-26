@@ -26,7 +26,10 @@ int wmain(int argc,wchar_t** argv){
   std::printf("C27_HOST_API_PASS v1=1 message=1 device_events=0\n");
   // Keep module loaded through process exit, as the extension owns its log.
  }
- const bool automatic=argc==4&&wcscmp(argv[2],L"auto")==0;
+ const bool afterDevice=argc==4&&wcscmp(argv[2],L"afterDevice")==0;
+ const bool afterSwap=argc==4&&wcscmp(argv[2],L"afterSwap")==0;
+ const bool late=afterDevice||afterSwap;
+ const bool automatic=late||(argc==4&&wcscmp(argv[2],L"auto")==0);
  const bool request=automatic||wcscmp(argv[2],L"request")==0;
  const bool on=request||wcscmp(argv[2],L"on")==0;
  auto loaded=[](){return GetModuleHandleW(L"AsteriaFrameGenerationLayer64.dll");};
@@ -90,15 +93,18 @@ int wmain(int argc,wchar_t** argv){
  if(on&&!GetProcAddress(layer,"AsteriaArmFrameInputReadyV1"))return 7;
  ldgf_c01::TicketObserver observer{};
  if(!on&&observer.connect())return 40;
- if(request&&(!observer.connect()||!observer.nativeFunctions().complete()||
-              !observer.queryConsumerExactFn))return 15;
- uint64_t registration=observer.registration;
- auto query=observer.queryTicket;
- if(request){
+ uint64_t registration=0;
+ ldgf_asteria_v2::QueryFn query=nullptr;
+ auto registerOnce=[&](){
+  if(registration||!observer.connect()||!observer.nativeFunctions().complete()||
+     !observer.queryConsumerExactFn)return false;
+  registration=observer.registration;
+  query=observer.queryTicket;
   ldgf_c01::TicketObserver rival{};
-  if(rival.connect()||rival.registration||std::strcmp(rival.reason,"registration_refused"))return 41;
-  if(!observer.connect()||observer.registration!=registration)return 42;
- }
+  if(rival.connect()||rival.registration||std::strcmp(rival.reason,"registration_refused"))return false;
+  return observer.connect()&&observer.registration==registration;
+ };
+ if(request&&!late&&!registerOnce())return 15;
  uint32_t n=0;
  if(enumerate(instance,&n,nullptr)!=VK_SUCCESS||!n)return 8;
  std::vector<VkPhysicalDevice> gpu(n);
@@ -135,6 +141,7 @@ int wmain(int argc,wchar_t** argv){
  VkQueue queue{};
  getQueue(dev,f,0,&queue);
  if(!queue)return 14;
+ if(afterDevice&&!registerOnce())return 86;
 #define I(fn) auto fn=(PFN_##fn)get(instance,#fn); if(!fn)return 20
 #define D(fn) auto fn=(PFN_##fn)gdpa(dev,#fn); if(!fn)return 21
 #define OK(expr) do { VkResult r_=(expr); if(r_!=VK_SUCCESS){std::fprintf(stderr,"C27 failed %s result=%d line=%d\n",#expr,int(r_),__LINE__);return 22;} }while(0)
@@ -195,6 +202,8 @@ int wmain(int argc,wchar_t** argv){
   sc.presentMode=VK_PRESENT_MODE_FIFO_KHR;sc.clipped=VK_TRUE;
   VkSwapchainKHR swap{};
   OK(vkCreateSwapchainKHR(dev,&sc,nullptr,&swap));
+  if(afterSwap&&!cycle&&!registerOnce())return 87;
+  if(late&&(!registration||!query||!observer.connect()||observer.registration!=registration))return 88;
   OK(vkGetSwapchainImagesKHR(dev,swap,&count,nullptr));
   if(!count)return 27;
   std::vector<VkImage> images(count);
@@ -458,7 +467,7 @@ int wmain(int argc,wchar_t** argv){
   if(request&&!local.close())return 54;
   vkDestroyCommandPool(dev,pool,nullptr);
   vkDestroySwapchainKHR(dev,swap,nullptr);
-  if(request&&cycle==0){
+  if(request&&!late&&cycle==0){
    observer.close();
    if(observer.registration||observer.module||observer.queryTicket||observer.attempted||
       !observer.connect()||!observer.registration||registration==observer.registration)return 43;
@@ -477,7 +486,9 @@ int wmain(int argc,wchar_t** argv){
   std::printf("C27_LOCAL_SESSION_PASS isolated=1 manually_driven=1 native_layer_tickets=0 checked=6 wrong_chain_rejected=6 expired=6 refused_close_guard=1\n");
   observer.close();
   if(observer.registration||observer.module||tickets+unavailable!=6)return 31;
-  std::printf("C27_OBSERVER_PASS singleton=1 fresh_registration=1 exact_queries=6\n");
+  std::printf("C27_OBSERVER_PASS singleton=1 fresh_registration=%u exact_queries=6\n",unsigned(!late));
+  if(late)std::printf("C27_TIMING phase=%s same_registration=1 cycles=2 matched=%u unavailable=%u\n",
+      afterDevice?"afterDevice":"afterSwap",tickets,unavailable);
   std::printf("C27_TICKETS matched=%u unavailable=%u after_present_unavailable=6 unregistered=1\n",tickets,unavailable);
  }
  drop(dev,nullptr);

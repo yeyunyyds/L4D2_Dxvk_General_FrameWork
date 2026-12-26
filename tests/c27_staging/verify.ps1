@@ -7,8 +7,8 @@ if(!$chrome){throw 'Missing software ICD'}
 $loader=(Resolve-Path (Join-Path $chrome.DirectoryName 'vulkan-1.dll')).Path
 Get-FileHash "$dir/*.dll","$dir/instance.exe","$PSScriptRoot/hostplugin.ini"
 $jobs=@{}
-foreach($mode in @('off','incomplete','request','auto','missing','conflict','manifest','gated')){
- $local=$mode -in @('auto','missing','conflict','manifest','gated')
+foreach($mode in @('off','incomplete','request','auto','afterDevice','afterSwap','missing','conflict','manifest','gated')){
+ $local=$mode -in @('auto','afterDevice','afterSwap','missing','conflict','manifest','gated')
  $work=New-Item -ItemType Directory -Path "$dir/$mode"
  Copy-Item "$dir/LDBHostExtension.dll" $work.FullName
  if($mode -ne 'off'){
@@ -30,7 +30,7 @@ foreach($mode in @('off','incomplete','request','auto','missing','conflict','man
  $info.Environment['VK_LOADER_DEBUG']='error,warn'
  $info.WorkingDirectory=$work.FullName
  $info.ArgumentList.Add($loader)
- $info.ArgumentList.Add($(if($mode -eq 'auto'){'auto'}elseif($local -or $mode -eq 'off'){'off'}else{'request'}))
+ $info.ArgumentList.Add($(if($mode -in @('auto','afterDevice','afterSwap')){$mode}elseif($local -or $mode -eq 'off'){'off'}else{'request'}))
  $info.ArgumentList.Add((Join-Path $work.FullName 'LDBHostExtension.dll'))
  $info.Environment['VK_LAYER_PATH']=$dir
  $info.Environment['VK_DRIVER_FILES']=$chrome.FullName
@@ -53,7 +53,7 @@ foreach($mode in $jobs.Keys){
  if($proc.ExitCode){$errorsSeen+="$mode exit=$($proc.ExitCode)";$proc.Dispose();continue}
  $proc.Dispose()
  $log=Get-Content "$dir/$mode/LDGFHost.log" -Raw
- $expected=switch($mode){'auto'{'requested'} 'missing'{'missing'} 'conflict'{'conflict'} 'manifest'{'manifest'} 'gated'{'incomplete'} default{'off'}}
+ $expected=switch($mode){'auto'{'requested'} 'afterDevice'{'requested'} 'afterSwap'{'requested'} 'missing'{'missing'} 'conflict'{'conflict'} 'manifest'{'manifest'} 'gated'{'incomplete'} default{'off'}}
  if($log -notmatch "LDGF_C27_BOOT status=$expected "){throw "bootstrap mismatch $mode $($log -split '\n' | Where-Object {$_ -match 'C27_BOOT'})"}
  Write-Host "C27_BOOT mode=$mode status=$expected"
  $active=[int]($mode -notin @('off','incomplete','gated'))
@@ -65,15 +65,21 @@ foreach($mode in $jobs.Keys){
   if($log -notmatch "LDGF_C03_${field}_CONFIG schema=1 enabled=$colors "){throw "config mismatch $mode $field"}
  }
  $probe="$dir/$mode/probe.json"
- if($mode -notin @('auto','request','incomplete')){
+ if($mode -notin @('auto','afterDevice','afterSwap','request','incomplete')){
   if(Test-Path $probe){throw 'Layer active in control'}
  }else{
   $r=Get-Content $probe -Raw | ConvertFrom-Json
   if($r.calls.successful_acquires -ne 6 -or $r.calls.successful_present_calls -ne 6 -or $r.calls.destroy_swapchain -ne 2){throw "native fallback failed $mode"}
+  $late=$mode -in @('afterDevice','afterSwap')
+  $missing=[int]($mode -eq 'afterSwap')
+  $seen=[int]$r.calls.c27_swap_with_provider
+  $absent=[int]$r.calls.c27_swap_without_provider
+  if($seen -ne (2-$missing) -or $absent -ne $missing){throw "swap timing mismatch $mode $seen $absent"}
+  Write-Host "C27_TIMING mode=$mode swap_with=$seen swap_without=$absent"
   $devices=@($r.devices.PSObject.Properties.Value)
   if(!$devices.Count){throw 'no device'}
   foreach($dev in $devices){
-   if(!$dev.frame_input_provider_available -or !$dev.frame_generation_requested){throw 'no provider'}
+   if($null -eq $dev.frame_input_provider_available -or ([bool]$dev.frame_input_provider_available -eq $late) -or !$dev.frame_generation_requested){throw "device timing mismatch $mode"}
    if($dev.c27_candidate_queues -lt 4 -and ($dev.frame_generation_device_status -ne 'insufficient_candidate_queues' -or $dev.frame_generation_queues_available)){throw 'queue guard bypass'}
    Write-Host "C27_DEVICE mode=$mode queues=$($dev.c27_candidate_queues) status=$($dev.frame_generation_device_status)"
   }

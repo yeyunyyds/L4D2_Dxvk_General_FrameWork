@@ -38,4 +38,12 @@ guard = """
         }
     }
 """
+# A swapchain handle may be recycled. Count at each successful insertion,
+# while the Layer already holds StateMutex, instead of counting map keys.
+insert = 'State["swapchains"][Name(Id(*swapchain))] = std::move(metadata);'
+if code.count(insert) != 2:
+    raise SystemExit('C27 swapchain receipt sites changed')
+code = code.replace(insert, '''Count(metadata.at("frame_input_provider_available").get<bool>()
+                        ? "c27_swap_with_provider" : "c27_swap_without_provider");
+            ''' + insert)
 source.write_text(code.replace(marker, marker + guard), encoding='utf-8')
