@@ -372,6 +372,23 @@ public:
   mutations_.close();
   return true;
  }
+ // Inspect only while the sealed frame is still owned by this callback.
+ template<class Inspect> bool inspectSealed(IDirect3DDevice9* device,const Receipt& ref,
+                                           Inspect&& inspect)noexcept{
+  auto guard=tryShadowGate();
+  if(!guard.owns_lock()||device!=device_||!ref.presentUid)return false;
+  for(auto& f:entries_){
+   const auto& r=f.receipt;
+   if(f.stage!=Stage::AwaitPresent||!f.black||!f.white||f.thread!=GetCurrentThreadId()||
+      r.generation!=ref.generation||r.epoch!=ref.epoch||r.serial!=ref.serial||
+      r.stageUid!=ref.stageUid||r.candidateUid!=ref.candidateUid||
+      r.presentUid!=ref.presentUid||r.width!=ref.width||r.height!=ref.height||
+      r.format!=ref.format||r.originalPresentSucceeded)continue;
+   inspect(f.black,f.white);
+   return true;
+  }
+  return false;
+ }
  Receipt afterPresent(std::uint32_t generation,
                       std::uint32_t uid,bool succeeded)noexcept{
   for(auto& f:entries_){

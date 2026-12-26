@@ -308,8 +308,9 @@ public:
   if(bound)*bound=r;
   return true;
  }
+ template<class OnComplete>
  c27_event::State observeBeforeEvent(std::uint32_t slot,const c27_join::Key& expected,
-    const ldgf_asteria_v2::Ticket& live,bool open)noexcept{
+    const ldgf_asteria_v2::Ticket& live,bool open,OnComplete&& inspect)noexcept{
   if(slot>=Slots||slot!=pending_)return c27_event::State::Unobserved;
   auto& item=entries_[slot];
   const auto& r=item.receipt;
@@ -319,8 +320,10 @@ public:
     return c27_event::State::Unobserved;
   const c27_join::Key held{r.generation,r.epoch,r.stageUid,r.candidateUid,
       r.beforePresentUid,r.width,r.height,r.format,r.serial};
-  return c27_event::observe(item.beforeEventChecked,item.copyCompletion,held,expected,
+  const auto state=c27_event::observe(item.beforeEventChecked,item.copyCompletion,held,expected,
                             r.nativeTicket,live,open);
+  if(state==c27_event::State::Complete)inspect(item.snapshot,item.finalSnapshot);
+  return state;
  }
  Receipt afterPresent(std::uint32_t gen,std::uint32_t uid,
                       bool success)noexcept{

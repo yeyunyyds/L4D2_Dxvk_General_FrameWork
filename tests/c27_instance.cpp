@@ -10,6 +10,7 @@
 #include "../tools/host_extension/fsr_c01_ticket_observer.h"
 #include <cstring>
 #include "c27_local_session.h"
+#include "../tools/host_extension/c27_color_metadata.h"
 int wmain(int argc,wchar_t** argv){
  if(argc!=3)return 1;
  const bool request=wcscmp(argv[2],L"request")==0;
@@ -208,6 +209,7 @@ int wmain(int argc,wchar_t** argv){
    auto& packet=payload[k];
    if(request){
     for(auto& signal:packet.signals)OK(vkCreateSemaphore(dev,&sem,nullptr,&signal));
+    c27_metadata::Image meta[4]{};
     VkFormat formats4[]={VK_FORMAT_R32_SFLOAT,VK_FORMAT_R32G32_SFLOAT,VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R8G8B8A8_UNORM};
     VkMemoryRequirements req{};
     for(auto& signal:upstream[k])OK(vkCreateSemaphore(dev,&sem,nullptr,&signal));
@@ -240,6 +242,7 @@ int wmain(int argc,wchar_t** argv){
       auto& src=source[k][j-2];
       auto& mem=backing[k][j-2];
       OK(vkCreateImage(dev,&ic,nullptr,&src));
+      meta[j-2]={src,ic};meta[j]={packet.image[j],ic};
       vkGetImageMemoryRequirements(dev,src,&req);
       OK(allocate(req,0,&mem));
       OK(vkBindImageMemory(dev,src,mem,0));
@@ -266,6 +269,16 @@ int wmain(int argc,wchar_t** argv){
      b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
      vkCmdPipelineBarrier(record,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&b);
     }
+    using Meta=c27_metadata::Result;
+    auto classify=[&](unsigned n){return c27_metadata::inspect(meta,n,sc.imageExtent.width,sc.imageExtent.height);};
+    if(classify(2)!=Meta::Pair||classify(4)!=Meta::Quartet)return 76;
+    const auto saved=meta[3];
+    meta[3]=meta[0];if(classify(4)!=Meta::Duplicate)return 77;
+    meta[3]={};if(classify(4)!=Meta::Missing)return 78;
+    meta[3]=saved;meta[3].info.usage&=~VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if(classify(4)!=Meta::Unsupported)return 79;
+    meta[3]=saved;++meta[3].info.extent.width;
+    if(classify(4)!=Meta::Unsupported)return 80;
     OK(vkEndCommandBuffer(colors[k]));
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bi.size=64;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     OK(vkCreateBuffer(dev,&bi,nullptr,&packet.buffer));
@@ -409,7 +422,7 @@ int wmain(int argc,wchar_t** argv){
  if(request){
   if(local.checked!=6)return 55;
   if(immediate+pending!=6)return 72;
-  std::printf("C27_PRIVATE_COPY_PASS local_only=1 one_shot=6 failed_and_expired_controls=6 split_batches=12 upstream_waits=12 downstream_waits=12 copies=12 producer_overwrite=12 immediate=%u pending=%u host_wait_before_present=0\n",immediate,pending);
+  std::printf("C27_PRIVATE_COPY_PASS local_only=1 image_metadata_controls=6 one_shot=6 failed_and_expired_controls=6 split_batches=12 upstream_waits=12 downstream_waits=12 copies=12 producer_overwrite=12 immediate=%u pending=%u host_wait_before_present=0\n",immediate,pending);
   std::printf("C27_SESSION_V2_PASS synthetic_event_controls=24 frame_join_controls=6 color_bound=6 camera_derived=6 local_only=1 submit=6 arm=6 consumed=6 four_image_reads=6 released=6 sdk_dispatch=0 generated_present=0\n");
   std::printf("C27_LOCAL_SESSION_PASS isolated=1 manually_driven=1 native_layer_tickets=0 checked=6 wrong_chain_rejected=6 expired=6 refused_close_guard=1\n");
   observer.close();

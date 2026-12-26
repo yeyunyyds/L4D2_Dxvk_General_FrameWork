@@ -2701,14 +2701,27 @@ void WINAPI onEvent(const ldb_host::Event* e){
           const bool eventWindow=bound&&same&&c03TicketBound&&s->f7PreHud&&
               w.currentBeforePresentActive&&!w.originalPresentReturned&&
               early.expectedCurrentPresentUid==e->uid&&c27_join::matches(depthKey,colorKey);
-          const auto copyEvent=eventWindow?s->f7PreHud->observeBeforeEvent(
-              color.slot,colorKey,fresh,eventWindow):c27_event::State::Unobserved;
           const auto joinedInputs=bound&&c03TicketBound&&color.d3d9CopyIssued&&
             color.finalDisplayColorCopied&&color.nativeTicketExactlyRequeried?
             c27_join::assess(depthKey,colorKey,replay,ticket,color.nativeTicket,fresh,
               w.currentBeforePresentActive&&!w.originalPresentReturned&&
               !color.originalPresentSucceeded&&early.expectedCurrentPresentUid==e->uid,
               cameraResult==c27_camera::Result::Candidate):c27_join::Status::Missing;
+          auto metadata=c27_metadata::Result::Missing;
+          const auto inspectColors=[&](IDirect3DSurface9* pre,IDirect3DSurface9* composite)noexcept{
+           if(current.serial>8u&&current.serial%128u!=0u)return;
+           auto inspect=[&](IDirect3DSurface9* black,IDirect3DSurface9* white)noexcept{
+            metadata=ldgf_fsr_snapshot::Snapshot::inspectColors(e->device,pre,composite,
+                      black,white,current.width,current.height);
+           };
+#if defined(LDGF_HOST_C03_SHADOW_DRAW)
+           if((joinedInputs==c27_join::Status::Aligned||joinedInputs==c27_join::Status::NoCamera)&&
+              s->f7Shadow&&s->f7Shadow->inspectSealed(e->device,sealedReplay,inspect))return;
+#endif
+           inspect(nullptr,nullptr);
+          };
+          const auto copyEvent=eventWindow?s->f7PreHud->observeBeforeEvent(
+              color.slot,colorKey,fresh,eventWindow,inspectColors):c27_event::State::Unobserved;
           // SourceProof{world,tonemap,preHud,ui,motion,camera,lease}
           // defaults FALSE because no source provenance was certified.
           const auto gate=
@@ -2718,8 +2731,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
           if(unsafe)s->f7StreamDisabled=true; // regression guard
           if(current.serial<=8u||current.serial%128u==0u||unsafe||copyEvent==c27_event::State::QueryError)
            std::fprintf(logFile,
-            "LDGF_C03_NATIVE_V2_PREFLIGHT schema=5 serial=%llu input_join=%u pre_final_event=%u color_borrowed=0 camera_result=%u host_interval_ms=%.3f camera_certified=0 resources_bound=%u device=%u before_uid=%u registration=%llu same_acquire=%u gpu_signals=2 layer_ready_export=%u gate=%u world_ui_motion_certified=0 native_submit_attempted=0 generated_present=0 quarantine=%u\n",
-            static_cast<unsigned long long>(current.serial),unsigned(joinedInputs),unsigned(copyEvent),
+            "LDGF_C03_NATIVE_V2_PREFLIGHT schema=6 serial=%llu input_join=%u pre_final_event=%u color_metadata=%u color_borrowed=0 camera_result=%u host_interval_ms=%.3f camera_certified=0 resources_bound=%u device=%u before_uid=%u registration=%llu same_acquire=%u gpu_signals=2 layer_ready_export=%u gate=%u world_ui_motion_certified=0 native_submit_attempted=0 generated_present=0 quarantine=%u\n",
+            static_cast<unsigned long long>(current.serial),unsigned(joinedInputs),unsigned(copyEvent),unsigned(metadata),
             unsigned(cameraResult),double(resources.frameTimeMs),unsigned(bound),s->id,e->uid,static_cast<unsigned long long>(
               s->f7NativeV2Provider->registration()),
             unsigned(same),unsigned(proof.nativeReadyWaitsSupported),

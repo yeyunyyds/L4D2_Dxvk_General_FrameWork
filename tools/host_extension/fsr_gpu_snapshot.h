@@ -3,6 +3,7 @@
 // Explicitly opt-in, single-shot same-device GPU color+depth snapshot.
 // The output remains private GPU memory and is NOT an FSR3 input lease.
 #include "depth_gpu.h"
+#include "c27_color_metadata.h"
 #include "c16_mailbox.h"
 #include "c24_layout.h"
 #include "c25_regions.h"
@@ -357,6 +358,33 @@ class Snapshot {
   p={};
  }
 public:
+ // Stack-local DXVK metadata inspection only. Do not transition, flush,
+ // retain a borrowed handle outside this call, or authorize a GPU read.
+ static c27_metadata::Result inspectColors(IDirect3DDevice9* device,
+     IDirect3DSurface9* pre,IDirect3DSurface9* finalColor,
+     IDirect3DSurface9* black,IDirect3DSurface9* white,
+     uint32_t width,uint32_t height)noexcept{
+  using R=c27_metadata::Result;
+  if(!device)return R::Missing;
+  IDirect3DSurface9* surfaces[]={pre,finalColor,black,white};
+  Source sources[4]{};
+  c27_metadata::Image metadata[4]{};
+  const unsigned count=(black||white)?4:2;
+  try{
+   for(unsigned j=0;j<count;++j){
+    auto* surface=surfaces[j];
+    if(!surface)return R::Missing;
+    IDirect3DDevice9* owner=nullptr;
+    const HRESULT hr=surface->GetDevice(&owner);
+    const bool same=SUCCEEDED(hr)&&owner==device;
+    if(owner)owner->Release();
+    if(!same)return R::Missing;
+    get(sources[j],surface,false,width,height);
+    metadata[j]={sources[j].image,sources[j].info};
+   }
+   return c27_metadata::inspect(metadata,count,width,height);
+  }catch(...){return R::Missing;}
+ }
  void requestRegions() noexcept {regionProbe=true;}
  template<class Receipt> void reportRegions(c26::Frame& prev,FILE* log,unsigned deviceId,const Receipt& r,unsigned uid) noexcept {
   if(!regionProbe||regionReported||!log||!asyncReady()||!tinyDepthMemory||!uid||
