@@ -23,7 +23,9 @@ foreach($mode in @('off','incomplete','request','auto','missing','conflict','man
   if($mode -in @('incomplete','gated')){$cfg=$cfg | Where-Object {$_ -ne 'F7AsteriaObserveTicket=1'}}
   $cfg | Set-Content "$work/hostplugin.ini" -Encoding ascii
  }
- $info=[Diagnostics.ProcessStartInfo]::new("$dir/instance.exe")
+ # Do not let the test executable's directory supply the explicit control DLL.
+ Copy-Item "$dir/instance.exe" $work.FullName
+ $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $work.FullName 'instance.exe'))
  $info.UseShellExecute=$false
  $info.WorkingDirectory=$work.FullName
  $info.ArgumentList.Add($loader)

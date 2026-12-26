@@ -64,17 +64,24 @@ int wmain(int argc,wchar_t** argv){
   if(!len||len>=32768||!count||count>=32768)return 83;
   for(auto& c:full)if(c==L'/')c=L'\\';
   for(auto& c:path)if(c==L'/')c=L'\\';
-  if(_wcsicmp(path,full))return 84;
-  auto identify=[](const wchar_t* name,BY_HANDLE_FILE_INFORMATION& info){
+  // Resolve loader-provided relative segments and extended path prefixes by handle.
+  auto identify=[](const wchar_t* name,BY_HANDLE_FILE_INFORMATION& info,std::wstring& canonical){
    HANDLE file=CreateFileW(name,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|
        FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
    if(file==INVALID_HANDLE_VALUE)return false;
    const bool ok=GetFileInformationByHandle(file,&info)!=FALSE;
+   std::vector<wchar_t> resolved(32768);
+   const DWORD size=GetFinalPathNameByHandleW(file,resolved.data(),DWORD(resolved.size()),FILE_NAME_NORMALIZED);
    CloseHandle(file);
-   return ok;
+   if(!ok||!size||size>=resolved.size())return false;
+   canonical.assign(resolved.data(),size);
+   return true;
   };
   BY_HANDLE_FILE_INFORMATION actual{},wanted{};
-  if(!identify(path,actual)||!identify(full,wanted)||
+  std::wstring loadedName,wantedName;
+  if(!identify(path,actual,loadedName)||!identify(full,wanted,wantedName))return 84;
+  if(_wcsicmp(loadedName.c_str(),wantedName.c_str())||
+
      actual.dwVolumeSerialNumber!=wanted.dwVolumeSerialNumber||
      actual.nFileIndexHigh!=wanted.nFileIndexHigh||
      actual.nFileIndexLow!=wanted.nFileIndexLow)return 85;
