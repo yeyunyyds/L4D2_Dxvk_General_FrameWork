@@ -295,13 +295,17 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /platform:x64 /out:build/RC4Process.exe tests/c27_staging/RC4Process.cs
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /platform:x64 "/out:$env:GITHUB_WORKSPACE\build\RC4Process.exe" (Resolve-Path 'tests/c27_staging/RC4Process.cs').Path
           if($LASTEXITCODE){throw 'compile RC4 parent'}
           python tests/c27_staging/rc4.py --stage
           if($LASTEXITCODE){throw 'unverified RC4 inputs'}
           $bad=@()
           foreach($mode in 'enabled','disabled','missing'){
             & "./build/rc4/$mode/bin/.l4d2bridge/RC4Process.exe" $mode
-            if($LASTEXITCODE){$bad+=$mode}
+            if($LASTEXITCODE){
+              $bad+=$mode
+              Get-ChildItem "./build/rc4/$mode" -Filter '*.log' -Recurse -Force |
+                ForEach-Object { Write-Host "RC4_DIAG mode=$mode log=$($_.Name) bytes=$($_.Length)" }
+            }
           }
           if($bad.Count){throw "RC4 startup failed $bad"}
