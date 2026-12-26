@@ -7,6 +7,7 @@
 #include <vulkan/vulkan.h>
 #include <cstdio>
 #include <vector>
+#include <string>
 #include <AsteriaFrameInputApi.h>
 #include "../tools/host_extension/fsr_c01_ticket_observer.h"
 #include <cstring>
@@ -25,7 +26,8 @@ int wmain(int argc,wchar_t** argv){
   std::printf("C27_HOST_API_PASS v1=1 message=1 device_events=0\n");
   // Keep module loaded through process exit, as the extension owns its log.
  }
- const bool request=wcscmp(argv[2],L"request")==0;
+ const bool automatic=argc==4&&wcscmp(argv[2],L"auto")==0;
+ const bool request=automatic||wcscmp(argv[2],L"request")==0;
  const bool on=request||wcscmp(argv[2],L"on")==0;
  auto loaded=[](){return GetModuleHandleW(L"AsteriaFrameGenerationLayer64.dll");};
  auto loader=LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -41,7 +43,7 @@ int wmain(int argc,wchar_t** argv){
  const char* extensions[]={"VK_KHR_surface","VK_KHR_win32_surface"};
  ci.enabledExtensionCount=2;ci.ppEnabledExtensionNames=extensions;
  ci.pApplicationInfo=&app;
- if(on){ci.enabledLayerCount=1;ci.ppEnabledLayerNames=&name;}
+ if(on&&!automatic){ci.enabledLayerCount=1;ci.ppEnabledLayerNames=&name;}
  VkInstance instance{};
  auto result=create(&ci,nullptr,&instance);
  if(result!=VK_SUCCESS||!instance){std::printf("create failed %d\n",int(result));return 5;}
@@ -49,6 +51,15 @@ int wmain(int argc,wchar_t** argv){
  auto enumerate=(PFN_vkEnumeratePhysicalDevices)get(instance,"vkEnumeratePhysicalDevices");
  auto layer=loaded();
  if(!destroy||!enumerate||bool(layer)!=on)return 6;
+ if(automatic){
+  wchar_t path[32768]{};
+  const auto len=GetModuleFileNameW(layer,path,32768);
+  std::wstring expected(argv[3]);
+  expected.resize(expected.find_last_of(L"\\/")+1);
+  expected+=L"C27Layer\\AsteriaFrameGenerationLayer64.dll";
+  if(!len||len>=32768||_wcsicmp(path,expected.c_str()))return 83;
+  std::printf("C27_BOOT_AUTO_PASS explicit_layer_count=0 exact_module=1\n");
+ }
  if(on&&!GetProcAddress(layer,"AsteriaArmFrameInputReadyV1"))return 7;
  ldgf_c01::TicketObserver observer{};
  if(!on&&observer.connect())return 40;

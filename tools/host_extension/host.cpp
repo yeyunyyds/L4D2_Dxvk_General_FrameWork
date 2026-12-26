@@ -3,6 +3,7 @@
 #include "../../integration/host_extension/c18_launch.h"
 #include "c19_tile.h"
 #include "c23_startup.h"
+#include "c27_layer_bootstrap.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/frame_envelope.h"
 #include "../../integration/host_extension/view_correlator.h"
@@ -3900,6 +3901,9 @@ bool openLog(){
 #if !defined(LDGF_HOST_C03_DISPLAY_GPU)
  f7DisplayResidualPilot=false; // ordinary Host has no embedded SPIR-V
 #endif
+ const auto* bootStatus=c27_boot::prepare(module,requestedF7StreamConvertPilot(L"C27LayerAuto"),
+      f7NativeV2SessionPilot&&f7ColorTicketPilot&&f7ShadowPilot&&f7ShadowAlphaJoinPilot);
+ std::fprintf(logFile,"LDGF_C27_BOOT status=%s activation_proven=0 submit=0\n",bootStatus);
  std::fprintf(logFile,
   "LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=%u source_slots=3 output_slots=3 camera_motion_certified=0 world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
   unsigned(f7StreamConvertPilot));

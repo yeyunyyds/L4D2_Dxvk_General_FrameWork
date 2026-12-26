@@ -7,19 +7,27 @@ if(!$chrome){throw 'Missing software ICD'}
 $loader=(Resolve-Path (Join-Path $chrome.DirectoryName 'vulkan-1.dll')).Path
 Get-FileHash "$dir/*.dll","$dir/instance.exe","$PSScriptRoot/hostplugin.ini"
 $jobs=@{}
-foreach($mode in @('off','incomplete','request')){
+foreach($mode in @('off','incomplete','request','auto','missing','conflict','manifest','gated')){
+ $local=$mode -in @('auto','missing','conflict','manifest','gated')
  $work=New-Item -ItemType Directory -Path "$dir/$mode"
  Copy-Item "$dir/LDBHostExtension.dll" $work.FullName
  if($mode -ne 'off'){
   $cfg=Get-Content "$PSScriptRoot/hostplugin.ini"
-  if($mode -eq 'incomplete'){$cfg=$cfg | Where-Object {$_ -ne 'F7AsteriaObserveTicket=1'}}
+  if($local){
+   $cfg+='C27LayerAuto=1'
+   $layerDir=New-Item -ItemType Directory -Path "$work/C27Layer"
+   Copy-Item "$dir/c27.json" $layerDir.FullName
+   if($mode -ne 'missing'){Copy-Item "$dir/AsteriaFrameGenerationLayer64.dll" $layerDir.FullName}
+   if($mode -eq 'manifest'){Set-Content "$layerDir/c27.json" '{}' -Encoding ascii}
+  }
+  if($mode -in @('incomplete','gated')){$cfg=$cfg | Where-Object {$_ -ne 'F7AsteriaObserveTicket=1'}}
   $cfg | Set-Content "$work/hostplugin.ini" -Encoding ascii
  }
  $info=[Diagnostics.ProcessStartInfo]::new("$dir/instance.exe")
  $info.UseShellExecute=$false
  $info.WorkingDirectory=$work.FullName
  $info.ArgumentList.Add($loader)
- $info.ArgumentList.Add($(if($mode -eq 'off'){'off'}else{'request'}))
+ $info.ArgumentList.Add($(if($mode -eq 'auto'){'auto'}elseif($local -or $mode -eq 'off'){'off'}else{'request'}))
  $info.ArgumentList.Add("$work/LDBHostExtension.dll")
  $info.Environment['VK_LAYER_PATH']=$dir
  $info.Environment['VK_DRIVER_FILES']=$chrome.FullName
@@ -27,6 +35,12 @@ foreach($mode in @('off','incomplete','request')){
  $info.Environment['ASTERIA_FG_PROBE_OUTPUT']="$work/probe.json"
  $info.Environment['ASTERIA_FG_ENABLE']=if($mode -eq 'off'){'0'}else{'1'}
  $info.Environment['ASTERIA_FG_NATIVE_READY_WAITS']=if($mode -eq 'request'){'1'}else{'0'}
+ if($local){
+  foreach($key in @('VK_LAYER_PATH','VK_ADD_LAYER_PATH','VK_INSTANCE_LAYERS','ASTERIA_FG_ENABLE','ASTERIA_FG_NATIVE_READY_WAITS')){
+   [void]$info.Environment.Remove($key)
+  }
+  if($mode -eq 'conflict'){$info.Environment['ASTERIA_FG_ENABLE']='0'}
+ }
  $jobs[$mode]=[Diagnostics.Process]::Start($info)
 }
 foreach($mode in $jobs.Keys){
@@ -35,7 +49,10 @@ foreach($mode in $jobs.Keys){
  if($proc.ExitCode){throw "failed $mode exit=$($proc.ExitCode)"}
  $proc.Dispose()
  $log=Get-Content "$dir/$mode/LDGFHost.log" -Raw
- $active=[int]($mode -eq 'request')
+ $expected=switch($mode){'auto'{'requested'} 'missing'{'missing'} 'conflict'{'conflict'} 'manifest'{'manifest'} 'gated'{'incomplete'} default{'off'}}
+ if($log -notmatch "LDGF_C27_BOOT status=$expected "){throw "bootstrap mismatch $mode $($log -split '\n' | Where-Object {$_ -match 'C27_BOOT'})"}
+ Write-Host "C27_BOOT mode=$mode status=$expected"
+ $active=[int]($mode -notin @('off','incomplete','gated'))
  $colors=[int]($mode -ne 'off')
  foreach($field in @('HOST_EARLY_CLONE','NATIVE_V2_SINGLETON','GPU_ORDERED')){
   if($log -notmatch "LDGF_C03_${field}_CONFIG (schema=1 )?enabled=$active "){throw "config mismatch $mode $field"}
@@ -44,7 +61,7 @@ foreach($mode in $jobs.Keys){
   if($log -notmatch "LDGF_C03_${field}_CONFIG schema=1 enabled=$colors "){throw "config mismatch $mode $field"}
  }
  $probe="$dir/$mode/probe.json"
- if($mode -eq 'off'){
+ if($mode -notin @('auto','request','incomplete')){
   if(Test-Path $probe){throw 'Layer active in control'}
  }else{
   $r=Get-Content $probe -Raw | ConvertFrom-Json
