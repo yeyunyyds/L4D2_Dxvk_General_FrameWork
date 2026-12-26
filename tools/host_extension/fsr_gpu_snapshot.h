@@ -7,6 +7,7 @@
 #include "c16_mailbox.h"
 #include "c24_layout.h"
 #include "c25_regions.h"
+#include "c27_replay_check.h"
 
 #include "fsr_source_pin.h"
 #include "fsr_source_return_gate.h"
@@ -384,6 +385,14 @@ public:
    }
    return c27_metadata::inspect(metadata,count,width,height);
   }catch(...){return R::Missing;}
+ }
+ bool readReplayTiles(c27_replay::Tiles& tiles)noexcept{
+  if(!regionProbe||!tinyDepthMemory||!asyncReady()||!vkMapMemory||!vkUnmapMemory)return false;
+  void* data=nullptr;
+  if(vkMapMemory(device,tinyDepthMemory,0,c25::bytes,0,&data)!=VK_SUCCESS)return false;
+  if(data)std::memcpy(tiles.data,data,c25::bytes);
+  vkUnmapMemory(device,tinyDepthMemory);
+  return data!=nullptr;
  }
  void requestRegions() noexcept {regionProbe=true;}
  template<class Receipt> void reportRegions(c26::Frame& prev,FILE* log,unsigned deviceId,const Receipt& r,unsigned uid) noexcept {

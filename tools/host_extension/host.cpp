@@ -136,6 +136,7 @@ struct State {
   ldgf_c03_blackwhite_gpu::Source alphaSource{};
   std::uint32_t alphaSlot=UINT32_MAX;
   bool alphaSubmitted=false;
+  bool replayReported=false;
 #endif
   bool quarantined=false;
  };
@@ -240,6 +241,7 @@ struct State {
 std::array<State,8> states{};
 // Used by private shadow GPU ownership helpers declared below.
 bool f7ShadowAlphaJoinPilot=false;
+bool f7ReplayTiles=false;
 // C03 display source pixels are copied by D3D9 on the owning Host thread.
 // Two follow-up Vulkan phases run without blocking Present: first a
 // borrowed-color native copy into fenced private VkImages, then a compute
@@ -453,6 +455,7 @@ void c03StartShadowNative(State& s,IDirect3DDevice9* device,
  }
  frame->snapshot=owner;frame->receipt=receipt;
  try{
+  if(f7ReplayTiles&&c25::sample(receipt.serial))owner->requestRegions();
   owner->beginColorPairAsync(device,black,white,
                             receipt.width,receipt.height);
   if(receipt.serial<=8u||receipt.serial%128u==0u)
@@ -582,6 +585,7 @@ void c03AttachShadowScene(State& s,IDirect3DDevice9* d,
  item->sceneSnapshot=capture;
  item->sceneReceipt=scene;
  try{
+  if(f7ReplayTiles&&c25::sample(scene.serial))capture->requestRegions();
   capture->beginColorPairAsync(d,pre,final,scene.width,scene.height);
   if(scene.serial<=8u||scene.serial%128u==0u)
    std::fprintf(logFile,
@@ -631,6 +635,20 @@ void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
     // is a structural error: keep native source owners quarantined.
     item.quarantined=true;s.f7ShadowAlphaDisabled=true;
     continue;
+   }
+   if(f7ReplayTiles&&!item.replayReported&&c25::sample(source.serial)){
+    item.replayReported=true;
+    c27_replay::Tiles replay{},scene{};
+    const auto& r=item.sceneReceipt;
+    const bool observed=r.stageUid<r.candidateUid&&r.candidateUid<r.presentUid&&
+       r.presentUid==r.beforePresentUid&&item.snapshot->readReplayTiles(replay)&&
+       item.sceneSnapshot->readReplayTiles(scene);
+    const auto result=observed?c27_replay::check(replay,scene):c27_replay::Result{};
+    std::fprintf(logFile,
+      "LDGF_C27_REPLAY device=%u generation=%u epoch=%u serial=%llu stage=%u draw=%u present=%u observed=%u pixels=%u changed=%u explained=%u invalid=%u mismatch=%u peak=%u hud_certified=0 display=0\n",
+      s.id,r.generation,r.epoch,static_cast<unsigned long long>(r.serial),r.stageUid,
+      r.candidateUid,r.presentUid,unsigned(observed),observed?64u*c25::count:0u,
+      result.changed,result.explained,result.invalid,result.mismatch,result.peak);
    }
    if(!s.f7ShadowAlphaGpu)
     s.f7ShadowAlphaGpu=new(std::nothrow)
@@ -3896,6 +3914,7 @@ bool openLog(){
 #else
  f7ShadowAlphaJoinPilot=false;
 #endif
+ f7ReplayTiles=f7ShadowAlphaJoinPilot&&requestedF7StreamConvertPilot(L"C27ReplayTiles");
  f7DisplayResidualPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7DisplayResidual");
 #if !defined(LDGF_HOST_C03_DISPLAY_GPU)

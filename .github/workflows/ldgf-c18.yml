@@ -62,6 +62,14 @@ jobs:
           path: build/c03-integrated-x64/Release/LDBHostExtension.dll
           if-no-files-found: error
           retention-days: 1
+  replay-contract:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check four-image replay controls and reject stale or aliased input
+        run: |
+          g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/c27_replay_check.cpp -o /tmp/c27-replay
+          /tmp/c27-replay
   vulkan:
     strategy:
       fail-fast: false

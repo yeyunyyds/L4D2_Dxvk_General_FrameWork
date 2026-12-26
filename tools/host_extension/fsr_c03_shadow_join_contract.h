@@ -67,6 +67,7 @@ constexpr Decision assess(const Frame& blackWhite,
     shadows.firstImage==shadows.secondImage||
     shadows.firstImage==scene.firstImage||
     shadows.secondImage==scene.firstImage||
+    shadows.firstImage==scene.secondImage||shadows.secondImage==scene.secondImage||
     scene.firstImage==scene.secondImage)return Decision::AliasedImages;
  return Decision::PrivateUnverifiedThreeImagesOnly;
 }
