@@ -28,7 +28,7 @@ foreach($mode in @('off','incomplete','request','auto','missing','conflict','man
  $info.WorkingDirectory=$work.FullName
  $info.ArgumentList.Add($loader)
  $info.ArgumentList.Add($(if($mode -eq 'auto'){'auto'}elseif($local -or $mode -eq 'off'){'off'}else{'request'}))
- $info.ArgumentList.Add("$work/LDBHostExtension.dll")
+ $info.ArgumentList.Add((Join-Path $work.FullName 'LDBHostExtension.dll'))
  $info.Environment['VK_LAYER_PATH']=$dir
  $info.Environment['VK_DRIVER_FILES']=$chrome.FullName
  $info.Environment['VK_ICD_FILENAMES']=$chrome.FullName

@@ -57,7 +57,27 @@ int wmain(int argc,wchar_t** argv){
   std::wstring expected(argv[3]);
   expected.resize(expected.find_last_of(L"\\/")+1);
   expected+=L"C27Layer\\AsteriaFrameGenerationLayer64.dll";
-  if(!len||len>=32768||_wcsicmp(path,expected.c_str()))return 83;
+  // PowerShell paths can contain mixed separators. Compare canonical
+  // absolute names and the actual file identities, never just basenames.
+  wchar_t full[32768]{};
+  const auto count=GetFullPathNameW(expected.c_str(),32768,full,nullptr);
+  if(!len||len>=32768||!count||count>=32768)return 83;
+  for(auto& c:full)if(c==L'/')c=L'\\';
+  for(auto& c:path)if(c==L'/')c=L'\\';
+  if(_wcsicmp(path,full))return 84;
+  auto identify=[](const wchar_t* name,BY_HANDLE_FILE_INFORMATION& info){
+   HANDLE file=CreateFileW(name,FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|
+       FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+   if(file==INVALID_HANDLE_VALUE)return false;
+   const bool ok=GetFileInformationByHandle(file,&info)!=FALSE;
+   CloseHandle(file);
+   return ok;
+  };
+  BY_HANDLE_FILE_INFORMATION actual{},wanted{};
+  if(!identify(path,actual)||!identify(full,wanted)||
+     actual.dwVolumeSerialNumber!=wanted.dwVolumeSerialNumber||
+     actual.nFileIndexHigh!=wanted.nFileIndexHigh||
+     actual.nFileIndexLow!=wanted.nFileIndexLow)return 85;
   std::printf("C27_BOOT_AUTO_PASS explicit_layer_count=0 exact_module=1\n");
  }
  if(on&&!GetProcAddress(layer,"AsteriaArmFrameInputReadyV1"))return 7;
