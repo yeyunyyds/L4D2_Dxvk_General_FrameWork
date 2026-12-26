@@ -1,4 +1,4 @@
-name: C27 integration / private D24 and motion
+name: C27 integration / LDB v2.0.0 RC4 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
@@ -6,6 +6,24 @@ permissions:
   contents: read
   actions: read
 jobs:
+  rc4-base:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          github-token: ${{ github.token }}
+          run-id: 52011561595
+          name: LDB-v2.0.0-rc.4
+          path: inputs
+      - run: python3 tests/c27_staging/rc4.py --verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rc4-verified-base
+          path: inputs/l4d2-bridge-v2.0.0-rc.4.zip
+          retention-days: 1
+          if-no-files-found: error
   host:
     runs-on: windows-2022
     timeout-minutes: 30
@@ -257,3 +275,33 @@ jobs:
       - name: Verify paired x64 binaries and effective settings in isolated processes
         shell: pwsh
         run: ./tests/c27_staging/verify.ps1
+
+  rc4-host-process:
+    needs: [rc4-base, host, full-native-x64-link]
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rc4-verified-base
+          path: inputs
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c27-ci-*
+          path: build/join
+          merge-multiple: true
+      - name: Start matched RC4 Host64 with C27 plugin, disabled and missing controls
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /platform:x64 /out:build/RC4Process.exe tests/c27_staging/RC4Process.cs
+          if($LASTEXITCODE){throw 'compile RC4 parent'}
+          python tests/c27_staging/rc4.py --stage
+          if($LASTEXITCODE){throw 'unverified RC4 inputs'}
+          $bad=@()
+          foreach($mode in 'enabled','disabled','missing'){
+            & "./build/rc4/$mode/bin/.l4d2bridge/RC4Process.exe" $mode
+            if($LASTEXITCODE){$bad+=$mode}
+          }
+          if($bad.Count){throw "RC4 startup failed $bad"}

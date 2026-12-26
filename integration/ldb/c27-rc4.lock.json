@@ -1,0 +1,21 @@
+{
+  "repository": "yeyunyyds/L4D2_Dxvk_32to64_Bridge",
+  "branch": "release/v2.0.0-rc.4",
+  "commit": "2943632ddb5032821f620e03462a4efaad3d5818",
+  "version": "2.0.0-rc.4",
+  "dxvk": "v2.6.1",
+  "run": 52011561595,
+  "artifact": 17936638425,
+  "runs": {
+    "BRIDGE_RUN": "52011310290",
+    "DXVK_RUN": "52010885749"
+  },
+  "sha256": "eecdf2eabf4713f75ecd5473ee8c59444f779d9ca13bbd366e55f7455391a129",
+  "files": {
+    "bin/dxvk_d3d9.dll": "da6efb15c09dcfb19315ea23488a805f110c5a582f2eac36f11a5f5a43b8a2ae",
+    "bin/.l4d2bridge/L4D2Bridge32.exe": "9d6ae8b677b199e7df0566989882ec04e83262735f9cdc4739de9c917330ec03",
+    "bin/.l4d2bridge/L4D2Bridge64.exe": "b468a0197b08db26ec57766e1f21daa7ad09626ef46a12a3e953417c89f92d34",
+    "bin/.l4d2bridge/d3d9vk_x86.dll": "ca4023ddf0718c7b55da503e0735f2880d0aeff9c9feb3e3a87cb598f7d8edd3",
+    "bin/.l4d2bridge/d3d9vk_x64.dll": "bcfa7074bc71696b7df98a46cb799bc1f22bafea26157886985dea7137e85bb8"
+  }
+}
