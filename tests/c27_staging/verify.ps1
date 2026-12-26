@@ -27,6 +27,7 @@ foreach($mode in @('off','incomplete','request','auto','missing','conflict','man
  Copy-Item "$dir/instance.exe" $work.FullName
  $info=[Diagnostics.ProcessStartInfo]::new((Join-Path $work.FullName 'instance.exe'))
  $info.UseShellExecute=$false
+ $info.Environment['VK_LOADER_DEBUG']='error,warn'
  $info.WorkingDirectory=$work.FullName
  $info.ArgumentList.Add($loader)
  $info.ArgumentList.Add($(if($mode -eq 'auto'){'auto'}elseif($local -or $mode -eq 'off'){'off'}else{'request'}))
@@ -45,10 +46,11 @@ foreach($mode in @('off','incomplete','request','auto','missing','conflict','man
  }
  $jobs[$mode]=[Diagnostics.Process]::Start($info)
 }
+$errorsSeen=@()
 foreach($mode in $jobs.Keys){
  $proc=$jobs[$mode]
  if(!$proc.WaitForExit(90000)){$proc.Kill($true);throw "timeout $mode"}
- if($proc.ExitCode){throw "failed $mode exit=$($proc.ExitCode)"}
+ if($proc.ExitCode){$errorsSeen+="$mode exit=$($proc.ExitCode)";$proc.Dispose();continue}
  $proc.Dispose()
  $log=Get-Content "$dir/$mode/LDGFHost.log" -Raw
  $expected=switch($mode){'auto'{'requested'} 'missing'{'missing'} 'conflict'{'conflict'} 'manifest'{'manifest'} 'gated'{'incomplete'} default{'off'}}
@@ -78,3 +80,5 @@ foreach($mode in $jobs.Keys){
  }
  Write-Host "C27_PAIRED_PASS mode=$mode host_v2_config=$active color_config=$colors host_device_events=0 provider=harness sdk_dispatch=0 generated_present=0"
 }
+
+if($errorsSeen.Count){throw "failed $errorsSeen"}

@@ -37,7 +37,7 @@ inline const char* prepare(HMODULE module,bool requested,bool eligible)noexcept{
   const auto json=dir+L"\\c27.json";
   if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT)||
      !regular(json)||!regular(dir+L"\\AsteriaFrameGenerationLayer64.dll"))return "missing";
-  constexpr char expected[]=R"LDGF({"file_format_version":"1.0.0","layer":{"name":"VK_LAYER_Asteria_FrameGeneration","type":"GLOBAL","library_path":"./AsteriaFrameGenerationLayer64.dll","api_version":"1.3.0","implementation_version":"1","description":"C27 isolated"}})LDGF";
+  constexpr char expected[]=R"LDGF({"file_format_version":"1.0.0","layer":{"name":"VK_LAYER_Asteria_FrameGeneration","type":"GLOBAL","library_path":".\\AsteriaFrameGenerationLayer64.dll","api_version":"1.3.0","implementation_version":"1","description":"C27 isolated"}})LDGF";
   FILE* in=nullptr;
   if(_wfopen_s(&in,json.c_str(),L"rb")||!in)return "missing";
   char buf[sizeof(expected)]{};
