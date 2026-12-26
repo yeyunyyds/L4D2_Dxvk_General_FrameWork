@@ -18,5 +18,6 @@
     "bin/.l4d2bridge/d3d9vk_x86.dll": "ca4023ddf0718c7b55da503e0735f2880d0aeff9c9feb3e3a87cb598f7d8edd3",
     "bin/.l4d2bridge/d3d9vk_x64.dll": "bcfa7074bc71696b7df98a46cb799bc1f22bafea26157886985dea7137e85bb8"
   },
-  "build_id": "ldb-pscs-native-dev+d02d453b21e792d0"
+  "pscs_build_id": "ldb-pscs-native-dev+d02d453b21e792d0",
+  "bridge_version": "remix-main+9aa74f8d"
 }

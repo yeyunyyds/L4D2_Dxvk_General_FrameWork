@@ -55,6 +55,8 @@ class RC4Process {
             }
             string finalLog = ReadLog(file);
             Console.WriteLine("RC4_VERSION mode={0} rejected={1}",mode,finalLog.Contains("version numbers do not match"));
+            foreach (var line in finalLog.Split('\n'))
+                if (line.Contains("Project build: ")) Console.WriteLine("RC4_HOST_BUILD " + line.Substring(line.IndexOf("Project build: ")).Trim());
             bool guid = finalLog.IndexOf("Launched server with GUID " + id,StringComparison.OrdinalIgnoreCase)>=0;
             bool expected = mode=="enabled" ? active && mapped && !unavailable :
                 mode=="missing" ? unavailable && !active && !mapped : !unavailable && !active && !mapped;

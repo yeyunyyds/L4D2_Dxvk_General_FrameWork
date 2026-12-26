@@ -22,6 +22,9 @@ with zipfile.ZipFile(archive) as z:
         require(digest(z.read(file)) == sha, file)
     for file, sha in lock['files'].items():
         require(digest(z.read(file)) == sha, file)
+        if file.endswith('.exe') or file=='bin/dxvk_d3d9.dll':
+            blob=z.read(file)
+            require(any(lock['bridge_version'].encode(enc) in blob for enc in ('ascii','utf-16-le')), 'BRIDGE_VERSION mismatch '+file)
     for header in ('host_extension_api.h', 'host_extension_client_api.h'):
         require(z.read('plugins/host/' + header) == (Path('integration/host_extension') / header).read_bytes().replace(b'\r\n',b'\n'), header)
     prefix = 'bin/.l4d2bridge/'
@@ -40,8 +43,8 @@ with zipfile.ZipFile(archive) as z:
             path.parent.mkdir(parents=True,exist_ok=True)
             path.write_bytes(z.read(file))
         host = root/prefix
-        # The real client supplies the same PSCS build identity, not the release label.
-        (host/'rc4-build-id.txt').write_text(lock['build_id'],encoding='ascii')
+        # The real client supplies the Meson BRIDGE_VERSION, not the release label.
+        (host/'rc4-build-id.txt').write_text(lock['bridge_version'],encoding='ascii')
         (host/'bridge.conf').write_bytes(config if mode=='disabled' else
             config.replace(b'server.plugins = False',b'server.plugins = True'))
         shutil.copyfile('build/RC4Process.exe', host/'RC4Process.exe')
