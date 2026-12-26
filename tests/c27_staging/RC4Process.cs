@@ -21,7 +21,7 @@ class RC4Process {
         string mode = args[0], root = AppDomain.CurrentDomain.BaseDirectory;
         string id = Guid.NewGuid().ToString("D"), exe = Path.Combine(root, "L4D2Bridge64.exe");
         string file = Path.Combine(root, "L4D2BridgeLogs", id, "bridge-host-x64.log");
-        var start = new ProcessStartInfo(exe, id + " ldgf-c27-rc4") {
+        var start = new ProcessStartInfo(exe, id + " " + File.ReadAllText(Path.Combine(root,"rc4-build-id.txt")).Trim()) {
             WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true
         };
         using (var host = Process.Start(start)) {
@@ -54,6 +54,7 @@ class RC4Process {
                 }
             }
             string finalLog = ReadLog(file);
+            Console.WriteLine("RC4_VERSION mode={0} rejected={1}",mode,finalLog.Contains("version numbers do not match"));
             bool guid = finalLog.IndexOf("Launched server with GUID " + id,StringComparison.OrdinalIgnoreCase)>=0;
             bool expected = mode=="enabled" ? active && mapped && !unavailable :
                 mode=="missing" ? unavailable && !active && !mapped : !unavailable && !active && !mapped;

@@ -40,6 +40,8 @@ with zipfile.ZipFile(archive) as z:
             path.parent.mkdir(parents=True,exist_ok=True)
             path.write_bytes(z.read(file))
         host = root/prefix
+        # The real client supplies the same PSCS build identity, not the release label.
+        (host/'rc4-build-id.txt').write_text(lock['build_id'],encoding='ascii')
         (host/'bridge.conf').write_bytes(config if mode=='disabled' else
             config.replace(b'server.plugins = False',b'server.plugins = True'))
         shutil.copyfile('build/RC4Process.exe', host/'RC4Process.exe')
