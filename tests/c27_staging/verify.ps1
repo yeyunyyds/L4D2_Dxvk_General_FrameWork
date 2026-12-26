@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: MIT
+# Software WSI only. No Steam, SDK dispatch, game events or installation.
+$ErrorActionPreference='Stop'
+$dir=(Resolve-Path build/join).Path
+$chrome=Get-ChildItem "$env:ProgramFiles/Google/Chrome/Application/*/vk_swiftshader_icd.json" | Select-Object -First 1
+if(!$chrome){throw 'Missing software ICD'}
+$loader=(Resolve-Path (Join-Path $chrome.DirectoryName 'vulkan-1.dll')).Path
+Get-FileHash "$dir/*.dll","$dir/instance.exe","$PSScriptRoot/hostplugin.ini"
+$jobs=@{}
+foreach($mode in @('off','incomplete','request')){
+ $work=New-Item -ItemType Directory -Path "$dir/$mode"
+ Copy-Item "$dir/LDBHostExtension.dll" $work.FullName
+ if($mode -ne 'off'){
+  $cfg=Get-Content "$PSScriptRoot/hostplugin.ini"
+  if($mode -eq 'incomplete'){$cfg=$cfg | Where-Object {$_ -ne 'F7AsteriaObserveTicket=1'}}
+  $cfg | Set-Content "$work/hostplugin.ini" -Encoding ascii
+ }
+ $info=[Diagnostics.ProcessStartInfo]::new("$dir/instance.exe")
+ $info.UseShellExecute=$false
+ $info.WorkingDirectory=$work.FullName
+ $info.ArgumentList.Add($loader)
+ $info.ArgumentList.Add($(if($mode -eq 'off'){'off'}else{'request'}))
+ $info.ArgumentList.Add("$work/LDBHostExtension.dll")
+ $info.Environment['VK_LAYER_PATH']=$dir
+ $info.Environment['VK_DRIVER_FILES']=$chrome.FullName
+ $info.Environment['VK_ICD_FILENAMES']=$chrome.FullName
+ $info.Environment['ASTERIA_FG_PROBE_OUTPUT']="$work/probe.json"
+ $info.Environment['ASTERIA_FG_ENABLE']=if($mode -eq 'off'){'0'}else{'1'}
+ $info.Environment['ASTERIA_FG_NATIVE_READY_WAITS']=if($mode -eq 'request'){'1'}else{'0'}
+ $jobs[$mode]=[Diagnostics.Process]::Start($info)
+}
+foreach($mode in $jobs.Keys){
+ $proc=$jobs[$mode]
+ if(!$proc.WaitForExit(90000)){$proc.Kill($true);throw "timeout $mode"}
+ if($proc.ExitCode){throw "failed $mode exit=$($proc.ExitCode)"}
+ $proc.Dispose()
+ $log=Get-Content "$dir/$mode/LDGFHost.log" -Raw
+ $active=[int]($mode -eq 'request')
+ $colors=[int]($mode -ne 'off')
+ foreach($field in @('HOST_EARLY_CLONE','NATIVE_V2_SINGLETON','GPU_ORDERED')){
+  if($log -notmatch "LDGF_C03_${field}_CONFIG (schema=1 )?enabled=$active "){throw "config mismatch $mode $field"}
+ }
+ foreach($field in @('COLOR_TICKET','HOST_SHADOW_DRAW','SHADOW_ALPHA_JOIN')){
+  if($log -notmatch "LDGF_C03_${field}_CONFIG schema=1 enabled=$colors "){throw "config mismatch $mode $field"}
+ }
+ $probe="$dir/$mode/probe.json"
+ if($mode -eq 'off'){
+  if(Test-Path $probe){throw 'Layer active in control'}
+ }else{
+  $r=Get-Content $probe -Raw | ConvertFrom-Json
+  if($r.calls.successful_acquires -ne 6 -or $r.calls.successful_present_calls -ne 6 -or $r.calls.destroy_swapchain -ne 2){throw "native fallback failed $mode"}
+  $devices=@($r.devices.PSObject.Properties.Value)
+  if(!$devices.Count){throw 'no device'}
+  foreach($dev in $devices){
+   if(!$dev.frame_input_provider_available -or !$dev.frame_generation_requested){throw 'no provider'}
+   if($dev.c27_candidate_queues -lt 4 -and ($dev.frame_generation_device_status -ne 'insufficient_candidate_queues' -or $dev.frame_generation_queues_available)){throw 'queue guard bypass'}
+   Write-Host "C27_DEVICE mode=$mode queues=$($dev.c27_candidate_queues) status=$($dev.frame_generation_device_status)"
+  }
+ }
+ Write-Host "C27_PAIRED_PASS mode=$mode host_v2_config=$active color_config=$colors host_device_events=0 provider=harness sdk_dispatch=0 generated_present=0"
+}

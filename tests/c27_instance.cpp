@@ -3,6 +3,7 @@
 #define VK_NO_PROTOTYPES
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <windows.h>
+#include "../integration/host_extension/host_extension_api.h"
 #include <vulkan/vulkan.h>
 #include <cstdio>
 #include <vector>
@@ -12,7 +13,18 @@
 #include "c27_local_session.h"
 #include "../tools/host_extension/c27_color_metadata.h"
 int wmain(int argc,wchar_t** argv){
- if(argc!=3)return 1;
+ if(argc!=3&&argc!=4)return 1;
+ // Isolated CI only. Exercise the actual V1 entry point, not a game callback.
+ if(argc==4){
+  HMODULE host=LoadLibraryExW(argv[3],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if(!host){std::printf("C27_HOST_LOAD_ERROR %lu\n",GetLastError());return 81;}
+  auto apiFn=reinterpret_cast<ldb_host::Query>(GetProcAddress(host,"LDBHostExtensionGetApiV1"));
+  ldb_host::Api api{};
+  if(!apiFn||!GetProcAddress(host,"LDBHostExtensionOnMessageV1")||
+     apiFn(ldb_host::Version+1,&api)||!apiFn(ldb_host::Version,&api)||!api.onEvent)return 82;
+  std::printf("C27_HOST_API_PASS v1=1 message=1 device_events=0\n");
+  // Keep module loaded through process exit, as the extension owns its log.
+ }
  const bool request=wcscmp(argv[2],L"request")==0;
  const bool on=request||wcscmp(argv[2],L"on")==0;
  auto loaded=[](){return GetModuleHandleW(L"AsteriaFrameGenerationLayer64.dll");};

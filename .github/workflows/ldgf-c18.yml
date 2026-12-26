@@ -56,6 +56,12 @@ jobs:
           if($LASTEXITCODE -ne 0){throw 'Host link failed'}
           Get-FileHash build/c03-integrated-x64/Release/*.dll
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c27-ci-host
+          path: build/c03-integrated-x64/Release/LDBHostExtension.dll
+          if-no-files-found: error
+          retention-days: 1
   vulkan:
     strategy:
       fail-fast: false
@@ -217,3 +223,30 @@ jobs:
             if($device.c27_candidate_queues -lt 4 -and ($device.frame_generation_device_status -ne 'insufficient_candidate_queues' -or $device.frame_generation_queues_available)){throw 'queue guard bypass'}
             $device | Select-Object c27_candidate_queues,frame_generation_requested,frame_generation_queues_available,frame_input_provider_available,frame_generation_device_status | ConvertTo-Json
           }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c27-ci-layer
+          path: |
+            build/asteria-c03-x64/AsteriaFrameGenerationLayer64.dll
+            build/asteria-c03-x64/instance.exe
+            build/asteria-c03-x64/c27.json
+          if-no-files-found: error
+          retention-days: 1
+  same-build-integration:
+    needs: [host, full-native-x64-link]
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests/c27_staging
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c27-ci-*
+          path: build/join
+          merge-multiple: true
+      - name: Verify paired x64 binaries and effective settings in isolated processes
+        shell: pwsh
+        run: ./tests/c27_staging/verify.ps1
