@@ -1,0 +1,18 @@
+{
+  "repository": "yeyunyyds/L4D2_Dxvk_32to64_Bridge",
+  "commit": "86a97f77fa330d7ec2250379bad2069a4f42536b",
+  "version": "2.0.0",
+  "dxvk": "v2.6.1",
+  "run": 52027552099,
+  "sha256": "0823c0f6b6d4176b6f02644ed4afe8ce19ef00ced434c80fc30a18d822901f02",
+  "files": {
+    "bin/dxvk_d3d9.dll": "da6efb15c09dcfb19315ea23488a805f110c5a582f2eac36f11a5f5a43b8a2ae",
+    "bin/.l4d2bridge/L4D2Bridge32.exe": "9d6ae8b677b199e7df0566989882ec04e83262735f9cdc4739de9c917330ec03",
+    "bin/.l4d2bridge/L4D2Bridge64.exe": "b468a0197b08db26ec57766e1f21daa7ad09626ef46a12a3e953417c89f92d34",
+    "bin/.l4d2bridge/d3d9vk_x86.dll": "ca4023ddf0718c7b55da503e0735f2880d0aeff9c9feb3e3a87cb598f7d8edd3",
+    "bin/.l4d2bridge/d3d9vk_x64.dll": "bcfa7074bc71696b7df98a46cb799bc1f22bafea26157886985dea7137e85bb8"
+  },
+  "pscs_build_id": "ldb-pscs-native-dev+d02d453b21e792d0",
+  "bridge_version": "remix-main+9aa74f8d",
+  "sdk_sha256": "dc67db4b76c1740bded21c99960b556363e537a6d9819e7f0ae0327f161fcb3d"
+}

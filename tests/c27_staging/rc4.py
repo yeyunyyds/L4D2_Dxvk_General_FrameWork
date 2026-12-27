@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Isolated C27 CI staging. No game installation, no previous Bridge binaries."""
+"""Isolated C28 CI staging. No game installation, no previous Bridge binaries."""
 import hashlib, json, shutil, sys, zipfile
 from pathlib import Path
 
@@ -10,29 +10,26 @@ def require(ok, reason):
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
-lock = json.loads(Path('integration/ldb/c27-rc4.lock.json').read_text())
+lock = json.loads(Path('integration/ldb/c28-v200.lock.json').read_text())
 archive = Path('inputs') / ('l4d2-bridge-v' + lock['version'] + '.zip')
-require(digest(archive.read_bytes()) == lock['sha256'], 'RC4 archive mismatch')
-with zipfile.ZipFile(archive) as z:
-    info = json.loads(z.read('bridge-BUILD-INFO.json'))
-    for key in ('version', 'runs', 'dxvk'):
-        require(info[key] == lock[key], 'RC4 provenance ' + key)
-    require(info['source'] == lock['commit'], 'wrong source')
-    for file, sha in info['sha256'].items():
-        require(digest(z.read(file)) == sha, file)
+require(digest(archive.read_bytes()) == lock['sha256'], 'V200 archive mismatch')
+sdk=Path('inputs')/'ldb-host-sdk-v2.0.0.zip'
+require(digest(sdk.read_bytes())==lock['sdk_sha256'], 'SDK checksum')
+with zipfile.ZipFile(archive) as z, zipfile.ZipFile(sdk) as api:
+    require({n for n in z.namelist() if n.endswith(('.dll','.exe'))}==set(lock['files']), 'unexpected binary set')
     for file, sha in lock['files'].items():
         require(digest(z.read(file)) == sha, file)
         if file.endswith('.exe') or file=='bin/dxvk_d3d9.dll':
             blob=z.read(file)
             require(any(lock['bridge_version'].encode(enc) in blob for enc in ('ascii','utf-16-le')), 'BRIDGE_VERSION mismatch '+file)
     for header in ('host_extension_api.h', 'host_extension_client_api.h'):
-        require(z.read('plugins/host/' + header) == (Path('integration/host_extension') / header).read_bytes().replace(b'\r\n',b'\n'), header)
+        require(api.read('plugins/host/' + header) == (Path('integration/host_extension') / header).read_bytes().replace(b'\r\n',b'\n'), header)
     prefix = 'bin/.l4d2bridge/'
     config = z.read(prefix+'bridge.conf')
     for line in (b'server.plugins = False', b'client.testX86Server = False',
                  b'forceX64Server = True', b'client.m125Raw = False'):
-        require(config.splitlines().count(line)==1, 'RC4 config '+repr(line))
-    print('RC4_BASE_PASS', lock['commit'], 'paired_binaries=5 public_headers=2')
+        require(config.splitlines().count(line)==1, 'V200 config '+repr(line))
+    print('V200_BASE_PASS', lock['commit'], 'paired_binaries=5 public_headers=2')
     if sys.argv[1:] == ['--verify']:
         sys.exit(0)
     if sys.argv[1:]==['--ipc']:

@@ -1,4 +1,4 @@
-name: C27 integration / LDB v2.0.0 RC4 + Remote DXVK 2.6.1
+name: C28 integration / LDB v2.0.0 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
@@ -6,23 +6,41 @@ permissions:
   contents: read
   actions: read
 jobs:
-  rc4-base:
+  v200-base:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
-          github-token: ${{ github.token }}
-          run-id: 52011561595
-          name: LDB-v2.0.0-rc.4
-          path: inputs
+      - name: Download pinned official v2.0.0 player and SDK
+        run: |
+          mkdir inputs
+          for asset in l4d2-bridge-v2.0.0.zip ldb-host-sdk-v2.0.0.zip; do
+            curl --fail --silent --show-error --location --retry 2 "https://github.com/yeyunyyds/L4D2_Dxvk_32to64_Bridge/releases/download/v2.0.0/$asset" -o "inputs/$asset"
+          done
       - run: python3 tests/c27_staging/rc4.py --verify
       - uses: actions/upload-artifact@v4
         with:
-          name: rc4-verified-base
-          path: inputs/l4d2-bridge-v2.0.0-rc.4.zip
+          name: v200-verified-base
+          path: inputs/*.zip
           retention-days: 1
+          if-no-files-found: error
+  f7-production:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          cmake -S tools/f7_stage -B build/f7 -A Win32
+          if($LASTEXITCODE){throw 'F7 configure'}
+          cmake --build build/f7 --config Release --parallel --target LDGFF7Stage C18ReceiptWakeTest C20DrawTest C21IdentityTest
+          if($LASTEXITCODE){throw 'F7 build'}
+          foreach($test in 'C18ReceiptWakeTest','C20DrawTest','C21IdentityTest'){
+            & "./build/f7/Release/$test.exe"
+            if($LASTEXITCODE){throw "F7 control $test"}
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c28-f7
+          path: build/f7/Release/LDGFF7Stage.dll
           if-no-files-found: error
   host:
     runs-on: windows-2022
@@ -276,29 +294,29 @@ jobs:
         shell: pwsh
         run: ./tests/c27_staging/verify.ps1
 
-  rc4-host-process:
-    needs: [rc4-base, host, full-native-x64-link]
+  v200-host-process:
+    needs: [v200-base, host, full-native-x64-link]
     runs-on: windows-2022
     timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: rc4-verified-base
+          name: v200-verified-base
           path: inputs
       - uses: actions/download-artifact@v4
         with:
           pattern: c27-ci-*
           path: build/join
           merge-multiple: true
-      - name: Start matched RC4 Host64 with C27 plugin, disabled and missing controls
+      - name: Start matched v2.0.0 Host64 with C27 plugin, disabled and missing controls
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
           & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /platform:x64 "/out:$env:GITHUB_WORKSPACE\build\RC4Process.exe" (Resolve-Path 'tests/c27_staging/RC4Process.cs').Path
-          if($LASTEXITCODE){throw 'compile RC4 parent'}
+          if($LASTEXITCODE){throw 'compile v2.0.0 parent'}
           python tests/c27_staging/rc4.py --stage
-          if($LASTEXITCODE){throw 'unverified RC4 inputs'}
+          if($LASTEXITCODE){throw 'unverified v2.0.0 inputs'}
           $bad=@()
           foreach($mode in 'enabled','disabled','missing'){
             & "./build/rc4/$mode/bin/.l4d2bridge/RC4Process.exe" $mode
@@ -310,15 +328,15 @@ jobs:
           }
           if($bad.Count){throw "RC4 startup failed $bad"}
 
-  rc4-f7-ipc:
-    needs: [rc4-base, host]
+  v200-f7-ipc:
+    needs: [v200-base, host]
     runs-on: windows-2022
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: rc4-verified-base
+          name: v200-verified-base
           path: inputs
       - uses: actions/download-artifact@v4
         with:
@@ -327,7 +345,7 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x86
-      - name: Verify x86 RC4 stream to the real x64 Host with value-only F7 packets
+      - name: Verify x86 v2.0.0 stream to the real x64 Host with value-only F7 packets
         shell: pwsh
         run: |
           cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX tests/c27_staging/rc4_ipc.cpp user32.lib /Fe:build/ipc.exe
@@ -335,3 +353,24 @@ jobs:
           python tests/c27_staging/rc4.py --ipc
           if($LASTEXITCODE){throw 'staging failed'}
           ./tests/c27_staging/ipc.ps1
+
+  c28-integration-bin:
+    needs: [v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c27-ci-*
+          path: build/join
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: c28-f7
+          path: build/join
+      - run: python3 tests/c27_staging/c28_pack.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C28-integration-bin
+          path: LDGF-C28-integration-bin.zip
+          if-no-files-found: error
