@@ -4,10 +4,13 @@
 #include <cstdio>
 int main(){
  using namespace ldgf_host_pose;
- Frame a{},b{}; a.frame=1;
+ Frame a{},b{};
  Pose p{};p.h.version=ldgf_bridge::VerifiedPoseVersion;p.h.identity=1;p.h.view=1;p.h.bones=1;
  p.matrices[11]=.5f;
- assert(addAssociated(a,p,true));p.h.view=2;p.matrices[3]=.25f;
+ assert(addAssociated(a,p,true));
+ // A new view clears history. Stamp only after the successful source Present.
+ assert(a.frame==0);a.frame=1;
+ p.h.view=2;p.matrices[3]=.25f;
  assert(addAssociated(b,p,true));
  ldgf_bridge::Camera old{};old.view=old.call=1;old.width=128;old.height=96;
  old.clip[0]=old.clip[5]=old.clip[10]=old.clip[15]=1;
