@@ -15,7 +15,10 @@ int main(){
  ldgf_bridge::Camera old{};old.view=old.call=1;old.width=128;old.height=96;
  old.clip[0]=old.clip[5]=old.clip[10]=old.clip[15]=1;
  auto now=old;now.view=2;
- Tracks t{};pairs(b,a,2,&now,&old,&t);
+ Sparse packet{};Tracks t{};t.sparse=&packet;pairs(b,a,2,&now,&old,&t);
+ assert(packet.count==1&&packet.points[0].x==80&&packet.points[0].y==48&&packet.points[0].z==.5f&&packet.points[0].dx==-16);
+ packet.count=512;pairs(b,a,2,&now,&old,&t);assert(packet.count==512&&packet.dropped==1);
+ t={};pairs(b,a,2,&now,&old,&t);
  assert(t.projected==1&&t.moving==1&&t.peakPixels==16);
  assert(t.residuals==1&&t.modelDx==-16&&t.modelDy==0);
  now.clip[3]=.125f;t={};pairs(b,a,2,&now,&old,&t);

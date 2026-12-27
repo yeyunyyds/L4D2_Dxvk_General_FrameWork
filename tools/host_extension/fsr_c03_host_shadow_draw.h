@@ -23,6 +23,7 @@
 #include <array>
 #include <cstdint>
 #include <utility>
+#include <atomic>
 namespace ldgf_c03_host_shadow {
 inline constexpr std::uint32_t Slots=3,MaxTailDraws=512;
 enum class Stage:std::uint8_t {
@@ -363,6 +364,7 @@ public:
   if(!querySafe()||
      newQuery.issued!=previousQuery.issued||
      newQuery.created!=previousQuery.created){
+   mutations_.drawResult(6);
    reject(f);return gameResult;
   }
   mutations_.drawResult(0);
@@ -473,7 +475,25 @@ using DrawIndexedUp=HRESULT(STDMETHODCALLTYPE*)(
 // One TLS guard for ALL four typed Draw trampolines. Different Draw
 // signatures must never re-enter each other's offscreen replay.
 inline thread_local bool g_shadowReentrant=false;
+struct DrawCounts {
+ std::uint64_t total=0,indexed=0,nested=0,mismatch=0,busy=0,active=0;
+};
 struct Hook {
+ std::atomic<bool> trace{false};
+ std::atomic<std::uint64_t> total{0},indexedCalls{0},nested{0},mismatch{0},busy{0},active{0};
+ DrawCounts counts()const noexcept{
+  return {total.load(),indexedCalls.load(),nested.load(),mismatch.load(),busy.load(),active.load()};
+ }
+ unsigned targetMask(IDirect3DDevice9* d)const noexcept{
+  if(!installed||d!=device||!d)return 0;
+  void** vt=nullptr;SIZE_T n=0;
+  if(!ReadProcessMemory(GetCurrentProcess(),d,&vt,sizeof(vt),&n)||n!=sizeof(vt)||!vt)return 0;
+  void* methods[4]{};
+  if(!ReadProcessMemory(GetCurrentProcess(),vt+81,methods,sizeof(methods),&n)||n!=sizeof(methods))return 0;
+  unsigned mask=0;
+  for(unsigned i=0;i<4;++i)if(methods[i]==target[i])mask|=1u<<i;
+  return mask;
+ }
  IDirect3DDevice9* device=nullptr;
  Capture* capture=nullptr;
  void* target[4]{};
@@ -492,11 +512,19 @@ struct Hook {
                  const std::uint64_t* args,std::size_t n,
                  F&& original)noexcept{
   // Reentrant D3D9 callback from the side pass can never shadow itself.
+  const bool watch=trace.load(std::memory_order_relaxed);
+  if(watch){
+   total.fetch_add(1,std::memory_order_relaxed);
+   if(kind==2)indexedCalls.fetch_add(1,std::memory_order_relaxed);
+   if(g_shadowReentrant)nested.fetch_add(1,std::memory_order_relaxed);
+   else if(!installed||device!=d||!capture)mismatch.fetch_add(1,std::memory_order_relaxed);
+  }
   if(g_shadowReentrant||!installed||device!=d||!capture)return original();
   // Try to reserve the WHOLE native Draw triple, not a detached
   // "safeForShadow()" snapshot which another thread could invalidate.
   auto gate=capture->tryShadowGate();
   if(!gate.owns_lock()){
+   if(watch)busy.fetch_add(1,std::memory_order_relaxed);
    // Extra black/white Draws are skipped immediately. Ordinary game
    // Draw still uses the SAME original ordering gate: no foreign game
    // Draw may interleave with another ongoing shadow replay.
@@ -505,6 +533,7 @@ struct Hook {
       ldgf_c03_shadow_mutation::Reason::UnsupportedDraw);
    return capture->disabled()?D3DERR_DEVICELOST:original();
   }
+  if(watch&&capture->armed())active.fetch_add(1,std::memory_order_relaxed);
   g_shadowReentrant=true;
   const auto result=capture->perform(d,kind,signature(args,n),
                                     std::forward<F>(original));

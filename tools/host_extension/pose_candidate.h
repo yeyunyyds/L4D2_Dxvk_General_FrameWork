@@ -42,11 +42,20 @@ inline bool same(const Pose& a,const Pose& b){
         !std::memcmp(a.h.modelName,b.h.modelName,64);
 }
 // Sparse bone origins only. No assumption of mesh coverage or visibility.
-struct Tracks { unsigned projected=0,moving=0; float peakPixels=0; unsigned residuals=0; float modelDx=0,modelDy=0,peakModel=0; };
-inline bool project(const ldgf_bridge::Camera& c,const float* m,float& x,float& y){
+struct alignas(16) Joint {
+ float x,y,z,pad,dx,dy,fullX,fullY;
+};
+static_assert(sizeof(Joint)==32);
+struct Sparse {
+ std::array<Joint,512> points{};
+ unsigned count=0,dropped=0;
+};
+struct Tracks { Sparse* sparse=nullptr; unsigned projected=0,moving=0; float peakPixels=0; unsigned residuals=0; float modelDx=0,modelDy=0,peakModel=0; };
+inline bool project(const ldgf_bridge::Camera& c,const float* m,float& x,float& y,float* ndc=nullptr){
  const auto row=[&](int i){return c.clip[i]*m[3]+c.clip[i+1]*m[7]+c.clip[i+2]*m[11]+c.clip[i+3];};
  const float w=row(12),z=row(8);
  if(!(w>1e-6f&&std::isfinite(w)&&z>=0&&z<=w))return false;
+ if(ndc)*ndc=z/w;
  x=(1.f+row(0)/w)*.5f*c.width;y=(1.f-row(4)/w)*.5f*c.height;
  return x>=0&&x<c.width&&y>=0&&y<c.height;
 }
@@ -61,8 +70,8 @@ inline Summary pairs(const Frame& current,const Frame& previous,uint32_t frame,
   if(tracks&&now&&old&&now->view==current.view&&old->view==previous.view&&
      now->call&&old->call&&now->kind==old->kind&&now->width==old->width&&now->height==old->height){
    for(unsigned bone=0;bone<a.p.h.bones;++bone){
-    float x,y,u,v;
-    if(!project(*now,a.p.matrices+12*bone,x,y)||!project(*old,b.p.matrices+12*bone,u,v))continue;
+    float x,y,u,v,z;
+    if(!project(*now,a.p.matrices+12*bone,x,y,&z)||!project(*old,b.p.matrices+12*bone,u,v))continue;
     ++tracks->projected;
     // Previous minus current in pixels. Project the current joint through
     // the previous camera to isolate model movement at a fixed camera.
@@ -70,6 +79,11 @@ inline Summary pairs(const Frame& current,const Frame& previous,uint32_t frame,
     if(project(*old,a.p.matrices+12*bone,px,py)){
      ++tracks->residuals;
      const float dx=u-px,dy=v-py,mag=std::hypot(dx,dy);
+     if(auto* packet=tracks->sparse){
+      if(packet->count<packet->points.size())
+       packet->points[packet->count++]={x,y,z,0.f,dx,dy,u-x,v-y};
+      else ++packet->dropped;
+     }
      if(mag>tracks->peakModel){
       tracks->peakModel=mag;tracks->modelDx=dx;tracks->modelDy=dy;
      }

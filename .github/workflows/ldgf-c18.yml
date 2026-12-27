@@ -1,4 +1,4 @@
-name: C39 depth clear + model motion + split reads / LDB v2.0.0 + Remote DXVK 2.6.1
+name: C40 draw trace + sparse motion + late release / LDB v2.0.0 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
@@ -56,6 +56,10 @@ jobs:
           export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name '*lvp*' -print -quit)"
           test -n "$VK_DRIVER_FILES"
           timeout 60 /tmp/c33 /tmp/replay.spv
+          glslangValidator -V shaders/c40_sparse.comp -o /tmp/sparse.spv
+          spirv-val /tmp/sparse.spv
+          g++ -std=c++17 -O2 -Itools tests/c40_sparse.cpp -lvulkan -o /tmp/c40
+          timeout 30 /tmp/c40 /tmp/sparse.spv
           python3 - <<'PY'
           import struct,pathlib
           data=pathlib.Path('/tmp/replay.spv').read_bytes()
@@ -205,7 +209,8 @@ jobs:
           g++ -DLDGF_C27_D24 -std=c++17 -O2 -Itools tools/fsr_f7_stream_converter_vulkan_smoke.cpp -lvulkan -o build/d24
           timeout 90s build/d24 build/asteria-lease/f7-camera.spv | tee build/d24.log
           grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/d24.log
-          timeout 90s build/d24 build/host-deps/host-fsr-inputs.spv | tee build/pinned.log
+          timeout 90s build/d24 build/host-deps/host-fsr-inputs.spv --late-release | tee build/pinned.log
+          grep -q C40_LATE_RELEASE_PASS build/pinned.log
           grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/pinned.log
           fi
   full-native-x64-link:
@@ -413,7 +418,7 @@ jobs:
           if($LASTEXITCODE){throw 'staging failed'}
           ./tests/c27_staging/ipc.ps1
 
-  c39-field-bin:
+  c40-field-bin:
     needs: [c33-replay, c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
@@ -436,6 +441,6 @@ jobs:
       - run: python3 tests/c27_staging/c36_pack.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C39-field-bin
-          path: LDGF-C39-field-bin.zip
+          name: LDGF-C40-field-bin
+          path: LDGF-C40-field-bin.zip
           if-no-files-found: error

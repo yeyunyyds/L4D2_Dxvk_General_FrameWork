@@ -1,0 +1,24 @@
+#version 450
+// Sparse diagnostic only. No interpolation across joints or depth edges.
+layout(local_size_x=8,local_size_y=8) in;
+struct Joint { vec4 position; vec4 motion; };
+layout(std430,binding=0) readonly buffer InputData {Joint points[];};
+layout(std430,binding=1) readonly buffer Depth {float z[];};
+layout(std430,binding=2) writeonly buffer OutputData {vec4 field[];};
+layout(push_constant) uniform Parameters {uint width,height,count,dropped;} params;
+void main(){
+ uvec2 p=gl_GlobalInvocationID.xy;
+ if(p.x>=params.width||p.y>=params.height)return;
+ uint index=p.y*params.width+p.x;
+ field[index]=vec4(0);
+ if(params.dropped!=0||params.count>512||!(z[index]>=0&&z[index]<=1))return;
+ vec4 result=vec4(0);
+ for(uint i=0;i<params.count;++i){
+  Joint j=points[i];
+  if(any(notEqual(floor(j.position.xy),vec2(p))))continue;
+  if(!(j.position.z>=0&&j.position.z<=1&&abs(j.position.z-z[index])<=0.0001))continue;
+  if(any(isnan(j.motion))||any(isinf(j.motion))||result.w!=0)return;
+  result=vec4(j.motion.xy,j.position.z,1);
+ }
+ field[index]=result;
+}

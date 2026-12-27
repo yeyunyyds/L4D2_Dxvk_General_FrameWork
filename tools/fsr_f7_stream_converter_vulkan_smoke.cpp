@@ -133,6 +133,7 @@ int32_t LDGF_TEST_LAYER_CALL mockArm(const ldgf_asteria_v2::ReadyWaits* r){
 int main(int argc,char** argv){
  try{
   if(argc<2)throw std::runtime_error("supply camera SPIR-V shader file");
+  const bool lateRelease=argc==3&&std::strcmp(argv[2],"--late-release")==0;
   W=128;H=96;Driver d(true,true,-1,false,true);
   std::array<Depth,7> sources{};
   d.begin();
@@ -562,6 +563,7 @@ int main(int argc,char** argv){
       throw std::runtime_error("unscoped or duplicate last-use fence");
      if(clone->releasedByPresenter(earlyReceipt))
       throw std::runtime_error("unreleased native callback retired clone");
+     if(!lateRelease){
      ldgf_asteria_v2::CallbackLease::release(&earlyReceipt);
      if(mockProvider.outstandingLeases()!=0u||
         mockProvider.pendingNativeGpuReaders()!=1u||
@@ -571,6 +573,7 @@ int main(int argc,char** argv){
      // UNSIGNALED. No CPU event alone authorizes image destruction.
      if(clone->releasedByPresenter(earlyReceipt)||clone->retire())
       throw std::runtime_error("callback alone freed GPU-pending clone");
+     }
      d.begin();
      const auto readImage=[&](VkCommandBuffer cmd,VkImage image,VkBuffer dst){
      barrier(cmd,image,
@@ -626,6 +629,13 @@ int main(int argc,char** argv){
      read.pCommandBuffers=&second;read.signalSemaphoreCount=0;read.pSignalSemaphores=nullptr;
      vkcheck(vkQueueSubmit(d.reader,1,&read,lastReadFence),"motion read and join");
      vkcheck(vkWaitForFences(d.device,1,&lastReadFence,VK_TRUE,5000000000ull),"join fence");
+     if(lateRelease){
+      if(clone->releasedByPresenter(earlyReceipt)||clone->retire()||
+         mockProvider.outstandingLeases()!=1u||mockProvider.unregisterWhenSafe())
+       throw std::runtime_error("final GPU fence bypassed pending callback");
+      ldgf_asteria_v2::CallbackLease::release(&earlyReceipt);
+      std::cout<<"C40_LATE_RELEASE_PASS final_fence_first=1 mock_layer=1\n";
+     }
      vkDestroyFence(d.device,depthFence,nullptr);
      vkDestroySemaphore(d.device,depthDone,nullptr);
      vkDestroyCommandPool(d.device,pool,nullptr);
