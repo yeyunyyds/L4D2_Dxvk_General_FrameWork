@@ -2,6 +2,7 @@ name: C31 integration / LDB v2.0.0 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
+    paths-ignore: ['tests/c27_staging/c32*', '.github/workflows/ldgf-c32.yml']
 permissions:
   contents: read
   actions: read

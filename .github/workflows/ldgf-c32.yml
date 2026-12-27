@@ -1,0 +1,45 @@
+name: C32 focused x86 pose to pinned C31 Host
+on:
+  push:
+    branches: [research/ldgf-c27-integrate]
+    paths: ['tests/c27_staging/c32*', '.github/workflows/ldgf-c32.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  producers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git grep -lE 'VerifiedPoseType|StudioDrawType|FrameEnvelopeType' -- tools integration | sort
+          git ls-files | grep -Ei '(studio|pose|semantic.*plugin|plugin.*semantic)' | head -90
+  c32-transport:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52042592345
+          name: v200-verified-base
+          path: inputs
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52042592345
+          name: c27-ci-host
+          path: build/join
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Check pose ordering and camera pairing on the C31 Host
+        shell: pwsh
+        run: |
+          cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX tests/c27_staging/c32_ipc.cpp user32.lib /Fe:build/ipc.exe
+          if($LASTEXITCODE){throw 'x86 producer build failed'}
+          python tests/c27_staging/rc4.py --ipc
+          if($LASTEXITCODE){throw 'staging failed'}
+          ./tests/c27_staging/c32.ps1
+
