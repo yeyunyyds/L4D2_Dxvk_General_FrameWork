@@ -695,9 +695,9 @@ void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
       !out.gameDrawsVerified&&!out.nativeLayerSubmitted&&
       !out.generatedPresent&&out.validMask&&out.premultipliedUi&&
       out.composite;
-  if(checked&&item.alphaSource.fourInputs()&&
+  if(checked&&out.uiFormat==VK_FORMAT_R8G8B8A8_UNORM&&item.alphaSource.fourInputs()&&
      (out.serial<=8u||out.serial%128u==0u))
-   std::fprintf(logFile,"LDGF_C33_REPLAY generation=%u epoch=%u serial=%llu width=%u height=%u four_images=1 compute_fenced=1 pixel_readback=0 hud_certified=0 native_submit=0\n",
+   std::fprintf(logFile,"LDGF_C33_REPLAY generation=%u epoch=%u serial=%llu width=%u height=%u four_images=1 rgba8_preview=1 compute_fenced=1 pixel_readback=0 hud_certified=0 native_submit=0\n",
     out.generation,out.epoch,static_cast<unsigned long long>(out.serial),out.width,out.height);
   const bool retired=checked&&
       s.f7ShadowAlphaGpu->retire(item.alphaSlot,item.alphaSource);

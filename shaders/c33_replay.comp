@@ -6,7 +6,7 @@ layout(binding=0) uniform sampler2D blackSrc;
 layout(binding=1) uniform sampler2D whiteSrc;
 layout(binding=2) uniform sampler2D preSrc;
 layout(binding=6) uniform sampler2D finalSrc;
-layout(binding=3,rgba16f) writeonly uniform image2D overlay;
+layout(binding=3,rgba8) writeonly uniform image2D overlay;
 layout(binding=4,rgba8) writeonly uniform image2D composite;
 layout(binding=5,r8) writeonly uniform image2D agreement;
 layout(push_constant) uniform P {float spread;float tolerance;uint verified;uint four;} p;

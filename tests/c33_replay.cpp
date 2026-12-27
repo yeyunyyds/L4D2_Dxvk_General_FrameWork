@@ -7,7 +7,7 @@ static void check(Driver& d,VkFormat fmt,const std::vector<uint32_t>& words){
  constexpr auto usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
  Image black(d,fmt,usage),white(d,fmt,usage),pre(d,fmt,usage),final(d,fmt,usage);
  const auto n=W*H;
- Buffer b(d,4*n),w(d,4*n),p(d,4*n),f(d,4*n),ui(d,8*n),composite(d,4*n),mask(d,n);
+ Buffer b(d,4*n),w(d,4*n),p(d,4*n),f(d,4*n),ui(d,4*n),composite(d,4*n),mask(d,n);
  auto data=[](Buffer& v){return static_cast<unsigned char*>(v.mapped);};
  for(unsigned i=0;i<n;++i){
   const unsigned k=i%6;
@@ -45,7 +45,7 @@ static void check(Driver& d,VkFormat fmt,const std::vector<uint32_t>& words){
  bad=s;bad.finalFenced=false;assert(!bad.privateResearchValid());
  bad=s;bad.finalLayout=VK_IMAGE_LAYOUT_GENERAL;assert(!bad.privateResearchValid());
  VkPhysicalDeviceMemoryProperties mem{};vkGetPhysicalDeviceMemoryProperties(d.physical,&mem);
- bw::Converter conv;conv.init(s,bw::Ops::load(d.device,vkGetDeviceProcAddr),mem,words.data(),words.size());
+ bw::Converter conv;conv.init(s,bw::Ops::load(d.device,vkGetDeviceProcAddr),mem,words.data(),words.size(),true);
  uint32_t slot=0;
  assert(conv.submit(s,.01f,.004f,nullptr,nullptr,nullptr,slot)==bw::Result::Submitted);
  vkcheck(vkQueueWaitIdle(d.queue),"test only");
@@ -66,14 +66,14 @@ static void check(Driver& d,VkFormat fmt,const std::vector<uint32_t>& words){
  for(unsigned i=0;i<n;++i){
   const unsigned k=i%6,t=k==1?0:k==2?127:255;
   assert(data(mask)[i]==(k<3?255:0));
-  const auto* half=static_cast<const uint16_t*>(ui.mapped)+4*i;
-  assert(half[0]==half[3]&&!half[1]&&!half[2]);
-  assert(t==255?half[3]==0:t==0?half[3]==0x3c00:(half[3]>=0x3803&&half[3]<=0x3805));
+  assert(out.uiFormat==VK_FORMAT_R8G8B8A8_UNORM);
+  const auto* rgba=data(ui)+4*i;
+  assert(rgba[0]==255-t&&rgba[3]==255-t&&rgba[1]==0&&rgba[2]==0);
   for(unsigned c=0;c<3;++c)
    assert(data(composite)[4*i+c]==(c==0?255-t:0)+(t*(40+c*20)+127)/255);
  }
  assert(conv.retire(slot,s)&&conv.closeOnLiveDevice(true));
- std::cout<<"C33_REPLAY format="<<fmt<<" pixels="<<n<<" rejected="<<n/2<<" synthetic=1 hud_authorized=0\n";
+ std::cout<<"C33_REPLAY format="<<fmt<<" pixels="<<n<<" rejected="<<n/2<<" rgba8_readback=1 synthetic=1 hud_authorized=0\n";
 }
 int main(int argc,char** argv){
  assert(argc==2);W=130;H=99;

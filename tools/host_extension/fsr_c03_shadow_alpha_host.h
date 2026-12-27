@@ -135,7 +135,12 @@ inline bool init(ldgf_c03_blackwhite_gpu::Converter& converter,
   const auto getFmt=reinterpret_cast<PFN_vkGetPhysicalDeviceFormatProperties>(
     gipa(live.instance,"vkGetPhysicalDeviceFormatProperties"));
   if(!gdpa||!getMem||!getFmt)return false;
-  for(const VkFormat f:{VK_FORMAT_R16G16B16A16_SFLOAT,
+#if defined(LDGF_C33_FOUR_INPUTS)
+  constexpr bool rgba8Preview=true;
+#else
+  constexpr bool rgba8Preview=false;
+#endif
+  for(const VkFormat f:{rgba8Preview?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_R16G16B16A16_SFLOAT,
              VK_FORMAT_R8G8B8A8_UNORM,VK_FORMAT_R8_UNORM}){
    VkFormatProperties p{};getFmt(live.physical,f,&p);
    if(!(p.optimalTilingFeatures&VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT))
@@ -144,7 +149,7 @@ inline bool init(ldgf_c03_blackwhite_gpu::Converter& converter,
   VkPhysicalDeviceMemoryProperties props{};getMem(live.physical,&props);
   converter.init(s,ldgf_c03_blackwhite_gpu::Ops::load(
      live.device,gdpa),props,hostC03BlackwhiteSpirv,
-     sizeof(hostC03BlackwhiteSpirv)/sizeof(std::uint32_t));
+     sizeof(hostC03BlackwhiteSpirv)/sizeof(std::uint32_t),rgba8Preview);
   return true;
  }catch(...){return false;}
 #endif

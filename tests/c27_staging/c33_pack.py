@@ -20,7 +20,7 @@ files={
  x86+'LDGFStudioObserver.dll':dll('LDGFStudioObserver.dll',0x14c,[b'GetL4NPluginInstance',b'LDGF_C32_STUDIO']),
  x86+'LDGFF7Stage.dll':dll('LDGFF7Stage.dll',0x14c,[b'GetL4NPluginInstance',b'LDGF_C19_CONFIG']),
  x86+'LDGF-C18-STEAM-PIXEL.enable':b'C18_STEAM_PIXEL_TEST\n',
- host+'LDBHostExtension.dll':dll('LDBHostExtension.dll',0x8664,[b'LDBHostExtensionGetApiV1',b'LDBHostExtensionOnMessageV1',b'LDGF_C27_BOOT',b'LDGF_C29_PAIR',b'LDGF_C31_BONES',b'LDGF_C31_OVERLAY',b'LDGF_C33_REPLAY']),
+ host+'LDBHostExtension.dll':dll('LDBHostExtension.dll',0x8664,[b'LDBHostExtensionGetApiV1',b'LDBHostExtensionOnMessageV1',b'LDGF_C27_BOOT',b'LDGF_C29_PAIR',b'LDGF_C31_BONES',b'LDGF_C31_OVERLAY',b'LDGF_C33_REPLAY',b'rgba8_preview=1']),
  host+'hostplugin.ini':cfg.encode('ascii'),
  layer+'AsteriaFrameGenerationLayer64.dll':dll('AsteriaFrameGenerationLayer64.dll',0x8664,[b'AsteriaArmFrameInputReadyV1',b'AsteriaSubmitFrameInputsV2']),
  layer+'c27.json':manifest,

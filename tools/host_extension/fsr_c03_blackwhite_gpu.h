@@ -119,6 +119,7 @@ class Converter {
  VkDevice device_{};VkPhysicalDevice physical_{};VkQueue queue_{};
  std::uint32_t family_=UINT32_MAX,width_=0,height_=0;
  VkFormat format_=VK_FORMAT_UNDEFINED;
+ VkFormat uiFormat_=VK_FORMAT_R16G16B16A16_SFLOAT;
  VkPhysicalDeviceMemoryProperties memory_{};
  VkCommandPool pool_{};
  VkDescriptorPool descriptors_{};
@@ -273,7 +274,7 @@ public:
  }
  void init(const Source& src,const Ops& ops,
            const VkPhysicalDeviceMemoryProperties& memory,
-           const std::uint32_t* words,std::size_t count){
+           const std::uint32_t* words,std::size_t count,bool rgba8Preview=false){
   if(initialized()||!(src.valid()||src.privateResearchValid())||
      !words||count<5||
      words[0]!=0x07230203||!ops.CreateImage||!ops.QueueSubmit)
@@ -281,6 +282,7 @@ public:
   device_=src.device;physical_=src.physical;queue_=src.queue;
   family_=src.family;width_=src.width;height_=src.height;
   format_=src.format;memory_=memory;v_=ops;
+  uiFormat_=rgba8Preview?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_R16G16B16A16_SFLOAT;
   VkCommandPoolCreateInfo cp{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   cp.flags=VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   cp.queueFamilyIndex=family_;
@@ -297,7 +299,7 @@ public:
    slot.command=commands[i];
    checked(v_.CreateFence(device_,&fi,nullptr,&slot.fence),
           "C03 output fence");
-   slot.premultipliedUi=create(VK_FORMAT_R16G16B16A16_SFLOAT);
+   slot.premultipliedUi=create(uiFormat_);
    slot.composite=create(VK_FORMAT_R8G8B8A8_UNORM);
    slot.validMask=create(VK_FORMAT_R8_UNORM);
   }
@@ -421,6 +423,7 @@ public:
   if(index>=Slots||!slots_[index].ready||slots_[index].poisoned)
    return false;
   const auto& s=slots_[index];
+  out.uiFormat=uiFormat_;
   out.premultipliedUi=s.premultipliedUi.image;
   out.composite=s.composite.image;out.validMask=s.validMask.image;out.layout=VK_IMAGE_LAYOUT_GENERAL;
   out.slot=index;out.width=width_;out.height=height_;
