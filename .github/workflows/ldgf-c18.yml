@@ -1,4 +1,4 @@
-name: C29 integration / LDB v2.0.0 + Remote DXVK 2.6.1
+name: C30 integration / LDB v2.0.0 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
@@ -39,7 +39,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: c29-f7
+          name: c30-f7
           path: build/f7/Release/LDGFF7Stage.dll
           if-no-files-found: error
   host:
@@ -354,7 +354,7 @@ jobs:
           if($LASTEXITCODE){throw 'staging failed'}
           ./tests/c27_staging/ipc.ps1
 
-  c29-integration-bin:
+  c30-integration-bin:
     needs: [v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
@@ -366,11 +366,11 @@ jobs:
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: c29-f7
+          name: c30-f7
           path: build/join
-      - run: python3 tests/c27_staging/c29_pack.py
+      - run: python3 tests/c27_staging/c30_pack.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C29-integration-bin
-          path: LDGF-C29-integration-bin.zip
+          name: LDGF-C30-integration-bin
+          path: LDGF-C30-integration-bin.zip
           if-no-files-found: error

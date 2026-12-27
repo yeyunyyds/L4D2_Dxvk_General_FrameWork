@@ -5,6 +5,7 @@
 // synthetic D32 or D24S8 rather than borrowed game DXVK D24/HDR scene content.
 #define LDGF_C27_TEST_COPY_FENCE 1
 #include "semantic_vulkan_fixture.h"
+#include "host_extension/fsr_f7_camera_push_contract.h"
 #include "host_extension/fsr_f7_stream_converter.h"
 #include "host_extension/fsr_c03_native_ready_transaction.h"
 #include "host_extension/fsr_asteria_source_handoff.h"
@@ -276,15 +277,29 @@ int main(int argc,char** argv){
      if(invalid.valid())throw std::runtime_error("ambiguous present-state");
      ++earlyPrivatePairs;
     }
-    // Identity reprojection: depth buffers differ on some frames but
-    // no fabricated object flow is produced; motion remains zero.
+    // P maps Z to 1-1/Z. Translate the camera by a fixed distance per frame.
+    using namespace ldgf_f7_camera_push;
+    auto makeCamera=[&](uint64_t serial,bool presented){
+     ldgf_f7_camera_push::Frame f{};
+     f.generation=sample.generation;f.epoch=sample.epoch;f.serial=serial;
+     f.presented=presented;f.cameraCandidate=true;
+     const float x=-8.f*float(serial)/W,y=4.f*float(serial)/H;
+     f.worldToView={1,0,0,x, 0,1,0,y, 0,0,1,0, 0,0,0,1};
+     f.worldToScreen={1,0,0,x, 0,1,0,y, 0,0,1,-1, 0,0,1,0};
+     return f;
+    };
+    auto prevCam=makeCamera(sample.oldSerial,sample.priorPresented);
+    auto curCam=makeCamera(sample.newSerial,sample.currentPresented);
     Push push{};
-    push.flags[0]=1;
-    push.rows[0]=push.rows[5]=push.rows[10]=push.rows[15]=1.f;
-#ifdef LDGF_C27_D24
-    push.rows[3]=4.f/float(W); // projected displacement +2 pixels
-    if(frame==5)push.flags[0]=0;
-#endif
+    auto bad=curCam;
+    bad.worldToView[0]=bad.worldToScreen[0]=2.f;
+    if(prepare(prevCam,bad,push.rows,earlyPrivate))throw std::runtime_error("scaled view");
+    bad=curCam;bad.worldToView[1]=bad.worldToScreen[1]=.125f;
+    if(prepare(prevCam,bad,push.rows,earlyPrivate))throw std::runtime_error("sheared view");
+    if(earlyPrivate&&prepare(prevCam,curCam,push.rows))throw std::runtime_error("early unqualified");
+    if(frame==5)curCam.cameraCandidate=false;
+    push.flags[0]=prepare(prevCam,curCam,push.rows,earlyPrivate)?1u:0u;
+    if(push.flags[0]!=unsigned(frame!=5))throw std::runtime_error("camera eligibility");
     submittedSources[i]=sample;
     auto result=stream.submit(sample,push,nullptr,nullptr,nullptr,slots[i]);
     if(result!=Result::Submitted)throw std::runtime_error("stream submit refused");
@@ -470,12 +485,21 @@ int main(int argc,char** argv){
     const float expected=frame==0?0.613f:
       0.3f+float((frame+1u)/2u)*0.05f;
     if(std::fabs(depth[W*H/2]-expected)<.001f)++depthOk;
-    float expectedX=0;
+    bool matched=frame==2||frame==4;
 #ifdef LDGF_C27_D24
-    if(frame==0||frame==2||frame==4)expectedX=2;
+    matched=matched||frame==0;
 #endif
-    if(std::fabs(motion[W*H]-expectedX)<.0001f&&
-       std::fabs(motion[W*H+1]-0.f)<.0001f)++motionChecks;
+    const float expectedX=matched?4.f*(1.f-expected):0.f;
+    const float expectedY=matched?2.f*(1.f-expected):0.f;
+    // Independent pixel-space oracle, including projection outside the image.
+    for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+     const bool inside=x+.5f+expectedX<W&&y+.5f+expectedY<H;
+     const auto q=2*(y*W+x);
+     if(!(std::fabs(motion[q]-(inside?expectedX:0.f))<.0001f&&
+          std::fabs(motion[q+1]-(inside?expectedY:0.f))<.0001f))
+      throw std::runtime_error("camera GPU field mismatch frame="+std::to_string(frame)+" pixel="+std::to_string(q/2));
+    }
+    ++motionChecks;
     Outputs expectedOutput{};
     if(!stream.inspect(slots[i],expectedOutput))
      throw std::runtime_error("missing converter output");
@@ -574,7 +598,7 @@ int main(int argc,char** argv){
      const float* nativeMotion=static_cast<const float*>(finalMotion.mapped);
      if(!(std::fabs(nativeClone[W*H/2]-expected)<.001f&&
           std::fabs(nativeMotion[W*H]-expectedX)<.0001f&&
-          std::fabs(nativeMotion[W*H+1])<.0001f))
+          std::fabs(nativeMotion[W*H+1]-expectedY)<.0001f))
       throw std::runtime_error("queued clone GPU readback mismatch");
      ++finalGpuReadsCompleted;
      vkDestroyFence(d.device,lastReadFence,nullptr);
@@ -607,7 +631,7 @@ int main(int argc,char** argv){
   std::cout<<"LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6"
            <<" source_format="<<int(fixtureFormat)<<" mock_layer=1"
            <<" resident_slots=3 reused=3 depth_readback=6"
-           <<" motion_checked=6 early_private_pairs="<<earlyPrivatePairs
+           <<" motion_checked=6 camera_pixels=73728 early_private_pairs="<<earlyPrivatePairs
            <<" queued_without_cpu_wait="<<orderedWithoutCpuWait
            <<" real_early_clone_queued_without_cpu_fence="<<actualEarlyCloneQueued
            <<" native_submit_and_ready_arm="<<mockLayer.readyArms
