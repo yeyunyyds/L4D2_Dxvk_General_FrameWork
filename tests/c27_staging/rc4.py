@@ -44,6 +44,8 @@ with zipfile.ZipFile(archive) as z:
                 dest.write_bytes(z.read(file))
             host=root/prefix
             cfg=config.replace(b'server.plugins = False',b'server.plugins = True')
+            require(cfg.count(b'client.targetProcess = left4dead2.exe')==1,'target selector')
+            cfg=cfg.replace(b'client.targetProcess = left4dead2.exe',b'client.targetProcess = ipc.exe')
             if mode=='system':
                 require(cfg.count(b'server.useVanillaDxvk = True')==1,'backend selector')
                 cfg=cfg.replace(b'server.useVanillaDxvk = True',b'server.useVanillaDxvk = False')

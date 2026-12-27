@@ -38,7 +38,7 @@ foreach($mode in 'paired','system'){
  if($ok){$pass+=$mode}else{
   Get-ChildItem $dir -Recurse -Force -Filter '*.log' | ForEach-Object {
    Write-Host "RC4_DIAG log=$($_.Name) bytes=$($_.Length)"
-   Get-Content $_.FullName | Select-String -Pattern 'error|failed|not supported|not available|unavailable|extension V1|unsupported|not found|requires' | Select-Object -Last 6 | ForEach-Object {Write-Host ($_.Line.Substring(0,[Math]::Min(155,$_.Line.Length)))}
+   Get-Content $_.FullName | Select-String -Pattern 'error|failed|not supported|not available|unavailable|extension V1|unsupported|not found|requires|targetProcess|server.plugins|fallback|handshake|server started|mismatch|Direct3DCreate9|disabled|version numbers|proxy|passthrough' | Select-Object -Last 12 | ForEach-Object {Write-Host ($_.Line.Substring(0,[Math]::Min(155,$_.Line.Length)))}
   }
  }
  $proc.Dispose()
