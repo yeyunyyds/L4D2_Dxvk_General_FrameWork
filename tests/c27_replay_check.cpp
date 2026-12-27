@@ -28,10 +28,17 @@ int main(){
    scene.data[n+c]=black+(trans*pre+127)/255;
   }
  }
- auto r=check(replay,scene);
+ Overlay candidate{};
+ auto r=check(replay,scene,&candidate);
+ assert(r.partial==192&&r.opaque==192);
+ for(unsigned i=0;i<c25::count*64;++i){
+  const unsigned alpha=(i/64)%3==0?0:(i/64)%3==1?128:255;
+  assert(candidate.rgba[i*4+3]==alpha&&candidate.rgba[i*4+1]==alpha);
+ }
  assert(r.changed==384&&r.explained==384&&!r.invalid&&!r.mismatch&&!r.peak);
  scene.data[0]=200;replay.data[4]=0;replay.data[8+c24::preOffset]=255;replay.data[8]=0;
- r=check(replay,scene);
+ r=check(replay,scene,&candidate);
+ for(auto v:candidate.rgba)assert(!v);
  assert(r.invalid==2&&r.mismatch==1&&r.peak==160);
  std::puts("C27_REPLAY_PASS synthetic=1 pixels=576 aliases_rejected=3 hud_certified=0");
 }

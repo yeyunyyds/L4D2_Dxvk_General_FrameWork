@@ -2,6 +2,7 @@
 #pragma once
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include <array>
+#include <cmath>
 #include <cstring>
 namespace ldgf_host_pose {
 using ldgf_bridge::Pose;
@@ -40,13 +41,34 @@ inline bool same(const Pose& a,const Pose& b){
         a.h.bones==b.h.bones&&a.h.flags==b.h.flags&&
         !std::memcmp(a.h.modelName,b.h.modelName,64);
 }
+// Sparse bone origins only. No assumption of mesh coverage or visibility.
+struct Tracks { unsigned projected=0,moving=0; float peakPixels=0; };
+inline bool project(const ldgf_bridge::Camera& c,const float* m,float& x,float& y){
+ const auto row=[&](int i){return c.clip[i]*m[3]+c.clip[i+1]*m[7]+c.clip[i+2]*m[11]+c.clip[i+3];};
+ const float w=row(12),z=row(8);
+ if(!(w>1e-6f&&std::isfinite(w)&&z>=0&&z<=w))return false;
+ x=(1.f+row(0)/w)*.5f*c.width;y=(1.f-row(4)/w)*.5f*c.height;
+ return x>=0&&x<c.width&&y>=0&&y<c.height;
+}
 struct Summary{uint32_t pairs=0,bones=0,moving=0;};
-inline Summary pairs(const Frame& current,const Frame& previous,uint32_t frame){
+inline Summary pairs(const Frame& current,const Frame& previous,uint32_t frame,
+ const ldgf_bridge::Camera* now=nullptr,const ldgf_bridge::Camera* old=nullptr,Tracks* tracks=nullptr){
  Summary out{};
  if(!current.view||!previous.view||previous.view+1!=current.view||previous.frame+1!=frame)return out;
  for(uint32_t i=0;i<current.count;++i)for(uint32_t j=0;j<previous.count;++j){
   const auto& a=current.items[i];const auto& b=previous.items[j];
   if(a.conflict||b.conflict||a.p.h.lod||!same(a.p,b.p))continue;
+  if(tracks&&now&&old&&now->view==current.view&&old->view==previous.view&&
+     now->call&&old->call&&now->kind==old->kind&&now->width==old->width&&now->height==old->height){
+   for(unsigned bone=0;bone<a.p.h.bones;++bone){
+    float x,y,u,v;
+    if(!project(*now,a.p.matrices+12*bone,x,y)||!project(*old,b.p.matrices+12*bone,u,v))continue;
+    ++tracks->projected;
+    const float pixels=std::hypot(u-x,v-y);
+    if(pixels>.25f)++tracks->moving;
+    if(pixels>tracks->peakPixels)tracks->peakPixels=pixels;
+   }
+  }
   ++out.pairs;out.bones+=a.p.h.bones;
   for(uint32_t k=0;k<a.p.h.bones*12u;++k)if(std::abs(a.p.matrices[k]-b.p.matrices[k])>1e-5f){++out.moving;break;}
   break;

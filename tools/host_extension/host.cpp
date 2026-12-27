@@ -104,6 +104,7 @@ struct State {
  GpuHistory gpuHistory{};
  ldgf_depth::Probe* gpu=nullptr; // explicitly retired on dispatcher, never in DllMain
  ldgf_host_pose::Frame currentPose{},previousPose{};
+ ldgf_bridge::Camera trackCamera{},oldTrackCamera{};
  ldgf_bridge::ViewCorrelator observedViews{};
  ldgf_bridge::StudioDrawReceipt studioDraw{};
 #if defined(LDGF_HOST_FSR_SOURCE_RECEIPT)
@@ -643,7 +644,12 @@ void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
     const bool observed=r.stageUid<r.candidateUid&&r.candidateUid<r.presentUid&&
        r.presentUid==r.beforePresentUid&&item.snapshot->readReplayTiles(replay)&&
        item.sceneSnapshot->readReplayTiles(scene);
-    const auto result=observed?c27_replay::check(replay,scene):c27_replay::Result{};
+    c27_replay::Overlay overlay{};
+    const auto result=observed?c27_replay::check(replay,scene,&overlay):c27_replay::Result{};
+    unsigned covered=0;
+    for(unsigned i=3;i<sizeof overlay.rgba;i+=4)covered+=overlay.rgba[i]!=0;
+    std::fprintf(logFile,"LDGF_C31_OVERLAY generation=%u epoch=%u serial=%llu observed=%u partial=%u opaque=%u retained_pixels=%u hud_certified=0\n",
+       r.generation,r.epoch,static_cast<unsigned long long>(r.serial),unsigned(observed),result.partial,result.opaque,covered);
     std::fprintf(logFile,
       "LDGF_C27_REPLAY device=%u generation=%u epoch=%u serial=%llu stage=%u draw=%u present=%u observed=%u pixels=%u changed=%u explained=%u invalid=%u mismatch=%u peak=%u hud_certified=0 display=0\n",
       s.id,r.generation,r.epoch,static_cast<unsigned long long>(r.serial),r.stageUid,
@@ -1312,7 +1318,7 @@ bool requestedSyncDepthPilot() noexcept {
  return n==1u && value[0]==L'1' && value[1]==L'\0';
 }
 void retireGpu(State& s){delete s.gpu;s.gpu=nullptr;s.gpuHistory={};}
-void clearHistory(State& s){retireGpu(s);s.currentPose.clear();s.previousPose.clear();}
+void clearHistory(State& s){s.trackCamera={};s.oldTrackCamera={};retireGpu(s);s.currentPose.clear();s.previousPose.clear();}
 State* find(uint32_t id,bool create=false){
  if(!id)return nullptr;
  for(auto& s:states)if(s.id==id)return &s;
@@ -2649,7 +2655,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
           entry.native.currentPrePresentQualified&&
           entry.native.currentGpuOrderedQueued&&!entry.native.currentPresented;
         bool queued=false;
-        if(exact)
+        ldgf_c03_consumer_family::Observation beforeRoles{};
+        const bool canClone=exact&&(!f7NativeV2SessionPilot||
+           (s->ticketObserver.queryConsumerExact(ticket,beforeRoles)&&
+            ldgf_c03_queue_sharing::stableRoles(plan,beforeRoles,beforeRoles)));
+        if(canClone)
          queued=s->f7StreamConverter->startCloneQueued(
           outputSlot,entry.native,plan,
           &ldgf_f7_stream_host::queueLock,
@@ -2670,10 +2680,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
          if(!s->f7StreamDisabled&&f7NativeV2SessionPilot&&
             s->f7NativeV2Provider){
           ldgf_asteria_v2::Ticket fresh{};
+          ldgf_c03_consumer_family::Observation afterRoles{};
           const bool same=s->f7NativeV2Provider->query(
                ticket.generation,ticket.frame,ticket.width,
                ticket.height,fresh)&&
-            ldgf_c03_exact_ticket::equalIdentity(fresh,ticket);
+            ldgf_c03_exact_ticket::equalIdentity(fresh,ticket)&&
+            s->ticketObserver.queryConsumerExact(fresh,afterRoles)&&
+            ldgf_c03_queue_sharing::stableRoles(plan,beforeRoles,afterRoles);
           ldgf_c03_layer_ready_window::Input w{};
           w.generation=current.generation;w.epoch=current.sourceEpoch;
           w.serial=current.serial;w.sourceStageUid=current.stageUid;
@@ -2757,7 +2770,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
             unsigned(same),unsigned(proof.nativeReadyWaitsSupported),
             unsigned(gate),unsigned(unsafe));
          }
-        }else if(exact){
+        }else if(canClone){
          // A native QueueSubmit may already have begun. Quarantine the
          // converter and its retained producers; never recycle a guess.
          s->f7StreamDisabled=true;
@@ -3694,7 +3707,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
    ldgf_host_pose::Summary pairs{};
    if(s->currentPose.count&&s->currentPose.view==s->view&&s->poseSince&&
       s->observedViews.verifiedPoseAssociated(s->view)){
-    pairs=ldgf_host_pose::pairs(s->currentPose,s->previousPose,s->frames);
+    ldgf_host_pose::Tracks tracks{};
+    pairs=ldgf_host_pose::pairs(s->currentPose,s->previousPose,s->frames,
+       s->cameraSince==1?&s->trackCamera:nullptr,&s->oldTrackCamera,&tracks);
+    if(tracks.projected&&(s->frames<=8||s->frames%128==0))
+     std::fprintf(logFile,"LDGF_C31_BONES view=%u frame=%u projected=%u moving=%u peak_px=%.4f mesh_coverage=0 depth_verified=0\n",
+       s->view,s->frames,tracks.projected,tracks.moving,double(tracks.peakPixels));
     if(pairs.pairs)std::fprintf(logFile,"LDGF_POSE_PAIRS view=%u frame=%u pairs=%u bones=%u moving_pairs=%u raw_handle_witness=1 certified=0\n",s->view,s->frames,pairs.pairs,pairs.bones,pairs.moving);
     if(pairs.pairs){
      // Geometry ownership, actual Source draw phase, depth pixels and Vulkan
@@ -3725,6 +3743,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(s->cameraSince||s->poseSince||s->frames<=3||(s->frames%120)==0||e->result!=S_OK)
    report("present",*s,e->uid,e->result);
   s->studioDraw.reset();
+  s->oldTrackCamera=e->result==S_OK&&ordered&&s->cameraSince==1?s->trackCamera:ldgf_bridge::Camera{};
   s->cameraSince=s->poseSince=0;break;
  }
  default:break;
@@ -4282,6 +4301,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   ldgf_bridge::Camera c{};
   if(!ldgf_bridge::camera(m->data,m->bytes,c)||c.view<s->view){++s->rejected;return;}
   if(s->view!=c.view)s->currentPose.clear();
+  s->trackCamera=c;
   s->view=c.view;++s->cameras;++s->cameraSince;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
   if(liveBindingPilot&&s->phaseDevice==m->device&&

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: MIT
+#include "../tools/host_extension/pose_candidate.h"
+#include <cassert>
+#include <cstdio>
+int main(){
+ using namespace ldgf_host_pose;
+ Frame a{},b{}; a.frame=1;
+ Pose p{};p.h.version=ldgf_bridge::VerifiedPoseVersion;p.h.identity=1;p.h.view=1;p.h.bones=1;
+ p.matrices[11]=.5f;
+ assert(addAssociated(a,p,true));p.h.view=2;p.matrices[3]=.25f;
+ assert(addAssociated(b,p,true));
+ ldgf_bridge::Camera old{};old.view=old.call=1;old.width=128;old.height=96;
+ old.clip[0]=old.clip[5]=old.clip[10]=old.clip[15]=1;
+ auto now=old;now.view=2;
+ Tracks t{};pairs(b,a,2,&now,&old,&t);
+ assert(t.projected==1&&t.moving==1&&t.peakPixels==16);
+ t={};now.clip[15]=-1;pairs(b,a,2,&now,&old,&t);assert(!t.projected);
+ now=old;now.view=2;pairs(b,a,3,&now,&old,&t);assert(!t.projected);
+ b.items[0].conflict=true;pairs(b,a,2,&now,&old,&t);assert(!t.projected);
+ std::puts("C31_BONES_PASS synthetic=1 mesh=0");
+}

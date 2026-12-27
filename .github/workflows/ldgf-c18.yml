@@ -1,4 +1,4 @@
-name: C30 integration / LDB v2.0.0 + Remote DXVK 2.6.1
+name: C31 integration / LDB v2.0.0 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
@@ -39,7 +39,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: c30-f7
+          name: c31-f7
           path: build/f7/Release/LDGFF7Stage.dll
           if-no-files-found: error
   host:
@@ -98,6 +98,17 @@ jobs:
           path: build/c03-integrated-x64/Release/LDBHostExtension.dll
           if-no-files-found: error
           retention-days: 1
+  c31-check:
+    strategy:
+      fail-fast: false
+      matrix:
+        path: [bones, roles]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/c31_${{ matrix.path }}.cpp -o /tmp/check
+          /tmp/check
   replay-contract:
     runs-on: ubuntu-24.04
     steps:
@@ -354,8 +365,8 @@ jobs:
           if($LASTEXITCODE){throw 'staging failed'}
           ./tests/c27_staging/ipc.ps1
 
-  c30-integration-bin:
-    needs: [v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
+  c31-integration-bin:
+    needs: [c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -366,11 +377,11 @@ jobs:
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: c30-f7
+          name: c31-f7
           path: build/join
-      - run: python3 tests/c27_staging/c30_pack.py
+      - run: python3 tests/c27_staging/c31_pack.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C30-integration-bin
-          path: LDGF-C30-integration-bin.zip
+          name: LDGF-C31-integration-bin
+          path: LDGF-C31-integration-bin.zip
           if-no-files-found: error

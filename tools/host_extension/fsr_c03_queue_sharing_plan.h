@@ -70,3 +70,21 @@ constexpr Plan derive(const ldgf_c03_consumer_family::Observation& observed,
 }
 static_assert(!Plan{}.valid(),"C03 native queue sharing needs actual Layer evidence");
 } // namespace ldgf_c03_queue_sharing
+
+namespace ldgf_c03_queue_sharing {
+// A sharing set alone cannot detect a swap of graphics and compute roles.
+inline bool stableRoles(const Plan& plan,const ldgf_c03_consumer_family::Observation& a,
+                        const ldgf_c03_consumer_family::Observation& b)noexcept{
+ if(!plan.valid()||!a.queried||!b.queried||a.device!=plan.device||b.device!=plan.device||
+    a.graphics!=b.graphics||a.asyncCompute!=b.asyncCompute||
+    a.flags!=ldgf_c03_consumer_family::AsyncEnabled||a.flags!=b.flags||
+    !plan.includes(a.graphics)||!plan.includes(a.asyncCompute))return false;
+ const auto valid=[&](const auto& c){
+  using namespace ldgf_c03_consumer_family;
+  const auto result=assess(c,plan.device,plan.producerFamily);
+  return result==ldgf_c03_consumer_family::Decision::SameFamilyCandidate||
+         result==ldgf_c03_consumer_family::Decision::ExplicitOwnershipTransferRequired;
+ };
+ return valid(a)&&valid(b);
+}
+}
