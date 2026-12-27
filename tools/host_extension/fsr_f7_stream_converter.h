@@ -592,7 +592,7 @@ public:
                        void* queueOwner)noexcept {
   if(index>=Slots||poisoned_||!sameNative(current)||!current.valid()||
      !current.currentPrePresentQualified||
-     !current.currentGpuOrderedQueued||current.currentPresented||
+     current.currentPresented||
      bool(lock)!=bool(unlock)||
      !queuePlan.valid()||queuePlan.producerFamily!=family_||
      queuePlan.device!=static_cast<std::uint64_t>(
@@ -600,7 +600,7 @@ public:
    return false;
   auto& slot=slots_[index];
   if(!slot.pending||slot.ready||slot.leased||slot.clone||slot.poisoned||
-     !slot.cloneCommand||!slot.source.currentGpuOrderedQueued||
+     !slot.cloneCommand||!samePair(slot,current)||
      !slot.source.currentPrePresentQualified||
      slot.source.generation!=current.generation||
      slot.source.epoch!=current.epoch||
@@ -671,7 +671,7 @@ public:
                          VkSemaphore& graphics,VkSemaphore& interpolation)const noexcept{
   depth=motion=VK_NULL_HANDLE;graphics=interpolation=VK_NULL_HANDLE;
   if(index>=Slots||poisoned_||!samePair(slots_[index],exact)||
-     !exact.currentPrePresentQualified||!exact.currentGpuOrderedQueued)return false;
+     !exact.currentPrePresentQualified||exact.currentPresented)return false;
   const auto& slot=slots_[index];
   if(!slot.leased||!slot.clone||!slot.pending||slot.poisoned)return false;
   depth=slot.clone->queuedDepthImage();
@@ -689,7 +689,8 @@ public:
                  const ldgf_asteria_v2::CallbackLease& receipt)noexcept{
   VkImage depth{},motion{};
   VkSemaphore graphics{},interpolation{};
-  if(!queuedCloneHandles(index,current,depth,motion,graphics,interpolation)||
+  // Fenced early inputs are private only. Preserve the original Layer gate.
+  if(!current.currentGpuOrderedQueued||!queuedCloneHandles(index,current,depth,motion,graphics,interpolation)||
      !current.currentPrePresentQualified||current.currentPresented)
     return false;
   auto& slot=slots_[index];

@@ -264,8 +264,8 @@ int main(int argc,char** argv){
              "queue source return marker without waiting");
      ++orderedWithoutCpuWait;
     }
-    sample.currentPresented=!earlyPrivate;
-    sample.currentPrePresentQualified=earlyPrivate;
+    sample.currentPresented=frame>1;
+    sample.currentPrePresentQualified=frame<=1;
     sample.currentGpuOrderedQueued=earlyPrivate;
     sample.currentCopyFenced=sample.currentReturnFenced=!earlyPrivate;
     if(earlyPrivate){
@@ -293,17 +293,32 @@ int main(int argc,char** argv){
     Push push{};
     auto bad=curCam;
     bad.worldToView[0]=bad.worldToScreen[0]=2.f;
-    if(prepare(prevCam,bad,push.rows,earlyPrivate))throw std::runtime_error("scaled view");
+    if(prepare(prevCam,bad,push.rows,frame<=1))throw std::runtime_error("scaled view");
     bad=curCam;bad.worldToView[1]=bad.worldToScreen[1]=.125f;
-    if(prepare(prevCam,bad,push.rows,earlyPrivate))throw std::runtime_error("sheared view");
+    if(prepare(prevCam,bad,push.rows,frame<=1))throw std::runtime_error("sheared view");
     if(earlyPrivate&&prepare(prevCam,curCam,push.rows))throw std::runtime_error("early unqualified");
     if(frame==5)curCam.cameraCandidate=false;
-    push.flags[0]=prepare(prevCam,curCam,push.rows,earlyPrivate)?1u:0u;
+    push.flags[0]=prepare(prevCam,curCam,push.rows,frame<=1)?1u:0u;
     if(push.flags[0]!=unsigned(frame!=5))throw std::runtime_error("camera eligibility");
     submittedSources[i]=sample;
     auto result=stream.submit(sample,push,nullptr,nullptr,nullptr,slots[i]);
     if(result!=Result::Submitted)throw std::runtime_error("stream submit refused");
     ++accepted;
+    if(frame==1){
+     // Already-fenced source, still inside BeforePresent. Never arm a Layer.
+     auto wrong=sample;
+     wrong.currentCopyFenced=wrong.currentReturnFenced=false;
+     wrong.currentGpuOrderedQueued=true;
+     if(!wrong.valid()||stream.startCloneQueued(slots[i],wrong,clonePlan,nullptr,nullptr,nullptr))
+      throw std::runtime_error("wrong source fence mode");
+     wrong=sample;wrong.currentReturnFenced=false;
+     if(wrong.valid()||!stream.startCloneQueued(slots[i],sample,clonePlan,nullptr,nullptr,nullptr))
+      throw std::runtime_error("private fenced clone missing");
+     VkImage z{},mv{};VkSemaphore graphics{},asyncReady{};
+     if(!stream.queuedCloneHandles(slots[i],sample,z,mv,graphics,asyncReady)||
+        stream.attachAcceptedQueuedPresenter(slots[i],sample,earlyReceipt))
+      throw std::runtime_error("fenced clone escaped private-only scope");
+    }
     if(earlyPrivate){
      // The GPU converter submit is still in-flight: append a SECOND
      // independent command on the same queue, without a CPU fence poll.
@@ -510,7 +525,7 @@ int main(int argc,char** argv){
     Outputs stale=expectedOutput;
     ++stale.epoch;
     if(stream.startClone(stale,clonePlan,nullptr,nullptr,nullptr)||
-       (frame!=0u&&!stream.startClone(expectedOutput,clonePlan,
+       (frame>1u&&!stream.startClone(expectedOutput,clonePlan,
                                        nullptr,nullptr,nullptr))||
        stream.retire(slots[i],frame+2u))
      throw std::runtime_error("invalid clone source lease transition");
@@ -632,7 +647,7 @@ int main(int argc,char** argv){
            <<" source_format="<<int(fixtureFormat)<<" mock_layer=1"
            <<" resident_slots=3 reused=3 depth_readback=6"
            <<" motion_checked=6 camera_pixels=73728 early_private_pairs="<<earlyPrivatePairs
-           <<" queued_without_cpu_wait="<<orderedWithoutCpuWait
+           <<" fenced_early_private=1 fenced_presenter=0 queued_without_cpu_wait="<<orderedWithoutCpuWait
            <<" real_early_clone_queued_without_cpu_fence="<<actualEarlyCloneQueued
            <<" native_submit_and_ready_arm="<<mockLayer.readyArms
            <<" gpu_reader_unreg_guard=1"

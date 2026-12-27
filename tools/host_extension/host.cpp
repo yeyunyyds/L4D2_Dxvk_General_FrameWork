@@ -96,6 +96,7 @@ struct State {
 #if defined(LDGF_HOST_WIRE_PRESENT)
  uint32_t wireSeen=0,wireLogged=0,wireUnpaired=0;
 #endif
+ unsigned poseChecks=0,earlyChecks=0;
  uint32_t cameraSince=0,poseSince=0,lastBefore=0,depthOk=0,depthWidth=0,depthHeight=0,depthFormat=0;
  bool before=false;
  bool gpuDisabled=false;
@@ -149,6 +150,8 @@ struct State {
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
  ldgf_c03_blackwhite_gpu::Converter* f7ShadowAlphaGpu=nullptr;
  bool f7ShadowAlphaDisabled=false;
+ c23::Startup shadowStartup{};
+ bool shadowTouched=false;
 #endif
 #endif
  ldgf_c03_display_gpu::Converter* f7DisplayGpu=nullptr;
@@ -850,6 +853,7 @@ bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool f7GpuOrderedPilot=false,f7EarlyQueuedClonePilot=false;
 bool f7NativeV2SessionPilot=false;
+static bool c38Field=false;
 static std::atomic<bool> c36Enabled{false};
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT) && defined(LDGF_HOST_FSR_PHASE_SURFACE) && defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
 static SRWLOCK c36Lock=SRWLOCK_INIT;
@@ -2235,6 +2239,17 @@ void WINAPI onEvent(const ldb_host::Event* e){
  case ldb_host::BeforeReset:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN) && defined(LDGF_HOST_C03_SHADOW_DRAW)
+  // Keep the original hook chain and Query tracker only before first use.
+  // No reinstallation, device handles, active captures or leases cross Reset.
+  s->shadowStartup.before(s->id,s->generation,e->uid,
+    c38Field&&f7ShadowAlphaJoinPilot&&
+    e->device&&e->device==s->phaseDevice&&s->f7Shadow&&
+    !s->f7ShadowDisabled&&!s->f7ShadowAlphaDisabled&&
+    !s->shadowTouched&&!s->f7Shadow->disabled()&&s->f7Shadow->idle()&&
+    !s->f7ShadowAlphaGpu&&!s->f7StreamConverter&&!s->f7StreamDisabled&&
+    !s->f7Continuous.counts().offered&&!s->f7Continuous.liveSlots()&&c23::idle(*s));
+#endif
   s->c23Startup.before(s->id,s->generation,e->uid,
    f7DisplayResidualPilot&&f7AsyncGpuPilot&&f7ContinuousWire&&
    e->device&&s->phaseDevice==e->device&&!s->f7DisplayGpuDisabled&&
@@ -2292,6 +2307,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
    std::fprintf(logFile,"LDGF_C37_RESET phase=before generation=%u retained=1 submit=0\n",s->generation);
   }else s->ticketObserver.close();
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+  if(s->shadowStartup.uid){
+   s->f7ShadowDisabled=s->f7ShadowAlphaDisabled=true;
+  }else
+#endif
+  {
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
   c03CloseShadowAlpha(*s,e->device,
       e->kind==ldb_host::BeforeReset);
 #endif
@@ -2307,6 +2328,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
    s->f7ShadowDisabled=true;
   }
 #endif
+  }
   c03CloseResidual(*s,e->device);
   s->f7ResidualWatermark.reset();
   s->f7ShadowLatestPresentSerial=0;
@@ -2386,6 +2408,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
    const bool rearmed=s->f7Continuous.reset(s->generation);
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
    s->c23Startup.ledger=rearmed;
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN) && defined(LDGF_HOST_C03_SHADOW_DRAW)
+   s->shadowStartup.ledger=rearmed;
+#endif
 #endif
    std::fprintf(logFile,
     "LDGF_F7_CONTINUOUS_RESET schema=1 device=%u generation=%u rearmed=%u gpu_source_reused=0 native_present=0\n",
@@ -2412,6 +2437,19 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->gpuBase=s->gpuBurstAttempts=s->gpuLastAttemptView=s->gpuPhaseKind=s->gpuPhaseCall=s->gpuPhaseFlags=s->gpuChecks=s->gpuViewAttempts=0;break;
  case ldb_host::AfterReset:
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN) && defined(LDGF_HOST_C03_SHADOW_DRAW)
+  if(s->shadowStartup.uid){
+   const bool ok=s->shadowStartup.finish(s->id,s->generation,e->uid,e->result==S_OK,
+      e->device&&e->device==s->phaseDevice&&s->f7Shadow&&
+      !s->shadowTouched&&s->f7Shadow->idle()&&!s->f7Shadow->disabled()&&
+      !s->f7ShadowAlphaGpu&&!s->f7StreamConverter&&!s->f7StreamDisabled&&
+      !s->f7Continuous.liveSlots()&&!s->f7Continuous.counts().offered&&c23::idle(*s)&&
+      ldgf_c03_query::Hooks::get().installed());
+   if(ok)s->f7ShadowDisabled=s->f7ShadowAlphaDisabled=false;
+   std::fprintf(logFile,"LDGF_C38_SHADOW generation=%u resumed=%u query_safe=%u old_images=0 submit=0\n",
+     s->generation,unsigned(ok),unsigned(ok&&s->f7Shadow->querySafe()));
+  }
+#endif
   if(s->c37Held){
    const bool same=s->ticketObserver.registration==s->c37Held;
    std::fprintf(logFile,"LDGF_C37_RESET phase=after generation=%u success=%u same_registration=%u submit=0\n",
@@ -2504,7 +2542,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
       s->id,s->generation,
       static_cast<unsigned long long>(mutation.serial),
       unsigned(mutation.last));
-   if(!sealed&&e->uid<=8u)
+   if(!sealed&&f7SourceBefore&&mutation.serial&&(mutation.serial<=8u||mutation.serial%128u==0u))
     std::fprintf(logFile,
       "LDGF_C03_SHADOW_BEFORE_PRESENT schema=1 uid=%u sealed=0 shadow_frame_incomplete_or_unmatched=1 original_present_unchanged=1\n",
       e->uid);
@@ -2726,7 +2764,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
        // is GPU-ordered on the SAME DXVK VkQueue, without a CPU fence wait.
        // Only an authenticated exact V2 consumer FAMILY/Acquire plan
        // authorizes the PRIVATE copy. Nothing here calls Layer Submit.
-       if(f7EarlyQueuedClonePilot&&early.currentGpuOrderedQueued){
+       const bool fencedEarly=c38Field&&!early.currentGpuOrderedQueued&&
+           entry.native.currentCopyFenced&&entry.native.currentReturnFenced;
+       if(f7EarlyQueuedClonePilot&&(early.currentGpuOrderedQueued||fencedEarly)){
+        const bool sampleEarly=++s->earlyChecks<=12u||s->earlyChecks%128u==0;
         const auto& current=early.current;
         const auto& plan=current.exactConsumerQueuePlan;
         const auto& ticket=current.observedTicket;
@@ -2742,7 +2783,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
           plan.producerFamily==live.family&&
           live.match(entry.native)&&entry.native.valid()&&
           entry.native.currentPrePresentQualified&&
-          entry.native.currentGpuOrderedQueued&&!entry.native.currentPresented;
+          (entry.native.currentGpuOrderedQueued||fencedEarly)&&!entry.native.currentPresented;
         bool queued=false;
         ldgf_c03_consumer_family::Observation beforeRoles{};
         const bool canClone=exact&&(!f7NativeV2SessionPilot||
@@ -2753,6 +2794,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
           outputSlot,entry.native,plan,
           &ldgf_f7_stream_host::queueLock,
           &ldgf_f7_stream_host::queueUnlock,live.dxvk.p);
+        if(sampleEarly)
+         std::fprintf(logFile,"LDGF_C38_WINDOW serial=%llu uid=%u fenced=%u exact=%u stable_roles=%u queued=%u concurrent=%u reader_proven=0 submit=0\n",
+           static_cast<unsigned long long>(current.serial),e->uid,unsigned(fencedEarly),
+           unsigned(exact),unsigned(canClone),unsigned(queued),unsigned(plan.concurrent()));
         if(queued){
          entry.copying=true;entry.cloneQueuedBeforePresent=true;
          VkImage depth{},motion{};
@@ -2830,7 +2875,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
               cameraResult==c27_camera::Result::Candidate):c27_join::Status::Missing;
           auto metadata=c27_metadata::Result::Missing;
           const auto inspectColors=[&](IDirect3DSurface9* pre,IDirect3DSurface9* composite)noexcept{
-           if(current.serial>8u&&current.serial%128u!=0u)return;
+           if(!sampleEarly&&current.serial>8u&&current.serial%128u!=0u)return;
            auto inspect=[&](IDirect3DSurface9* black,IDirect3DSurface9* white)noexcept{
             metadata=ldgf_fsr_snapshot::Snapshot::inspectColors(e->device,pre,composite,
                       black,white,current.width,current.height);
@@ -2850,7 +2895,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
           const bool unsafe=
              gate==ldgf_c03_layer_ready_window::Decision::CandidateOnly;
           if(unsafe)s->f7StreamDisabled=true; // regression guard
-          if(current.serial<=8u||current.serial%128u==0u||unsafe||copyEvent==c27_event::State::QueryError)
+          if(sampleEarly||current.serial<=8u||current.serial%128u==0u||unsafe||copyEvent==c27_event::State::QueryError)
            std::fprintf(logFile,
             "LDGF_C03_NATIVE_V2_PREFLIGHT schema=6 serial=%llu input_join=%u pre_final_event=%u color_metadata=%u color_borrowed=0 camera_result=%u host_interval_ms=%.3f camera_certified=0 resources_bound=%u device=%u before_uid=%u registration=%llu same_acquire=%u gpu_signals=2 layer_ready_export=%u gate=%u world_ui_motion_certified=0 native_submit_attempted=0 generated_present=0 quarantine=%u\n",
             static_cast<unsigned long long>(current.serial),unsigned(joinedInputs),unsigned(copyEvent),unsigned(metadata),
@@ -3832,7 +3877,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
     ldgf_host_pose::Tracks tracks{};
     pairs=ldgf_host_pose::pairs(s->currentPose,s->previousPose,s->frames,
        s->cameraSince==1?&s->trackCamera:nullptr,&s->oldTrackCamera,&tracks);
-    if(tracks.projected&&(s->frames<=8||s->frames%128==0))
+    if(pairs.pairs&&(++s->poseChecks<=12||s->poseChecks%128==0))
+     std::fprintf(logFile,"LDGF_C38_POSE view=%u pairs=%u cameras=%u now_view=%u previous_view=%u projected=%u moving=%u peak_px=%.4f mesh=0 depth_verified=0\n",
+       s->view,pairs.pairs,s->cameraSince,s->trackCamera.view,s->oldTrackCamera.view,
+       tracks.projected,tracks.moving,double(tracks.peakPixels));
+    if(tracks.projected&&(s->poseChecks<=12||s->frames%128==0))
      std::fprintf(logFile,"LDGF_C31_BONES view=%u frame=%u projected=%u moving=%u peak_px=%.4f mesh_coverage=0 depth_verified=0\n",
        s->view,s->frames,tracks.projected,tracks.moving,double(tracks.peakPixels));
     if(pairs.pairs)std::fprintf(logFile,"LDGF_POSE_PAIRS view=%u frame=%u pairs=%u bones=%u moving_pairs=%u raw_handle_witness=1 certified=0\n",s->view,s->frames,pairs.pairs,pairs.bones,pairs.moving);
@@ -4066,6 +4115,7 @@ bool openLog(){
       f7NativeV2SessionPilot&&f7ColorTicketPilot&&f7ShadowPilot&&f7ShadowAlphaJoinPilot);
  const bool field=!std::strcmp(bootStatus,"requested")&&requestedF7StreamConvertPilot(L"C36Field");
  std::fprintf(logFile,"LDGF_C36_START enabled=%u mode=native_session dispatch_authorized=0\n",unsigned(field));
+ c38Field=field&&requestedF7StreamConvertPilot(L"C38Field");
  c36Enabled.store(field,std::memory_order_release);
  std::fprintf(logFile,"LDGF_C27_BOOT status=%s activation_proven=0 submit=0\n",bootStatus);
  std::fprintf(logFile,
@@ -4299,8 +4349,13 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(f7ShadowPilot&&matched&&copied&&s->f7Shadow&&
      !s->f7ShadowDisabled){
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+   s->shadowTouched=true;
+#endif
    const bool armed=s->f7Shadow->arm(
       m->device,s->generation,acceptedStageUid,m->uid,candidate);
+   if(checkpoint)std::fprintf(logFile,"LDGF_C38_ARM generation=%u serial=%llu armed=%u query_safe=%u submit=0\n",
+     s->generation,static_cast<unsigned long long>(candidate.serial),unsigned(armed),unsigned(s->f7Shadow->querySafe()));
    if(!armed&&(candidate.serial<=8u||
                candidate.serial%128u==0u)){
     const auto q=ldgf_c03_query::Hooks::get().tracker().report();

@@ -19,6 +19,9 @@ int main(){
  assert(t.projected==1&&t.moving==1&&t.peakPixels==16);
  t={};now.clip[15]=-1;pairs(b,a,2,&now,&old,&t);assert(!t.projected);
  now=old;now.view=2;pairs(b,a,3,&now,&old,&t);assert(!t.projected);
+ t={};now.view=3;pairs(b,a,2,&now,&old,&t);assert(!t.projected);
+ now.view=2;now.width=64;pairs(b,a,2,&now,&old,&t);assert(!t.projected);
+ now.width=128;pairs(b,a,2,nullptr,&old,&t);assert(!t.projected);
  b.items[0].conflict=true;pairs(b,a,2,&now,&old,&t);assert(!t.projected);
  std::puts("C31_BONES_PASS synthetic=1 mesh=0");
 }
