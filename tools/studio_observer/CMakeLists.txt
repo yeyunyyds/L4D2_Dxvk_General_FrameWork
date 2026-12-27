@@ -14,3 +14,8 @@ set_target_properties(LDGFStudioObserver PROPERTIES OUTPUT_NAME LDGFStudioObserv
 if(MSVC)
   target_compile_options(LDGFStudioObserver PRIVATE /W4 /permissive-)
 endif()
+
+option(LDGF_C32_STREAM_ONLY "Bounded Bridge-only Studio observations" OFF)
+if(LDGF_C32_STREAM_ONLY)
+  target_compile_definitions(LDGFStudioObserver PRIVATE LDGF_C32_STREAM_ONLY=1)
+endif()

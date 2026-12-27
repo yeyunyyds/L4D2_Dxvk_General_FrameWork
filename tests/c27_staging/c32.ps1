@@ -51,8 +51,18 @@ foreach($mode in 'paired','system'){
  $views=($tracks | ForEach-Object {$_.Groups[1].Value}) -join ','
  $poses=[regex]::Matches([string]$log,'LDGF_POSE_EHANDLE .*?stored=(\d)')
  $stored=($poses | ForEach-Object {$_.Groups[1].Value}) -join ','
- $ok=$ok -and $views -eq '2,5' -and $all -eq 2 -and $stored -eq '1,1,0,1,1'
- Write-Host "C32_TRACKS mode=$mode views=$views stored=$stored verified=$ok synthetic_pose=1"
+ $events=[regex]::Matches([string]$log,'LDGF_HOST event=present device=(\d+) generation=(\d+) uid=(\d+) hr=(\w+) view=(\d+) frames=(\d+) .*?orphan=(\d+) camera_since=1 pose_since=1')
+ $visible=$events.Count -eq 5 -and $views -eq '2,5' -and $all -eq 2
+ $occluded=$events.Count -eq 5 -and $all -eq 0 -and !$log.Contains('LDGF_POSE_PAIRS ')
+ for($i=0;$i -lt $events.Count;$i++){
+  $g=$events[$i].Groups
+  if($g[1].Value -ne $events[0].Groups[1].Value -or $g[2].Value -ne '1' -or [int]$g[5].Value -ne $i+1 -or $g[7].Value -ne '0' -or $i -ge $rx.Count -or [long]$g[3].Value -le [long]$rx[$i].Groups[3].Value){$ok=$false}
+  $visible=$visible -and $g[4].Value -eq '00000000' -and [int]$g[6].Value -eq $i+1
+  $occluded=$occluded -and $g[4].Value -eq '08760878' -and $g[6].Value -eq '0'
+ }
+ $ok=$ok -and ($visible -or $occluded) -and $stored -eq '1,1,0,1,1'
+ Write-Host "C32_PRESENT mode=$mode visible_history=$visible occluded_rejection=$occluded generated_present=0"
+ Write-Host "C32_TRACKS mode=$mode views=$views stored=$stored transport_ok=$ok synthetic_pose=1"
  if(!$ok -and $mode -eq 'system'){($log -split "\n") | Where-Object {$_ -match '^LDGF_(HOST event=|POSE_PAIRS|C31_BONES|MOTION_ADMISSION)'} | Select-Object -First 18}
  Write-Host "C29_PAIR mode=$mode states=$(($pairs | ForEach-Object {$_.Groups[3].Value+$_.Groups[4].Value}) -join ',') verified=$ok synthetic_camera=1"
  Write-Host "RC4_CHANNEL mode=$mode exit=$($proc.ExitCode) published=$($tx.Count) received=$($rx.Count) verified=$ok synthetic_stage=1 sdk_dispatch=0"

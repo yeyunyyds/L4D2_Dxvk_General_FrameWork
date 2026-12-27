@@ -2,7 +2,7 @@ name: C32 focused x86 pose to pinned C31 Host
 on:
   push:
     branches: [research/ldgf-c27-integrate]
-    paths: ['tests/c27_staging/c32*', '.github/workflows/ldgf-c32.yml']
+    paths: ['tools/studio_observer/**', 'tests/c27_staging/c32*', '.github/workflows/ldgf-c32.yml']
 permissions:
   contents: read
   actions: read
@@ -13,20 +13,18 @@ jobs:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: |
-          cmake -S tools/studio_observer -B build/studio -A Win32
+          cmake -S tools/studio_observer -B build/studio -A Win32 -DLDGF_C32_STREAM_ONLY=ON
           if($LASTEXITCODE){throw 'studio configure'}
           cmake --build build/studio --config Release --parallel
           if($LASTEXITCODE){throw 'studio build'}
           Get-FileHash build/studio/Release/LDGFStudioObserver.dll
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 4
-  producers:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          git grep -lE 'VerifiedPoseType|StudioDrawType|FrameEnvelopeType' -- tools integration | sort
-          git ls-files | grep -Ei '(studio|pose|semantic.*plugin|plugin.*semantic)' | head -90
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c32-observer
+          path: build/studio/Release/LDGFStudioObserver.dll
+          if-no-files-found: error
   c32-transport:
     runs-on: windows-2022
     timeout-minutes: 5
@@ -56,3 +54,23 @@ jobs:
           if($LASTEXITCODE){throw 'staging failed'}
           ./tests/c27_staging/c32.ps1
 
+
+  c32-bin:
+    needs: [studio, c32-transport]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52042592345
+          name: LDGF-C31-integration-bin
+      - uses: actions/download-artifact@v4
+        with:
+          name: c32-observer
+      - run: python3 tests/c27_staging/c32_pack.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C32-studio-bin
+          path: LDGF-C32-studio-bin.zip
+          if-no-files-found: error

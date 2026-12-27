@@ -247,6 +247,9 @@ void inspectClientTail(RecordSample& s,void* caller) noexcept {
      studio_probe::ClientHandleStatus::FieldObserved);
 }
 void sample(unsigned kind,DWORD info,DWORD context,DWORD count,DWORD record,DWORD stride,DWORD flags,void* caller,DWORD singlePose=0) noexcept{
+#ifdef LDGF_C32_STREAM_ONLY
+ return; // No independent raw sample collection in the stream-only plugin.
+#endif
  if(!observing.load(std::memory_order_relaxed)||kind>2)return;
  if(sampleNext[kind].load(std::memory_order_relaxed)>=sampleLimit)return;
  if(!count||count>4096||(kind&&stride!=(kind==1?72u:96u)))return;
@@ -263,6 +266,9 @@ void sample(unsigned kind,DWORD info,DWORD context,DWORD count,DWORD record,DWOR
  s.ready.store(true,std::memory_order_release);
 }
 void dumpSamples(FILE* f){
+#ifdef LDGF_C32_STREAM_ONLY
+ return;
+#endif
  static bool emitted[3][sampleLimit]{};
  for(unsigned k=0;k<=2;++k){
   for(unsigned i=0;i<sampleLimit;++i){
@@ -332,6 +338,20 @@ void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD
  if(!base){DWORD zero=0;cohortBase.compare_exchange_strong(zero,viewSerial,std::memory_order_relaxed);base=cohortBase.load(std::memory_order_relaxed);}
  int slot=cohortSlot(viewSerial,base);if(slot<0)return;
  auto& v=cohorts[slot];
+#ifdef LDGF_C32_STREAM_ONLY
+ // One camera per sampled outer view. A second camera would reset the
+ // Host envelope and make the trajectory ambiguous (cameraSince != 1).
+ if(kind==1||GetCurrentThreadId()!=viewOwner.load()||
+    nativeDeviceThread.load()!=GetCurrentThreadId())return;
+ if(!v.ready.load()){
+  v.serial=viewSerial;v.tid=GetCurrentThreadId();
+  captureNative(v.native[0][0],viewSerial,kind,1,flags);
+  v.ready.store(true);
+ }
+ if(v.serial!=viewSerial||v.tid!=GetCurrentThreadId()||
+    v.native[0][0].deviceStatus!=4||v.native[0][0].epoch!=nativeDeviceEpoch.load()||
+    v.native[0][0].device!=nativeDevice.load()||bridgeMode.load()!=1)return;
+#endif
  if(!v.ready.load(std::memory_order_relaxed)){
   v.serial=viewSerial;v.tid=GetCurrentThreadId();v.tick=GetTickCount();
   v.clearArg=viewClearArg;v.drawArg=viewDrawArg;
@@ -344,7 +364,9 @@ void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD
  constexpr DWORD callCap[]={24,8,4};
  if(v.calls[kind]>=callCap[kind]||v.used[kind]>=cohortCap)return;
  ++v.calls[kind];
+#ifndef LDGF_C32_STREAM_ONLY
  if(v.calls[kind]==1||v.calls[kind]==callCap[kind])captureNative(v.native[kind][v.calls[kind]==1?0:1],viewSerial,kind,v.calls[kind],flags);
+#endif
  DWORD groups=kind==2?(std::min)(c,8ul):1;
  DWORD instances=kind==1?(std::min)(c,2ul):1;
  for(DWORD g=0;g<groups;++g)for(DWORD i=0;i<instances;++i){
@@ -357,6 +379,13 @@ void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD
   tmp.depth=viewDepth;tmp.view=viewSerial;
   captureSample(tmp,a,singlePose,d,0,false,g,i);
   if(kind==0||kind==2)inspectClientTail(tmp,caller);
+#ifdef LDGF_C32_STREAM_ONLY
+  if(v.bridgePoses[kind]<4&&tmp.handleStatus==static_cast<DWORD>(studio_probe::ClientHandleStatus::FieldObserved)
+      &&ldgf_bridge::validRefEHandle(tmp.observedRefHandle)&&bridgePose(tmp,viewSerial))
+    ++v.bridgePoses[kind];
+  if(v.bridgePoses[kind]>=4)return;
+  continue;
+#endif
   out.handleStatus=tmp.handleStatus;out.clientClass=tmp.clientClass;
   out.refHandle=tmp.observedRefHandle;out.refEntry=tmp.observedRefEntry;
   out.refSerial=tmp.observedRefSerial;
@@ -383,6 +412,9 @@ void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD
  }
 }
 void dumpCohorts(FILE* f){
+#ifdef LDGF_C32_STREAM_ONLY
+ return;
+#endif
  static bool viewsEmitted[cohortViews]{},recordsEmitted[cohortViews][3][cohortCap]{};
  for(unsigned s=0;s<cohortViews;++s){
   auto& v=cohorts[s];if(!v.ready.load(std::memory_order_acquire))continue;
@@ -509,6 +541,9 @@ bool checkEntry(const Entry& e,DWORD base=0){
  return ReadProcessMemory(GetCurrentProcess(),addr,actual,n,&got)&&got==n&&std::memcmp(expected,actual,n)==0;
 }
 void report(FILE* f,unsigned second){
+#ifdef LDGF_C32_STREAM_ONLY
+ std::fprintf(f,"LDGF_C32_STUDIO stream_only=1 max_views=48 camera_limit=1\n");
+#endif
  std::fprintf(f,"BRIDGE t=%u mode=%lu sent=%lu failed=%lu\n",second,bridgeMode.load(),bridgeSent.load(),bridgeFailed.load());
  std::fprintf(f,"VIEW t=%u started=%lu completed=%lu nested=%lu owner=%lu inside=%lu,%lu,%lu outside=%lu,%lu,%lu\n",second,nextView.load(),completedViews.load(),nestedViews.load(),viewOwner.load(),inView[0].load(),inView[1].load(),inView[2].load(),outsideView[0].load(),outsideView[1].load(),outsideView[2].load());
  for(unsigned i=0;i<3;++i){

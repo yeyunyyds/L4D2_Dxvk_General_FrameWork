@@ -214,7 +214,9 @@ void captureNative(NativeScene& n,DWORD view,DWORD kind,DWORD call,DWORD flags) 
  nativeCamera(n);
  n.device=nativeDevice.load(std::memory_order_acquire);n.epoch=nativeDeviceEpoch.load();n.dxvk=nativeDxvk.load();
  if(n.cameraStatus==4&&bridgeCamera(n))n.deviceStatus=4; // Host owns GPU resources
+#ifndef LDGF_C32_STREAM_ONLY
  else if(bridgeMode.load()!=1&&bridgeMode.load()!=3)nativeDepth(n);
+#endif
  static thread_local DWORD markedView=0;
  if(n.deviceStatus==3&&n.cameraStatus==4&&n.view!=markedView){
   if(auto mark=nativeMark.load(std::memory_order_acquire)){
