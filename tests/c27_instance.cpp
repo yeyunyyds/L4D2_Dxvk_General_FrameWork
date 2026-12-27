@@ -12,6 +12,7 @@
 #include "../tools/host_extension/fsr_c01_ticket_observer.h"
 #include <cstring>
 #include "c27_local_session.h"
+#include "../integration/fg/c35_delayed_output.h"
 #include "../tools/host_extension/c27_color_metadata.h"
 int wmain(int argc,wchar_t** argv){
  if(argc!=3&&argc!=4)return 1;
@@ -31,6 +32,8 @@ int wmain(int argc,wchar_t** argv){
  const bool late=afterDevice||afterSwap;
  const bool automatic=late||(argc==4&&wcscmp(argv[2],L"auto")==0);
  const bool request=automatic||wcscmp(argv[2],L"request")==0;
+ const bool delay=request&&argc==3;
+ unsigned verifiedTargets=0;
  const bool on=request||wcscmp(argv[2],L"on")==0;
  auto loaded=[](){return GetModuleHandleW(L"AsteriaFrameGenerationLayer64.dll");};
  auto loader=LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -197,6 +200,12 @@ int wmain(int argc,wchar_t** argv){
   sc.imageExtent=caps.currentExtent;
   if(sc.imageExtent.width==UINT32_MAX)sc.imageExtent=cycle?VkExtent2D{256,160}:VkExtent2D{192,128};
   sc.imageArrayLayers=1;sc.imageUsage=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  if(delay){
+   if(!(caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))return 101;
+   if(sc.imageFormat!=VK_FORMAT_B8G8R8A8_UNORM&&sc.imageFormat!=VK_FORMAT_R8G8B8A8_UNORM&&
+      sc.imageFormat!=VK_FORMAT_B8G8R8A8_SRGB&&sc.imageFormat!=VK_FORMAT_R8G8B8A8_SRGB)return 102;
+   sc.imageUsage|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  }
   sc.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;sc.preTransform=caps.currentTransform;
   sc.compositeAlpha=VkCompositeAlphaFlagBitsKHR(caps.supportedCompositeAlpha&-caps.supportedCompositeAlpha);
   sc.presentMode=VK_PRESENT_MODE_FIFO_KHR;sc.clipped=VK_TRUE;
@@ -222,6 +231,8 @@ int wmain(int argc,wchar_t** argv){
   c27_local::Check::Payload payload[frames]{};
   VkCommandBuffer reads[frames]{},colors[frames]{};
   VkSemaphore upstream[frames][2]{};
+  c35::Output history[frames]{};
+  c35::Route routes[frames]{};
   if(request)OK(vkAllocateCommandBuffers(dev,&alloc,colors));
   if(request)OK(vkAllocateCommandBuffers(dev,&alloc,reads));
   VkFence fence[frames]{},produced[frames]{};
@@ -237,6 +248,24 @@ int wmain(int argc,wchar_t** argv){
    OK(vkAcquireNextImageKHR(dev,swap,5000000000ULL,ready[k],VK_NULL_HANDLE,&index));
    if(index>=count)return 28;
    if(request&&!local.acquired(index,k+1))return 52;
+   if(delay&&k){
+    // Private images stay on this one queue. Never submit an old ticket.
+    c35::Ticket live{};
+    if(!local.reader.queryExact(local.device,live))return 103;
+    const auto& old=history[k-1];
+    const auto dst=asteria_vk::Bits(images[index]),q=asteria_vk::Bits(queue);
+    auto reject=[&](c35::Output source,c35::Ticket target,uint64_t consumer,uint64_t image){
+     c35::Route check;
+     return !check.reserve(source,target,local.last,consumer,image);
+    };
+    auto expired=old;expired.source.generation++;
+    auto stale=live;stale.acquireId++;
+    auto used=old;used.privateOnly=false;
+    if(!reject(expired,live,q,dst)||!reject(old,stale,q,dst)||!reject(used,live,q,dst)||
+       !reject(old,live,q,old.image)||!reject(old,live,q^1ull,dst))return 104;
+    auto& r=routes[k];
+    if(!r.reserve(old,local.last,live,q,dst)||r.reserve(old,local.last,live,q,dst))return 105;
+   }
    auto ticket=[&](ldgf_asteria_v2::Ticket& value){
     value=ldgf_asteria_v2::Ticket{};
     return query(registration,reinterpret_cast<uint64_t>(dev),reinterpret_cast<uint64_t>(swap),&value);
@@ -262,9 +291,11 @@ int wmain(int argc,wchar_t** argv){
    vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
    VkClearColorValue color{};color.float32[k]=1; color.float32[3]=1;
    vkCmdClearColorImage(cmd[k],b.image,b.newLayout,&color,1,&b.subresourceRange);
+   if(!delay||!k){
    b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
    b.srcAccessMask=b.dstAccessMask;b.dstAccessMask=0;
    vkCmdPipelineBarrier(cmd[k],VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,0,0,nullptr,0,nullptr,1,&b);
+   }
    auto& packet=payload[k];
    if(request){
     for(auto& signal:packet.signals)OK(vkCreateSemaphore(dev,&sem,nullptr,&signal));
@@ -293,6 +324,8 @@ int wmain(int argc,wchar_t** argv){
      fill.float32[1]=j==1?-1.f:j==3?1.f:0.f;
      // Synthetic red scene and premultiplied green overlay at 0/50/100%.
      if(j==2)fill.float32[3]=1.f;
+     // Symmetric R/B lets RGBA and BGRA carry the same marker without a swizzle.
+     if(delay&&j==2){fill.float32[1]=float(k+1)*.25f;fill.float32[2]=1.f;}
      if(j==3)fill.float32[1]=fill.float32[3]=float(k)*.5f;
      if(j<2){
       vkCmdClearColorImage(record,b.image,b.newLayout,&fill,1,&b.subresourceRange);
@@ -339,7 +372,7 @@ int wmain(int argc,wchar_t** argv){
     meta[3]=saved;++meta[3].info.extent.width;
     if(classify(4)!=Meta::Unsupported)return 80;
     OK(vkEndCommandBuffer(colors[k]));
-    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bi.size=64;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};bi.size=144;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     OK(vkCreateBuffer(dev,&bi,nullptr,&packet.buffer));
     vkGetBufferMemoryRequirements(dev,packet.buffer,&req);
     OK(allocate(req,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,&packet.readback));
@@ -417,11 +450,49 @@ int wmain(int argc,wchar_t** argv){
      copy.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};copy.imageExtent={1,1,1};
      vkCmdCopyImageToBuffer(reads[k],b.image,b.newLayout,packet.buffer,1,&copy);
     }
+    if(delay){
+     using asteria_vk::Bits;
+     history[k]={local.last,Bits(queue),Bits(packet.image[2]),true};
+     if(k){
+      const auto& prior=payload[k-1];
+      const auto& route=routes[k];
+      if(prior.released||!prior.consumed||prior.retained!=1||
+         route.held.image!=Bits(prior.image[2])||route.destination!=Bits(images[index]))return 106;
+      // Previous reads on this queue already transitioned the four owned
+      // images to TRANSFER_SRC. No binary semaphore is waited on twice.
+      for(unsigned j=0;j<4;++j){
+       VkBufferImageCopy old{};old.bufferOffset=64+16*j;
+       old.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};old.imageExtent={1,1,1};
+       vkCmdCopyImageToBuffer(reads[k],prior.image[j],VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,packet.buffer,1,&old);
+      }
+      b.image=images[index];b.oldLayout=b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+      b.srcAccessMask=b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+      auto barrier=[&](VkPipelineStageFlags dst){
+       vkCmdPipelineBarrier(reads[k],VK_PIPELINE_STAGE_TRANSFER_BIT,dst,0,0,nullptr,0,nullptr,1,&b);
+      };
+      barrier(VK_PIPELINE_STAGE_TRANSFER_BIT);
+      VkImageCopy region{};region.srcSubresource=region.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+      region.extent={sc.imageExtent.width,sc.imageExtent.height,1};
+      vkCmdCopyImage(reads[k],prior.image[2],VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                     images[index],VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,1,&region);
+      b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+      barrier(VK_PIPELINE_STAGE_TRANSFER_BIT);
+      VkBufferImageCopy sample{};sample.bufferOffset=128;
+      sample.imageSubresource=region.dstSubresource;sample.imageExtent={1,1,1};
+      sample.imageOffset={int(sc.imageExtent.width-1),int(sc.imageExtent.height-1),0};
+      vkCmdCopyImageToBuffer(reads[k],images[index],b.newLayout,packet.buffer,1,&sample);
+      b.oldLayout=b.newLayout;b.newLayout=VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+      b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;b.dstAccessMask=0;
+      barrier(VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+     }
+    }
     OK(vkEndCommandBuffer(reads[k]));
     VkPipelineStageFlags waits[]={VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
     sub.waitSemaphoreCount=2;sub.pWaitSemaphores=packet.signals;sub.pWaitDstStageMask=waits;
     sub.pCommandBuffers=&reads[k];sub.signalSemaphoreCount=1;sub.pSignalSemaphores=&done[k];
-    OK(vkQueueSubmit(queue,1,&sub,fence[k]));
+    const auto readResult=vkQueueSubmit(queue,1,&sub,fence[k]);
+    if(delay&&k&&!routes[k].submitted(readResult==VK_SUCCESS,asteria_vk::Bits(fence[k])))return 107;
+    OK(readResult);
    }
    OK(vkQueuePresentKHR(queue,&present));OK(perSwap);
    if(request){
@@ -431,16 +502,29 @@ int wmain(int argc,wchar_t** argv){
   }
   // Offline fixture teardown only. Never called from the game.
   OK(vkWaitForFences(dev,frames,fence,VK_TRUE,5000000000ULL));
+  if(delay)for(unsigned k=1;k<frames;++k){
+   auto& r=routes[k];const auto handle=asteria_vk::Bits(fence[k]);
+   if(r.complete(handle,false)||r.complete(asteria_vk::Bits(fence[k-1]),true)||
+      !r.complete(handle,vkGetFenceStatus(dev,fence[k])==VK_SUCCESS)||r.complete(handle,true))return 108;
+  }
   OK(vkQueueWaitIdle(queue));
   for(unsigned k=0;k<frames;++k){
    if(request){
     auto& packet=payload[k];void* data=nullptr;
-    OK(vkMapMemory(dev,packet.readback,0,64,0,&data));
+    OK(vkMapMemory(dev,packet.readback,0,144,0,&data));
     auto values=static_cast<const float*>(data);
     auto bytes=static_cast<const unsigned char*>(data);
     if(values[0]!=.5f||values[4]!=2.f||values[5]!=-1.f||bytes[32]!=255||bytes[35]!=255||
        bytes[48]!=0||bytes[49]!=bytes[51]||bytes[50]!=0||
        std::abs(int(bytes[51])*2-int(k)*255)>1)return 57;
+    if(delay&&k){
+     if(values[16]!=.5f||values[20]!=2.f||values[21]!=-1.f||
+        bytes[96]!=255||bytes[98]!=255||bytes[99]!=255||
+        std::abs(int(bytes[97])*4-int(k)*255)>2||
+        std::abs(int(bytes[113])*2-int(k-1)*255)>1||bytes[113]!=bytes[115]||
+        std::memcmp(bytes+96,bytes+128,4)||bytes[129]==bytes[33])return 109;
+     ++verifiedTargets;
+    }
     vkUnmapMemory(dev,packet.readback);
     if(packet.released)return 58;
     packet.consumed.reset();
@@ -479,6 +563,10 @@ int wmain(int argc,wchar_t** argv){
  vkDestroySurfaceKHR(instance,surface,nullptr);
  DestroyWindow(window);
  if(request){
+  if(delay){
+   if(verifiedTargets!=4)return 110;
+   std::printf("C35_WSI_PASS bootstraps=2 delayed_targets=4 private_quartet_reads=4 tail_drops=2 target_pixels=4 same_queue=1 local_session=1 native_tickets=0 sdk_dispatch=0 generated_present=0\n");
+  }
   if(local.checked!=6)return 55;
   if(immediate+pending!=6)return 72;
   std::printf("C27_PRIVATE_COPY_PASS local_only=1 image_metadata_controls=6 one_shot=6 failed_and_expired_controls=6 split_batches=12 upstream_waits=12 downstream_waits=12 copies=12 producer_overwrite=12 immediate=%u pending=%u host_wait_before_present=0\n",immediate,pending);
