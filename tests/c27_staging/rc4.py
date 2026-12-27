@@ -51,7 +51,7 @@ with zipfile.ZipFile(archive) as z:
             plugins=host/'HostPlugins'
             plugins.mkdir()
             shutil.copyfile('build/join/LDBHostExtension.dll',plugins/'LDBHostExtension.dll')
-            (plugins/'hostplugin.ini').write_text('[LDGF]\\nF7StageProbe=1\\nF7ContinuousWire=1\\n',encoding='ascii')
+            (plugins/'hostplugin.ini').write_text('[LDGF]\nF7StageProbe=1\nF7ContinuousWire=1\n',encoding='ascii')
             shutil.copyfile('build/ipc.exe',root/'ipc.exe')
         sys.exit(0)
     require(sys.argv[1:]==['--stage'], 'unknown mode')

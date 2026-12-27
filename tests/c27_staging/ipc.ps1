@@ -26,14 +26,15 @@ foreach($mode in 'paired','system'){
  $path="$dir/bin/.l4d2bridge/HostPlugins/LDGFHost.log"
  $log=if(Test-Path $path){Get-Content $path -Raw}else{''}
  $rx=[regex]::Matches([string]$log,"LDGF_C18_RX launch=(\w+) epoch=$($proc.Id) serial=(\d+) uid=(\d+) stage_enabled=1 device_match=1 continuous=1")
- $ok=$proc.ExitCode -eq 0 -and $output.Contains('RC4_IPC_DONE frames=3') -and $rx.Count -eq 3
+ $tx=[regex]::Matches($output,"(?m)^RC4_PUBLISHED epoch=$($proc.Id) serial=(\d+)\r?$")
+ $ok=$tx.Count -eq 3 -and $proc.ExitCode -eq 0 -and $output.Contains('RC4_IPC_DONE frames=3') -and $rx.Count -eq 3
  $prev=0
  for($i=0;$i -lt $rx.Count;$i++){
   $uid=[long]$rx[$i].Groups[3].Value
-  if($rx[$i].Groups[1].Value -ne $rx[0].Groups[1].Value -or [int]$rx[$i].Groups[2].Value -ne $i+1 -or $uid -le $prev){$ok=$false}
+  if($i -ge $tx.Count -or [int]$tx[$i].Groups[1].Value -ne $i+1 -or $rx[$i].Groups[1].Value -ne $rx[0].Groups[1].Value -or [int]$rx[$i].Groups[2].Value -ne $i+1 -or $uid -le $prev){$ok=$false}
   $prev=$uid
  }
- Write-Host "RC4_CHANNEL mode=$mode exit=$($proc.ExitCode) received=$($rx.Count) verified=$ok synthetic_stage=1 sdk_dispatch=0"
+ Write-Host "RC4_CHANNEL mode=$mode exit=$($proc.ExitCode) published=$($tx.Count) received=$($rx.Count) verified=$ok synthetic_stage=1 sdk_dispatch=0"
  if($ok){$pass+=$mode}else{
   Get-ChildItem $dir -Recurse -Force -Filter '*.log' | ForEach-Object {
    Write-Host "RC4_DIAG log=$($_.Name) bytes=$($_.Length)"
