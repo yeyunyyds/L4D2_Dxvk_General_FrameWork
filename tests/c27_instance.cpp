@@ -552,6 +552,20 @@ int wmain(int argc,wchar_t** argv){
   if(request&&!local.close())return 54;
   vkDestroyCommandPool(dev,pool,nullptr);
   vkDestroySwapchainKHR(dev,swap,nullptr);
+  if(afterDevice&&cycle==0){
+   const auto pin=observer.module;
+   if(!observer.keepForIdleReset(true,true)||observer.keepForIdleReset(false,true)||
+      observer.keepForIdleReset(true,false))return 111;
+   auto flags=observer;
+   flags.quarantined=true;
+   if(flags.keepForIdleReset(true,true))return 112;
+   flags.quarantined=false;flags.nativeProviderOwnsRegistration=true;
+   if(flags.keepForIdleReset(true,true))return 113;
+   ldgf_c01::TicketObserver rival{};
+   if(!observer.connect()||observer.registration!=registration||observer.module!=pin||
+      rival.connect()||rival.registration)return 114;
+   std::printf("C37_IDLE_PASS pin=1 same_registration=1 competing_registration=0 busy_denied=1 quarantine_denied=1 adopted_denied=1\n");
+  }
   if(request&&!late&&cycle==0){
    observer.close();
    if(observer.registration||observer.module||observer.queryTicket||observer.attempted||

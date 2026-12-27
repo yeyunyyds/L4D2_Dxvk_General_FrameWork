@@ -24,6 +24,12 @@ struct TicketObserver {
  bool quarantined=false;
  const char* reason="unobserved";
 
+ // The V1 observer owns a process registration and module pin only.
+ // It stores no acquired image, ticket, device or GPU work.
+ bool keepForIdleReset(bool field,bool idle)const noexcept {
+  return field&&idle&&module&&registration&&queryTicket&&unregisterProvider&&
+         !quarantined&&!nativeProviderOwnsRegistration;
+ }
  bool connect() noexcept {
   if(quarantined)return false;
   if(registration)return true;

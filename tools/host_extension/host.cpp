@@ -188,6 +188,8 @@ struct State {
  uint64_t f7StreamLastSubmittedSerial=0;
  bool f7StreamDisabled=false;
  ldgf_c01::TicketObserver ticketObserver{};
+ uint64_t c37Held=0;
+ unsigned c37Samples=0;
  // The Layer has a singleton registration: the exact V1 observer owns
  // it until the native V2 Provider adopts it. Never double-register.
  ldgf_asteria_v2::Provider* f7NativeV2Provider=nullptr;
@@ -2283,6 +2285,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
    // A refusal preserves BOTH Provider and pinned Layer module through
    // process reclamation; no stale VkDevice call or unsafe auto-cleanup.
    s->f7NativeV2Provider=nullptr;
+  }else if(s->ticketObserver.keepForIdleReset(
+      c36Enabled.load(std::memory_order_acquire)&&f7NativeV2SessionPilot,
+      !s->f7StreamDisabled&&!s->f7StreamConverter&&!s->f7AsyncGpu&&!s->f7PreHud)){
+   s->c37Held=s->ticketObserver.registration;
+   std::fprintf(logFile,"LDGF_C37_RESET phase=before generation=%u retained=1 submit=0\n",s->generation);
   }else s->ticketObserver.close();
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
   c03CloseShadowAlpha(*s,e->device,
@@ -2405,6 +2412,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
   s->gpuBase=s->gpuBurstAttempts=s->gpuLastAttemptView=s->gpuPhaseKind=s->gpuPhaseCall=s->gpuPhaseFlags=s->gpuChecks=s->gpuViewAttempts=0;break;
  case ldb_host::AfterReset:
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  if(s->c37Held){
+   const bool same=s->ticketObserver.registration==s->c37Held;
+   std::fprintf(logFile,"LDGF_C37_RESET phase=after generation=%u success=%u same_registration=%u submit=0\n",
+     s->generation,unsigned(e->result==S_OK),unsigned(same));
+   s->c37Held=0;
+   s->c37Samples=0;
+   if(e->result!=S_OK||!same)s->ticketObserver.close();
+  }
   // Never restart a stopped converter or a quarantined provider.
   if(f7NativeV2SessionPilot&&e->result==S_OK&&f7AsyncGpuPilot&&f7StreamConvertPilot&&
      !s->f7StreamDisabled&&!s->f7NativeV2Provider&&!s->ticketObserver.registration&&
@@ -2456,10 +2471,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
      !s->ticketObserver.quarantined&&!s->f7StreamDisabled){
    static std::atomic<unsigned> ticks{0};
    const auto n=ticks.fetch_add(1u,std::memory_order_relaxed);
-   if(n<4u||n%256u==0u){
+   if(s->c37Samples++<8u||n%256u==0u){
     const auto live=ldgf_f7_stream_host::native(e->device);
     ldgf_asteria_v2::Ticket exact{};
     const bool found=live.device&&s->ticketObserver.queryExact(reinterpret_cast<uintptr_t>(live.device),exact);
+    std::fprintf(logFile,"LDGF_C37_BIND generation=%u before=%u exact=%u swap_generation=%llu provider_owned=%u submit=0\n",
+     s->generation,e->uid,unsigned(found),static_cast<unsigned long long>(exact.generation),
+     unsigned(s->ticketObserver.nativeProviderOwnsRegistration));
     std::fprintf(logFile,"LDGF_C36_TICKET device=%u before=%u exact=%u frame=%llu acquire=%llu reason=%s submit=0\n",
      s->id,e->uid,unsigned(found),static_cast<unsigned long long>(exact.frame),
      static_cast<unsigned long long>(exact.acquireId),found?"matched":live.device?s->ticketObserver.reason:"dxvk_unavailable");
