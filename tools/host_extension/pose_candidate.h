@@ -42,7 +42,7 @@ inline bool same(const Pose& a,const Pose& b){
         !std::memcmp(a.h.modelName,b.h.modelName,64);
 }
 // Sparse bone origins only. No assumption of mesh coverage or visibility.
-struct Tracks { unsigned projected=0,moving=0; float peakPixels=0; };
+struct Tracks { unsigned projected=0,moving=0; float peakPixels=0; unsigned residuals=0; float modelDx=0,modelDy=0,peakModel=0; };
 inline bool project(const ldgf_bridge::Camera& c,const float* m,float& x,float& y){
  const auto row=[&](int i){return c.clip[i]*m[3]+c.clip[i+1]*m[7]+c.clip[i+2]*m[11]+c.clip[i+3];};
  const float w=row(12),z=row(8);
@@ -64,6 +64,16 @@ inline Summary pairs(const Frame& current,const Frame& previous,uint32_t frame,
     float x,y,u,v;
     if(!project(*now,a.p.matrices+12*bone,x,y)||!project(*old,b.p.matrices+12*bone,u,v))continue;
     ++tracks->projected;
+    // Previous minus current in pixels. Project the current joint through
+    // the previous camera to isolate model movement at a fixed camera.
+    float px,py;
+    if(project(*old,a.p.matrices+12*bone,px,py)){
+     ++tracks->residuals;
+     const float dx=u-px,dy=v-py,mag=std::hypot(dx,dy);
+     if(mag>tracks->peakModel){
+      tracks->peakModel=mag;tracks->modelDx=dx;tracks->modelDy=dy;
+     }
+    }
     const float pixels=std::hypot(u-x,v-y);
     if(pixels>.25f)++tracks->moving;
     if(pixels>tracks->peakPixels)tracks->peakPixels=pixels;

@@ -33,12 +33,13 @@ struct Driver {
   VkDebugUtilsMessengerEXT messenger{};
   VkPhysicalDevice physical{};
   VkDevice device{};
-  VkQueue queue{};
+  VkQueue queue{},reader{};
+  uint32_t readerFamily=0;
   uint32_t family = 0;
   VkCommandPool pool{};
   VkCommandBuffer cmd{};
   std::string name;
-  explicit Driver(bool validate=true,bool compute=false,int deviceIndex=-1,bool fsrSdk=false) {
+  explicit Driver(bool validate=true,bool compute=false,int deviceIndex=-1,bool fsrSdk=false,bool splitRead=false) {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "LDGF semantic motion raster test";
     app.apiVersion = VK_API_VERSION_1_1;
@@ -109,17 +110,23 @@ struct Driver {
       features.shaderStorageImageReadWithoutFormat=VK_TRUE;
       features.shaderStorageImageWriteWithoutFormat=VK_TRUE;
     }
-    float priority = 1;
+    readerFamily=family;
+    if(splitRead)for(uint32_t i=0;i<count;++i)
+      if(i!=family&&(queues[i].queueFlags&VK_QUEUE_COMPUTE_BIT)&&queues[i].queueCount){readerFamily=i;break;}
+    float priority[] = {1,1};
     VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qi.queueFamilyIndex = family;
-    qi.queueCount = 1;
-    qi.pQueuePriorities = &priority;
+    qi.queueCount = splitRead&&readerFamily==family&&queues[family].queueCount>1?2:1;
+    qi.pQueuePriorities = priority;
+    VkDeviceQueueCreateInfo infos[]={qi,qi};
+    infos[1].queueFamilyIndex=readerFamily;
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-    di.queueCreateInfoCount = 1;
-    di.pQueueCreateInfos = &qi;
+    di.queueCreateInfoCount = readerFamily==family?1:2;
+    di.pQueueCreateInfos = infos;
     di.pEnabledFeatures = &features;
     vkcheck(vkCreateDevice(physical, &di, nullptr, &device), "Device");
     vkGetDeviceQueue(device, family, 0, &queue);
+    vkGetDeviceQueue(device,readerFamily,qi.queueCount-1,&reader);
     VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pi.queueFamilyIndex = family;
     vkcheck(vkCreateCommandPool(device, &pi, nullptr, &pool), "Command pool");

@@ -17,6 +17,12 @@ int main(){
  auto now=old;now.view=2;
  Tracks t{};pairs(b,a,2,&now,&old,&t);
  assert(t.projected==1&&t.moving==1&&t.peakPixels==16);
+ assert(t.residuals==1&&t.modelDx==-16&&t.modelDy==0);
+ now.clip[3]=.125f;t={};pairs(b,a,2,&now,&old,&t);
+ assert(t.peakPixels==24&&t.modelDx==-16);
+ b.items[0].p.matrices[3]=0;t={};pairs(b,a,2,&now,&old,&t);
+ assert(t.peakPixels==8&&t.residuals==1&&t.peakModel==0);
+ b.items[0].p.matrices[3]=.25f;now.clip[3]=0;
  t={};now.clip[15]=-1;pairs(b,a,2,&now,&old,&t);assert(!t.projected);
  now=old;now.view=2;pairs(b,a,3,&now,&old,&t);assert(!t.projected);
  t={};now.view=3;pairs(b,a,2,&now,&old,&t);assert(!t.projected);

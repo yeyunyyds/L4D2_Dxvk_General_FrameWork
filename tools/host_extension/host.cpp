@@ -152,6 +152,7 @@ struct State {
  bool f7ShadowAlphaDisabled=false;
  c23::Startup shadowStartup{};
  bool shadowTouched=false;
+ uint64_t c39LoggedSerial=0;
 #endif
 #endif
  ldgf_c03_display_gpu::Converter* f7DisplayGpu=nullptr;
@@ -853,7 +854,7 @@ bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool f7GpuOrderedPilot=false,f7EarlyQueuedClonePilot=false;
 bool f7NativeV2SessionPilot=false;
-static bool c38Field=false;
+static bool c38Field=false,c39Field=false;
 static std::atomic<bool> c36Enabled{false};
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT) && defined(LDGF_HOST_FSR_PHASE_SURFACE) && defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
 static SRWLOCK c36Lock=SRWLOCK_INIT;
@@ -2101,6 +2102,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_C03_SHADOW_DRAW)
   if(f7ShadowPilot){
    s->f7Shadow=new(std::nothrow) ldgf_c03_host_shadow::Capture;
+   if(s->f7Shadow)s->f7Shadow->enableDepthClearPilot(c39Field);
    const bool tracked=s->f7Shadow&&
       ldgf_c03_query::Hooks::get().install(e->device,s->f7Shadow);
    if(tracked)s->f7Shadow->bindQueryTracker(
@@ -2535,6 +2537,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
    const auto mutation=s->f7Shadow->mutationStatus();
    const bool sealed=s->f7Shadow->beforePresent(
        e->device,s->generation,e->uid,f7SourceBefore,&sealedReplay);
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+   if(c39Field&&f7SourceBefore&&mutation.serial&&mutation.serial!=s->c39LoggedSerial&&
+      (mutation.serial<=8u||mutation.serial%128u==0u)){
+    s->c39LoggedSerial=mutation.serial;
+    std::fprintf(logFile,"LDGF_C39_SHADOW serial=%llu clear_flags=%u accepted_depth=%u draws=%u refused_at=%u blocked=%u sealed=%u hud_verified=0\n",
+      static_cast<unsigned long long>(mutation.serial),mutation.clearFlags,mutation.depthClears,
+      mutation.draws,mutation.refusalStage,unsigned(mutation.last),unsigned(sealed));
+   }
+#endif
    if(!sealed&&mutation.blocked&&
       (mutation.serial<=8u||mutation.serial%128u==0u))
     std::fprintf(logFile,
@@ -3881,6 +3892,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
      std::fprintf(logFile,"LDGF_C38_POSE view=%u pairs=%u cameras=%u now_view=%u previous_view=%u projected=%u moving=%u peak_px=%.4f mesh=0 depth_verified=0\n",
        s->view,pairs.pairs,s->cameraSince,s->trackCamera.view,s->oldTrackCamera.view,
        tracks.projected,tracks.moving,double(tracks.peakPixels));
+    if(tracks.projected&&(s->poseChecks<=12||s->poseChecks%128==0))
+     std::fprintf(logFile,"LDGF_C39_MODEL view=%u frame=%u points=%u dx_px=%.4f dy_px=%.4f peak_model_px=%.4f depth_verified=0 raster=0 submit=0\n",
+       s->view,s->frames,tracks.residuals,double(tracks.modelDx),double(tracks.modelDy),double(tracks.peakModel));
     if(tracks.projected&&(s->poseChecks<=12||s->frames%128==0))
      std::fprintf(logFile,"LDGF_C31_BONES view=%u frame=%u projected=%u moving=%u peak_px=%.4f mesh_coverage=0 depth_verified=0\n",
        s->view,s->frames,tracks.projected,tracks.moving,double(tracks.peakPixels));
@@ -4116,6 +4130,7 @@ bool openLog(){
  const bool field=!std::strcmp(bootStatus,"requested")&&requestedF7StreamConvertPilot(L"C36Field");
  std::fprintf(logFile,"LDGF_C36_START enabled=%u mode=native_session dispatch_authorized=0\n",unsigned(field));
  c38Field=field&&requestedF7StreamConvertPilot(L"C38Field");
+ c39Field=c38Field&&requestedF7StreamConvertPilot(L"C39Field");
  c36Enabled.store(field,std::memory_order_release);
  std::fprintf(logFile,"LDGF_C27_BOOT status=%s activation_proven=0 submit=0\n",bootStatus);
  std::fprintf(logFile,

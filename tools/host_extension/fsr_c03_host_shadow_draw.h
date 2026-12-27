@@ -69,7 +69,7 @@ class Capture {
  ldgf_c03_shadow_mutation::Guard mutations_{};
  std::uint64_t mutationRefusals_=0;
  ldgf_c03_query::Tracker* queryTracker_=nullptr; // borrowed only until detach
- bool disabled_=false;
+ bool disabled_=false,depthClearPilot_=false;
  static void release(Frame& f)noexcept{
   if(f.black)f.black->Release();
   if(f.white)f.white->Release();
@@ -161,6 +161,32 @@ public:
  ~Capture(){ // Explicit shutdown before this; no dead GPU calls.
   for(auto& e:entries_)
    if(!e.gpuReaders&&e.stage!=Stage::Quarantined)release(e);
+ }
+ void enableDepthClearPilot(bool enabled)noexcept{depthClearPilot_=enabled;}
+ template<class Fn> HRESULT originalClear(IDirect3DDevice9* d,DWORD flags,Fn&& call)noexcept{
+  if(!armed()||disabled_)return call();
+  const auto slot=active_;
+  const auto stamp=mutations_.status();
+  const bool candidate=depthClearPilot_&&d==device_&&
+     entries_[slot].thread==GetCurrentThreadId()&&mutations_.canSeal()&&
+     ldgf_c03_shadow_mutation::depthOnly(flags)&&querySafe();
+  if(!candidate){
+   mutations_.clearInfo(flags,false);
+   originalMutation(ldgf_c03_shadow_mutation::Reason::Clear);
+   return call();
+  }
+  const auto before=queryTracker_->report();
+  const HRESULT hr=call();
+  const auto now=mutations_.status();
+  if(active_==slot&&stamp.generation==now.generation&&stamp.serial==now.serial){
+   const auto after=queryTracker_?queryTracker_->report():ldgf_c03_query::Report{};
+   const bool ok=hr==D3D_OK&&querySafe()&&before.issued==after.issued&&
+      before.created==after.created&&stamp.draws==now.draws&&
+      stamp.depthClears==now.depthClears&&mutations_.canSeal();
+   mutations_.clearInfo(flags,ok);
+   if(!ok)originalMutation(ldgf_c03_shadow_mutation::Reason::Clear);
+  }
+  return hr;
  }
  bool armed()const noexcept{return active_<Slots;}
  bool disabled()const noexcept{return disabled_;}
@@ -265,6 +291,7 @@ public:
      !querySafe()||!mutations_.canSeal()||
      f.thread!=GetCurrentThreadId()||
      f.receipt.originalDraws>=MaxTailDraws){
+   mutations_.drawResult(1);
    reject(f);return original();
   }
   IDirect3DSurface9* rt=nullptr;
@@ -273,6 +300,7 @@ public:
       queryTracker_->report():ldgf_c03_query::Report{};
   const bool acceptable=safeState(d,f.receipt,rt,viewport);
   if(!acceptable){
+   mutations_.drawResult(2);
    if(rt)rt->Release();
    reject(f);return original();
   }
@@ -281,9 +309,11 @@ public:
   // the private black/white target, breaking the alpha equation.
   ldgf_c03_texture_feedback::Bindings bound;
   if(!bound.capture(d,rt)){
+   mutations_.drawResult(3);
    rt->Release();reject(f);return original();
   }
   if(f.stage==Stage::Armed&&!make(d,f)){
+   mutations_.drawResult(4);
    rt->Release();reject(f);return original();
   }
   // This detour invokes exactly the SAME typed original function with
@@ -322,6 +352,7 @@ public:
   }
   const auto gameResult=static_cast<HRESULT>(execution.originalResult);
   if(!execution.bothShadows()||FAILED(gameResult)){
+   mutations_.drawResult(5);
    reject(f);return gameResult;
   }
   // A synchronous same-thread COM callback can recursively enter the
@@ -334,6 +365,7 @@ public:
      newQuery.created!=previousQuery.created){
    reject(f);return gameResult;
   }
+  mutations_.drawResult(0);
   f.needsClear=false;f.stage=Stage::Recording;
   // This fingerprint now includes real bound public COM sources,
   // not just a tautological kind+argument signature. It remains

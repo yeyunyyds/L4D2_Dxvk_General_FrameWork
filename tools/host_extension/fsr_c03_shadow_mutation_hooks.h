@@ -51,10 +51,16 @@ struct MutatorHooks {
    DWORD count,const D3DRECT* rect,DWORD flags,D3DCOLOR color,
    float z,DWORD stencil)noexcept{
   auto& self=get();
-  return self.forward(d,Reason::Clear,[&]()noexcept{
-   return self.clear?self.clear(d,count,rect,flags,color,z,stencil):
-      D3DERR_INVALIDCALL;
-  });
+  static_assert(D3DCLEAR_TARGET==1&&D3DCLEAR_ZBUFFER==2&&D3DCLEAR_STENCIL==4);
+  const auto original=[&]()noexcept->HRESULT{
+   return self.clear?self.clear(d,count,rect,flags,color,z,stencil):D3DERR_INVALIDCALL;
+  };
+  auto gate=(self.installed&&self.capture&&self.device==d)?
+      self.capture->originalGate():ldgf_c03_query::Tracker::Operation{};
+  if(self.installed&&self.capture&&self.device==d&&
+     !ldgf_c03_host_shadow::g_shadowReentrant)
+   return self.capture->originalClear(d,flags,original);
+  return original();
  }
  static HRESULT STDMETHODCALLTYPE onStretch(IDirect3DDevice9* d,
    IDirect3DSurface9* from,const RECT* a,IDirect3DSurface9* into,

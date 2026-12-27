@@ -72,7 +72,7 @@ struct MockAsteria {
  ldgf_asteria_v2::Ticket current{};
  std::uint64_t expectedGraphics=0,expectedInterpolation=0;
  std::uint32_t sourceSubmits=0,readyArms=0,queries=0,exactQueries=0;
- std::uint32_t nativeFamily=UINT32_MAX;
+ std::uint32_t nativeFamily=UINT32_MAX,readerFamily=UINT32_MAX;
  bool failExactQuery=false;
 } mockLayer;
 int32_t mockRegister(const ldgf_asteria_v2::Registration* config,
@@ -114,7 +114,7 @@ int32_t LDGF_TEST_LAYER_CALL mockExactConsumer(
     !ldgf_c03_exact_ticket::equalIdentity(c->ticket,mockLayer.current))
    return -4;
  c->graphicsFamily=mockLayer.nativeFamily;
- c->asyncComputeFamily=mockLayer.nativeFamily;
+ c->asyncComputeFamily=mockLayer.readerFamily;
  c->flags=ldgf_c03_consumer_family::AsyncEnabled;c->reserved=0u;
  return ldgf_asteria_v2::Ok;
 }
@@ -133,7 +133,7 @@ int32_t LDGF_TEST_LAYER_CALL mockArm(const ldgf_asteria_v2::ReadyWaits* r){
 int main(int argc,char** argv){
  try{
   if(argc<2)throw std::runtime_error("supply camera SPIR-V shader file");
-  W=128;H=96;Driver d(true,true);
+  W=128;H=96;Driver d(true,true,-1,false,true);
   std::array<Depth,7> sources{};
   d.begin();
   for(uint32_t i=0;i<sources.size();++i){
@@ -182,7 +182,7 @@ int main(int argc,char** argv){
   consumer.version=ldgf_c03_consumer_family::ConsumerVersion;
   consumer.device=std::uint64_t(
      reinterpret_cast<std::uintptr_t>(d.device));
-  consumer.graphics=d.family;consumer.asyncCompute=d.family;
+  consumer.graphics=d.family;consumer.asyncCompute=d.readerFamily;
   consumer.flags=ldgf_c03_consumer_family::AsyncEnabled;
   consumer.queried=true;
   const auto clonePlan=ldgf_c03_queue_sharing::derive(
@@ -190,7 +190,7 @@ int main(int argc,char** argv){
   if(!clonePlan.valid())throw std::runtime_error("real clone queue plan invalid");
   // A synthetic Layer uses correct ABI identity but never consumes real
   // SDK input. Only real Vulkan queue submissions/readback are executed.
-  mockLayer.nativeFamily=d.family;
+  mockLayer.nativeFamily=d.family;mockLayer.readerFamily=d.readerFamily;
   mockLayer.current.registration=99;
   mockLayer.current.device=consumer.device;
   mockLayer.current.swapchain=0xA001u;
@@ -371,7 +371,7 @@ int main(int argc,char** argv){
      // never derived from the actual game or asserted by production Host.
      ldgf_asteria_v2::ConsumerExact exact{};
      exact.ticket=mockLayer.current;
-     exact.graphicsFamily=d.family;exact.asyncComputeFamily=d.family;
+     exact.graphicsFamily=d.family;exact.asyncComputeFamily=d.readerFamily;
      exact.flags=ldgf_c03_consumer_family::AsyncEnabled;
      ldgf_asteria_v2::Submission input{};
      auto swapped=sample;swapped.oldDepth=sample.newDepth;swapped.newDepth=sample.oldDepth;
@@ -572,8 +572,8 @@ int main(int argc,char** argv){
      if(clone->releasedByPresenter(earlyReceipt)||clone->retire())
       throw std::runtime_error("callback alone freed GPU-pending clone");
      d.begin();
-     const auto readImage=[&](VkImage image,VkBuffer dst){
-     barrier(d.cmd,image,
+     const auto readImage=[&](VkCommandBuffer cmd,VkImage image,VkBuffer dst){
+     barrier(cmd,image,
        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
        VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_TRANSFER_READ_BIT,
@@ -582,27 +582,53 @@ int main(int argc,char** argv){
      VkBufferImageCopy region{};
      region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
      region.imageExtent={W,H,1};
-     vkCmdCopyImageToBuffer(d.cmd,image,
+     vkCmdCopyImageToBuffer(cmd,image,
        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,dst,1,&region);
-     barrier(d.cmd,image,
+     barrier(cmd,image,
        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
        VK_ACCESS_TRANSFER_READ_BIT,VK_ACCESS_SHADER_READ_BIT,
        VK_IMAGE_ASPECT_COLOR_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
        VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
      };
-     readImage(clone->depthImage(),finalDepth.buffer);
-     readImage(clone->motionImage(),finalMotion.buffer);
-     vkcheck(vkEndCommandBuffer(d.cmd),"end real final read");
+     VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+     poolInfo.queueFamilyIndex=d.readerFamily;
+     VkCommandPool pool{};
+     vkcheck(vkCreateCommandPool(d.device,&poolInfo,nullptr,&pool),"reader pool");
+     VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+     ai.commandPool=pool;ai.commandBufferCount=1;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+     VkCommandBuffer second{};
+     vkcheck(vkAllocateCommandBuffers(d.device,&ai,&second),"reader cmd");
+     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+     vkcheck(vkBeginCommandBuffer(second,&bi),"reader begin");
+     readImage(d.cmd,clone->depthImage(),finalDepth.buffer);
+     readImage(second,clone->motionImage(),finalMotion.buffer);
+     vkcheck(vkEndCommandBuffer(d.cmd),"end depth read");
+     vkcheck(vkEndCommandBuffer(second),"end motion read");
+     VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+     VkSemaphore depthDone{};
+     vkcheck(vkCreateSemaphore(d.device,&si,nullptr,&depthDone),"join signal");
+     VkFence depthFence{};
+     vkcheck(vkCreateFence(d.device,&fi,nullptr,&depthFence),"first read");
      VkSubmitInfo read{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-     VkSemaphore signals[]={clone->nativeGraphicsReady(),clone->nativeInterpolationReady()};
+     VkSemaphore first=clone->nativeGraphicsReady();
      VkPipelineStageFlags stages[]={VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT};
-     read.waitSemaphoreCount=2;read.pWaitSemaphores=signals;read.pWaitDstStageMask=stages;
+     read.waitSemaphoreCount=1;read.pWaitSemaphores=&first;read.pWaitDstStageMask=stages;
      read.commandBufferCount=1;read.pCommandBuffers=&d.cmd;
-     vkcheck(vkQueueSubmit(d.queue,1,&read,lastReadFence),
-             "native final GPU read queue submit");
-     vkcheck(vkWaitForFences(d.device,1,&lastReadFence,VK_TRUE,
-                            5'000'000'000ull),"native final GPU read completion");
+     read.signalSemaphoreCount=1;read.pSignalSemaphores=&depthDone;
+     vkcheck(vkQueueSubmit(d.queue,1,&read,depthFence),"depth read submit");
+     // Test-only separation forces a deterministic incomplete last reader.
+     vkcheck(vkWaitForFences(d.device,1,&depthFence,VK_TRUE,5000000000ull),"depth complete");
+     if(clone->releasedByPresenter(earlyReceipt)||clone->retire())
+      throw std::runtime_error("first reader freed pending motion");
+     VkSemaphore waits[]={clone->nativeInterpolationReady(),depthDone};
+     read.waitSemaphoreCount=2;read.pWaitSemaphores=waits;
+     read.pCommandBuffers=&second;read.signalSemaphoreCount=0;read.pSignalSemaphores=nullptr;
+     vkcheck(vkQueueSubmit(d.reader,1,&read,lastReadFence),"motion read and join");
+     vkcheck(vkWaitForFences(d.device,1,&lastReadFence,VK_TRUE,5000000000ull),"join fence");
+     vkDestroyFence(d.device,depthFence,nullptr);
+     vkDestroySemaphore(d.device,depthDone,nullptr);
+     vkDestroyCommandPool(d.device,pool,nullptr);
      if(!ldgf_asteria_handoff::retireQueued(
           *clone,mockProvider,earlyReceipt)||
         mockProvider.pendingNativeGpuReaders()!=0u||
@@ -647,6 +673,8 @@ int main(int argc,char** argv){
            <<" source_format="<<int(fixtureFormat)<<" mock_layer=1"
            <<" resident_slots=3 reused=3 depth_readback=6"
            <<" motion_checked=6 camera_pixels=73728 early_private_pairs="<<earlyPrivatePairs
+           <<" readers=2 first_reader_retained=1 separate_queue="<<(d.reader!=d.queue)
+           <<" cross_family="<<(d.readerFamily!=d.family)
            <<" fenced_early_private=1 fenced_presenter=0 queued_without_cpu_wait="<<orderedWithoutCpuWait
            <<" real_early_clone_queued_without_cpu_fence="<<actualEarlyCloneQueued
            <<" native_submit_and_ready_arm="<<mockLayer.readyArms

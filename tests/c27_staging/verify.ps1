@@ -15,7 +15,7 @@ foreach($mode in @('off','incomplete','request','auto','field','afterDevice','af
   $cfg=Get-Content "$PSScriptRoot/hostplugin.ini"
   if($local){
    $cfg+='C27LayerAuto=1'
-   if($mode -eq 'field'){$cfg+='C34PrivateJoin=1';$cfg+='C36Field=1';$cfg+='C38Field=1'}
+   if($mode -eq 'field'){$cfg+='C34PrivateJoin=1';$cfg+='C36Field=1';$cfg+='C38Field=1';$cfg+='C39Field=1'}
    $layerDir=New-Item -ItemType Directory -Path "$work/C27Layer"
    Copy-Item "$dir/c27.json" $layerDir.FullName
    if($mode -ne 'missing'){Copy-Item "$dir/AsteriaFrameGenerationLayer64.dll" $layerDir.FullName}

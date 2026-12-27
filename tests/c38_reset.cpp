@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: MIT
 #include "../tools/host_extension/c23_startup.h"
+#include "../tools/host_extension/fsr_c03_shadow_mutation_gate.h"
 #include <cassert>
 #include <cstdio>
 int main(){
+ using namespace ldgf_c03_shadow_mutation;
+ for(unsigned i=0;i<256;++i)assert(depthOnly(i)==(i==2||i==4||i==6));
+ Guard guard;
+ guard.arm(1,1);guard.clearInfo(6,true);assert(guard.canSeal());
+ assert(guard.observe(Reason::StretchRect)&&!guard.canSeal());
+ guard.arm(1,2);assert(!guard.status().depthClears);
+ assert(guard.observe(Reason::Clear)&&!guard.canSeal());
+ std::puts("C39_CLEAR_PASS flag_cases=256 original_calls_tested=0");
  for(unsigned mask=0;mask<128;++mask){
   c23::Startup s{};
   s.before(2,1,301,!(mask&1));
