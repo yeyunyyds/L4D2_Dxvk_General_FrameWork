@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: MIT
+#version 450
+// Private four-image diagnostic. A match means only source-over consistency.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0) uniform sampler2D blackSrc;
+layout(binding=1) uniform sampler2D whiteSrc;
+layout(binding=2) uniform sampler2D preSrc;
+layout(binding=6) uniform sampler2D finalSrc;
+layout(binding=3,rgba16f) writeonly uniform image2D overlay;
+layout(binding=4,rgba8) writeonly uniform image2D composite;
+layout(binding=5,r8) writeonly uniform image2D agreement;
+layout(push_constant) uniform P {float spread;float tolerance;uint verified;uint four;} p;
+void main(){
+ ivec2 q=ivec2(gl_GlobalInvocationID.xy);
+ if(any(greaterThanEqual(q,imageSize(composite))))return;
+ vec3 pre=texelFetch(preSrc,q,0).rgb;
+ vec4 ui=vec4(0);
+ bool ok=false;
+ if(p.four==1u && p.verified==0u){
+  ivec3 b=ivec3(round(texelFetch(blackSrc,q,0).rgb*255.0));
+  ivec3 t=ivec3(round(texelFetch(whiteSrc,q,0).rgb*255.0))-b;
+  int lo=min(t.x,min(t.y,t.z)),hi=max(t.x,max(t.y,t.z));
+  int pass=(t.x+t.y+t.z+1)/3;
+  ivec3 predicted=b+(pass*ivec3(round(pre*255.0))+127)/255;
+  ivec3 actual=ivec3(round(texelFetch(finalSrc,q,0).rgb*255.0));
+  ok=lo>=0 && hi-lo<=2 && all(lessThanEqual(abs(predicted-actual),ivec3(3)))
+      && all(lessThanEqual(b,ivec3(255-pass)));
+  if(ok)ui=vec4(vec3(b),float(255-pass))/255.0;
+ }
+ imageStore(overlay,q,ui);
+ imageStore(composite,q,vec4(ui.rgb+(1.0-ui.a)*pre,1.0));
+ imageStore(agreement,q,vec4(ok?1.0:0.0));
+}

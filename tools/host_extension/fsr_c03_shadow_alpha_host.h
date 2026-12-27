@@ -11,7 +11,12 @@
 #include "fsr_gpu_snapshot.h"
 #include "fsr_f7_stream_converter_host.h"
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
+#if __has_include("host_c33_replay_spirv.h")
+#include "host_c33_replay_spirv.h"
+#define LDGF_C33_FOUR_INPUTS 1
+#else
 #include "host_c03_blackwhite_spirv.h"
+#endif
 #endif
 #include <cstdint>
 #include <type_traits>
@@ -69,6 +74,13 @@ inline B source(const Shadow& shadow,const Scene& scene,
  out.format=blackWhite.format;
  out.black=blackWhite.preAlpha;out.white=blackWhite.finalDisplay;
  out.generated=originalColors.preAlpha;
+#if defined(LDGF_C33_FOUR_INPUTS)
+ if(out.format==VK_FORMAT_B8G8R8A8_UNORM||out.format==VK_FORMAT_R8G8B8A8_UNORM){
+  out.observedFinal=originalColors.finalDisplay;
+  out.finalLayout=originalColors.finalLayout;
+  out.finalFenced=originalColors.fullyFenced;
+ }
+#endif
  out.blackLayout=blackWhite.preLayout;
  out.whiteLayout=blackWhite.finalLayout;
  out.generatedLayout=originalColors.preLayout;

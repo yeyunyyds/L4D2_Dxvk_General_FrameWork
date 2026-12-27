@@ -1,8 +1,8 @@
-name: C31 integration / LDB v2.0.0 + Remote DXVK 2.6.1
+name: C33 integration / LDB v2.0.0 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
-    paths-ignore: ['tests/c27_staging/c32*', '.github/workflows/ldgf-c32.yml']
+    paths-ignore: ['tools/studio_observer/**', 'tests/c27_staging/c32*', '.github/workflows/ldgf-c32.yml']
 permissions:
   contents: read
   actions: read
@@ -43,7 +43,31 @@ jobs:
           name: c31-f7
           path: build/f7/Release/LDGFF7Stage.dll
           if-no-files-found: error
+  c33-replay:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
+          glslangValidator -V shaders/c33_replay.comp -o /tmp/replay.spv
+          spirv-val /tmp/replay.spv
+          g++ -std=c++17 -O2 -Itools tests/c33_replay.cpp -lvulkan -o /tmp/c33
+          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name '*lvp*' -print -quit)"
+          test -n "$VK_DRIVER_FILES"
+          timeout 60 /tmp/c33 /tmp/replay.spv
+          python3 - <<'PY'
+          import struct,pathlib
+          data=pathlib.Path('/tmp/replay.spv').read_bytes()
+          words=','.join(hex(w[0]) for w in struct.iter_unpack('<I',data))
+          pathlib.Path('host_c33_replay_spirv.h').write_text('#pragma once\n#include <cstdint>\ninline constexpr std::uint32_t hostC03BlackwhiteSpirv[]={'+words+'};\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c33-validated-header
+          path: host_c33_replay_spirv.h
   host:
+    needs: c33-replay
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
@@ -84,7 +108,11 @@ jobs:
           path: build/host-deps
       - name: Generate native Host includes using pinned shader inputs
         run: python scripts/prepare_host_depth.py --dxvk dxvk-upstream --spv build/host-deps/host-depth.spv --fsr-spv build/host-deps/host-fsr-inputs.spv --overlay-spv build/host-deps/host-fsr-overlay.spv --out build/host-deps
-      - name: Compile and link C16 x64 Host
+      - uses: actions/download-artifact@v4
+        with:
+          name: c33-validated-header
+          path: build/host-deps
+      - name: Compile and link C33 x64 Host
         shell: pwsh
         run: |
           cmake -S tools/host_extension -B build/c03-integrated-x64 -A x64 -DVULKAN_HEADERS="$env:GITHUB_WORKSPACE/vulkan-headers" -DHOST_GENERATED="$env:GITHUB_WORKSPACE/build/host-deps" -DLDGF_HOST_FSR_SOURCE_RECEIPT=ON -DLDGF_HOST_FSR_WORLD_PHASE_AUDIT=ON -DLDGF_HOST_FSR_PHASE_SURFACE=ON -DLDGF_HOST_FSR_GPU_SNAPSHOT=ON -DLDGF_HOST_C03_DISPLAY_GPU=ON -DLDGF_HOST_C03_SHADOW_DRAW=ON -DLDGF_HOST_C03_SHADOW_ALPHA_JOIN=ON
@@ -366,7 +394,7 @@ jobs:
           if($LASTEXITCODE){throw 'staging failed'}
           ./tests/c27_staging/ipc.ps1
 
-  c31-integration-bin:
+  c33-integration-bin:
     needs: [c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
@@ -380,9 +408,15 @@ jobs:
         with:
           name: c31-f7
           path: build/join
-      - run: python3 tests/c27_staging/c31_pack.py
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52043603199
+          name: c32-observer
+          path: build/join
+      - run: python3 tests/c27_staging/c33_pack.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C31-integration-bin
-          path: LDGF-C31-integration-bin.zip
+          name: LDGF-C33-integration-bin
+          path: LDGF-C33-integration-bin.zip
           if-no-files-found: error
