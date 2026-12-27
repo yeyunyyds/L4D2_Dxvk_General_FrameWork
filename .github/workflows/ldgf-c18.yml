@@ -309,3 +309,29 @@ jobs:
             }
           }
           if($bad.Count){throw "RC4 startup failed $bad"}
+
+  rc4-f7-ipc:
+    needs: [rc4-base, host]
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rc4-verified-base
+          path: inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: c27-ci-host
+          path: build/join
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+      - name: Verify x86 RC4 stream to the real x64 Host with value-only F7 packets
+        shell: pwsh
+        run: |
+          cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX tests/c27_staging/rc4_ipc.cpp user32.lib /Fe:build/ipc.exe
+          if($LASTEXITCODE){throw 'x86 producer build failed'}
+          python tests/c27_staging/rc4.py --ipc
+          if($LASTEXITCODE){throw 'staging failed'}
+          ./tests/c27_staging/ipc.ps1

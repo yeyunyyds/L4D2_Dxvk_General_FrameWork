@@ -35,6 +35,25 @@ with zipfile.ZipFile(archive) as z:
     print('RC4_BASE_PASS', lock['commit'], 'paired_binaries=5 public_headers=2')
     if sys.argv[1:] == ['--verify']:
         sys.exit(0)
+    if sys.argv[1:]==['--ipc']:
+        for mode in ('paired','system'):
+            root=Path('build/ipc')/mode
+            for file in lock['files']:
+                dest=root/file
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                dest.write_bytes(z.read(file))
+            host=root/prefix
+            cfg=config.replace(b'server.plugins = False',b'server.plugins = True')
+            if mode=='system':
+                require(cfg.count(b'server.useVanillaDxvk = True')==1,'backend selector')
+                cfg=cfg.replace(b'server.useVanillaDxvk = True',b'server.useVanillaDxvk = False')
+            (host/'bridge.conf').write_bytes(cfg)
+            plugins=host/'HostPlugins'
+            plugins.mkdir()
+            shutil.copyfile('build/join/LDBHostExtension.dll',plugins/'LDBHostExtension.dll')
+            (plugins/'hostplugin.ini').write_text('[LDGF]\\nF7StageProbe=1\\nF7ContinuousWire=1\\n',encoding='ascii')
+            shutil.copyfile('build/ipc.exe',root/'ipc.exe')
+        sys.exit(0)
     require(sys.argv[1:]==['--stage'], 'unknown mode')
     for mode in ('enabled','disabled','missing'):
         root = Path('build/rc4')/mode
