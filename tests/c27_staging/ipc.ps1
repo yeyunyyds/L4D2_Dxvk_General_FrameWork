@@ -9,6 +9,7 @@ foreach($mode in 'paired','system'){
  $start.WorkingDirectory=$dir
  $start.RedirectStandardOutput=$true
  if($mode -eq 'paired' -and $chrome){
+  $start.Environment['DXVK_LOG_LEVEL']='debug'
   $start.Environment['VK_DRIVER_FILES']=$chrome.FullName
   $start.Environment['VK_ICD_FILENAMES']=$chrome.FullName
   Copy-Item (Join-Path $chrome.DirectoryName 'vulkan-1.dll') "$dir/bin/.l4d2bridge/"
@@ -25,6 +26,12 @@ foreach($mode in 'paired','system'){
  $output -split '\r?\n' | Where-Object {$_ -match '^RC4_'} | ForEach-Object {Write-Host "RC4_TX $mode $_"}
  $path="$dir/bin/.l4d2bridge/HostPlugins/LDGFHost.log"
  $log=if(Test-Path $path){Get-Content $path -Raw}else{''}
+ if($mode -eq 'paired'){
+  Get-ChildItem $dir -Recurse -Force -Filter '*_d3d9.log' | ForEach-Object {
+   Get-Content $_.FullName | Where-Object {$_ -notmatch '([a-zA-Z]:\\|/Users/|/home/)' } | Select-Object -Last 34 | ForEach-Object {Write-Host "RC4_DXVK $_"}
+  }
+  $deviceUnavailable=$output.Contains('RC4_IPC_STOP stage=device hr=8876086a') -and $proc.ExitCode -eq 1
+ }
  $rx=[regex]::Matches([string]$log,"LDGF_C18_RX launch=(\w+) epoch=$($proc.Id) serial=(\d+) uid=(\d+) stage_enabled=1 device_match=1 continuous=1")
  $tx=[regex]::Matches($output,"(?m)^RC4_PUBLISHED epoch=$($proc.Id) serial=(\d+)\r?$")
  $ok=$tx.Count -eq 3 -and $proc.ExitCode -eq 0 -and $output.Contains('RC4_IPC_DONE frames=3') -and $rx.Count -eq 3
@@ -43,4 +50,8 @@ foreach($mode in 'paired','system'){
  }
  $proc.Dispose()
 }
-if(!$pass.Count){throw 'RC4 IPC has no verified end-to-end path'}
+if($pass -notcontains 'system'){throw 'RC4 system D3D9 channel failed'}
+if($pass -notcontains 'paired'){
+ if(!$deviceUnavailable){throw 'Unexpected paired backend failure'}
+ Write-Warning 'RC4 paired DXVK device unavailable. Only system D3D9 verified IPC. No paired release clearance.'
+}

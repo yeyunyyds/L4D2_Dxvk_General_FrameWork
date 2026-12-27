@@ -28,6 +28,16 @@ int main(){
  auto* api=create(D3D_SDK_VERSION);
  if(!api)return fail("api",E_FAIL);
  std::puts("RC4_PROXY_CREATED");
+ const auto count=api->GetAdapterCount();
+ std::printf("RC4_ADAPTERS count=%u\n",count);
+ if(count){
+  D3DDISPLAYMODE display{};
+  const HRESULT mode=api->GetAdapterDisplayMode(0,&display);
+  const HRESULT rt=api->CheckDeviceType(0,D3DDEVTYPE_HAL,D3DFMT_X8R8G8B8,D3DFMT_X8R8G8B8,TRUE);
+  const HRESULT ds=api->CheckDepthStencilMatch(0,D3DDEVTYPE_HAL,D3DFMT_X8R8G8B8,D3DFMT_X8R8G8B8,D3DFMT_D24S8);
+  std::printf("RC4_CAPS display=%08lx fmt=%u color=%08lx depth=%08lx\n",
+      (unsigned long)mode,unsigned(display.Format),(unsigned long)rt,(unsigned long)ds);
+ }
  D3DPRESENT_PARAMETERS pp{};
  pp.Windowed=TRUE;pp.hDeviceWindow=wnd;pp.BackBufferWidth=320;pp.BackBufferHeight=240;
  pp.BackBufferCount=1;pp.BackBufferFormat=D3DFMT_X8R8G8B8;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;
