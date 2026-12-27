@@ -1,4 +1,4 @@
-name: C33 integration / LDB v2.0.0 + Remote DXVK 2.6.1
+name: C34 integration / LDB v2.0.0 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
@@ -127,6 +127,13 @@ jobs:
           path: build/c03-integrated-x64/Release/LDBHostExtension.dll
           if-no-files-found: error
           retention-days: 1
+  c34-join:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/c34_join.cpp -o /tmp/c34
+          /tmp/c34
   c31-check:
     strategy:
       fail-fast: false
@@ -394,8 +401,8 @@ jobs:
           if($LASTEXITCODE){throw 'staging failed'}
           ./tests/c27_staging/ipc.ps1
 
-  c33-integration-bin:
-    needs: [c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
+  c34-integration-bin:
+    needs: [c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -414,9 +421,9 @@ jobs:
           run-id: 52043603199
           name: c32-observer
           path: build/join
-      - run: python3 tests/c27_staging/c33_pack.py
+      - run: python3 tests/c27_staging/c34_pack.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C33-integration-bin
-          path: LDGF-C33-integration-bin.zip
+          name: LDGF-C34-integration-bin
+          path: LDGF-C34-integration-bin.zip
           if-no-files-found: error

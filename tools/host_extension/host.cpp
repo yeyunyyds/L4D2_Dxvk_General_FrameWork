@@ -44,6 +44,7 @@
 #include "fsr_c03_query_lifecycle_hooks.h"
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
 #include "fsr_c03_shadow_alpha_host.h"
+#include "c34_private_join.h"
 #endif
 #endif
 #include "fsr_c03_display_gpu_host.h"
@@ -137,6 +138,7 @@ struct State {
   ldgf_c03_blackwhite_gpu::Source alphaSource{};
   std::uint32_t alphaSlot=UINT32_MAX;
   bool alphaSubmitted=false;
+  c34::Budget alphaBudget{};
   bool replayReported=false;
 #endif
   bool quarantined=false;
@@ -170,6 +172,9 @@ struct State {
  std::uint64_t f7ShadowLatestPresentSerial=0;
  ldgf_f7_stream_convert::Converter* f7StreamConverter=nullptr;
  struct F7StreamPending {
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN) && defined(LDGF_HOST_C03_SHADOW_DRAW)
+  c34::Budget cloneBudget{};
+#endif
   bool copying=false;
   // Real early GPU clone was enqueued while BeforePresent was open.
   bool cloneQueuedBeforePresent=false;
@@ -242,7 +247,7 @@ struct State {
 std::array<State,8> states{};
 // Used by private shadow GPU ownership helpers declared below.
 bool f7ShadowAlphaJoinPilot=false;
-bool f7ReplayTiles=false;
+bool f7ReplayTiles=false,f7PrivateJoin=false;
 // C03 display source pixels are copied by D3D9 on the owning Host thread.
 // Two follow-up Vulkan phases run without blocking Present: first a
 // borrowed-color native copy into fenced private VkImages, then a compute
@@ -603,7 +608,28 @@ void c03AttachShadowScene(State& s,IDirect3DDevice9* d,
  if(pre)pre->Release();
  if(final)final->Release();
 }
-void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
+// Historical source identity only. Never pass either ticket back to a Layer.
+bool c34Match(const State& s,const State::F7StreamPending& stream,
+              const State::F7ShadowGpuCopy& color,c34::Frame& key)noexcept{
+ const auto& a=stream.sources.current;
+ const auto& b=color.sceneReceipt;
+ const auto& src=color.alphaSource;
+ const auto uid=stream.sources.privateEarlyConversion?
+    stream.sources.expectedCurrentPresentUid:a.presentUid;
+ if(!stream.active||!stream.copying||!color.alphaSubmitted||color.quarantined||
+    !color.snapshot||!color.sceneSnapshot||!src.fourInputs()||
+    !a.exactTicketRequeried||!a.exactConsumerQueueObserved||!b.nativeTicketExactlyRequeried||
+    !b.originalPresentSucceeded||!b.gpuCopiesComplete||b.beforePresentUid!=b.presentUid||
+    b.generation!=s.generation||src.serial!=b.serial||src.epoch!=b.epoch||
+    src.generation!=b.generation||src.width!=b.width||src.height!=b.height||
+    src.device!=stream.native.device||src.queue!=stream.native.queue||
+    src.physical!=stream.native.physical||src.family!=stream.native.family||
+    a.observedTicket.device!=ldgf_c03_shadow_alpha_host::token(src.device))return false;
+ key={a.generation,a.sourceEpoch,a.stageUid,uid,a.width,a.height,a.serial,a.observedTicket};
+ return c34::sameOrigin(key,{b.generation,b.epoch,b.stageUid,b.presentUid,
+                              b.width,b.height,b.serial,b.nativeTicket});
+}
+void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d,bool allowHold=false)noexcept{
  if(!f7ShadowAlphaJoinPilot||!d||!s.f7Shadow)return;
  if(!s.f7PreHud){
   // A rejected/missing Type10 pre-HUD capture must not permanently
@@ -685,10 +711,10 @@ void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
       static_cast<unsigned long long>(source.serial));
    continue;
   }
-  if(!s.f7ShadowAlphaGpu||
-     !s.f7ShadowAlphaGpu->poll(item.alphaSlot,item.alphaSource))
-   continue;
   ldgf_c03_blackwhite_gpu::Output out{};
+  if(!s.f7ShadowAlphaGpu||
+     (!s.f7ShadowAlphaGpu->inspect(item.alphaSlot,out)&&
+      !s.f7ShadowAlphaGpu->poll(item.alphaSlot,item.alphaSource)))continue;
   const bool checked=s.f7ShadowAlphaGpu->inspect(item.alphaSlot,out)&&
       out.fenceComplete&&out.researchPreviewOnly&&
       out.thirdInputIsOriginalPreHud&&!out.alphaAuthorized&&
@@ -699,6 +725,16 @@ void c03ServiceShadowAlpha(State& s,IDirect3DDevice9* d)noexcept{
      (out.serial<=8u||out.serial%128u==0u))
    std::fprintf(logFile,"LDGF_C33_REPLAY generation=%u epoch=%u serial=%llu width=%u height=%u four_images=1 rgba8_preview=1 compute_fenced=1 pixel_readback=0 hud_certified=0 native_submit=0\n",
     out.generation,out.epoch,static_cast<unsigned long long>(out.serial),out.width,out.height);
+  if(allowHold&&checked&&f7PrivateJoin&&!s.f7StreamDisabled&&!s.f7ShadowAlphaDisabled){
+   c34::Frame key{};
+   bool hold=false;
+   for(const auto& stream:s.f7StreamPending)
+    if(c34Match(s,stream,item,key)){
+     hold=item.alphaBudget.defer(key,s.generation,s.f7ShadowLatestEpoch,s.f7ShadowLatestPresentSerial);
+     break;
+    }
+   if(hold)continue;
+  }
   const bool retired=checked&&
       s.f7ShadowAlphaGpu->retire(item.alphaSlot,item.alphaSource);
   const bool released=retired&&
@@ -2971,6 +3007,31 @@ void WINAPI onEvent(const ldb_host::Event* e){
         }
        }
        if(item.copying){
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN) && defined(LDGF_HOST_C03_SHADOW_DRAW)
+        ldgf_c03_blackwhite_gpu::Output ui{};
+        VkImage scene{};
+        bool deferClone=false;
+        if(f7PrivateJoin&&converted&&ordered&&e->result==S_OK&&s->f7ShadowAlphaGpu&&
+           !s->f7ShadowAlphaDisabled&&s->f7ShadowAlphaGpu->matchesNative(live.device,live.queue)){
+         for(auto& color:s->f7ShadowGpuCopies){
+          c34::Frame key{};
+          if(!c34Match(*s,item,color,key))continue;
+          auto& gpu=*s->f7ShadowAlphaGpu;
+          if(!gpu.inspect(color.alphaSlot,ui)&&!gpu.poll(color.alphaSlot,color.alphaSource)){
+           deferClone=item.cloneBudget.defer(key,s->generation,s->f7ShadowLatestEpoch,s->f7ShadowLatestPresentSerial);
+           break;
+          }
+          if(gpu.inspect(color.alphaSlot,ui)&&ui.fenceComplete&&ui.researchPreviewOnly&&
+             !ui.alphaAuthorized&&!ui.nativeLayerSubmitted&&!ui.generatedPresent&&
+             ui.thirdInputIsOriginalPreHud&&ui.validMask&&ui.layout==VK_IMAGE_LAYOUT_GENERAL&&
+             ui.uiFormat==VK_FORMAT_R8G8B8A8_UNORM&&ui.generation==key.generation&&
+             ui.epoch==key.epoch&&ui.serial==key.serial&&ui.width==key.width&&ui.height==key.height)
+           scene=color.alphaSource.generated;
+          break;
+         }
+        }
+        if(deferClone)continue; // Keep converter ownership. No poll loop or CPU wait.
+#endif
         auto* clone=s->f7StreamConverter->takeClone(item.outputSlot,item.native);
        if(!clone){
         if(s->f7StreamConverter->poisoned()){s->f7StreamDisabled=true;break;}
@@ -3007,6 +3068,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
         item.sources.previous.stageUid,item.sources.current.stageUid,
         item.sources.previous.presentUid,item.sources.current.presentUid,
         e->uid,item.outputSlot,unsigned(item.sources.current.presentConfirmed));
+#if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN) && defined(LDGF_HOST_C03_SHADOW_DRAW)
+       // Both owners are still live. No handles escape this callback.
+       if(scene&&c34::distinct(clone->depthImage(),clone->motionImage(),scene,ui.premultipliedUi))
+        std::fprintf(logFile,"LDGF_C34_PRIVATE generation=%u epoch=%u serial=%llu stage=%u source_uid=%u poll_uid=%u camera_candidate=%u four_images_live=1 source_window_closed=1 target_mapping=0 hud_certified=0 submit=0 generated_present=0\n",
+          ui.generation,ui.epoch,static_cast<unsigned long long>(ui.serial),item.sources.current.stageUid,
+          item.sources.privateEarlyConversion?item.sources.expectedCurrentPresentUid:item.sources.current.presentUid,
+          e->uid,unsigned(output.cameraRequested));
+#endif
        const bool dropped=clone->retire();
        delete clone;
        ldgf_f7_stream_convert::Push observedCamera{};
@@ -3249,7 +3318,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
    }
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN)
    if(f7ShadowAlphaJoinPilot)
-    c03ServiceShadowAlpha(*s,e->device);
+    c03ServiceShadowAlpha(*s,e->device,ordered&&e->result==S_OK);
 #endif
 #endif
    if(entry.slot!=UINT32_MAX){
@@ -3938,6 +4007,7 @@ bool openLog(){
  f7ShadowAlphaJoinPilot=false;
 #endif
  f7ReplayTiles=f7ShadowAlphaJoinPilot&&requestedF7StreamConvertPilot(L"C27ReplayTiles");
+ f7PrivateJoin=f7ShadowAlphaJoinPilot&&f7ClonePilot&&f7ColorTicketPilot&&requestedF7StreamConvertPilot(L"C34PrivateJoin");
  f7DisplayResidualPilot=f7PreHudPilot&&
     requestedF7StreamConvertPilot(L"F7DisplayResidual");
 #if !defined(LDGF_HOST_C03_DISPLAY_GPU)
