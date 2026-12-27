@@ -53,7 +53,7 @@ foreach($mode in 'paired','system'){
  $stored=($poses | ForEach-Object {$_.Groups[1].Value}) -join ','
  $ok=$ok -and $views -eq '2,5' -and $all -eq 2 -and $stored -eq '1,1,0,1,1'
  Write-Host "C32_TRACKS mode=$mode views=$views stored=$stored verified=$ok synthetic_pose=1"
- if(!$ok -and $mode -eq 'system'){($log -split "\n") | Where-Object {$_ -match '^LDGF_(POSE|C31_BONES|FRAME_ENVELOPE)'} | Select-Object -First 18}
+ if(!$ok -and $mode -eq 'system'){($log -split "\n") | Where-Object {$_ -match '^LDGF_(HOST event=|POSE_PAIRS|C31_BONES|MOTION_ADMISSION)'} | Select-Object -First 18}
  Write-Host "C29_PAIR mode=$mode states=$(($pairs | ForEach-Object {$_.Groups[3].Value+$_.Groups[4].Value}) -join ',') verified=$ok synthetic_camera=1"
  Write-Host "RC4_CHANNEL mode=$mode exit=$($proc.ExitCode) published=$($tx.Count) received=$($rx.Count) verified=$ok synthetic_stage=1 sdk_dispatch=0"
  if($ok){$pass+=$mode}else{

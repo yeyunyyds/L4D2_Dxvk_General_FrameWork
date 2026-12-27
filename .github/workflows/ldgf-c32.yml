@@ -7,6 +7,19 @@ permissions:
   contents: read
   actions: read
 jobs:
+  studio:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          cmake -S tools/studio_observer -B build/studio -A Win32
+          if($LASTEXITCODE){throw 'studio configure'}
+          cmake --build build/studio --config Release --parallel
+          if($LASTEXITCODE){throw 'studio build'}
+          Get-FileHash build/studio/Release/LDGFStudioObserver.dll
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 4
   producers:
     runs-on: ubuntu-24.04
     steps:
