@@ -30,17 +30,23 @@ foreach($mode in 'paired','system'){
   Get-ChildItem $dir -Recurse -Force -Filter '*_d3d9.log' | ForEach-Object {
    Get-Content $_.FullName | Where-Object {$_ -notmatch '([a-zA-Z]:\\|/Users/|/home/)' } | Select-Object -Last 34 | ForEach-Object {Write-Host "RC4_DXVK $_"}
   }
-  $deviceUnavailable=$output.Contains('RC4_IPC_STOP stage=device hr=8876086a') -and $proc.ExitCode -eq 1
+  $dxdiag=(Get-ChildItem $dir -Recurse -Force -Filter '*_d3d9.log' | ForEach-Object {Get-Content $_.FullName -Raw}) -join "`n"
+  $deviceUnavailable=$dxdiag.Contains('SwiftShader Device') -and $dxdiag.Contains('Required Vulkan extension VK_EXT_robustness2 not supported') -and $output.Contains('RC4_IPC_STOP stage=device hr=8876086a') -and $proc.ExitCode -eq 1
  }
  $rx=[regex]::Matches([string]$log,"LDGF_C18_RX launch=(\w+) epoch=$($proc.Id) serial=(\d+) uid=(\d+) stage_enabled=1 device_match=1 continuous=1")
  $tx=[regex]::Matches($output,"(?m)^RC4_PUBLISHED epoch=$($proc.Id) serial=(\d+)\r?$")
- $ok=$tx.Count -eq 3 -and $proc.ExitCode -eq 0 -and $output.Contains('RC4_IPC_DONE frames=3') -and $rx.Count -eq 3
+ $ok=$tx.Count -eq 5 -and $proc.ExitCode -eq 0 -and $output.Contains('RC4_IPC_DONE frames=5') -and $rx.Count -eq 5
+ $pairs=[regex]::Matches([string]$log,"LDGF_C29_PAIR epoch=$($proc.Id) serial=(\d+) uid=(\d+) pending=(\d) matched=(\d) camera_certified=0")
+ $states=@('11','00','10','00','11')
+ $ok=$ok -and $pairs.Count -eq 5
  $prev=0
  for($i=0;$i -lt $rx.Count;$i++){
   $uid=[long]$rx[$i].Groups[3].Value
   if($i -ge $tx.Count -or [int]$tx[$i].Groups[1].Value -ne $i+1 -or $rx[$i].Groups[1].Value -ne $rx[0].Groups[1].Value -or [int]$rx[$i].Groups[2].Value -ne $i+1 -or $uid -le $prev){$ok=$false}
+  if($i -ge $pairs.Count -or [long]$pairs[$i].Groups[2].Value -ne $uid -or [int]$pairs[$i].Groups[1].Value -ne $i+1 -or ($pairs[$i].Groups[3].Value+$pairs[$i].Groups[4].Value) -ne $states[$i]){$ok=$false}
   $prev=$uid
  }
+ Write-Host "C29_PAIR mode=$mode states=$(($pairs | ForEach-Object {$_.Groups[3].Value+$_.Groups[4].Value}) -join ',') verified=$ok synthetic_camera=1"
  Write-Host "RC4_CHANNEL mode=$mode exit=$($proc.ExitCode) published=$($tx.Count) received=$($rx.Count) verified=$ok synthetic_stage=1 sdk_dispatch=0"
  if($ok){$pass+=$mode}else{
   Get-ChildItem $dir -Recurse -Force -Filter '*.log' | ForEach-Object {

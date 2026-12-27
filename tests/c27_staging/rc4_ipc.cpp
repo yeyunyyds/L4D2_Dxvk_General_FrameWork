@@ -7,6 +7,7 @@
 #include "../../integration/host_extension/host_extension_client_api.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/f7_stage_witness.h"
+#include "../../integration/host_extension/f7_camera_witness.h"
 static_assert(sizeof(void*)==4);
 static int fail(const char* stage,HRESULT hr){
  std::printf("RC4_IPC_STOP stage=%s hr=%08lx\n",stage,(unsigned long)hr);return 1;
@@ -57,7 +58,7 @@ int main(){
  m.width=320;m.height=240;
  const auto send=[&](unsigned size){return stream->Submit(ldgf_bridge::Channel,ldgf_bridge::F7StageType,&m,size);};
  if(send(0)!=E_INVALIDARG)return fail("empty",E_FAIL);
- for(unsigned i=1;i<=3;++i){
+ for(unsigned i=1;i<=5;++i){
   IDirect3DSurface9 *color=nullptr,*depth=nullptr;
   D3DSURFACE_DESC a{},b{};
   if(FAILED(dev->GetRenderTarget(0,&color))||!color||FAILED(dev->GetDepthStencilSurface(&depth))||!depth||
@@ -66,12 +67,25 @@ int main(){
   color->Release();depth->Release();
   if(FAILED(hr=dev->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,0xff002200u*i,1,0)))return fail("clear",hr);
   m.serial=i;
+  // Valid, invalid replacement, future, no replacement, valid recovery.
+  if(i!=4){
+   ldgf_bridge::F7EngineCameraWitness cam{};
+   cam.epoch=m.epoch;cam.thread=m.thread;cam.width=m.width;cam.height=m.height;
+   cam.serial=i==3?4:i;cam.status=ldgf_bridge::F7EngineCameraReady;
+   for(int k=0;k<16;k+=5)cam.worldToScreen[k]=cam.worldToView[k]=1.f;
+   auto publish=[&](){return stream->Submit(ldgf_bridge::Channel,ldgf_bridge::F7EngineCameraType,&cam,sizeof(cam));};
+   if((hr=publish())!=S_OK)return fail("camera",hr);
+   if(i==2){
+    cam.version=0;
+    if((hr=publish())!=S_OK)return fail("invalid_camera_transport",hr);
+   }
+  }
   if((hr=send(sizeof(m)))!=S_OK)return fail("submit",hr);
   std::printf("RC4_PUBLISHED epoch=%u serial=%u\n",m.epoch,i);
   if(FAILED(hr=dev->Present(nullptr,nullptr,nullptr,nullptr)))return fail("present",hr);
  }
  stream->Release();dev->Release();api->Release();
  DestroyWindow(wnd);
- std::puts("RC4_IPC_DONE frames=3");
+ std::puts("RC4_IPC_DONE frames=5");
  return 0;
 }

@@ -4159,6 +4159,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   return;
  }
  if(m->type==ldgf_bridge::F7EngineCameraType){
+  s->f7PendingEngine=false; // A rejected replacement also supersedes the old candidate.
   ldgf_bridge::F7EngineCameraWitness native{};
   if(!ldgf_bridge::f7Camera(m->data,m->bytes,native)||
      !f7StagePilot||m->device!=s->phaseDevice){
@@ -4173,6 +4174,10 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
  }
 #endif
  if(m->type==ldgf_bridge::F7StageType){
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  // Keep the candidate available to both consumers within this callback only.
+  struct ConsumeCamera { bool& pending; ~ConsumeCamera(){pending=false;} } consumeCamera{s->f7PendingEngine};
+#endif
   ldgf_bridge::F7StageWitness f{};
   if(!ldgf_bridge::f7Stage(m->data,m->bytes,f)){
    ++s->rejected;return;
@@ -4186,6 +4191,22 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   }
   if(!f7StagePilot||m->device!=s->phaseDevice)return;
   if(f7ContinuousWire){
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+     const auto& cameraStamp=s->f7PendingEngineCamera;
+     const bool sameSourceCamera=s->f7PendingEngine&&
+        s->f7PendingEngineUid<m->uid&&
+        m->uid-s->f7PendingEngineUid<=4u&&
+        cameraStamp.status==ldgf_bridge::F7EngineCameraReady&&
+        cameraStamp.epoch==f.epoch&&cameraStamp.serial==f.serial&&
+        cameraStamp.thread==f.thread&&
+        cameraStamp.width==f.width&&cameraStamp.height==f.height;
+   static std::atomic<unsigned> c29Receipts{0};
+   if(c29Receipts.load()<8&&c29Receipts.fetch_add(1)<8){
+    std::fprintf(logFile,"LDGF_C29_PAIR epoch=%u serial=%llu uid=%u pending=%u matched=%u camera_certified=0\n",
+      f.epoch,static_cast<unsigned long long>(f.serial),m->uid,unsigned(s->f7PendingEngine),unsigned(sameSourceCamera));
+    std::fflush(logFile);
+   }
+#endif
    const auto result=s->f7Continuous.offer(s->generation,m->uid,f);
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
    if(f7AsyncGpuPilot&&result==ldgf_f7_continuous::Result::Accepted){
@@ -4205,14 +4226,6 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      // The by-value producer Type 9 must immediately precede this Type 8
      // on the SAME producer thread, epoch, serial, and extent. Never borrow
      // a previous-frame camera or claim shader projection calibration.
-     const auto& cameraStamp=s->f7PendingEngineCamera;
-     const bool sameSourceCamera=s->f7PendingEngine&&
-        s->f7PendingEngineUid<m->uid&&
-        m->uid-s->f7PendingEngineUid<=4u&&
-        cameraStamp.status==ldgf_bridge::F7EngineCameraReady&&
-        cameraStamp.epoch==f.epoch&&cameraStamp.serial==f.serial&&
-        cameraStamp.thread==f.thread&&
-        cameraStamp.width==f.width&&cameraStamp.height==f.height;
      const bool cameraStored=
         status==ldgf_f7_async_gpu::Result::Captured&&sameSourceCamera&&
         s->f7AsyncGpu->attachStageCamera(
