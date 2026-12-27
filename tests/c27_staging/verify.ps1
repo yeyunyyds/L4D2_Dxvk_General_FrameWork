@@ -7,14 +7,15 @@ if(!$chrome){throw 'Missing software ICD'}
 $loader=(Resolve-Path (Join-Path $chrome.DirectoryName 'vulkan-1.dll')).Path
 Get-FileHash "$dir/*.dll","$dir/instance.exe","$PSScriptRoot/hostplugin.ini"
 $jobs=@{}
-foreach($mode in @('off','incomplete','request','auto','afterDevice','afterSwap','missing','conflict','manifest','gated')){
- $local=$mode -in @('auto','afterDevice','afterSwap','missing','conflict','manifest','gated')
+foreach($mode in @('off','incomplete','request','auto','field','afterDevice','afterSwap','missing','conflict','manifest','gated')){
+ $local=$mode -in @('auto','field','afterDevice','afterSwap','missing','conflict','manifest','gated')
  $work=New-Item -ItemType Directory -Path "$dir/$mode"
  Copy-Item "$dir/LDBHostExtension.dll" $work.FullName
  if($mode -ne 'off'){
   $cfg=Get-Content "$PSScriptRoot/hostplugin.ini"
   if($local){
    $cfg+='C27LayerAuto=1'
+   if($mode -eq 'field'){$cfg+='C34PrivateJoin=1';$cfg+='C36Field=1'}
    $layerDir=New-Item -ItemType Directory -Path "$work/C27Layer"
    Copy-Item "$dir/c27.json" $layerDir.FullName
    if($mode -ne 'missing'){Copy-Item "$dir/AsteriaFrameGenerationLayer64.dll" $layerDir.FullName}
@@ -30,7 +31,7 @@ foreach($mode in @('off','incomplete','request','auto','afterDevice','afterSwap'
  $info.Environment['VK_LOADER_DEBUG']='error,warn'
  $info.WorkingDirectory=$work.FullName
  $info.ArgumentList.Add($loader)
- $info.ArgumentList.Add($(if($mode -in @('auto','afterDevice','afterSwap')){$mode}elseif($local -or $mode -eq 'off'){'off'}else{'request'}))
+ $info.ArgumentList.Add($(if($mode -in @('auto','field','afterDevice','afterSwap')){$mode}elseif($local -or $mode -eq 'off'){'off'}else{'request'}))
  $info.ArgumentList.Add((Join-Path $work.FullName 'LDBHostExtension.dll'))
  $info.Environment['VK_LAYER_PATH']=$dir
  $info.Environment['VK_DRIVER_FILES']=$chrome.FullName
@@ -53,7 +54,14 @@ foreach($mode in $jobs.Keys){
  if($proc.ExitCode){$errorsSeen+="$mode exit=$($proc.ExitCode)";$proc.Dispose();continue}
  $proc.Dispose()
  $log=Get-Content "$dir/$mode/LDGFHost.log" -Raw
- $expected=switch($mode){'auto'{'requested'} 'afterDevice'{'requested'} 'afterSwap'{'requested'} 'missing'{'missing'} 'conflict'{'conflict'} 'manifest'{'manifest'} 'gated'{'incomplete'} default{'off'}}
+ if($mode -eq 'field'){
+  if($log -notmatch 'LDGF_C36_START enabled=1 ' -or $log -notmatch 'LDGF_C36_DEVICE candidates=\d+ early_provider=1 claimed=0' -or $log -notmatch 'LDGF_C36_SURFACE roles=\d provider=1 requested=1'){
+    ($log -split "\n") | Where-Object {$_ -match 'C36_|C27_BOOT'}
+    throw 'C36 early Host provider missing'
+  }
+  Write-Host 'C36_FIELD_PASS host_registered=1 before_swapchain=1 harness_provider=0 generated_present=0'
+ }elseif($log -match 'LDGF_C36_DEVICE'){throw 'C36 opt-in leak'}
+ $expected=switch($mode){'field'{'requested'} 'auto'{'requested'} 'afterDevice'{'requested'} 'afterSwap'{'requested'} 'missing'{'missing'} 'conflict'{'conflict'} 'manifest'{'manifest'} 'gated'{'incomplete'} default{'off'}}
  if($log -notmatch "LDGF_C27_BOOT status=$expected "){throw "bootstrap mismatch $mode $($log -split '\n' | Where-Object {$_ -match 'C27_BOOT'})"}
  Write-Host "C27_BOOT mode=$mode status=$expected"
  $active=[int]($mode -notin @('off','incomplete','gated'))
@@ -65,7 +73,7 @@ foreach($mode in $jobs.Keys){
   if($log -notmatch "LDGF_C03_${field}_CONFIG schema=1 enabled=$colors "){throw "config mismatch $mode $field"}
  }
  $probe="$dir/$mode/probe.json"
- if($mode -notin @('auto','afterDevice','afterSwap','request','incomplete')){
+ if($mode -notin @('auto','field','afterDevice','afterSwap','request','incomplete')){
   if(Test-Path $probe){throw 'Layer active in control'}
  }else{
   $r=Get-Content $probe -Raw | ConvertFrom-Json
@@ -84,7 +92,7 @@ foreach($mode in $jobs.Keys){
    Write-Host "C27_DEVICE mode=$mode queues=$($dev.c27_candidate_queues) status=$($dev.frame_generation_device_status)"
   }
  }
- Write-Host "C27_PAIRED_PASS mode=$mode host_v2_config=$active color_config=$colors host_device_events=0 provider=harness sdk_dispatch=0 generated_present=0"
+ if($mode -ne 'field'){Write-Host "C27_PAIRED_PASS mode=$mode host_v2_config=$active color_config=$colors host_device_events=0 provider=harness sdk_dispatch=0 generated_present=0"}
 }
 
 if($errorsSeen.Count){throw "failed $errorsSeen"}

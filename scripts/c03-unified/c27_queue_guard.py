@@ -31,6 +31,7 @@ guard = """
             catch (const std::bad_alloc &) { possible = 0; }
         }
         metadata["c27_candidate_queues"] = possible;
+        C36Host(1, uint32_t(possible), 0, 0);
         if (possible < 4)
         {
             fgRequested = false;
@@ -46,4 +47,32 @@ if code.count(insert) != 2:
 code = code.replace(insert, '''Count(metadata.at("frame_input_provider_available").get<bool>()
                         ? "c27_swap_with_provider" : "c27_swap_without_provider");
             ''' + insert)
+def once(anchor, replacement):
+    global code
+    if code.count(anchor)!=1:
+        raise SystemExit("C36 unexpected anchor: "+anchor)
+    code=code.replace(anchor,replacement)
+anchor='static VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physical, const VkDeviceCreateInfo *info, const VkAllocationCallbacks *allocator, VkDevice *output)'
+once(anchor, r"""
+static void C36Host(unsigned kind,unsigned a,unsigned b,unsigned c)
+{
+    HMODULE host=nullptr;
+    if (!GetModuleHandleExW(0,L"LDBHostExtension.dll",&host)) return;
+    using Callback=void (WINAPI*)(unsigned,unsigned,unsigned,unsigned);
+    auto event=reinterpret_cast<Callback>(GetProcAddress(host,"LDGFC36LayerEvent"));
+    if(event)event(kind,a,b,c);
+    FreeLibrary(host);
+}
+""" + anchor)
+anchor='fgQueues.available = fgQueues.available && ResolveFgQueuesForSurface(data->physical, info->surface, fgQueues);'
+once(anchor,anchor+"""
+    C36Host(2, unsigned(fgQueues.available), unsigned(bool(asteria_fg_runtime::CurrentFrameInputProvider())), unsigned(FgSwapchainRuntime.requested()));""")
+anchor='if (fgResult == VK_SUCCESS && fgState && fgState->proxySwapchain != VK_NULL_HANDLE)'
+once(anchor,'''C36Host(3,unsigned(fgResult==VK_SUCCESS && fgState && fgState->proxySwapchain!=VK_NULL_HANDLE),
+           unsigned(fgResult),unsigned(fgState && fgState->nativeProviderBound));
+        '''+anchor)
+anchor='nativeInterpolationDispatches = fg->nativeInterpolationDispatches.load();'
+once(anchor,anchor+"""
+        if(inputAttempts<=3 || inputAttempts%256==0)
+            C36Host(4,unsigned(inputAttempts),unsigned(nativeInterpolationDispatches),unsigned(ffxPresentCount));""")
 source.write_text(code.replace(marker, marker + guard), encoding='utf-8')

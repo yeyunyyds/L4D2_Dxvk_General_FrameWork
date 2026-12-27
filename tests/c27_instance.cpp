@@ -30,11 +30,12 @@ int wmain(int argc,wchar_t** argv){
  const bool afterDevice=argc==4&&wcscmp(argv[2],L"afterDevice")==0;
  const bool afterSwap=argc==4&&wcscmp(argv[2],L"afterSwap")==0;
  const bool late=afterDevice||afterSwap;
- const bool automatic=late||(argc==4&&wcscmp(argv[2],L"auto")==0);
- const bool request=automatic||wcscmp(argv[2],L"request")==0;
+ const bool field=argc==4&&wcscmp(argv[2],L"field")==0;
+ const bool automatic=field||late||(argc==4&&wcscmp(argv[2],L"auto")==0);
+ const bool request=(!field&&automatic)||wcscmp(argv[2],L"request")==0;
  const bool delay=request&&argc==3;
  unsigned verifiedTargets=0;
- const bool on=request||wcscmp(argv[2],L"on")==0;
+ const bool on=field||request||wcscmp(argv[2],L"on")==0;
  auto loaded=[](){return GetModuleHandleW(L"AsteriaFrameGenerationLayer64.dll");};
  auto loader=LoadLibraryExW(argv[1],nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
  if(!loader||loaded())return 2;

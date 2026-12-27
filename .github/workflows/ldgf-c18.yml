@@ -1,4 +1,4 @@
-name: C34 integration / LDB v2.0.0 + Remote DXVK 2.6.1
+name: C36 field / LDB v2.0.0 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
@@ -401,7 +401,7 @@ jobs:
           if($LASTEXITCODE){throw 'staging failed'}
           ./tests/c27_staging/ipc.ps1
 
-  c34-integration-bin:
+  c36-field-bin:
     needs: [c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
@@ -421,9 +421,9 @@ jobs:
           run-id: 52043603199
           name: c32-observer
           path: build/join
-      - run: python3 tests/c27_staging/c34_pack.py
+      - run: python3 tests/c27_staging/c36_pack.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C34-integration-bin
-          path: LDGF-C34-integration-bin.zip
+          name: LDGF-C36-field-bin
+          path: LDGF-C36-field-bin.zip
           if-no-files-found: error

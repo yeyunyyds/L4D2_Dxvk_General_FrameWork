@@ -848,6 +848,12 @@ bool f7SceneSdkPilot=false,f7AsyncGpuPilot=false,f7StreamConvertPilot=false;
 bool f7ClonePilot=false,f7TicketPilot=false,f7EarlyConvertPilot=false;
 bool f7GpuOrderedPilot=false,f7EarlyQueuedClonePilot=false;
 bool f7NativeV2SessionPilot=false;
+static std::atomic<bool> c36Enabled{false};
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT) && defined(LDGF_HOST_FSR_PHASE_SURFACE) && defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+static SRWLOCK c36Lock=SRWLOCK_INIT;
+static ldgf_c01::TicketObserver c36Early{};
+static bool c36Claimed=false;
+#endif
 bool f7PreHudPilot=false,f7ShadowPilot=false;
 bool f7ColorTicketPilot=false;
 bool f7DisplayResidualPilot=false;
@@ -2072,6 +2078,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
   // Register the already-loaded Layer before the first Acquire when possible.
   // No ownership transfer until queryExact and exact consumer verification.
   if(f7NativeV2SessionPilot){
+   if(c36Enabled.load(std::memory_order_acquire)){
+    AcquireSRWLockExclusive(&c36Lock);
+    if(!c36Claimed&&!s->ticketObserver.registration&&c36Early.registration){
+     s->ticketObserver=c36Early;
+     c36Early={}; // Transfer both the registration and the HMODULE reference.
+    }
+    c36Claimed=true;
+    ReleaseSRWLockExclusive(&c36Lock);
+   }
    const bool connected=s->ticketObserver.connect();
    std::fprintf(logFile,"LDGF_C27_OBSERVER device=%u generation=%u phase=create connected=%u reason=%s native_submit=0\n",
     s->id,s->generation,unsigned(connected),connected?"registered":s->ticketObserver.reason);
@@ -2436,6 +2451,22 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(s->before){++s->orphan;clearHistory(*s);}
   s->before=true;s->lastBefore=e->uid;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+  if(c36Enabled.load(std::memory_order_acquire)&&s->ticketObserver.registration&&
+     !s->ticketObserver.quarantined&&!s->f7StreamDisabled){
+   static std::atomic<unsigned> ticks{0};
+   const auto n=ticks.fetch_add(1u,std::memory_order_relaxed);
+   if(n<4u||n%256u==0u){
+    const auto live=ldgf_f7_stream_host::native(e->device);
+    ldgf_asteria_v2::Ticket exact{};
+    const bool found=live.device&&s->ticketObserver.queryExact(reinterpret_cast<uintptr_t>(live.device),exact);
+    std::fprintf(logFile,"LDGF_C36_TICKET device=%u before=%u exact=%u frame=%llu acquire=%llu reason=%s submit=0\n",
+     s->id,e->uid,unsigned(found),static_cast<unsigned long long>(exact.frame),
+     static_cast<unsigned long long>(exact.acquireId),found?"matched":live.device?s->ticketObserver.reason:"dxvk_unavailable");
+    std::fflush(logFile);
+   }
+  }
+#endif
   const bool f7SourceBefore=f7ContinuousWire&&
     s->phaseDevice==e->device&&
     s->f7Continuous.before(s->generation,e->uid);
@@ -4015,6 +4046,9 @@ bool openLog(){
 #endif
  const auto* bootStatus=c27_boot::prepare(module,requestedF7StreamConvertPilot(L"C27LayerAuto"),
       f7NativeV2SessionPilot&&f7ColorTicketPilot&&f7ShadowPilot&&f7ShadowAlphaJoinPilot);
+ const bool field=!std::strcmp(bootStatus,"requested")&&requestedF7StreamConvertPilot(L"C36Field");
+ std::fprintf(logFile,"LDGF_C36_START enabled=%u mode=native_session dispatch_authorized=0\n",unsigned(field));
+ c36Enabled.store(field,std::memory_order_release);
  std::fprintf(logFile,"LDGF_C27_BOOT status=%s activation_proven=0 submit=0\n",bootStatus);
  std::fprintf(logFile,
   "LDGF_F7_STREAM_CONVERTER_CONFIG schema=1 enabled=%u source_slots=3 output_slots=3 camera_motion_certified=0 world_verified=0 hud_verified=0 native_present=0 sdk_dispatch=0\n",
@@ -4091,6 +4125,28 @@ bool openLog(){
  std::fprintf(logFile,"LDGF_HOST schema=13 x64 diagnostic_only=1 camera_core=1 live_raster_candidate=0 gpu_stats=0 gpu_baseline_dxvk=2.6.1_expected max_bursts=6 max_attempts=48 phase=2,1,1 world_depth_verified=0 sync_depth_pilot=%u\n",unsigned(syncDepthPilot));std::fflush(logFile);return true;
 }
 }
+#if defined(LDGF_HOST_FSR_GPU_SNAPSHOT) && defined(LDGF_HOST_FSR_PHASE_SURFACE) && defined(LDGF_HOST_FSR_WORLD_PHASE_AUDIT)
+// Private, process-local callback from the matching C36 Layer. No device
+// pointers cross this boundary. Called outside DllMain, never in a GPU wait.
+extern "C" __declspec(dllexport) void WINAPI LDGFC36LayerEvent(unsigned kind,
+  unsigned a,unsigned b,unsigned c) noexcept {
+ if(!c36Enabled.load(std::memory_order_acquire)||!logFile)return;
+ if(kind==1){
+  AcquireSRWLockExclusive(&c36Lock);
+  const bool connected=!c36Claimed&&c36Early.connect();
+  std::fprintf(logFile,"LDGF_C36_DEVICE candidates=%u early_provider=%u claimed=%u reason=%s\n",
+     a,unsigned(connected),unsigned(c36Claimed),connected?"registered":c36Early.reason);
+  ReleaseSRWLockExclusive(&c36Lock);
+ }else if(kind==2)
+  std::fprintf(logFile,"LDGF_C36_SURFACE roles=%u provider=%u requested=%u\n",a,b,c);
+ else if(kind==3)
+  std::fprintf(logFile,"LDGF_C36_SWAP adapter=%u result=%d native_bound=%u\n",a,int(b),c);
+ else if(kind==4)
+  std::fprintf(logFile,"LDGF_C36_RUNTIME attempts=%u native_dispatches=%u sdk_present_count=%u\n",a,b,c);
+ else return;
+ std::fflush(logFile);
+}
+#endif
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV1(uint32_t version,ldb_host::Api* out){
  if(version!=ldb_host::Version||!out||out->size!=sizeof(*out)||out->version!=version)return FALSE;
  if(!logFile&&!openLog())return FALSE;
