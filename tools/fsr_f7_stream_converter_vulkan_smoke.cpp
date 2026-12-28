@@ -5,6 +5,9 @@
 // synthetic D32 or D24S8 rather than borrowed game DXVK D24/HDR scene content.
 #define LDGF_C27_TEST_COPY_FENCE 1
 #include "semantic_vulkan_fixture.h"
+#ifdef LDGF_C42_TEST
+#include "host_extension/c42_reader.h"
+#endif
 #include "host_extension/fsr_f7_camera_push_contract.h"
 #include "host_extension/fsr_f7_stream_converter.h"
 #include "host_extension/fsr_c03_native_ready_transaction.h"
@@ -653,6 +656,29 @@ int main(int argc,char** argv){
       throw std::runtime_error("queued clone GPU readback mismatch");
      ++finalGpuReadsCompleted;
      vkDestroyFence(d.device,lastReadFence,nullptr);
+#ifdef LDGF_C42_TEST
+    }else if(frame==1||frame==2){
+     const auto shader=spv("build/asteria-lease/c42.spv");
+     c42::Reader reader;
+     reader.init(d.device,d.queue,d.family,vkGetDeviceProcAddr,props,shader.data(),shader.size()*4);
+     ldgf_host_pose::Sparse packet{};
+     packet.count=3;
+     packet.points[0]={float(W/2),float(H/2),expected,0,3,-2,0,0};
+     packet.points[1]=packet.points[0];packet.points[1].z=.95f;
+     packet.points[2]=packet.points[0];packet.points[2].x=-1;
+     packet.dropped=1;
+     if(reader.submit(clone,packet,nullptr,nullptr,nullptr))throw std::runtime_error("truncated pose");
+     packet.dropped=0;
+     if(!reader.submit(clone,packet,nullptr,nullptr,nullptr)||
+        reader.submit(clone,packet,nullptr,nullptr,nullptr))throw std::runtime_error("private reader admission");
+     vkcheck(vkWaitForFences(d.device,1,&reader.fence,VK_TRUE,5000000000ull),"fixture reader");
+     c42::Stats stats{};
+     if(!reader.poll(stats)||reader.poll(stats)||stats.valid!=2||stats.nearCount!=1||
+        std::fabs(stats.x-(expectedX+3.f))>.001f||std::fabs(stats.y-(expectedY-2.f))>.001f)
+      throw std::runtime_error("private motion mismatch");
+     reader.close();clone=nullptr;
+     std::cout<<"C42_READER_PASS frame="<<frame<<" near=1 invalid=1 retired=1 layer_submit=0\n";
+#endif
     }else if(!clone->retire()){
      throw std::runtime_error("completed independent clone cannot retire");
     }

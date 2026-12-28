@@ -52,6 +52,11 @@
 #include "fsr_c01_ticket_observer.h"
 #include "fsr_c03_layer_ready_window.h"
 #include "fsr_c03_native_ready_transaction.h"
+#include "c42_order.h"
+#if __has_include("host_c42_spirv.h")
+#define LDGF_C42_READER 1
+#include "c42_field.h"
+#endif
 #include "fsr_c03_queue_sharing_plan.h"
 #include "fsr_gpu_pair.h"
 #include "fsr_gpu_convert.h"
@@ -193,6 +198,10 @@ struct State {
  std::array<ldgf_f7_async_gpu::Receipt,ldgf_f7_async_gpu::Slots> loggedSources{};
  uint64_t f7StreamLastSubmittedSerial=0;
  bool f7StreamDisabled=false;
+#ifdef LDGF_C42_READER
+ c42::Field* c42Reader=nullptr;
+ bool c42Stopped=false;
+#endif
  ldgf_c01::TicketObserver ticketObserver{};
  uint64_t c37Held=0;
  unsigned c37Samples=0;
@@ -255,7 +264,7 @@ struct State {
 std::array<State,8> states{};
 // Used by private shadow GPU ownership helpers declared below.
 bool f7ShadowAlphaJoinPilot=false;
-bool c41Frames=false;
+bool c41Frames=false,c42Enabled=false;
 bool f7ReplayTiles=false,f7PrivateJoin=false;
 // C03 display source pixels are copied by D3D9 on the owning Host thread.
 // Two follow-up Vulkan phases run without blocking Present: first a
@@ -341,6 +350,7 @@ void c03ServiceResidual(State& s,IDirect3DDevice9* d,uint32_t uid)noexcept{
  for(auto& item:s.f7ResidualFrames){
   if(!item.snapshot||item.quarantined)continue;
   if(!item.submitted){
+   if(c41Frames&&c42::olderPending(s.f7ResidualFrames,item))continue;
    if(!item.snapshot->pollAsync(d)){
     if(item.snapshot->asyncPoisoned()){
      item.quarantined=true;s.f7DisplayGpuDisabled=true;
@@ -2142,6 +2152,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
  case ldb_host::DeviceDestroy:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+#ifdef LDGF_C42_READER
+  // No device calls at DeviceDestroy. Retain uncertain owners until process exit.
+  if(s->c42Reader){
+   std::fprintf(logFile,"LDGF_C42_END submitted=%u pending=%u device_destroy=1\n",
+      s->c42Reader->submitted,unsigned(s->c42Reader->reader.owner!=nullptr));
+   if(!s->c42Reader->reader.device)delete s->c42Reader;
+   s->c42Reader=nullptr;
+  }
+#endif
   if(s->f7NativeV2Provider){
    // DeviceDestroy is already too late to trust the GPU device/fence;
    // only a real BeforeReset with live native objects can unregister.
@@ -2245,6 +2264,15 @@ void WINAPI onEvent(const ldb_host::Event* e){
  case ldb_host::BeforeReset:
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+#ifdef LDGF_C42_READER
+  if(auto* field=s->c42Reader){
+   const auto live=ldgf_f7_stream_host::native(e->device);
+   if(field->same(live)){field->poll(live,logFile);field->reader.close();}
+   std::fprintf(logFile,"LDGF_C42_RESET submitted=%u retained=%u\n",field->submitted,unsigned(field->reader.device!=VK_NULL_HANDLE));
+   if(!field->reader.device)delete field;
+   s->c42Reader=nullptr;s->c42Stopped=true;
+  }
+#endif
 #if defined(LDGF_HOST_C03_SHADOW_ALPHA_JOIN) && defined(LDGF_HOST_C03_SHADOW_DRAW)
   // Keep the original hook chain and Query tracker only before first use.
   // No reinstallation, device handles, active captures or leases cross Reset.
@@ -3034,6 +3062,30 @@ void WINAPI onEvent(const ldb_host::Event* e){
   const bool ordered=s->before&&s->lastBefore==e->uid;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
   #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+#ifdef LDGF_C42_READER
+  if(c42Enabled&&!s->c42Stopped&&((f7StreamConvertPilot&&!s->f7StreamDisabled&&s->currentPose.count)||s->c42Reader)){
+   if(!s->c42Reader){
+    s->c42Reader=new(std::nothrow)c42::Field;
+    if(!s->c42Reader)s->c42Stopped=true;
+   }
+   auto* field=s->c42Reader;
+   if(field&&field->reader.owner){
+    const auto live=ldgf_f7_stream_host::native(e->device);
+    field->poll(live,logFile);
+   }
+   if(field&&!field->stopped&&field->submitted<12&&ordered&&e->result==S_OK&&
+      s->cameraSince==1&&s->poseSince&&s->currentPose.count&&
+      s->currentPose.view==s->view&&s->observedViews.verifiedPoseAssociated(s->view)){
+    auto& f=field->history[field->cursor++%8];
+    f.uid=e->uid;f.gen=s->generation;f.view=s->view;
+    f.width=s->trackCamera.width;f.height=s->trackCamera.height;
+    f.data.count=f.data.dropped=0;
+    ldgf_host_pose::Tracks t{};t.sparse=&f.data;
+    ldgf_host_pose::pairs(s->currentPose,s->previousPose,s->frames+1,
+       &s->trackCamera,&s->oldTrackCamera,&t);
+   }
+  }
+#endif
   if(f7AsyncGpuPilot&&s->f7AsyncGpu){
    const bool accepted=s->f7AsyncGpu->afterPresent(
        s->generation,e->uid,e->result==S_OK&&ordered);
@@ -3197,6 +3249,16 @@ void WINAPI onEvent(const ldb_host::Event* e){
           item.sources.privateEarlyConversion?item.sources.expectedCurrentPresentUid:item.sources.current.presentUid,
           e->uid,unsigned(output.cameraRequested));
 #endif
+       bool retained42=false;
+#ifdef LDGF_C42_READER
+       const auto source42=item.sources.privateEarlyConversion?
+          item.sources.expectedCurrentPresentUid:item.sources.current.presentUid;
+       if(s->c42Reader&&converted&&item.sources.current.exactTicketRequeried&&
+          item.sources.current.exactConsumerQueueObserved&&
+          item.sources.current.observedTicket.acquireId&&output.generation==s->generation)
+        retained42=s->c42Reader->start(live,clone,output,source42,logFile);
+#endif
+       if(!retained42){
        const bool dropped=clone->retire();
        delete clone;
        ldgf_f7_stream_convert::Push observedCamera{};
@@ -3212,6 +3274,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
         item.sources.previous.slot,item.sources.current.slot,item.outputSlot,
         unsigned(dropped),rigidCandidate?"rigid_camera_candidate":"zero_fallback");
        if(!dropped){s->f7StreamDisabled=true;break;}
+       }
        }
       }
       const bool outputRetired=converted&&
@@ -3912,7 +3975,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
        s->view,pairs.pairs,s->cameraSince,s->trackCamera.view,s->oldTrackCamera.view,
        tracks.projected,tracks.moving,double(tracks.peakPixels));
     if(c40Field&&pairs.pairs&&(s->poseChecks<=12||s->poseChecks%128==0))
-     std::fprintf(logFile,"LDGF_C40_SPARSE view=%u frame=%u count=%u dropped=%u width=%u height=%u gpu_upload=0 depth_verified=0 submit=0\n",
+     std::fprintf(logFile,"LDGF_C40_SPARSE view=%u frame=%u count=%u dropped=%u width=%u height=%u cpu_packet=1 depth_verified=0 submit=0\n",
        s->view,s->frames,sparse.count,sparse.dropped,s->trackCamera.width,s->trackCamera.height);
     if(tracks.projected&&(s->poseChecks<=12||s->poseChecks%128==0))
      std::fprintf(logFile,"LDGF_C39_MODEL view=%u frame=%u points=%u dx_px=%.4f dy_px=%.4f peak_model_px=%.4f depth_verified=0 raster=0 submit=0\n",
@@ -4153,6 +4216,10 @@ bool openLog(){
      !ldgf_c16::enabled&&requestedF7StreamConvertPilot(L"C36Field");
  std::fprintf(logFile,"LDGF_C41_CONFIG enabled=%u host_draw_replay=%u residual=%u limit=32 generated_present=0\n",
    unsigned(c41Frames),unsigned(f7ShadowPilot),unsigned(f7DisplayResidualPilot));
+#ifdef LDGF_C42_READER
+ c42Enabled=c41Frames&&requestedF7StreamConvertPilot(L"C42PrivateReader");
+ std::fprintf(logFile,"LDGF_C42_CONFIG enabled=%u budget=12 layer_submit=0 generated_present=0\n",unsigned(c42Enabled));
+#endif
  const auto* bootStatus=c27_boot::prepare(module,requestedF7StreamConvertPilot(L"C27LayerAuto"),
       f7NativeV2SessionPilot&&f7ColorTicketPilot&&((f7ShadowPilot&&f7ShadowAlphaJoinPilot)||c41Frames));
  const bool field=!std::strcmp(bootStatus,"requested")&&requestedF7StreamConvertPilot(L"C36Field");

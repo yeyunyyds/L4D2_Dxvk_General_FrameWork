@@ -1,0 +1,26 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x=64) in;
+layout(binding=0) uniform texture2D depthTex;
+layout(binding=1) uniform texture2D motionTex;
+struct Point { vec4 xyz; vec4 delta; };
+layout(std430,binding=2) readonly buffer InputPoints {Point pts[];};
+layout(std430,binding=3) writeonly buffer OutputPoints {vec4 results[];};
+layout(push_constant) uniform Limits {uint count;} pc;
+void main(){
+ uint i=gl_GlobalInvocationID.x;
+ if(i>=pc.count)return;
+ Point p=pts[i];
+ results[i]=vec4(0);
+ ivec2 size=textureSize(depthTex,0);
+ if(any(isnan(p.xyz))||any(isinf(p.xyz))||any(isnan(p.delta))||any(isinf(p.delta))||
+    any(lessThan(p.xyz.xy,vec2(0)))||any(greaterThanEqual(p.xyz.xy,vec2(size)))||
+    p.xyz.z<0||p.xyz.z>1||any(notEqual(size,textureSize(motionTex,0))))return;
+ ivec2 xy=ivec2(p.xyz.xy);
+ float z=texelFetch(depthTex,xy,0).r;
+ vec2 mv=texelFetch(motionTex,xy,0).xy;
+ if(!(z>=0&&z<=1)||any(isnan(mv))||any(isinf(mv)))return;
+ // Near in stored depth only. No mesh coverage or visibility claim.
+ float err=abs(z-p.xyz.z);
+ results[i]=vec4(mv+p.delta.xy,err,err<=0.0001?2.0:1.0);
+}

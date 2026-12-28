@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../tools/host_extension/c41_holdout.h"
 #include <cassert>
+#include "../tools/host_extension/c42_order.h"
 #include <cstdio>
 using namespace c41;
 c26::Frame pixel(unsigned serial,unsigned src,unsigned finalCode){
@@ -9,6 +10,14 @@ c26::Frame pixel(unsigned serial,unsigned src,unsigned finalCode){
  return f;
 }
 int main(){
+ {
+  struct Slot{bool snapshot,submitted,quarantined;struct{unsigned generation,epoch,serial;} receipt;};
+  Slot slots[]={{true,false,false,{1,1,131}},{true,false,false,{1,1,130}}};
+  assert(c42::olderPending(slots,slots[0])&&!c42::olderPending(slots,slots[1]));
+  slots[1].submitted=true;assert(!c42::olderPending(slots,slots[0]));
+  slots[1].submitted=false;slots[1].receipt.generation=2;
+  assert(!c42::olderPending(slots,slots[0]));
+ }
  auto a=pixel(1,20,110),b=pixel(2,120,160),c=pixel(3,60,130);
  History h{};
  assert(!h.push(a,true).tested&&!h.push(b,true).tested);
