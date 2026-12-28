@@ -7,6 +7,7 @@
 #include "c16_mailbox.h"
 #include "c24_layout.h"
 #include "c25_regions.h"
+#include "c41_holdout.h"
 #include "c27_replay_check.h"
 
 #include "fsr_source_pin.h"
@@ -395,7 +396,7 @@ public:
   return data!=nullptr;
  }
  void requestRegions() noexcept {regionProbe=true;}
- template<class Receipt> void reportRegions(c26::Frame& prev,FILE* log,unsigned deviceId,const Receipt& r,unsigned uid) noexcept {
+ template<class Receipt> void reportRegions(c26::Frame& prev,FILE* log,unsigned deviceId,const Receipt& r,unsigned uid,c41::History* history=nullptr) noexcept {
   if(!regionProbe||regionReported||!log||!asyncReady()||!tinyDepthMemory||!uid||
      !r.originalPresentSucceeded||!r.gpuCopiesComplete||!r.finalDisplayColorCopied||
      !r.stageUid||r.stageUid>=r.candidateUid||r.candidateUid>=r.presentUid||
@@ -422,6 +423,12 @@ public:
   auto fit=paired?c26::check(prev.data,cur.data):c26::Counts{};
   std::fprintf(log,"LDGF_C26_MODEL device=%u generation=%u epoch=%u serial=%llu present_uid=%u pattern=%s paired=%u weak=%u incompatible=%u compatible=%u alpha_certified=0 generated_present=0\n",
     deviceId,r.generation,r.epoch,static_cast<unsigned long long>(r.serial),r.presentUid,decision,unsigned(paired),fit.weak,fit.rejected,fit.compatible);
+  if(history){
+   const auto v=history->push(cur,local);
+   std::fprintf(log,"LDGF_C41_HOLDOUT generation=%u epoch=%u serial=%llu present_uid=%u pattern=%s tested=%u changed=%u weak=%u rejected=%u predicted=%u partial=%u failed=%u alpha_certified=0 hud_verified=0 submit=0\n",
+     r.generation,r.epoch,static_cast<unsigned long long>(r.serial),r.presentUid,decision,unsigned(v.tested),
+     v.changed,v.weak,v.rejected,v.predicted,v.partial,v.failed);
+  }
   if(local)prev=cur;else prev.serial=0;
   for(unsigned i=0;i<c25::count;++i){
    auto& d=diffs[i];

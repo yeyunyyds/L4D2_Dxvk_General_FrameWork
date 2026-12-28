@@ -15,7 +15,7 @@ foreach($mode in @('off','incomplete','request','auto','field','afterDevice','af
   $cfg=Get-Content "$PSScriptRoot/hostplugin.ini"
   if($local){
    $cfg+='C27LayerAuto=1'
-   if($mode -eq 'field'){$cfg+='C34PrivateJoin=1';$cfg+='C36Field=1';$cfg+='C38Field=1';$cfg+='C39Field=1';$cfg+='C40Field=1'}
+   if($mode -eq 'field'){$cfg=Get-Content "$PSScriptRoot/c41.ini"}
    $layerDir=New-Item -ItemType Directory -Path "$work/C27Layer"
    Copy-Item "$dir/c27.json" $layerDir.FullName
    if($mode -ne 'missing'){Copy-Item "$dir/AsteriaFrameGenerationLayer64.dll" $layerDir.FullName}
@@ -59,6 +59,9 @@ foreach($mode in $jobs.Keys){
     ($log -split "\n") | Where-Object {$_ -match 'C36_|C27_BOOT'}
     throw 'C36 early Host provider missing'
   }
+  if($log -notmatch 'LDGF_C41_CONFIG enabled=1 host_draw_replay=0 residual=1 limit=32 generated_present=0' -or
+     $log -notmatch 'LDGF_C03_DISPLAY_RESIDUAL_CONFIG schema=1 enabled=1' -or $log -match 'LDGF_C03_SHADOW_HOOK '){throw 'C41 config mismatch'}
+  Write-Host 'C41_MODE_PASS host_draw_replay=0 native_session=1 game_draws=0'
   Write-Host 'C36_FIELD_PASS host_registered=1 before_swapchain=1 harness_provider=0 generated_present=0'
  }elseif($log -match 'LDGF_C36_DEVICE'){throw 'C36 opt-in leak'}
  $expected=switch($mode){'field'{'requested'} 'auto'{'requested'} 'afterDevice'{'requested'} 'afterSwap'{'requested'} 'missing'{'missing'} 'conflict'{'conflict'} 'manifest'{'manifest'} 'gated'{'incomplete'} default{'off'}}
@@ -70,7 +73,8 @@ foreach($mode in $jobs.Keys){
   if($log -notmatch "LDGF_C03_${field}_CONFIG (schema=1 )?enabled=$active "){throw "config mismatch $mode $field"}
  }
  foreach($field in @('COLOR_TICKET','HOST_SHADOW_DRAW','SHADOW_ALPHA_JOIN')){
-  if($log -notmatch "LDGF_C03_${field}_CONFIG schema=1 enabled=$colors "){throw "config mismatch $mode $field"}
+  $wanted=if($mode -eq 'field' -and $field -ne 'COLOR_TICKET'){0}else{$colors}
+  if($log -notmatch "LDGF_C03_${field}_CONFIG schema=1 enabled=$wanted "){throw "config mismatch $mode $field"}
  }
  $probe="$dir/$mode/probe.json"
  if($mode -notin @('auto','field','afterDevice','afterSwap','request','incomplete')){

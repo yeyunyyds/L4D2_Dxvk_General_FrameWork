@@ -167,6 +167,7 @@ struct State {
  std::array<F7ResidualFrame,ldgf_c03_display_gpu::Slots>
     f7ResidualFrames{};
  c26::Frame previousRegions{};
+ c41::History c41History{};
  bool f7DisplayGpuDisabled=false;
  c23::Startup c23Startup{};
  unsigned c23Copies=0;
@@ -254,6 +255,7 @@ struct State {
 std::array<State,8> states{};
 // Used by private shadow GPU ownership helpers declared below.
 bool f7ShadowAlphaJoinPilot=false;
+bool c41Frames=false;
 bool f7ReplayTiles=false,f7PrivateJoin=false;
 // C03 display source pixels are copied by D3D9 on the owning Host thread.
 // Two follow-up Vulkan phases run without blocking Present: first a
@@ -308,7 +310,7 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
      receipt.stageUid,receipt.candidateUid,receipt.presentUid,unsigned(hasPre));
    }
   }
-  if(ldgf_c16::enabled)snapshot->requestRegions();
+  if(c41Frames||ldgf_c16::enabled)snapshot->requestRegions();
   snapshot->beginColorPairAsync(d,pre,final,
                                receipt.width,receipt.height);
   ++s.c23Copies;
@@ -351,7 +353,7 @@ void c03ServiceResidual(State& s,IDirect3DDevice9* d,uint32_t uid)noexcept{
    if(ldgf_c16::matches(s.id,item.receipt.generation,item.receipt.epoch,item.receipt.serial,item.receipt.stageUid)&&
       ldgf_c16::page->presentUid==item.receipt.presentUid){item.snapshot->publishC16(uid);ldgf_c19::emit(logFile,ldgf_c16::page,1);
        ldgf_c19::emit(logFile,ldgf_c16::page,2,&ldgf_c16::preRow);}
-   item.snapshot->reportRegions(s.previousRegions,logFile,s.id,item.receipt,uid);
+   item.snapshot->reportRegions(s.previousRegions,logFile,s.id,item.receipt,uid,c41Frames?&s.c41History:nullptr);
    const auto resources=item.snapshot->colorPairResources();
    auto source=ldgf_c03_display_host::source(item.receipt,resources);
    if(!source.valid()){
@@ -3409,6 +3411,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
     for(std::uint32_t n=0;n<readyCount;++n){
      const auto& source=readyColors[n];
      if(f7DisplayResidualPilot&&!s->f7DisplayGpuDisabled&&s->c23Copies<32){
+      if(c41Frames&&(!c41::sample(source.serial)||!source.nativeTicketExactlyRequeried))continue;
       // Reserve capacity for the exact diagnostic frame while its EVENT is pending.
       const auto* page=ldgf_c16::page;
       const bool scoped=page&&page->device==s->id&&page->generation==s->generation&&page->epoch==source.epoch;
@@ -4144,8 +4147,14 @@ bool openLog(){
 #if !defined(LDGF_HOST_C03_DISPLAY_GPU)
  f7DisplayResidualPilot=false; // ordinary Host has no embedded SPIR-V
 #endif
+ // Separate bounded evidence path. Only the legacy mode installs replay hooks.
+ c41Frames=requestedF7StreamConvertPilot(L"C41FrameEvidence")&&
+     f7DisplayResidualPilot&&!f7ShadowPilot&&!f7ShadowAlphaJoinPilot&&
+     !ldgf_c16::enabled&&requestedF7StreamConvertPilot(L"C36Field");
+ std::fprintf(logFile,"LDGF_C41_CONFIG enabled=%u host_draw_replay=%u residual=%u limit=32 generated_present=0\n",
+   unsigned(c41Frames),unsigned(f7ShadowPilot),unsigned(f7DisplayResidualPilot));
  const auto* bootStatus=c27_boot::prepare(module,requestedF7StreamConvertPilot(L"C27LayerAuto"),
-      f7NativeV2SessionPilot&&f7ColorTicketPilot&&f7ShadowPilot&&f7ShadowAlphaJoinPilot);
+      f7NativeV2SessionPilot&&f7ColorTicketPilot&&((f7ShadowPilot&&f7ShadowAlphaJoinPilot)||c41Frames));
  const bool field=!std::strcmp(bootStatus,"requested")&&requestedF7StreamConvertPilot(L"C36Field");
  std::fprintf(logFile,"LDGF_C36_START enabled=%u mode=native_session dispatch_authorized=0\n",unsigned(field));
  c38Field=field&&requestedF7StreamConvertPilot(L"C38Field");
