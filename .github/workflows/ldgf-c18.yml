@@ -2,7 +2,6 @@ name: C48 aligned pixels, motion, post-write fanout and pacing / LDB v2.0.0 + Re
 on:
   push:
     branches: [research/ldgf-c27-integrate]
-    paths-ignore: ['tools/studio_observer/**', 'tests/c27_staging/c32*', '.github/workflows/ldgf-c32.yml']
 permissions:
   contents: read
   actions: read
@@ -231,6 +230,7 @@ jobs:
           timeout 90s build/asteria-lease/f7-stream-native build/asteria-lease/f7-camera.spv | tee build/asteria-lease/f7-stream.log
           test "$(grep -c C47_FOUR_PASS build/asteria-lease/f7-stream.log)" = 2
           test "$(grep -c C48_GPU_PASS build/asteria-lease/f7-stream.log)" = 2
+          grep -q 'C48_QUEUED_PASS native_images=4 synthetic_overlay=1 mock_layer=1 sdk=0 present=0' build/asteria-lease/f7-stream.log
           grep -q 'LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6' build/asteria-lease/f7-stream.log
           grep -q 'readers=2 first_reader_retained=1.*fenced_early_private=1 fenced_presenter=0.*producer_binary_signals=2' build/asteria-lease/f7-stream.log
           grep -q 'no_present=1 validation_errors=0' build/asteria-lease/f7-stream.log
@@ -239,6 +239,7 @@ jobs:
           timeout 90s build/d24 build/asteria-lease/f7-camera.spv | tee build/d24.log
           test "$(grep -c C47_FOUR_PASS build/d24.log)" = 2
           test "$(grep -c C48_GPU_PASS build/d24.log)" = 2
+          grep -q 'C48_QUEUED_PASS native_images=4 synthetic_overlay=1 mock_layer=1 sdk=0 present=0' build/d24.log
           grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/d24.log
           timeout 90s build/d24 build/host-deps/host-fsr-inputs.spv --late-release | tee build/pinned.log
           grep -q C40_LATE_RELEASE_PASS build/pinned.log
@@ -468,8 +469,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/c48_review.py
+  same-build-pose:
+    needs: [v200-base, host]
+    uses: ./.github/workflows/ldgf-c32.yml
   c48-field-bin:
-    needs: [c48-surface, c48-review, c48-studio, c48-check, c33-replay, c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
+    needs: [same-build-pose, c48-surface, c48-review, c48-studio, c48-check, c33-replay, c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -498,3 +502,12 @@ jobs:
           path: build/c48-only/*
           include-hidden-files: true
           if-no-files-found: error
+      - uses: actions/download-artifact@v4
+        with:
+          name: LDGF-C48-field-bin
+          path: build/c48-roundtrip
+      - name: Verify downloaded bin root and hidden Host directory byte for byte
+        run: |
+          diff -qr build/c48-only build/c48-roundtrip
+          test ! -e build/c48-roundtrip/bin/.l4d2bridge/BridgeHost.exe
+          (cd build/c48-roundtrip && find bin -type f -print0 | sort -z | xargs -0 sha256sum)

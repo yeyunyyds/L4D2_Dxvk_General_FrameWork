@@ -20,7 +20,8 @@ for i in range(1,5):
     host.append("LDGF_C43_PACE generation=2 host_fps=150.00 p99_us=8000")
 r=review(host,f,s)
 assert r["packet_overlap_and_client_stamp"] and r["host_enabled"] and r["abba_copy_counts_clean"]
-assert r["host_only"]==dict(windows=1,before_event_pending=1,private_after_present=1,same_pixels=576,rgb_changed=64,centers=2,above_half_px=1)
+assert r["host_only"]==dict(windows=1,before_event_pending=1,private_after_present=1,grid_unverified=1,same_pixels=576,rgb_changed=64,centers=2,above_half_px=1)
+assert review(host+[f"LDGF_C48_GRID {key} finite=576 invalid=0 z_edge=10 moving=6 depth_certified=0"],f,s)["host_only"]["grid_moving"]==6
 assert not review(host,f,[s[0].replace("12ac","14ac")])["packet_overlap_and_client_stamp"]
 assert not review(host,[],[])["packet_overlap_and_client_stamp"]
 def changed(i,a,b):

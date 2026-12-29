@@ -30,6 +30,10 @@ struct Field {
     const auto& t=reader.tiles;const auto& m=stats.error;
     std::fprintf(log,"LDGF_C48_PIXELS generation=%u epoch=%u serial=%llu uid=%u format=%u reference=%u sampled=%u raw_changed=%u gpu_changed=%u rgba_mismatch=%u invalid=%u alpha_changed=%u hud_certified=0\n",
      gen48,epoch48,static_cast<unsigned long long>(serial),sourceUid,format48,unsigned(t.known),t.sampled,t.expected,t.changed,t.different,t.invalid,t.alpha);
+    const auto& grid=t.depth;
+    std::fprintf(log,"LDGF_C48_GRID generation=%u epoch=%u serial=%llu uid=%u finite=%u invalid=%u z_edge=%u z_min=%.7f z_max=%.7f moving=%u depth_certified=0\n",
+     gen48,epoch48,static_cast<unsigned long long>(serial),sourceUid,grid.valid,grid.invalid,grid.boundary,
+     grid.valid?double(grid.lo):-1.,grid.valid?double(grid.hi):-1.,grid.moving);
     std::fprintf(log,"LDGF_C48_REPROJECT generation=%u epoch=%u serial=%llu uid=%u centers=%u invalid=%u above_half_px=%u mean_px=%.5f max_px=%.5f mesh=0\n",
      gen48,epoch48,static_cast<unsigned long long>(serial),sourceUid,m.compared,m.bad,m.aboveHalf,m.compared?m.sum/m.compared:0.,m.peak);
    }

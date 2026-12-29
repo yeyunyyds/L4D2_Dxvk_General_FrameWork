@@ -1,30 +1,12 @@
-name: C32 focused x86 pose to pinned C31 Host
+# C32 is a transport regression of the current plugin build.
+# The caller produces both input artifacts and the single plugin-only ZIP.
+name: Studio pose transport on the matching Host
 on:
-  push:
-    branches: [research/ldgf-c27-integrate]
-    paths: ['tools/studio_observer/**', 'tests/c27_staging/c32*', '.github/workflows/ldgf-c32.yml']
+  workflow_call:
 permissions:
   contents: read
   actions: read
 jobs:
-  studio:
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-      - shell: pwsh
-        run: |
-          cmake -S tools/studio_observer -B build/studio -A Win32 -DLDGF_C32_STREAM_ONLY=ON
-          if($LASTEXITCODE){throw 'studio configure'}
-          cmake --build build/studio --config Release --parallel
-          if($LASTEXITCODE){throw 'studio build'}
-          Get-FileHash build/studio/Release/LDGFStudioObserver.dll
-        env:
-          CMAKE_BUILD_PARALLEL_LEVEL: 4
-      - uses: actions/upload-artifact@v4
-        with:
-          name: c32-observer
-          path: build/studio/Release/LDGFStudioObserver.dll
-          if-no-files-found: error
   c32-transport:
     runs-on: windows-2022
     timeout-minutes: 5
@@ -32,20 +14,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: 52042592345
           name: v200-verified-base
           path: inputs
       - uses: actions/download-artifact@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: 52042592345
           name: c27-ci-host
           path: build/join
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x86
-      - name: Check pose ordering and camera pairing on the C31 Host
+      - name: Check pose ordering and camera pairing on the same-run Host
         shell: pwsh
         run: |
           cl.exe /nologo /std:c++17 /EHsc /MT /O2 /DNOMINMAX tests/c27_staging/c32_ipc.cpp user32.lib /Fe:build/ipc.exe
@@ -55,22 +33,3 @@ jobs:
           ./tests/c27_staging/c32.ps1
 
 
-  c32-bin:
-    needs: [studio, c32-transport]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52042592345
-          name: LDGF-C31-integration-bin
-      - uses: actions/download-artifact@v4
-        with:
-          name: c32-observer
-      - run: python3 tests/c27_staging/c32_pack.py
-      - uses: actions/upload-artifact@v4
-        with:
-          name: LDGF-C32-studio-bin
-          path: LDGF-C32-studio-bin.zip
-          if-no-files-found: error

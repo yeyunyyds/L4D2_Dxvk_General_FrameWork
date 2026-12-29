@@ -13,6 +13,11 @@ int main(){
  t.compare(0,result);assert(t.sampled==1&&t.changed==1&&t.expected==1&&!t.different&&t.alpha==1);
  t.bgra=true;t.compare(0,result);assert(t.different==1);
  result[0]=-1;t.compare(0,result);assert(t.invalid==1&&t.sampled==2);
+ c48::Grid grid{};
+ float data[]={1,0,0,1};
+ grid.observe(data);data[0]=.25f;data[2]=.1f;grid.observe(data);
+ data[0]=NAN;grid.observe(data);data[0]=.5f;data[1]=INFINITY;grid.observe(data);
+ assert(grid.valid==2&&grid.boundary==1&&grid.lo==.25f&&grid.hi==1&&grid.moving==1&&grid.invalid==2);
  c48::Motion m{};m.observe(1,1,1,1);m.observe(1,1,1,2);m.observe(NAN,0,1,2);
  assert(m.bad==1&&m.compared==2&&m.aboveHalf==1&&m.peak==1);
  c48::Tail tail{};

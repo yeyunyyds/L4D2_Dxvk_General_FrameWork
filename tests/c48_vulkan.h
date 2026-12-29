@@ -9,7 +9,7 @@ struct Tiles48 {
  c42::Reader::Downstream outputs{};
  c27_join::SignalChain chain{};
  ldgf_asteria_v2::Submission bound{};
- Tiles48(Driver& driver,bool bgra):d(driver),
+ Tiles48(Driver& driver,bool bgra,bool overlay=false):d(driver),
    fmt(bgra?VK_FORMAT_B8G8R8A8_UNORM:VK_FORMAT_R8G8B8A8_UNORM){
   Buffer staging(d,W*H*8);
   auto bytes=static_cast<unsigned char*>(staging.mapped);
@@ -22,7 +22,8 @@ struct Tiles48 {
     const auto in=[&](unsigned n){return x-c25::origin(W,n,0)<8&&y-c25::origin(H,n,1)<8;};
     p[0]=uint8_t(x*3+y);p[1]=uint8_t(y*7+x);p[2]=uint8_t(x^y);p[3]=193;
     if(k&&bgra&&in(6))p[1]^=1; // single-code difference throughout tile six
-    if(k&&in(3))p[3]=5; // alpha-only must stay out of RGB change count
+    if(k&&overlay){p[0]=in(6)?64:0;p[1]=p[2]=0;p[3]=in(6)?128:0;}
+    else if(k&&in(3))p[3]=5; // alpha-only must stay out of RGB change count
    }
    for(unsigned i=0;i<c25::count;i++)for(unsigned y=0;y<8;++y)
     std::memcpy(ref+i*512+(1-k)*256+32*y,src+4*((c25::origin(H,i,1)+y)*W+c25::origin(W,i,0)),32);

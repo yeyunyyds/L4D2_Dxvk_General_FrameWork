@@ -14,7 +14,21 @@ inline bool fits(unsigned w,unsigned h) noexcept {
   if(c25::origin(w,i,0)>w-8||c25::origin(h,i,1)>h-8||w<8||h<8)return false;
  return true;
 }
+struct Grid {
+ unsigned valid=0,boundary=0,moving=0,invalid=0;
+ float lo=1,hi=0;
+ void observe(const float* data) noexcept {
+  const float z=data[0],x=data[1],y=data[2];
+  if(data[3]!=1||!(z>=0&&z<=1)||!std::isfinite(x)||!std::isfinite(y)){
+   ++invalid;return;
+  }
+  ++valid;boundary+=z==0||z==1;moving+=std::abs(x)>.01f||std::abs(y)>.01f;
+  if(z<lo)lo=z;
+  if(z>hi)hi=z;
+ }
+};
 struct Tiles {
+ Grid depth{};
  unsigned char input[c25::bytes]{};
  bool known=false,bgra=false;
  unsigned sampled=0,changed=0,expected=0,different=0,alpha=0,invalid=0;

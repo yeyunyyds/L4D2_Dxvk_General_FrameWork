@@ -37,6 +37,7 @@ Depth makeDepth(Driver& d,VkFormat format=fixtureFormat){
  ci.samples=VK_SAMPLE_COUNT_1_BIT;
  ci.tiling=VK_IMAGE_TILING_OPTIMAL;
  ci.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+ if(format!=fixtureFormat)ci.usage|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
  vkcheck(vkCreateImage(d.device,&ci,nullptr,&result.image),"depth create");
  VkMemoryRequirements requirements{};
  vkGetImageMemoryRequirements(d.device,result.image,&requirements);
@@ -141,6 +142,11 @@ int main(int argc,char** argv){
   if(argc<2)throw std::runtime_error("supply camera SPIR-V shader file");
   const bool lateRelease=argc==3&&std::strcmp(argv[2],"--late-release")==0;
   W=128;H=96;Driver d(true,true,-1,false,true);
+#ifdef LDGF_C42_TEST
+  // Real synthetic scene and overlay images exist before the first source submission.
+  Tiles48 direct(d,false,true);
+  Buffer sceneRead(d,W*H*4),uiRead(d,W*H*4);
+#endif
   std::array<Depth,7> sources{};
   d.begin();
   for(uint32_t i=0;i<sources.size();++i){
@@ -395,7 +401,12 @@ int main(int argc,char** argv){
         ldgf_asteria_v2::validateSubmission(input))
       throw std::runtime_error("resource binding incorrectly inferred content");
      // Only the mock test supplies the remaining synthetic semantic inputs.
+#ifdef LDGF_C42_TEST
+     input.hudlessImage=nativeHandle(direct.colors48[0].image);
+     input.uiImage=nativeHandle(direct.colors48[1].image);
+#else
      input.hudlessImage=0xCAB1u;input.uiImage=0xCAB2u;
+#endif
      input.hudlessFormat=input.uiFormat=ldgf_asteria_v2::FormatRGBA8;
      input.motionSource=1u;
      input.flags=ldgf_asteria_v2::DepthScene|
@@ -626,6 +637,10 @@ int main(int argc,char** argv){
      VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
      vkcheck(vkBeginCommandBuffer(second,&bi),"reader begin");
      readImage(d.cmd,clone->depthImage(),finalDepth.buffer);
+#ifdef LDGF_C42_TEST
+     readImage(d.cmd,direct.colors48[0].image,sceneRead.buffer);
+     readImage(d.cmd,direct.colors48[1].image,uiRead.buffer);
+#endif
      readImage(second,clone->motionImage(),finalMotion.buffer);
      vkcheck(vkEndCommandBuffer(d.cmd),"end depth read");
      vkcheck(vkEndCommandBuffer(second),"end motion read");
@@ -650,6 +665,18 @@ int main(int argc,char** argv){
      read.pCommandBuffers=&second;read.signalSemaphoreCount=0;read.pSignalSemaphores=nullptr;
      vkcheck(vkQueueSubmit(d.reader,1,&read,lastReadFence),"motion read and join");
      vkcheck(vkWaitForFences(d.device,1,&lastReadFence,VK_TRUE,5000000000ull),"join fence");
+#ifdef LDGF_C42_TEST
+     const auto* scene=static_cast<const unsigned char*>(sceneRead.mapped);
+     const auto* ui=static_cast<const unsigned char*>(uiRead.mapped);
+     for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
+      const unsigned off=4*(y*W+x);
+      const bool inside=x-c25::origin(W,6,0)<8&&y-c25::origin(H,6,1)<8;
+      if(scene[off]!=uint8_t(x*3+y)||scene[off+1]!=uint8_t(y*7+x)||scene[off+2]!=uint8_t(x^y)||scene[off+3]!=193||
+         ui[off]!=(inside?64:0)||ui[off+1]||ui[off+2]||ui[off+3]!=(inside?128:0))
+       throw std::runtime_error("scene or overlay final GPU read");
+     }
+     std::cout<<"C48_QUEUED_PASS native_images=4 synthetic_overlay=1 mock_layer=1 sdk=0 present=0\n";
+#endif
      if(lateRelease){
       if(clone->releasedByPresenter(earlyReceipt)||clone->retire()||
          mockProvider.outstandingLeases()!=1u||mockProvider.unregisterWhenSafe())
@@ -710,11 +737,15 @@ int main(int argc,char** argv){
      if(!reader.poll(stats)||reader.poll(stats)||stats.paired!=10||stats.valid!=5||stats.nearCount!=2||reader.duplicates!=1||reader.regions!=10||stats.written!=5||stats.neighbors!=4||stats.farZ!=1||stats.mismatch||
         std::fabs(stats.x-(expectedX+3.f))>.001f||std::fabs(stats.y-(expectedY-2.f))>.001f)
       throw std::runtime_error("private motion mismatch");
+     const auto& grid=reader.tiles.depth;
+     if(grid.valid!=576||grid.invalid||grid.boundary||std::abs(grid.lo-expected)>.001f||
+        std::abs(grid.hi-expected)>.001f||!grid.moving)
+      throw std::runtime_error("independent depth and motion grid");
      if(reader.tiles.sampled!=576||reader.tiles.invalid||reader.tiles.different||
         reader.tiles.changed!=(frame==2?64u:0u)||reader.tiles.expected!=reader.tiles.changed||
         reader.tiles.alpha!=64u||stats.error.compared!=1||stats.error.peak>.001||stats.error.bad)
       throw std::runtime_error("tile/motion oracle");
-     std::cout<<"C48_GPU_PASS rgba_or_bgra="<<unsigned(probe.format)<<" pixels=576 changed="<<reader.tiles.changed
+     std::cout<<"C48_GPU_PASS rgba_or_bgra="<<unsigned(probe.format)<<" pixels=576 depth_motion=576 changed="<<reader.tiles.changed
               <<" post_write_signals=2 consumed=2 final_reads=2 synthetic=1 sdk=0\n";
      reader.close();clone=nullptr;
      std::cout<<"C47_FOUR_PASS paired=10 synthetic=1 C46_PROJECT_PASS duplicate_merged=1 corrected=5 neighbors=4 conflict_skipped=1 C42_READER_PASS frame="<<frame<<" near=1 invalid=1 retired=1 layer_submit=0\n";

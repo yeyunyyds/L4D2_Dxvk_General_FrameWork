@@ -19,8 +19,14 @@ void main(){
   ivec2 xy=ivec2(pts[i].xyz.xy);
   ivec2 sz=textureSize(depthTex,0);
   results[i]=vec4(-1);
+  results[i+576u]=vec4(-1);
   if(any(lessThan(xy,ivec2(0)))||any(greaterThanEqual(xy,sz))||
      any(notEqual(textureSize(preColor,0),sz))||any(notEqual(textureSize(finalColor,0),sz)))return;
+  if(all(equal(textureSize(motionTex,0),sz))){
+   float z=texelFetch(depthTex,xy,0).r;
+   vec2 motion=texelFetch(motionTex,xy,0).xy;
+   results[i+576u]=vec4(z,motion,1.0);
+  }
   uint a=packUnorm4x8(texelFetch(preColor,xy,0));
   uint b=packUnorm4x8(texelFetch(finalColor,xy,0));
   results[i]=vec4(a&65535u,a>>16,b&65535u,b>>16);

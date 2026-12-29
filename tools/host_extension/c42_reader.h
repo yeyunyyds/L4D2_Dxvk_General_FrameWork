@@ -15,7 +15,7 @@ struct Reader {
  VkBuffer buf{};VkDeviceMemory mem{};void* map=nullptr;
  c48::Tiles tiles{};
  static constexpr unsigned bytes=(2560+c48::probes)*sizeof(ldgf_host_pose::Joint);
- static constexpr unsigned outBytes=(2560+c48::probes)*16;
+ static constexpr unsigned outBytes=(2560+2*c48::probes)*16;
  VkCommandPool pool{};VkCommandBuffer cmd{};VkFence fence{};
  VkDescriptorPool dp{};VkDescriptorSetLayout dl{};VkDescriptorSet set{};
  VkPipelineLayout pl{};VkPipeline pipeline{};VkShaderModule mod{};
@@ -294,7 +294,10 @@ struct Reader {
   }
   auto data=reinterpret_cast<const float*>(static_cast<const unsigned char*>(map)+bytes);
   out={};
-  if(tiles.known)for(unsigned i=0;i<c48::probes;i++)tiles.compare(i,data+(2560+i)*4);
+  if(tiles.known)for(unsigned i=0;i<c48::probes;i++){
+   tiles.compare(i,data+(2560+i)*4);
+   tiles.depth.observe(data+(2560+c48::probes+i)*4);
+  }
   for(unsigned i=0;i<count;i++,data+=4){
    if(joint&&selected[i]&&data[3]>=0&&data[2]>=0&&std::isfinite(data[2])){
     ++out.paired;if(data[2]>0.001f)++out.changed;

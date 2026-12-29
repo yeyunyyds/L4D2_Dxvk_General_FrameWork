@@ -54,7 +54,7 @@ def review(host, f7, studio):
         if k == "RX":
             if hint(r, "packet"):
                 rx[r.get("kind")].add(r["packet"])
-        elif k in ("WINDOW","PRIVATE","PIXELS","REPROJECT"):
+        elif k in ("WINDOW","PRIVATE","PIXELS","REPROJECT","GRID"):
             key = tuple(number(r, i) for i in ("generation","epoch","serial","uid"))
             if min(key) <= 0 or k in frames[key]:
                 invalid += 1
@@ -103,6 +103,14 @@ def review(host, f7, studio):
             counts["wrong_identity_or_state"] += 1
             continue
         counts["private_after_present"] += 1
+        grid = group.get("GRID",{})
+        if number(grid,"finite")==576 and number(grid,"invalid")==0 and number(grid,"depth_certified")==0 and all(
+                0<=number(grid,k)<=576 for k in ("z_edge","moving")):
+            counts["grid_finite"] += 576
+            counts["grid_z_edge"] += number(grid,"z_edge")
+            counts["grid_moving"] += number(grid,"moving")
+        else:
+            counts["grid_unverified"] += 1
         if number(p,"reference")!=1 or number(p,"format") not in (37,44):
             counts["no_reference"] += 1
         elif (number(p,"sampled")!=576 or number(p,"invalid")!=0 or number(p,"rgba_mismatch")!=0
