@@ -5,12 +5,22 @@ layout(binding=0) uniform texture2D depthTex;
 layout(binding=1) uniform texture2D motionTex;
 struct Point { vec4 xyz; vec4 delta; };
 layout(std430,binding=2) readonly buffer InputPoints {Point pts[];};
-layout(std430,binding=3) writeonly buffer OutputPoints {vec4 results[];};
+layout(std430,binding=3) buffer OutputPoints {vec4 results[];};
 layout(push_constant) uniform Limits {uint count;} pc;
 void main(){
  uint i=gl_GlobalInvocationID.x;
- if(i>=pc.count)return;
+ if(i>=(pc.count&65535u))return;
  Point p=pts[i];
+ bool patching=(pc.count&65536u)!=0u;
+ if((pc.count&131072u)!=0u){
+  if(p.xyz.w==1.0){
+   vec4 want=results[i];
+   vec2 got=texelFetch(motionTex,ivec2(p.xyz.xy),0).xy;
+   if(any(notEqual(got,want.xy)))results[i].w=-1.0;
+   else if(want.w==3.0)results[i].w=4.0;
+  }
+  return;
+ }
  results[i]=vec4(0);
  ivec2 size=textureSize(depthTex,0);
  if(any(isnan(p.xyz))||any(isinf(p.xyz))||any(isnan(p.delta))||any(isinf(p.delta))||
@@ -19,8 +29,15 @@ void main(){
  ivec2 xy=ivec2(p.xyz.xy);
  float z=texelFetch(depthTex,xy,0).r;
  vec2 mv=texelFetch(motionTex,xy,0).xy;
+ if(patching)results[i]=vec4(mv,0,0);
  if(!(z>=0&&z<=1)||any(isnan(mv))||any(isinf(mv)))return;
  // Near in stored depth only. No mesh coverage or visibility claim.
  float err=abs(z-p.xyz.z);
- results[i]=vec4(mv+p.delta.xy,err,err<=0.0001?2.0:1.0);
+ vec2 sum=mv+p.delta.xy;
+ bool nearZ=err<=0.0001;
+ bool apply=patching&&p.xyz.w==1.0&&nearZ&&z>0.0&&z<1.0&&
+    !any(isnan(sum))&&!any(isinf(sum))&&length(p.delta.xy)>=0.01&&
+    all(lessThanEqual(abs(p.delta.xy),vec2(64)))&&
+    all(greaterThanEqual(p.xyz.xy+sum,vec2(0)))&&all(lessThan(p.xyz.xy+sum,vec2(size)));
+ results[i]=vec4((!patching||apply)?sum:mv,err,apply?3.0:(nearZ?2.0:1.0));
 }

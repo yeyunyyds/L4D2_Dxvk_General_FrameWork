@@ -221,6 +221,8 @@ public:
      stage_==Stage::Quarantined)return;
   releaseResources();
  }
+ unsigned pixelWidth()const noexcept{return width_;}
+ unsigned pixelHeight()const noexcept{return height_;}
  Stage stage()const noexcept{return stage_;}
  std::uint64_t generation()const noexcept{return generation_;}
  bool nativeQueueTopologyBound()const noexcept{

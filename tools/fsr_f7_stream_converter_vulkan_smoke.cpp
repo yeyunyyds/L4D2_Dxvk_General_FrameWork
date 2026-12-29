@@ -664,20 +664,23 @@ int main(int argc,char** argv){
      ldgf_host_pose::Sparse packet{};
      packet.count=3;
      packet.points[0]={float(W/2),float(H/2),expected,0,3,-2,0,0};
-     packet.points[1]=packet.points[0];packet.points[1].z=.95f;
+     packet.points[1]=packet.points[0];packet.points[1].z=.95f;packet.points[1].x+=4;
      packet.points[2]=packet.points[0];packet.points[2].x=-1;
+     packet.count=5;
+     packet.points[3]=packet.points[4]=packet.points[1];
+     packet.points[3].x=packet.points[4].x=float(W/2)+8;
      packet.dropped=1;
-     if(reader.submit(clone,packet,nullptr,nullptr,nullptr))throw std::runtime_error("truncated pose");
+     if(reader.submit(clone,packet,nullptr,nullptr,nullptr,true))throw std::runtime_error("truncated pose");
      packet.dropped=0;
-     if(!reader.submit(clone,packet,nullptr,nullptr,nullptr)||
-        reader.submit(clone,packet,nullptr,nullptr,nullptr))throw std::runtime_error("private reader admission");
+     if(!reader.submit(clone,packet,nullptr,nullptr,nullptr,true)||
+        reader.submit(clone,packet,nullptr,nullptr,nullptr,true))throw std::runtime_error("private reader admission");
      vkcheck(vkWaitForFences(d.device,1,&reader.fence,VK_TRUE,5000000000ull),"fixture reader");
      c42::Stats stats{};
-     if(!reader.poll(stats)||reader.poll(stats)||stats.valid!=2||stats.nearCount!=1||
+     if(!reader.poll(stats)||reader.poll(stats)||stats.valid!=4||stats.nearCount!=1||reader.regions!=2||stats.written!=1||stats.mismatch||
         std::fabs(stats.x-(expectedX+3.f))>.001f||std::fabs(stats.y-(expectedY-2.f))>.001f)
       throw std::runtime_error("private motion mismatch");
      reader.close();clone=nullptr;
-     std::cout<<"C42_READER_PASS frame="<<frame<<" near=1 invalid=1 retired=1 layer_submit=0\n";
+     std::cout<<"C44_RG32F_PASS corrected=1 conflict_skipped=1 C42_READER_PASS frame="<<frame<<" near=1 invalid=1 retired=1 layer_submit=0\n";
 #endif
     }else if(!clone->retire()){
      throw std::runtime_error("completed independent clone cannot retire");

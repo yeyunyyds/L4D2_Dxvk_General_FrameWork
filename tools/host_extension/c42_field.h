@@ -4,6 +4,7 @@
 #include "fsr_f7_stream_converter_host.h"
 #include "host_c42_spirv.h"
 namespace c42 {
+inline bool motion44=false;
 struct Field {
  struct Frame {unsigned uid=0,gen=0,width=0,height=0,view=0;ldgf_host_pose::Sparse data{};};
  Frame history[8]{};
@@ -23,14 +24,15 @@ struct Field {
   if(reader.poll(stats)){
    std::fprintf(log,"LDGF_C42_READ uid=%u serial=%llu points=%u finite=%u near_depth=%u final_fence=1 clone_retired=1 layer_submit=0 mesh=0 generated_present=0\n",
     sourceUid,static_cast<unsigned long long>(serial),reader.count,stats.valid,stats.nearCount);
-   if(submitted>=12){reader.close();stopped=true;}
+   if(motion44)std::fprintf(log,"LDGF_C44_MOTION uid=%u serial=%llu regions=%u corrected_verified=%u mismatch=%u private_rg32f=1 mesh=0 layer_submit=0 generated_present=0\n",sourceUid,static_cast<unsigned long long>(serial),reader.regions,stats.written,stats.mismatch);
+   if(submitted>=12||stats.mismatch){reader.close();stopped=true;}
   }else if(reader.uncertain){
    stopped=true;std::fprintf(log,"LDGF_C42_STOP reason=fence_error quarantine=1\n");
   }
  }
  bool start(const Live& live,Lease* clone,const ldgf_f7_stream_convert::Outputs& out,
             unsigned uid,FILE* log)noexcept{
-  if(stopped||reader.owner||submitted>=12||!uid||!live.dxvk.p||!live.device||
+  if((motion44&&!out.cameraRequested)||stopped||reader.owner||submitted>=12||!uid||!live.dxvk.p||!live.device||
      !live.instance||!live.physical||!live.queue||!out.fenceComplete||
      out.generation!=clone->generation())return false;
   const Frame* found=nullptr;
@@ -60,7 +62,7 @@ struct Field {
   }
   if(!same(live)){stopped=true;return false;}
   const bool ok=reader.submit(clone,found->data,ldgf_f7_stream_host::queueLock,
-    ldgf_f7_stream_host::queueUnlock,live.dxvk.p);
+    ldgf_f7_stream_host::queueUnlock,live.dxvk.p,motion44);
   if(!ok)stopped=true;
   else {++submitted;serial=out.currentSerial;sourceUid=uid;}
   std::fprintf(log,"LDGF_C42_GPU uid=%u view=%u generation=%u epoch=%u serial=%llu points=%u queued=%u quarantine=%u producer_family=%u concurrent=%u private_reader=1 layer_submit=0 generated_present=0\n",

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <algorithm>
+#include <cmath>
 #include "fsr_f7_stream_converter.h"
 #include "pose_candidate.h"
 namespace c42 {
 using Lease=ldgf_asteria_copy::Lease;
-struct Stats {unsigned valid=0,nearCount=0;float x=0,y=0;};
+struct Stats {unsigned written=0,mismatch=0,valid=0,nearCount=0;float x=0,y=0;};
 struct Reader {
  ldgf_f7_stream_convert::Ops v{};
  VkDevice device{};VkQueue queue{};uint32_t family=UINT32_MAX;
@@ -15,6 +17,9 @@ struct Reader {
  VkDescriptorPool dp{};VkDescriptorSetLayout dl{};VkDescriptorSet set{};
  VkPipelineLayout pl{};VkPipeline pipeline{};VkShaderModule mod{};
  VkImageView views[2]{};
+ VkBufferImageCopy copies[512]{};
+ unsigned regions=0;
+ PFN_vkCmdCopyBufferToImage upload=nullptr;
  Lease* owner=nullptr;unsigned count=0;bool uncertain=false;
  Reader()=default;Reader(const Reader&)=delete;
  Reader& operator=(const Reader&)=delete;
@@ -30,9 +35,10 @@ struct Reader {
   LOAD42(CreateBuffer);LOAD42(DestroyBuffer);LOAD42(GetBufferMemoryRequirements);
   LOAD42(BindBufferMemory);LOAD42(MapMemory);LOAD42(UnmapMemory);
 #undef LOAD42
+  upload=reinterpret_cast<PFN_vkCmdCopyBufferToImage>(proc(d,"vkCmdCopyBufferToImage"));
   device=d;queue=q;family=f;
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=bytes+outBytes;bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+  bi.size=bytes+outBytes;bi.usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
   checked(CreateBuffer(d,&bi,nullptr,&buf),"points buffer");
   VkMemoryRequirements req{};GetBufferMemoryRequirements(d,buf,&req);
   VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};ma.allocationSize=req.size;
@@ -96,7 +102,7 @@ struct Reader {
   device={};
  }
  bool submit(Lease* clone,const ldgf_host_pose::Sparse& packet,
-             void(*lock)(void*),void(*unlock)(void*),void* ctx)noexcept{
+             void(*lock)(void*),void(*unlock)(void*),void* ctx,bool patch=false)noexcept{
   if(!device||uncertain||owner||!clone||!packet.count||packet.count>512||packet.dropped||
      bool(lock)!=bool(unlock)||clone->stage()!=ldgf_asteria_copy::Stage::Ready||
      !clone->gpuCopyFenceVerified()||!clone->nativeQueueTopologyBound()||
@@ -104,8 +110,30 @@ struct Reader {
      clone->queuePlan().producerFamily!=family)return false;
   VkSemaphore waits[]={clone->nativeGraphicsReady(),clone->nativeInterpolationReady()};
   if(!waits[0]||!waits[1]||waits[0]==waits[1])return false;
-  count=packet.count;
+  if(patch&&!upload)return false;
+  count=packet.count;regions=0;
   std::memcpy(map,packet.points.data(),count*sizeof(packet.points[0]));
+  if(patch){
+   struct Pixel{unsigned key,index;};
+   Pixel sorted[512];unsigned n=0;
+   const auto w=clone->pixelWidth(),h=clone->pixelHeight();
+   auto* joints=static_cast<ldgf_host_pose::Joint*>(map);
+   for(unsigned i=0;i<count;++i){
+    auto& p=joints[i];p.pad=0;
+    if(p.x>=0&&p.y>=0&&p.x<float(w)&&p.y<float(h)&&p.z>=0&&p.z<=1&&
+       std::isfinite(p.dx)&&std::isfinite(p.dy)&&std::isfinite(p.fullX)&&std::isfinite(p.fullY))
+      sorted[n++]={unsigned(p.y)*w+unsigned(p.x),i};
+   }
+   std::sort(sorted,sorted+n,[](Pixel a,Pixel b){return a.key<b.key;});
+   for(unsigned j=0;j<n;++j){
+    const auto key=sorted[j].key,i=sorted[j].index;
+    if((j&&sorted[j-1].key==key)||(j+1<n&&sorted[j+1].key==key))continue;
+    joints[i].pad=1;
+    auto& r=copies[regions++];r={};r.bufferOffset=bytes+16*i;
+    r.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+    r.imageOffset={int(key%w),int(key/w),0};r.imageExtent={1,1,1};
+   }
+  }
   VkDescriptorBufferInfo buffers[]={{buf,0,bytes},{buf,bytes,outBytes}};
   VkDescriptorImageInfo images[2]{};
   for(unsigned i=0;i<4;++i){
@@ -128,9 +156,26 @@ struct Reader {
   }
   v.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
   v.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pl,0,1,&set,0,nullptr);
-  v.CmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,4,&count);
+  unsigned flags=count|(patch?65536u:0u);
+  v.CmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,4,&flags);
   v.CmdDispatch(cmd,(count+63)/64,1,1);
   VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  if(regions){
+   VkImageMemoryBarrier image{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+   image.image=clone->motionImage();image.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+   image.srcQueueFamilyIndex=image.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   image.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+   image.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+   image.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;image.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+   mb.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;mb.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT|VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
+   v.CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT|VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&mb,0,nullptr,1,&image);
+   upload(cmd,buf,image.image,image.newLayout,regions,copies);
+   std::swap(image.oldLayout,image.newLayout);std::swap(image.srcAccessMask,image.dstAccessMask);
+   v.CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&image);
+   flags|=131072u;
+   v.CmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,4,&flags);
+   v.CmdDispatch(cmd,(count+63)/64,1,1);
+  }
   mb.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;mb.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
   v.CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,
       0,1,&mb,0,nullptr,0,nullptr);
@@ -156,8 +201,10 @@ struct Reader {
   auto data=reinterpret_cast<const float*>(static_cast<const unsigned char*>(map)+bytes);
   out={};
   for(unsigned i=0;i<count;i++,data+=4){
-   if(data[3]==1.f||data[3]==2.f)++out.valid;
-   if(data[3]==2.f){++out.nearCount;out.x=data[0];out.y=data[1];}
+   if(data[3]<0)++out.mismatch;
+   if(data[3]==4.f)++out.written;
+   if(data[3]==1.f||data[3]==2.f||data[3]==4.f)++out.valid;
+   if(data[3]==2.f||data[3]==4.f){++out.nearCount;out.x=data[0];out.y=data[1];}
   }
   clearViews();
   if(!owner->retire()){uncertain=true;return false;}

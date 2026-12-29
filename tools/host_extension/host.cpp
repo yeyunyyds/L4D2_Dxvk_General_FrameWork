@@ -2665,7 +2665,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
         ticket.generation,ticket.frame,
         ticket.width,ticket.height,requery)&&
       ldgf_c03_exact_ticket::equalIdentity(ticket,requery);
-    std::fprintf(logFile,
+    if(!c43::bounded44||s->frames<16||s->frames%128==0)std::fprintf(logFile,
      "LDGF_C03_HOST_NATIVE_V2_SINGLETON schema=1 device=%u generation=%u before_uid=%u exact_acquire=%u native_registration_adopted=%u registration=%llu same_acquire_requery=%u source_present_returned=0 real_layer_submit=0 sdk_dispatch=0 generated_present=0\n",
      s->id,s->generation,e->uid,unsigned(exact),
      unsigned(s->f7NativeV2Provider!=nullptr),
@@ -2722,7 +2722,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
     const bool bound=c03TicketBound;
     const auto& source=c03TicketSource;
     if(bound||e->uid<=8u||e->uid%128u==0u)
-     std::fprintf(logFile,
+     if(!c43::bounded44||s->frames<16||s->frames%128==0)std::fprintf(logFile,
       "LDGF_C03_COLOR_TICKET schema=1 device=%u generation=%u epoch=%u serial=%llu before_uid=%u alpha_uid=%u native_ticket_exact=%u same_source_color=%u native_swapchain=%llu native_generation=%llu native_frame=%llu native_acquire=%llu image_index=%u before_present_unreturned=1 native_submit=0 generated_present=0\n",
       s->id,s->generation,source.epoch,
       static_cast<unsigned long long>(source.serial),
@@ -2987,7 +2987,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
      }else s->f7StreamDisabled=true;
      ldgf_f7_stream_convert::Push camera{};
      const bool rigidCamera=ldgf_f7_stream_host::cameraPush(early,camera);
-     std::fprintf(logFile,
+     if(!c43::bounded44||s->frames<16||s->frames%128==0)std::fprintf(logFile,
       "LDGF_C03_PRIVATE_EARLY_CONVERT schema=1 device=%u generation=%u old_serial=%llu serial=%llu source_before_uid=%u layer_frame=%llu layer_acquire=%llu gpu_fenced=%u gpu_ordered_queued=%u exact_ticket_pair=1 retained=%u native_submit_result=%u private_converter_submitted=%u output_slot=%u rigid_camera_candidate=%u source_present_returned=0 native_layer_present_proven=0 world_verified=0 ui_verified=0 sdk_dispatch=0 generated_present=0\n",
       s->id,early.current.generation,
       static_cast<unsigned long long>(early.previous.serial),
@@ -3061,6 +3061,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
  }
  case ldb_host::AfterPresent:{
   if(!primary(*e))break;
+  if(c43::bounded44)s->pace43.after44=c43::now();
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
   // Bounded status checks; do not restart an experiment after timeout.
   if(s->trialSnapshotPoisoned)retireTrialSnapshot(*s,true);
@@ -3078,6 +3079,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
    if(field&&field->reader.owner){
     const auto live=ldgf_f7_stream_host::native(e->device);
     field->poll(live,logFile);
+    if(field->stopped)s->pace43.finished44=true;
    }
    if(field&&!field->stopped&&field->submitted<12&&ordered&&e->result==S_OK&&
       s->cameraSince==1&&s->poseSince&&s->currentPose.count&&
@@ -3115,7 +3117,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
       logged=receipt;
      }
      if(f7ClonePilot||receipt.serial<=8u||receipt.serial%128u==0u)
-      std::fprintf(logFile,
+      if(!c43::bounded44||s->frames<16||s->frames%128==0)std::fprintf(logFile,
        "LDGF_F7_ASYNC_GPU_READY schema=1 device=%u generation=%u stage_uid=%u present_uid=%u serial=%llu slot=%u size=%u,%u format_color=%u format_depth=%u copy_fenced=%u dxvk_return_fenced=%u original_present_ok=%u retained_for_pair=1 sdk_dispatch=0 world_verified=0 hud_verified=0 generated_present=0 epoch=%u\n",
        s->id,receipt.generation,receipt.stageUid,receipt.presentUid,
        static_cast<unsigned long long>(receipt.serial),slot,
@@ -3311,7 +3313,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
       if(f7ClonePilot||item.sources.current.serial<=8u||
           item.sources.current.serial%128u==0u||
           s->f7StreamDisabled)
-       std::fprintf(logFile,
+       if(!c43::bounded44||s->frames<16||s->frames%128==0)std::fprintf(logFile,
         "LDGF_F7_STREAM_CONVERTER_READY schema=2 device=%u generation=%u old_serial=%llu current_serial=%llu output_slot=%u camera_requested=%u r32_depth=%u rg32_motion=%u gpu_fence=%u output_retired=%u source_pair_released=%u old_snapshots_retired=%u projection_verified=0 dynamic_motion_verified=0 world_verified=0 hud_verified=0 sdk_dispatch=0 generated_present=0\n",
         s->id,item.sources.current.generation,
         static_cast<unsigned long long>(item.sources.previous.serial),
@@ -3464,7 +3466,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
      const auto gpuCopy=s->f7PreHud->copyStatus();
      if(observed.serial<=8u||observed.serial%128u==0u||
         !observed.originalPresentSucceeded||!pair)
-      std::fprintf(logFile,
+      if(!c43::bounded44||s->frames<16||s->frames%128==0)std::fprintf(logFile,
        "LDGF_C03_PREHUD_PRESENT schema=2 device=%u generation=%u epoch=%u candidate_uid=%u final_copy_before_present_uid=%u present_uid=%u serial=%llu snapshot_slot=%u d3d9_pre_copy=%u d3d9_final_copy=%u original_present_ok=%u ledger_matched=%u resident_color_pairs=%u adjacent_color_candidate=%u gpu_copy_fence_complete=%u gpu_copy_fence_pending=%u gpu_copy_fence_failed=%u ui_certified=0 independent_overlay_verified=0 final_tonemap_verified=0 native_layer_lease=0 generated_present=0\n",
        s->id,s->generation,observed.epoch,observed.candidateUid,
        observed.beforePresentUid,observed.presentUid,
@@ -4230,7 +4232,9 @@ bool openLog(){
 #ifdef LDGF_C42_READER
  c42Enabled=c41Frames&&requestedF7StreamConvertPilot(L"C42PrivateReader");
  c43::enabled=c42Enabled&&f7EarlyQueuedClonePilot&&requestedF7StreamConvertPilot(L"C43Pace");
- std::fprintf(logFile,"LDGF_C43_CONFIG enabled=%u warm=160 settle=32 samples=384 mode=ABBA tail=off generated_present=0\n",unsigned(c43::enabled));
+ c42::motion44=c43::bounded44=c43::enabled&&requestedF7StreamConvertPilot(L"C44Motion");
+ if(c43::bounded44)std::fprintf(logFile,"LDGF_C44_CONFIG enabled=1 clone_cap_sources=160 private_motion=1 generated_present=0\n");
+ else std::fprintf(logFile,"LDGF_C43_CONFIG enabled=%u warm=160 settle=32 samples=384 mode=ABBA tail=off generated_present=0\n",unsigned(c43::enabled));
  std::fprintf(logFile,"LDGF_C42_CONFIG enabled=%u budget=12 layer_submit=0 generated_present=0\n",unsigned(c42Enabled));
 #endif
  const auto* bootStatus=c27_boot::prepare(module,requestedF7StreamConvertPilot(L"C27LayerAuto"),
