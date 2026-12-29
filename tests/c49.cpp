@@ -40,5 +40,22 @@ int main(){
  assert(std::fgets(row,512,log)&&std::strstr(row,"linked=1 total_us=80990 to_stage_us=80000 capture_us=40 to_before_us=30 present_us=900 after_us=20"));
  assert(std::fgets(row,512,log)&&std::strstr(row,"linked=0"));
  std::fclose(log);
+ c50::enabled=true;
+ c49::Flow trace{};
+ FILE* test=std::tmpfile();assert(test);
+ trace.last=1;
+ for(int n=1;n<=110;n++)trace.trace(test,2,n,0,0,n*70000+1,true);
+ trace.generation=2;trace.serial=7;trace.epoch=3;trace.arrival=trace.last+97000;trace.captured=trace.arrival+50;
+ trace.trace(test,2,300,trace.captured+20,trace.captured+100,trace.captured+200,true);
+ assert(trace.linked==1&&trace.unlinked==110&&trace.spikes==111);
+ std::rewind(test);
+ int lines=0;
+ while(std::fgets(row,512,test))if(++lines==5)assert(std::strstr(row,"serial=7 uid=300 linked=1"));
+ assert(lines==5);std::fclose(test);
+ for(unsigned j=1;j<=10000;j++)if(trace.reserve(j))assert(c50::sample(j)&&!trace.reserve(j));
+ assert(trace.attempts==8);
+ assert(c50::spare(3,1,3,true,false,false));
+ assert(!c50::spare(3,4,3,true,false,false)&&!c50::spare(3,1,3,true,true,false));
+ assert(!c50::spare(3,1,3,false,false,false)&&!c50::spare(3,1,2,true,false,false));
  std::puts("C49_GUARDS_PASS");
 }

@@ -6,7 +6,7 @@
 #define LDGF_C27_TEST_COPY_FENCE 1
 #include "semantic_vulkan_fixture.h"
 #ifdef LDGF_C42_TEST
-#include "host_extension/c49_gpu.h"
+#include "host_extension/c50_dual.h"
 #endif
 #include "host_extension/fsr_f7_camera_push_contract.h"
 #include "host_extension/fsr_f7_stream_converter.h"
@@ -38,6 +38,10 @@ Depth makeDepth(Driver& d,VkFormat format=fixtureFormat){
  ci.tiling=VK_IMAGE_TILING_OPTIMAL;
  ci.usage=VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
  if(format!=fixtureFormat)ci.usage|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+ const uint32_t families[]{d.family,d.readerFamily};
+ if(format!=fixtureFormat&&d.family!=d.readerFamily){
+  ci.sharingMode=VK_SHARING_MODE_CONCURRENT;ci.queueFamilyIndexCount=2;ci.pQueueFamilyIndices=families;
+ }
  vkcheck(vkCreateImage(d.device,&ci,nullptr,&result.image),"depth create");
  VkMemoryRequirements requirements{};
  vkGetImageMemoryRequirements(d.device,result.image,&requirements);
@@ -178,16 +182,27 @@ int main(int argc,char** argv){
   c49::Grid earlyGrid;
   const auto gridCode=spv("build/asteria-lease/c42.spv");
   earlyGrid.init(d.device,d.queue,d.family,vkGetDeviceProcAddr,props,gridCode.data(),gridCode.size()*4);
+  c50::Dual dual;
+  dual.late.init(d.device,d.reader,d.readerFamily,vkGetDeviceProcAddr,props,gridCode.data(),gridCode.size()*4);
+  dual.init(vkGetDeviceProcAddr);
   auto scheduleGrid=[&](VkImage z,VkImage mv,const Tiles48& src){
    auto c=src.colors();
-   auto run=[&](c42::Colors color){return earlyGrid.enqueue(d.queue,z,mv,W,H,color,nullptr,nullptr,nullptr);};
+   dual.depth=z;dual.motion=mv;dual.colors=c;dual.width=W;dual.height=H;
+   auto run=[&](c42::Colors color){return earlyGrid.enqueue(d.queue,z,mv,W,H,color,nullptr,nullptr,nullptr,{},dual.ready);};
    auto alias=c;alias.pre=mv;
    if(run(alias)||earlyGrid.enqueue({},z,mv,W,H,c,nullptr,nullptr,nullptr)||
       !run(c)||run(c))throw std::runtime_error("C49 order/alias");
   };
   auto collectGrid=[&](const Tiles48& src){
    const auto& tiles=earlyGrid.tiles;
-   if(!earlyGrid.collect(src.ref)||tiles.sampled!=576||tiles.depth.valid!=576||
+   if(dual.finish(earlyGrid,src.ref)||!dual.submit(earlyGrid,nullptr,nullptr,nullptr))
+    throw std::runtime_error("C50 premature completion or second-reader submit");
+   vkcheck(vkWaitForFences(d.device,1,&dual.late.fence,VK_TRUE,5000000000ull),"test-only late fence");
+   if(!dual.finish(earlyGrid,src.ref)||dual.badColor||dual.badMotion||dual.badZ||
+      dual.late.tiles.depth.valid!=576||dual.late.tiles.different||dual.late.tiles.sampled!=576||
+      dual.finish(earlyGrid,src.ref))throw std::runtime_error("C50 dual mismatch or repeated retirement");
+   std::cout<<"C50_PAIR_PASS pixels=576 signal=1 wait=1 last_read=1 cross_family="<<(d.family!=d.readerFamily)<<" sdk=0\n";
+   if(tiles.sampled!=576||tiles.depth.valid!=576||
       tiles.different||tiles.invalid||earlyGrid.collect(src.ref))throw std::runtime_error("C49 grid mismatch");
    std::cout<<"C49_GRID_PASS pixels=576 four_images=1 binary_consumed=0 synthetic=1 submit_layer=0\n";
   };
@@ -743,7 +758,7 @@ int main(int argc,char** argv){
      scheduleGrid(clone->depthImage(),clone->motionImage(),fixture);
      vkcheck(vkWaitForFences(d.device,1,&earlyGrid.fence,VK_TRUE,5000000000ull),"fixture grid fence");
      collectGrid(fixture);
-     if(frame==2)earlyGrid.close();
+     if(frame==2){dual.close();earlyGrid.close();}
      packet.points[0].fullX=expectedX+3.f;packet.points[0].fullY=expectedY-2.f;
      packet.points[5]=packet.points[0];
      auto alias=probe;alias.final=alias.pre;

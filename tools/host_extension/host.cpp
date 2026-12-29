@@ -2910,7 +2910,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
        entry.active=true;entry.copying=false;
        entry.cloneQueuedBeforePresent=false;
        entry.outputSlot=outputSlot;entry.sources=early;
-       entry.wantClone43=s->pace43.allow();if(c43::enabled)s->pace43.source();
+       entry.wantClone43=s->pace43.allow()||(c50::enabled&&s->flow49.attempts<8&&
+          c50::sample(early.current.serial)&&!s->pace43.measuring());if(c43::enabled)s->pace43.source();
        entry.native=ldgf_f7_stream_host::source(early);
        s->f7StreamLastSubmittedSerial=early.current.serial;
        // The actual Host BEFORE source Present: the converter's real
@@ -3051,7 +3052,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
            if(!x){s->flow49.attempts=8;return;}
            x->gen=current.generation;x->epoch=current.sourceEpoch;x->serial=current.serial;
            x->uid=e->uid;x->acquire=ticket.acquireId;
-           const bool submitted49=x->start(live,e->device,a,b,depth,motion,current.width,current.height,outputSlot);
+           ldgf_f7_stream_convert::Push camera50{};
+           x->camera=ldgf_f7_stream_host::cameraPush(early,camera50);
+           const bool submitted49=x->start(live,e->device,a,b,depth,motion,current.width,current.height,outputSlot,
+             s->ticketObserver.module,fresh,plan,afterRoles.asyncCompute);
            ldgf_asteria_v2::Ticket check49{};
            ldgf_c03_consumer_family::Observation roles49{};
            x->accepted=submitted49&&s->before&&s->lastBefore==e->uid&&
@@ -3072,7 +3076,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
           // defaults FALSE because no source provenance was certified.
           const auto gate=
              ldgf_c03_layer_ready_window::assessBeforeSubmit(w);
-          if(c48::enabled&&current.serial<=192)std::fprintf(logFile,
+          if(c48::enabled&&(current.serial<=192||(c50::enabled&&c50::sample(current.serial))))std::fprintf(logFile,
            "LDGF_C48_WINDOW generation=%u epoch=%u serial=%llu uid=%u acquire=%llu open=%u exact=%u bound=%u event_scope=%u event=%u camera=%u gate=%u submit=0\n",
            current.generation,current.sourceEpoch,static_cast<unsigned long long>(current.serial),e->uid,
            static_cast<unsigned long long>(ticket.acquireId),unsigned(w.currentBeforePresentActive&&!w.originalPresentReturned),
@@ -3200,7 +3204,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #ifdef LDGF_C42_READER
   if(auto* x=s->early49){
    x->service(e->device,s->generation,e->uid,ordered&&e->result==S_OK,logFile);
-   if((s->flow49.attempts>=8||s->flow49.serial>160)&&x->close(e->device)){
+   if((s->flow49.attempts>=8||s->flow49.serial>(c50::enabled?6656u:160u))&&x->close(e->device)){
     delete x;s->early49=nullptr;s->flow49.attempts=8;
    }
   }
@@ -3558,7 +3562,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
      ldgf_f7_stream_convert::Push observedCamera{};
      const bool rigidCandidate=
        ldgf_f7_stream_host::cameraPush(pair,observedCamera);
-     if(f7ClonePilot||pair.current.serial<=8u||pair.current.serial%128u==0u||
+     if((f7ClonePilot&&!c50::enabled)||pair.current.serial<=8u||pair.current.serial%128u==0u||
         !submitted||s->f7StreamDisabled)
       std::fprintf(logFile,
        "LDGF_F7_STREAM_CONVERTER_SUBMIT schema=1 device=%u generation=%u old_serial=%llu current_serial=%llu pair_reason=%u pinned_pair=%u output_slot=%u submit_result=%u submitted=%u live_source_slots=%u world_verified=0 hud_verified=0 rigid_camera_candidate=%u dynamic_motion_verified=0 camera_motion_certified=0 generated_present=0\n",
@@ -4428,6 +4432,8 @@ bool openLog(){
  c47::enabled=c46::enabled&&requestedF7StreamConvertPilot(L"C47Join");
  c48::enabled=c47::enabled&&requestedF7StreamConvertPilot(L"C48Evidence");
  c49::enabled=c48::enabled&&requestedF7StreamConvertPilot(L"C49EarlyGrid");
+ c50::enabled=c49::enabled&&requestedF7StreamConvertPilot(L"C50Pair");
+ std::fprintf(logFile,"LDGF_C50_CONFIG enabled=%u budget=8 sdk=0 submit=0\n",unsigned(c50::enabled));
  std::fprintf(logFile,"LDGF_C49_CONFIG enabled=%u budget=8 submit=0\n",unsigned(c49::enabled));
  std::fprintf(logFile,"LDGF_C48_CONFIG enabled=%u pixels=576 submit=0\n",unsigned(c48::enabled));
  std::fprintf(logFile,"LDGF_C47_CONFIG enabled=%u private_inputs=4 submit=0\n",unsigned(c47::enabled));
@@ -4655,7 +4661,8 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
     s->generation,m->uid,candidate,&acceptedStageUid);
   bool copied=false;
   unsigned reason=matched?10u:11u;
-  if(c46::enabled&&matched&&!s->pace43.capture(s->c23Copies,candidate.serial)){
+  const bool extra50=c50::enabled&&s->flow49.attempts<8&&c50::sample(candidate.serial)&&!s->pace43.measuring();
+  if(c46::enabled&&matched&&!extra50&&!s->pace43.capture(s->c23Copies,candidate.serial)){
    ++s->pace43.omitted;return;
   }
   if(matched){

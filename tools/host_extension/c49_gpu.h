@@ -7,8 +7,8 @@ namespace c49 {
 struct Grid final : c42::Reader {
  bool busy=false,bgra49=false;
  bool enqueue(VkQueue producer,VkImage depth,VkImage motion,unsigned w,unsigned h,
-              c42::Colors color,void(*lock)(void*),void(*unlock)(void*),void* context) noexcept {
-  if(!device||!producer||queue!=producer||busy||uncertain||owner||bool(lock)!=bool(unlock)||
+              c42::Colors color,void(*lock)(void*),void(*unlock)(void*),void* context,VkSemaphore wait50={},VkSemaphore signal50={}) noexcept {
+  if((wait50&&signal50)||!device||!producer||queue!=producer||busy||uncertain||owner||bool(lock)!=bool(unlock)||
      !depth||!motion||depth==motion||!color.pre||!color.final||color.pre==color.final||
      color.pre==depth||color.pre==motion||color.final==depth||color.final==motion||
      color.layout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL||w<64||h<64||!c48::fits(w,h)||
@@ -32,6 +32,9 @@ struct Grid final : c42::Reader {
    clearViews();return false;
   }
   VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};sub.commandBufferCount=1;sub.pCommandBuffers=&cmd;
+  const VkPipelineStageFlags at=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+  if(wait50){sub.waitSemaphoreCount=1;sub.pWaitSemaphores=&wait50;sub.pWaitDstStageMask=&at;}
+  if(signal50){sub.signalSemaphoreCount=1;sub.pSignalSemaphores=&signal50;}
   busy=true;
   if(lock)lock(context);
   const auto result=v.QueueSubmit(queue,1,&sub,fence);

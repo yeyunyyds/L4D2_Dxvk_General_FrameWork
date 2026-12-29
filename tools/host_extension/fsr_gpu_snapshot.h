@@ -60,6 +60,7 @@ class Snapshot {
  VkDeviceMemory tinyDepthMemory{};
  ldgf_c16::Row* c16Row=nullptr;
  ldgf_c16::Row* preTile=nullptr;
+ uint32_t readerFamily50=UINT32_MAX;
  bool regionProbe=false,regionReported=false;
  bool tinyDepthRequested=false,tinyDepthQueued=false;
  bool pending=false, completed=false, colorOnly=false;
@@ -173,6 +174,12 @@ class Snapshot {
   ci.usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|
            VK_IMAGE_USAGE_SAMPLED_BIT;
   ci.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
+  if(readerFamily50!=UINT32_MAX&&readerFamily50!=family){
+   const uint32_t roles[]{family,readerFamily50};
+   ci.sharingMode=VK_SHARING_MODE_CONCURRENT;
+   ci.queueFamilyIndexCount=2;ci.pQueueFamilyIndices=roles;
+   ldgf_depth::check(vkCreateImage(device,&ci,nullptr,&out.image),"C50 shared color");
+  }else
   ldgf_depth::check(vkCreateImage(device,&ci,nullptr,&out.image),
                     "snapshot private image");
   VkMemoryRequirements r{};
@@ -394,6 +401,10 @@ public:
   if(data)std::memcpy(tiles.data,data,c25::bytes);
   vkUnmapMemory(device,tinyDepthMemory);
   return data!=nullptr;
+ }
+ bool shareColors50(uint32_t reader) noexcept {
+  if(device)return readerFamily50==reader;
+  readerFamily50=reader;return true;
  }
  void requestRegions() noexcept {regionProbe=true;}
  template<class Receipt> void reportRegions(c26::Frame& prev,FILE* log,unsigned deviceId,const Receipt& r,unsigned uid,c41::History* history=nullptr) noexcept {

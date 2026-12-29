@@ -1,4 +1,4 @@
-name: C49 early private four-image read and bounded pressure recovery / LDB v2.0.0 + Remote DXVK 2.6.1
+name: C50 same-source read and queue lifetime / LDB v2.0.0 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
@@ -231,6 +231,7 @@ jobs:
           test "$(grep -c C47_FOUR_PASS build/asteria-lease/f7-stream.log)" = 2
           test "$(grep -c C48_GPU_PASS build/asteria-lease/f7-stream.log)" = 2
           test "$(grep -c C49_GRID_PASS build/asteria-lease/f7-stream.log)" = 3
+          test "$(grep -c C50_PAIR_PASS build/asteria-lease/f7-stream.log)" = 3
           grep -q 'C48_QUEUED_PASS native_images=4 synthetic_overlay=1 mock_layer=1 sdk=0 present=0' build/asteria-lease/f7-stream.log
           grep -q 'LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6' build/asteria-lease/f7-stream.log
           grep -q 'readers=2 first_reader_retained=1.*fenced_early_private=1 fenced_presenter=0.*producer_binary_signals=2' build/asteria-lease/f7-stream.log
@@ -241,6 +242,7 @@ jobs:
           test "$(grep -c C47_FOUR_PASS build/d24.log)" = 2
           test "$(grep -c C48_GPU_PASS build/d24.log)" = 2
           test "$(grep -c C49_GRID_PASS build/d24.log)" = 3
+          test "$(grep -c C50_PAIR_PASS build/d24.log)" = 3
           grep -q 'C48_QUEUED_PASS native_images=4 synthetic_overlay=1 mock_layer=1 sdk=0 present=0' build/d24.log
           grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/d24.log
           timeout 90s build/d24 build/host-deps/host-fsr-inputs.spv --late-release | tee build/pinned.log
@@ -301,6 +303,8 @@ jobs:
           Write-Host 'LDGF_C03_REAL_LAYER_READY_WAIT_SOURCE_PASS exact_acquire=1 accepted_v2_source=1 real_sdk_waits=2 opt_in_required=1'
       - name: Preserve native device if the four-queue requirement cannot be met
         run: python scripts/c03-unified/c27_queue_guard.py pinned-asteria
+      - name: Identify unused Layer-added queue without changing any SDK role
+        run: python scripts/c03-unified/c50_private_reader.py pinned-asteria
       - name: Compile and LINK exact pinned native Asteria x64 DLL with official FFX SDK
         shell: pwsh
         run: |
@@ -495,7 +499,7 @@ jobs:
           export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
           test -n "$VK_DRIVER_FILES"
           timeout 60s /tmp/mesh /tmp/mesh.spv
-  c49-field-bin:
+  c50-field-bin:
     needs: [c49-guards, c49-surface, same-build-pose, c48-surface, c48-review, c48-studio, c48-check, c33-replay, c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
@@ -516,18 +520,18 @@ jobs:
       - run: |
           python3 tests/c27_staging/c36_pack.py
           mkdir build/c48-only
-          unzip -qq LDGF-C49-field-bin.zip -d build/c48-only
+          unzip -qq LDGF-C50-field-bin.zip -d build/c48-only
           test "$(find build/c48-only/bin -type f | wc -l)" = 7
           test -s build/c48-only/bin/.l4d2bridge/HostPlugins/hostplugin.ini
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C49-field-bin
+          name: LDGF-C50-field-bin
           path: build/c48-only/*
           include-hidden-files: true
           if-no-files-found: error
       - uses: actions/download-artifact@v4
         with:
-          name: LDGF-C49-field-bin
+          name: LDGF-C50-field-bin
           path: build/c48-roundtrip
       - name: Verify downloaded bin root and hidden Host directory byte for byte
         run: |
