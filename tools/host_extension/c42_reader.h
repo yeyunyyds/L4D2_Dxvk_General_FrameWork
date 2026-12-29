@@ -18,7 +18,7 @@ struct Reader {
  VkPipelineLayout pl{};VkPipeline pipeline{};VkShaderModule mod{};
  VkImageView views[2]{};
  VkBufferImageCopy copies[2560]{};
- unsigned regions=0,seeds=0,uniqueSeeds=0;
+ unsigned duplicates=0,regions=0,seeds=0,uniqueSeeds=0;
  struct Pixel{unsigned key,index;};
  Pixel sorted[2560]{};
  PFN_vkCmdCopyBufferToImage upload=nullptr;
@@ -104,7 +104,7 @@ struct Reader {
   device={};
  }
  bool submit(Lease* clone,const ldgf_host_pose::Sparse& packet,
-             void(*lock)(void*),void(*unlock)(void*),void* ctx,bool patch=false,bool expand=false)noexcept{
+             void(*lock)(void*),void(*unlock)(void*),void* ctx,bool patch=false,bool expand=false,bool merge=false)noexcept{
   if(!device||uncertain||owner||!clone||!packet.count||packet.count>512||packet.dropped||
      bool(lock)!=bool(unlock)||clone->stage()!=ldgf_asteria_copy::Stage::Ready||
      !clone->gpuCopyFenceVerified()||!clone->nativeQueueTopologyBound()||
@@ -113,7 +113,7 @@ struct Reader {
   VkSemaphore waits[]={clone->nativeGraphicsReady(),clone->nativeInterpolationReady()};
   if(!waits[0]||!waits[1]||waits[0]==waits[1])return false;
   if(patch&&!upload)return false;
-  seeds=count=packet.count;regions=uniqueSeeds=0;
+  duplicates=0;seeds=count=packet.count;regions=uniqueSeeds=0;
   std::memcpy(map,packet.points.data(),count*sizeof(packet.points[0]));
   if(patch){
    unsigned n=0;
@@ -126,6 +126,22 @@ struct Reader {
       sorted[n++]={unsigned(p.y)*w+unsigned(p.x),i};
    }
    std::sort(sorted,sorted+n,[](Pixel a,Pixel b){return a.key<b.key;});
+   if(merge){
+    // Compress identical projections only. Conflicting pixels stay blocked.
+    unsigned used=0;
+    for(unsigned first=0;first<n;){
+     unsigned end=first+1;
+     bool identical=true;
+     while(end<n&&sorted[end].key==sorted[first].key){
+      identical&=std::memcmp(&joints[sorted[first].index],&joints[sorted[end].index],sizeof(joints[0]))==0;
+      ++end;
+     }
+     if(identical){sorted[used++]=sorted[first];duplicates+=end-first-1;}
+     else for(unsigned j=first;j<end;++j)sorted[used++]=sorted[j];
+     first=end;
+    }
+    n=used;
+   }
    const unsigned centers=n;
    if(expand){
     for(unsigned j=0;j<centers;++j){
@@ -228,7 +244,7 @@ struct Reader {
    if(data[3]==7.f)++out.rejected;
    if(data[3]>=5.f){++out.valid;if(data[3]!=5.f)++out.nearCount;continue;}
    if(data[3]==1.f||data[3]==2.f||data[3]==4.f)++out.valid;
-   if(data[3]==2.f||data[3]==4.f){++out.nearCount;out.x=data[0];out.y=data[1];}
+   if(data[3]==2.f||data[3]==4.f){++out.nearCount;if(data[3]==4.f||!out.written){out.x=data[0];out.y=data[1];}}
   }
   clearViews();
   if(!owner->retire()){uncertain=true;return false;}

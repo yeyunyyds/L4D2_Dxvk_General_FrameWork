@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "c42_reader.h"
+#include "c46_capture.h"
 #include "fsr_f7_stream_converter_host.h"
 #include "host_c42_spirv.h"
 namespace c42 {
@@ -26,6 +27,7 @@ struct Field {
     sourceUid,static_cast<unsigned long long>(serial),reader.seeds,stats.valid,stats.nearCount);
    if(motion44)std::fprintf(log,"LDGF_C44_MOTION uid=%u serial=%llu regions=%u corrected_verified=%u mismatch=%u private_rg32f=1 mesh=0 layer_submit=0 generated_present=0\n",sourceUid,static_cast<unsigned long long>(serial),reader.regions,stats.written,stats.mismatch);
    if(expand45)std::fprintf(log,"LDGF_C45_FIELD uid=%u serial=%llu seeds=%u unique=%u depth_reject=%u stationary=%u other_reject=%u center_verified=%u neighbor_verified=%u mismatch=%u layer_submit=0\n",sourceUid,static_cast<unsigned long long>(serial),reader.seeds,reader.uniqueSeeds,stats.farZ,stats.still,stats.rejected,stats.written-stats.neighbors,stats.neighbors,stats.mismatch);
+   if(c46::enabled)std::fprintf(log,"LDGF_C46_PROJECTION serial=%llu exact_duplicates=%u mesh=0 submit=0\n",static_cast<unsigned long long>(serial),reader.duplicates);
    if(submitted>=12||stats.mismatch){reader.close();stopped=true;}
   }else if(reader.uncertain){
    stopped=true;std::fprintf(log,"LDGF_C42_STOP reason=fence_error quarantine=1\n");
@@ -63,7 +65,7 @@ struct Field {
   }
   if(!same(live)){stopped=true;return false;}
   const bool ok=reader.submit(clone,found->data,ldgf_f7_stream_host::queueLock,
-    ldgf_f7_stream_host::queueUnlock,live.dxvk.p,motion44,expand45);
+    ldgf_f7_stream_host::queueUnlock,live.dxvk.p,motion44,expand45,c46::enabled);
   if(!ok)stopped=true;
   else {++submitted;serial=out.currentSerial;sourceUid=uid;}
   std::fprintf(log,"LDGF_C42_GPU uid=%u view=%u generation=%u epoch=%u serial=%llu points=%u queued=%u quarantine=%u producer_family=%u concurrent=%u private_reader=1 layer_submit=0 generated_present=0\n",

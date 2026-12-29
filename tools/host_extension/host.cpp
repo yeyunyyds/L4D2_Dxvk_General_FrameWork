@@ -2617,7 +2617,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
     ldgf_c16::page->rows[1].viewportKnown=0;
     ldgf_c16::viewport(ldgf_c16::page->rows[1],e->device);
    }
-   if(!finalCopied||e->uid<=8u||e->uid%128u==0u)
+   if((!finalCopied&&!c46::enabled)||e->uid<=8u||e->uid%128u==0u)
     std::fprintf(logFile,
      "LDGF_C03_FINAL_DISPLAY_COPY schema=1 device=%u generation=%u before_present_uid=%u f7_stage_before=%u host_d3d9_stretchrect_submitted=%u source_present_returned=0 scene_ui_separation_certified=0 final_tonemap_verified=0 native_layer_lease=0 sdk_dispatch=0 generated_present=0\n",
      s->id,s->generation,e->uid,unsigned(f7SourceBefore),
@@ -3274,6 +3274,24 @@ void WINAPI onEvent(const ldb_host::Event* e){
           item.sources.current.exactConsumerQueueObserved&&
           item.sources.current.observedTicket.acquireId&&output.generation==s->generation)
         retained42=s->c42Reader->start(live,clone,output,source42,logFile);
+       // Offline-only pair of private tasks. Never rebind the old Acquire.
+       if(c46::enabled&&retained42&&!s->c42Reader->reader.uncertain&&s->f7PreHud&&
+          !s->f7DisplayGpuDisabled&&s->c23Copies<2&&source42&&output.currentSerial<192){
+        std::array<ldgf_c03_prehud::Receipt,ldgf_c03_prehud::Slots> colors{};
+        const auto n=s->f7PreHud->collectReady(colors);
+        const auto& src=item.sources.current;
+        const auto prior=s->c23Copies;
+        for(unsigned i=0;i<n;++i){
+         const auto& c=colors[i];
+         if(!c46::matches(c,src,source42)||
+            !ldgf_c03_exact_ticket::equalIdentity(c.nativeTicket,src.observedTicket))continue;
+         c03StartResidual(*s,e->device,c);
+         break;
+        }
+        std::fprintf(logFile,"LDGF_C46_PAIR serial=%llu uid=%u acquire=%llu motion_queued=1 exact_color_queued=%u layer_lease=0 submit=0\n",
+          static_cast<unsigned long long>(output.currentSerial),source42,
+          static_cast<unsigned long long>(src.observedTicket.acquireId),unsigned(s->c23Copies>prior));
+       }
 #endif
        if(!retained42){
        const bool dropped=clone->retire();
@@ -3488,11 +3506,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
     // exact-identity receipts and hand them to native Vulkan once ready.
     std::array<ldgf_c03_prehud::Receipt,ldgf_c03_prehud::Slots>
       readyColors{};
+    // Drain existing readers before claiming a newly ready source. Never wait.
+    if(c46::enabled&&f7DisplayResidualPilot)c03ServiceResidual(*s,e->device,e->uid);
     const auto readyCount=s->f7PreHud->collectReady(readyColors);
     for(std::uint32_t n=0;n<readyCount;++n){
      const auto& source=readyColors[n];
      if(f7DisplayResidualPilot&&!s->f7DisplayGpuDisabled&&s->c23Copies<32){
-      if(c41Frames&&(!(c45Field?(source.serial>=256&&source.serial%256<8):c41::sample(source.serial))||!source.nativeTicketExactlyRequeried))continue;
+      if(c41Frames&&(!(c46::enabled?c46::burst(source.serial):c45Field?(source.serial>=256&&source.serial%256<8):c41::sample(source.serial))||!source.nativeTicketExactlyRequeried))continue;
       // Reserve capacity for the exact diagnostic frame while its EVENT is pending.
       const auto* page=ldgf_c16::page;
       const bool scoped=page&&page->device==s->id&&page->generation==s->generation&&page->epoch==source.epoch;
@@ -3510,7 +3530,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
     }
     if(f7DisplayResidualPilot){
-     c03ServiceResidual(*s,e->device,e->uid);
+     if(!c46::enabled)c03ServiceResidual(*s,e->device,e->uid);
      if(entry.serial&&(entry.serial<=8||entry.serial%512==0)){
       const auto* q=ldgf_c16::page;
       std::fprintf(logFile,"LDGF_C23_PROGRESS generation=%u serial=%llu disabled=%u ready_count=%u copies=%u reserved=%llu scene_ready=%ld final_ready=%ld pre_ready=%ld generated_present=0\n",
@@ -4240,6 +4260,8 @@ bool openLog(){
  c43::enabled=c42Enabled&&f7EarlyQueuedClonePilot&&requestedF7StreamConvertPilot(L"C43Pace");
  c42::motion44=c43::bounded44=c43::enabled&&requestedF7StreamConvertPilot(L"C44Motion");
  c45Field=c42::expand45=c43::bounded44&&requestedF7StreamConvertPilot(L"C45Field");
+ c46::enabled=c45Field&&requestedF7StreamConvertPilot(L"C46Capture");
+ std::fprintf(logFile,"LDGF_C46_CONFIG enabled=%u burst=3 color_abba=1 submit=0\n",unsigned(c46::enabled));
  std::fprintf(logFile,"LDGF_C45_CONFIG enabled=%u taps=5 hud_burst=8 submit=0\n",unsigned(c45Field));
  if(c43::bounded44)std::fprintf(logFile,"LDGF_C44_CONFIG enabled=1 clone_cap_sources=160 private_motion=1 generated_present=0\n");
  else std::fprintf(logFile,"LDGF_C43_CONFIG enabled=%u warm=160 settle=32 samples=384 mode=ABBA tail=off generated_present=0\n",unsigned(c43::enabled));
@@ -4462,6 +4484,9 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
     s->generation,m->uid,candidate,&acceptedStageUid);
   bool copied=false;
   unsigned reason=matched?10u:11u;
+  if(c46::enabled&&matched&&!c46::capture(s->pace43.colorWindow,s->c23Copies,candidate.serial)){
+   ++s->pace43.omitted;return;
+  }
   if(matched){
    if(!s->f7PreHud)
     s->f7PreHud=new(std::nothrow) ldgf_c03_prehud::Capture;
@@ -4470,6 +4495,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      // Use the actual ledger Type8 UID: commands can interleave.
      acceptedStageUid,m->uid,candidate,&reason);
   }
+  if(copied&&c46::enabled)++s->pace43.colors;
   if(copied&&ldgf_c16::matches(s->id,s->generation,candidate.epoch,candidate.serial,acceptedStageUid)){
    // Host capture already verified a full, zero-origin viewport before copying.
    auto& r=ldgf_c16::preRow;

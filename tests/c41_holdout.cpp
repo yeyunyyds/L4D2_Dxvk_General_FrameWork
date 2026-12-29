@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../tools/host_extension/c41_holdout.h"
 #include <cassert>
+#include "../tools/host_extension/c46_capture.h"
 #include "../tools/host_extension/c42_order.h"
 #include <cstdio>
 using namespace c41;
@@ -10,6 +11,26 @@ c26::Frame pixel(unsigned serial,unsigned src,unsigned finalCode){
  return f;
 }
 int main(){
+ {
+  for(unsigned w=1;w<=4;++w){
+   for(unsigned i=0;i<8;++i)assert(c46::capture(w,0,256+i)==(i<3));
+   assert(c46::capture(w,32,270)==(w==1||w==4));
+  }
+  History run{};
+  unsigned tested=0;
+  for(unsigned i=256;i<264;i++)if(c46::capture(1,0,i))
+   tested+=run.push(pixel(i,20+int(i-256)*80,10+int(i-256)*40),true).tested;
+  assert(tested==1);
+  struct Key{
+   bool gpuCopiesComplete=true,originalPresentSucceeded=true,finalDisplayColorCopied=true,
+        nativeTicketExactlyRequeried=true,exactTicketRequeried=true,exactConsumerQueueObserved=true;
+   unsigned presentUid=9,beforePresentUid=9,stageUid=7,epoch=1,sourceEpoch=1,generation=2,serial=3,width=640,height=480;
+  } color,depth;
+  assert(c46::matches(color,depth,9)&&!c46::matches(color,depth,8));
+  ++depth.serial;assert(!c46::matches(color,depth,9));--depth.serial;
+  color.gpuCopiesComplete=false;assert(!c46::matches(color,depth,9));
+  std::puts("C46_BURST_PASS");
+ }
  {
   struct Slot{bool snapshot,submitted,quarantined;struct{unsigned generation,epoch,serial;} receipt;};
   Slot slots[]={{true,false,false,{1,1,131}},{true,false,false,{1,1,130}}};

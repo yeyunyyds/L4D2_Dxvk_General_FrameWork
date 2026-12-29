@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "c46_capture.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -13,6 +14,7 @@ inline std::int64_t now() noexcept {
 }
 struct Pace {
  static constexpr unsigned N=384;
+ unsigned colorWindow=0,colors=0,omitted=0;
  unsigned phase=0,warm=0,n=0,skip=0,created=0,completed=0,inputs=0;
  unsigned lost=0,spikes=0,run=0,longest=0,adjacent=0,previous=0;
  unsigned dt[N]{},span[N]{};
@@ -28,6 +30,8 @@ struct Pace {
   ++inputs;
  }
  void next() noexcept {
+  if(c46::enabled&&colorWindow<5)++colorWindow;
+  colors=omitted=0;
   if(bounded44)phase=5;else if(phase<5)++phase;
   peak=outer=beforeToAfter=afterWork=prior=following=0;follow=false;
   skip=32;n=lost=spikes=run=longest=adjacent=previous=0;
@@ -41,7 +45,7 @@ struct Pace {
   last=ok?end:0;begin=0;
   if(phase==0){if(warm>=160)next();return;}
   if(!valid){++lost;run=previous=0;return;}
-  if(skip){if(!--skip)created=completed=inputs=0;return;}
+  if(skip){if(!--skip)colors=omitted=created=completed=inputs=0;return;}
   const auto us=unsigned(delta);
   if(bounded44){
    if(follow){following=us;follow=false;}
@@ -55,6 +59,7 @@ struct Pace {
   previous=us;
   if(us>=10000){++spikes;++run;if(run>longest)longest=run;}else run=0;
   if(++n<N)return;
+  if(c46::enabled&&log)std::fprintf(log,"LDGF_C46_COLOR window=%u full=%u captured=%u bypassed=%u samples=%u\n",colorWindow,unsigned(c46::full(colorWindow)),colors,omitted,N);
   if(bounded44&&log)std::fprintf(log,"LDGF_C44_PEAK total_us=%u outside_us=%u before_to_after_us=%u after_work_us=%u prior_us=%u next_us=%u\n",peak,outer,beforeToAfter,afterWork,prior,following);
   std::sort(dt,dt+N);std::sort(span,span+N);
   double sum=0,tail=0;
