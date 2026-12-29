@@ -6,6 +6,17 @@
 #include "host_c42_spirv.h"
 namespace c42 {
 inline bool motion44=false,expand45=false;
+inline void startReader(Reader& reader,const ldgf_f7_stream_host::Live& live){
+    auto dll=GetModuleHandleW(L"vulkan-1.dll");
+    if(!dll)throw 1;
+    auto gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(dll,"vkGetInstanceProcAddr"));
+    if(!gipa)throw 1;
+    auto gdpa=reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(live.instance,"vkGetDeviceProcAddr"));
+    auto mem=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(gipa(live.instance,"vkGetPhysicalDeviceMemoryProperties"));
+    if(!gdpa||!mem)throw 1;
+    VkPhysicalDeviceMemoryProperties props{};mem(live.physical,&props);
+    reader.init(live.device,live.queue,live.family,gdpa,props,hostC42Spirv,sizeof(hostC42Spirv));
+}
 struct Field {
  struct Frame {unsigned uid=0,gen=0,width=0,height=0,view=0;ldgf_host_pose::Sparse data{};};
  Frame history[8]{};
@@ -63,15 +74,7 @@ struct Field {
   }
   if(!reader.device){
    try{
-    auto dll=GetModuleHandleW(L"vulkan-1.dll");
-    if(!dll)throw 1;
-    auto gipa=reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(dll,"vkGetInstanceProcAddr"));
-    if(!gipa)throw 1;
-    auto gdpa=reinterpret_cast<PFN_vkGetDeviceProcAddr>(gipa(live.instance,"vkGetDeviceProcAddr"));
-    auto mem=reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(gipa(live.instance,"vkGetPhysicalDeviceMemoryProperties"));
-    if(!gdpa||!mem)throw 1;
-    VkPhysicalDeviceMemoryProperties props{};mem(live.physical,&props);
-    reader.init(live.device,live.queue,live.family,gdpa,props,hostC42Spirv,sizeof(hostC42Spirv));
+    startReader(reader,live);
    }catch(...){
     reader.close();stopped=true;std::fprintf(log,"LDGF_C42_STOP reason=init\n");return false;
    }

@@ -3,6 +3,7 @@
 #include "../../integration/host_extension/c18_launch.h"
 #include "c19_tile.h"
 #include "c43_pace.h"
+#include "c49_gate.h"
 #include "c47_join.h"
 #include "c23_startup.h"
 #include "c27_layer_bootstrap.h"
@@ -59,6 +60,7 @@
 #if __has_include("host_c42_spirv.h")
 #define LDGF_C42_READER 1
 #include "c42_field.h"
+#include "c49_early.h"
 #endif
 #include "fsr_c03_queue_sharing_plan.h"
 #include "fsr_gpu_pair.h"
@@ -101,6 +103,7 @@ struct GpuHistory {
 };
 struct State {
  c43::Pace pace43{};
+ c49::Flow flow49{};
  uint32_t id=0,generation=1,view=0,frames=0,cameras=0,poses=0,rejected=0,orphan=0;
 #if defined(LDGF_HOST_WIRE_PRESENT)
  uint32_t wireSeen=0,wireLogged=0,wireUnpaired=0;
@@ -214,6 +217,7 @@ struct State {
   c47::Window window{};
  } join47{};
  c42::Field* c42Reader=nullptr;
+ c49::Early* early49=nullptr;
  bool c42Stopped=false;
 #endif
  ldgf_c01::TicketObserver ticketObserver{};
@@ -2232,6 +2236,8 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #ifdef LDGF_C42_READER
+  if(c49::enabled)s->flow49.report(logFile);
+  s->early49=nullptr; // no Vulkan calls or retirement at device loss
   // No device calls at DeviceDestroy. Retain uncertain owners until process exit.
   if(s->c42Reader){
    std::fprintf(logFile,"LDGF_C42_END submitted=%u pending=%u device_destroy=1\n",
@@ -2345,6 +2351,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #ifdef LDGF_C42_READER
+  if(s->early49){
+   if(s->early49->close(e->device))delete s->early49;
+   s->early49=nullptr;s->flow49.attempts=8;
+  }
   c47Drop(*s,e->device);
   if(auto* field=s->c42Reader){
    const auto live=ldgf_f7_stream_host::native(e->device);
@@ -2831,7 +2841,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
       c03TicketSource.nativeTicketExactlyRequeried};
     const bool joined=ldgf_c03_deferred::sameWindow(
        f7Identity,colorIdentity);
-    if(joined||probe.serial<=8u||probe.serial%128u==0u)
+    if((joined&&!c49::enabled)||probe.serial<=8u||probe.serial%128u==0u)
      std::fprintf(logFile,
       "LDGF_C03_F7_COLOR_LAYER_JOIN schema=1 device=%u generation=%u epoch=%u serial=%llu before_uid=%u f7_ticket_pair=%u color_ticket_exact=1 same_layer_acquire=%u previous_native_frame=%llu current_native_frame=%llu current_acquire=%llu swapchain=%llu source_present_returned=0 gpu_color_ready=0 world_hud_certified=0 native_submission_authorized=0 sdk_dispatch=0 generated_present=0\n",
        s->id,probe.generation,probe.epoch,
@@ -2842,7 +2852,13 @@ void WINAPI onEvent(const ldb_host::Event* e){
        static_cast<unsigned long long>(probe.nativeCurrentAcquire),
        static_cast<unsigned long long>(probe.nativeSwapchain));
    }
-   if(probe.status!=ldgf_f7_async_gpu::EarlyStatus::NoWaiting)
+   if(c49::enabled){
+    auto& f=s->flow49;
+    f.previous=probe.status==ldgf_f7_async_gpu::EarlyStatus::Queued?1u:
+      probe.status==ldgf_f7_async_gpu::EarlyStatus::Fenced?2u:0u;
+   }
+   if(probe.status!=ldgf_f7_async_gpu::EarlyStatus::NoWaiting&&
+      (!c49::enabled||probe.serial<=8u||probe.serial%128u==0u||!s->flow49.previous))
     std::fprintf(logFile,
      "LDGF_C03_EARLY_FENCE schema=1 device=%u generation=%u epoch=%u stage_uid=%u present_uid=%u serial=%llu slot=%u probe_status=%u copy_and_return_fenced=%u adjacent_previous_serial=%llu adjacent_pair_candidate=%u gpu_ordered_pair_candidate=%u ticket_reason=%u ticket_pair_candidate=%u native_old_frame=%llu native_frame=%llu native_acquire=%llu native_swapchain=%llu source_present_returned=0 native_window=unobserved scene_verified=0 ui_verified=0 layer_submission_authorized=0 sdk_dispatch=0 generated_present=0\n",
      s->id,probe.generation,probe.epoch,probe.stageUid,probe.presentUid,
@@ -3024,8 +3040,34 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
            inspect(nullptr,nullptr);
           };
+          const auto schedule49=[&](IDirect3DSurface9* a,IDirect3DSurface9* b)noexcept{
+#ifdef LDGF_C42_READER
+           if(!c49::enabled||!eventWindow||!exact||!same||!bound||
+              (s->early49&&(s->early49->stopped||s->early49->pending))||
+              !s->flow49.reserve(current.serial))return;
+           const auto begin49=c43::now();
+           if(!s->early49)s->early49=new(std::nothrow)c49::Early;
+           auto* x=s->early49;
+           if(!x){s->flow49.attempts=8;return;}
+           x->gen=current.generation;x->epoch=current.sourceEpoch;x->serial=current.serial;
+           x->uid=e->uid;x->acquire=ticket.acquireId;
+           const bool submitted49=x->start(live,e->device,a,b,depth,motion,current.width,current.height,outputSlot);
+           ldgf_asteria_v2::Ticket check49{};
+           ldgf_c03_consumer_family::Observation roles49{};
+           x->accepted=submitted49&&s->before&&s->lastBefore==e->uid&&
+              s->f7NativeV2Provider->query(ticket.generation,ticket.frame,ticket.width,ticket.height,check49)&&
+              ldgf_c03_exact_ticket::equalIdentity(check49,ticket)&&
+              s->ticketObserver.queryConsumerExact(check49,roles49)&&
+              ldgf_c03_queue_sharing::stableRoles(plan,beforeRoles,roles49);
+           std::fprintf(logFile,"LDGF_C49_QUEUE generation=%u epoch=%u serial=%llu uid=%u acquire=%llu queued=%u same_after=%u attempt=%u cpu_us=%lld borrowed=0 submit=0\n",
+              x->gen,x->epoch,x->serial,x->uid,x->acquire,unsigned(submitted49),unsigned(x->accepted),
+              s->flow49.attempts,static_cast<long long>(c43::now()-begin49));
+#else
+           (void)a;(void)b;
+#endif
+          };
           const auto copyEvent=eventWindow?s->f7PreHud->observeBeforeEvent(
-              color.slot,colorKey,fresh,eventWindow,inspectColors):c27_event::State::Unobserved;
+              color.slot,colorKey,fresh,eventWindow,inspectColors,schedule49):c27_event::State::Unobserved;
           // SourceProof{world,tonemap,preHud,ui,motion,camera,lease}
           // defaults FALSE because no source provenance was certified.
           const auto gate=
@@ -3155,6 +3197,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(s->trialSnapshotPoisoned)retireTrialSnapshot(*s,true);
 #endif
   const bool ordered=s->before&&s->lastBefore==e->uid;
+#ifdef LDGF_C42_READER
+  if(auto* x=s->early49){
+   x->service(e->device,s->generation,e->uid,ordered&&e->result==S_OK,logFile);
+   if((s->flow49.attempts>=8||s->flow49.serial>160)&&x->close(e->device)){
+    delete x;s->early49=nullptr;s->flow49.attempts=8;
+   }
+  }
+#endif
   ldgf_host_pose::Summary cachedSummary48{};
   ldgf_host_pose::Tracks cachedTracks48{};
   bool cached48=false;
@@ -3237,6 +3287,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
     }else{
      for(auto& item:s->f7StreamPending){
       if(!item.active)continue;
+#ifdef LDGF_C42_READER
+      if(s->early49&&s->early49->holds(item.outputSlot))continue;
+#endif
       // An early clone can exist while the converter slot is still
       // GPU-pending. Always verify its actual fence before detach,
       // even when item.copying was set in owning BeforePresent.
@@ -4162,6 +4215,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
    report("present",*s,e->uid,e->result);
   s->studioDraw.reset();
   s->oldTrackCamera=e->result==S_OK&&ordered&&s->cameraSince==1?s->trackCamera:ldgf_bridge::Camera{};
+  if(c49::enabled)s->flow49.trace(logFile,s->generation,e->uid,s->pace43.begin,s->pace43.after44,c43::now(),ordered&&e->result==S_OK);
   if(c43::enabled)s->pace43.finish(c43::now(),ordered&&e->result==S_OK,s->generation,logFile);
   s->cameraSince=s->poseSince=0;break;
  }
@@ -4373,6 +4427,8 @@ bool openLog(){
  c46::enabled=c45Field&&requestedF7StreamConvertPilot(L"C46Capture");
  c47::enabled=c46::enabled&&requestedF7StreamConvertPilot(L"C47Join");
  c48::enabled=c47::enabled&&requestedF7StreamConvertPilot(L"C48Evidence");
+ c49::enabled=c48::enabled&&requestedF7StreamConvertPilot(L"C49EarlyGrid");
+ std::fprintf(logFile,"LDGF_C49_CONFIG enabled=%u budget=8 submit=0\n",unsigned(c49::enabled));
  std::fprintf(logFile,"LDGF_C48_CONFIG enabled=%u pixels=576 submit=0\n",unsigned(c48::enabled));
  std::fprintf(logFile,"LDGF_C47_CONFIG enabled=%u private_inputs=4 submit=0\n",unsigned(c47::enabled));
  std::fprintf(logFile,"LDGF_C46_CONFIG enabled=%u burst=3 color_abba=1 submit=0\n",unsigned(c46::enabled));
@@ -4718,6 +4774,49 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
     if(!s->f7AsyncGpu)s->f7AsyncGpu=new(std::nothrow) ldgf_f7_async_gpu::Capture;
     if(s->f7AsyncGpu){
      const auto cameraArrival=c27_camera::Clock::now();
+     auto& flow49=s->flow49;
+     bool full49=false;
+     if(c49::enabled){
+      flow49.arrival=c43::now();
+      // Only attribute a miss to a immediately preceding, matching source.
+      if(flow49.generation!=s->generation||flow49.epoch!=f.epoch||flow49.serial+1!=f.serial)flow49.previous=0;
+      flow49.generation=s->generation;flow49.epoch=f.epoch;flow49.serial=f.serial;
+      full49=s->f7AsyncGpu->occupied()==ldgf_f7_async_gpu::Slots;
+      if(full49)++flow49.pressure;
+      if(full49&&!s->f7StreamDisabled&&s->f7StreamConverter&&
+         !s->f7AsyncGpu->disabled()&&s->f7AsyncGpu->nativeMatches(m->device)){
+       const auto live49=ldgf_f7_stream_host::native(m->device);
+       auto& conv49=*s->f7StreamConverter;
+       auto& src49=*s->f7AsyncGpu;
+       if(live49.dxvk.p&&conv49.matchesNative(live49.device,live49.queue)&&!conv49.poisoned()){
+        src49.poll(m->device);
+        for(auto& item:s->f7StreamPending){
+         if(src49.disabled()||conv49.poisoned())break;
+         if(!item.active||item.copying||item.wantClone43||item.cloneQueuedBeforePresent||
+            !live49.match(item.native))continue;
+         const auto completed=[&](const auto& expected)noexcept{
+          ldgf_f7_async_gpu::Receipt r{};
+          ldgf_fsr_snapshot::Snapshot::Resources gpu{};
+          return src49.inspect(expected.slot,r,gpu)&&r.serial==expected.serial&&
+           r.generation==s->generation&&r.sourceEpoch==f.epoch&&r.stageUid==expected.stageUid&&
+           r.presentUid&&gpu.device==live49.device&&gpu.queue==live49.queue;
+         };
+         if(!completed(item.sources.previous)||!completed(item.sources.current))continue;
+         ldgf_f7_stream_convert::Outputs out{};
+         if(!conv49.inspect(item.outputSlot,out)&&!conv49.poll(item.outputSlot,item.native))continue;
+         if(!conv49.inspect(item.outputSlot,out)||out.layout!=VK_IMAGE_LAYOUT_GENERAL||
+            !c49::matches(item,out,s->generation,f.epoch,f.serial))continue;
+         if(!conv49.retire(item.outputSlot,out.currentSerial)||
+            !src49.releaseCompletedPair(item.sources,out.fenceComplete)){
+          s->f7StreamDisabled=true;break;
+         }
+         item={};++flow49.retired;
+        }
+        if(conv49.poisoned()||src49.disabled())s->f7StreamDisabled=true;
+        if(!s->f7StreamDisabled)src49.retireUnreferencedBefore(s->f7StreamLastSubmittedSerial);
+       }
+      }
+     }
      const auto status=s->f7AsyncGpu->capture(
         m->device,s->generation,m->uid,f.epoch,f.serial,f.width,f.height,
         [&]() noexcept -> ldgf_c16::Row* {
@@ -4728,6 +4827,17 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
          ldgf_c16::viewport(*roi,m->device);
          return roi;
         });
+     if(c49::enabled){
+      flow49.captured=c43::now();++flow49.accepted;
+      const bool drop=status==ldgf_f7_async_gpu::Result::Dropped;
+      flow49.dropped+=drop;
+      flow49.rescued+=full49&&status==ldgf_f7_async_gpu::Result::Captured;
+      flow49.other+=!drop&&status!=ldgf_f7_async_gpu::Result::Captured;
+      flow49.queued+=flow49.previous==1;flow49.fenced+=flow49.previous==2;
+      flow49.dropQ+=drop&&flow49.previous==1;flow49.dropF+=drop&&flow49.previous==2;
+      flow49.previous=0;
+      if(flow49.accepted%256==0||(drop&&flow49.dropped<=8))flow49.report(logFile);
+     }
      // The by-value producer Type 9 must immediately precede this Type 8
      // on the SAME producer thread, epoch, serial, and extent. Never borrow
      // a previous-frame camera or claim shader projection calibration.

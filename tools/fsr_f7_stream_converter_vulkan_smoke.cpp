@@ -6,7 +6,7 @@
 #define LDGF_C27_TEST_COPY_FENCE 1
 #include "semantic_vulkan_fixture.h"
 #ifdef LDGF_C42_TEST
-#include "host_extension/c42_reader.h"
+#include "host_extension/c49_gpu.h"
 #endif
 #include "host_extension/fsr_f7_camera_push_contract.h"
 #include "host_extension/fsr_f7_stream_converter.h"
@@ -174,6 +174,24 @@ int main(int argc,char** argv){
   const auto words=spv(argv[1]);
   VkPhysicalDeviceMemoryProperties props{};
   vkGetPhysicalDeviceMemoryProperties(d.physical,&props);
+#ifdef LDGF_C42_TEST
+  c49::Grid earlyGrid;
+  const auto gridCode=spv("build/asteria-lease/c42.spv");
+  earlyGrid.init(d.device,d.queue,d.family,vkGetDeviceProcAddr,props,gridCode.data(),gridCode.size()*4);
+  auto scheduleGrid=[&](VkImage z,VkImage mv,const Tiles48& src){
+   auto c=src.colors();
+   auto run=[&](c42::Colors color){return earlyGrid.enqueue(d.queue,z,mv,W,H,color,nullptr,nullptr,nullptr);};
+   auto alias=c;alias.pre=mv;
+   if(run(alias)||earlyGrid.enqueue({},z,mv,W,H,c,nullptr,nullptr,nullptr)||
+      !run(c)||run(c))throw std::runtime_error("C49 order/alias");
+  };
+  auto collectGrid=[&](const Tiles48& src){
+   const auto& tiles=earlyGrid.tiles;
+   if(!earlyGrid.collect(src.ref)||tiles.sampled!=576||tiles.depth.valid!=576||
+      tiles.different||tiles.invalid||earlyGrid.collect(src.ref))throw std::runtime_error("C49 grid mismatch");
+   std::cout<<"C49_GRID_PASS pixels=576 four_images=1 binary_consumed=0 synthetic=1 submit_layer=0\n";
+  };
+#endif
   Source sample{};
   sample.device=d.device;sample.physical=d.physical;sample.queue=d.queue;
   sample.family=d.family;sample.width=W;sample.height=H;
@@ -402,6 +420,7 @@ int main(int argc,char** argv){
       throw std::runtime_error("resource binding incorrectly inferred content");
      // Only the mock test supplies the remaining synthetic semantic inputs.
 #ifdef LDGF_C42_TEST
+     scheduleGrid(earlyDepth,earlyMotion,direct);
      input.hudlessImage=nativeHandle(direct.colors48[0].image);
      input.uiImage=nativeHandle(direct.colors48[1].image);
 #else
@@ -478,6 +497,9 @@ int main(int argc,char** argv){
     throw std::runtime_error("stream accepted duplicate serial");
    vkcheck(vkQueueWaitIdle(d.queue),"fixture batch GPU wait only");
    if(batch==0){
+#ifdef LDGF_C42_TEST
+    collectGrid(direct);
+#endif
     if(vkGetFenceStatus(d.device,queuedCopyFence)!=VK_SUCCESS||
        vkGetFenceStatus(d.device,queuedReturnFence)!=VK_SUCCESS)
      throw std::runtime_error("queued source producer fences never retired");
@@ -718,6 +740,10 @@ int main(int argc,char** argv){
      packet.points[5]=packet.points[0];packet.count=6;
      Tiles48 fixture(d,frame==2);
      auto probe=fixture.colors();
+     scheduleGrid(clone->depthImage(),clone->motionImage(),fixture);
+     vkcheck(vkWaitForFences(d.device,1,&earlyGrid.fence,VK_TRUE,5000000000ull),"fixture grid fence");
+     collectGrid(fixture);
+     if(frame==2)earlyGrid.close();
      packet.points[0].fullX=expectedX+3.f;packet.points[0].fullY=expectedY-2.f;
      packet.points[5]=packet.points[0];
      auto alias=probe;alias.final=alias.pre;

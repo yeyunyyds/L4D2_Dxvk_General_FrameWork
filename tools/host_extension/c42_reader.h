@@ -111,6 +111,45 @@ struct Reader {
   if(mem)v.FreeMemory(device,mem,nullptr);
   device={};
  }
+ bool bindImages(VkImage depth49,VkImage motion49,Colors color)noexcept{
+  VkDescriptorBufferInfo buffers[]={{buf,0,bytes},{buf,bytes,outBytes}};
+  VkDescriptorImageInfo images[2]{};
+  for(unsigned i=0;i<4;++i){
+   VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+   wr.dstSet=set;wr.dstBinding=i;wr.descriptorCount=1;
+   if(i<2){
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image=i?motion49:depth49;
+    vi.format=i?VK_FORMAT_R32G32_SFLOAT:VK_FORMAT_R32_SFLOAT;
+    vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    if(!vi.image||v.CreateImageView(device,&vi,nullptr,&views[i])!=VK_SUCCESS){clearViews();return false;}
+    images[i].imageView=views[i];images[i].imageLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    wr.descriptorType=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;wr.pImageInfo=images+i;
+   }else{wr.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;wr.pBufferInfo=buffers+(i-2);}
+   v.UpdateDescriptorSets(device,1,&wr,0,nullptr);
+  }
+  for(unsigned i=0;i<2;++i){
+   VkDescriptorImageInfo info=images[0];
+   if(joint){
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image=i?color.final:color.pre;vi.format=color.format;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;
+    vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    if(v.CreateImageView(device,&vi,nullptr,&views[2+i])!=VK_SUCCESS){clearViews();return false;}
+    info.imageView=views[2+i];info.imageLayout=color.layout;
+   }
+   VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+   wr.dstSet=set;wr.dstBinding=4+i;wr.descriptorCount=1;
+   wr.descriptorType=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;wr.pImageInfo=&info;
+   v.UpdateDescriptorSets(device,1,&wr,0,nullptr);
+  }
+  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  if(v.ResetCommandBuffer(cmd,0)!=VK_SUCCESS||v.BeginCommandBuffer(cmd,&begin)!=VK_SUCCESS){
+   clearViews();return false;
+  }
+  v.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
+  v.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pl,0,1,&set,0,nullptr);
+  return true;
+ }
  bool submit(Lease* clone,const ldgf_host_pose::Sparse& packet,
              void(*lock)(void*),void(*unlock)(void*),void* ctx,bool patch=false,bool expand=false,bool merge=false,Colors color={},const Downstream* downstream=nullptr)noexcept{
   if(!device||uncertain||owner||!clone||!packet.count||packet.count>512||packet.dropped||
@@ -201,42 +240,7 @@ struct Reader {
     r.imageOffset={int(key%w),int(key/w),0};r.imageExtent={1,1,1};
    }
   }
-  VkDescriptorBufferInfo buffers[]={{buf,0,bytes},{buf,bytes,outBytes}};
-  VkDescriptorImageInfo images[2]{};
-  for(unsigned i=0;i<4;++i){
-   VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-   wr.dstSet=set;wr.dstBinding=i;wr.descriptorCount=1;
-   if(i<2){
-    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image=i?clone->motionImage():clone->depthImage();
-    vi.format=i?VK_FORMAT_R32G32_SFLOAT:VK_FORMAT_R32_SFLOAT;
-    vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-    if(!vi.image||v.CreateImageView(device,&vi,nullptr,&views[i])!=VK_SUCCESS){clearViews();return false;}
-    images[i].imageView=views[i];images[i].imageLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    wr.descriptorType=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;wr.pImageInfo=images+i;
-   }else{wr.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;wr.pBufferInfo=buffers+(i-2);}
-   v.UpdateDescriptorSets(device,1,&wr,0,nullptr);
-  }
-  for(unsigned i=0;i<2;++i){
-   VkDescriptorImageInfo info=images[0];
-   if(joint){
-    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    vi.image=i?color.final:color.pre;vi.format=color.format;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;
-    vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-    if(v.CreateImageView(device,&vi,nullptr,&views[2+i])!=VK_SUCCESS){clearViews();return false;}
-    info.imageView=views[2+i];info.imageLayout=color.layout;
-   }
-   VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-   wr.dstSet=set;wr.dstBinding=4+i;wr.descriptorCount=1;
-   wr.descriptorType=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;wr.pImageInfo=&info;
-   v.UpdateDescriptorSets(device,1,&wr,0,nullptr);
-  }
-  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-  if(v.ResetCommandBuffer(cmd,0)!=VK_SUCCESS||v.BeginCommandBuffer(cmd,&begin)!=VK_SUCCESS){
-   clearViews();return false;
-  }
-  v.CmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
-  v.CmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pl,0,1,&set,0,nullptr);
+  if(!bindImages(clone->depthImage(),clone->motionImage(),color))return false;
   unsigned flags=count|(patch?65536u:0u);
   v.CmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,4,&flags);
   v.CmdDispatch(cmd,(count+63)/64,1,1);

@@ -311,6 +311,11 @@ public:
  template<class OnComplete>
  c27_event::State observeBeforeEvent(std::uint32_t slot,const c27_join::Key& expected,
     const ldgf_asteria_v2::Ticket& live,bool open,OnComplete&& inspect)noexcept{
+  return observeBeforeEvent(slot,expected,live,open,inspect,[](auto*,auto*)noexcept{});
+ }
+ template<class OnComplete,class Schedule>
+ c27_event::State observeBeforeEvent(std::uint32_t slot,const c27_join::Key& expected,
+    const ldgf_asteria_v2::Ticket& live,bool open,OnComplete&& inspect,Schedule&& schedule)noexcept{
   if(slot>=Slots||slot!=pending_)return c27_event::State::Unobserved;
   auto& item=entries_[slot];
   const auto& r=item.receipt;
@@ -323,6 +328,9 @@ public:
   const auto state=c27_event::observe(item.beforeEventChecked,item.copyCompletion,held,expected,
                             r.nativeTicket,live,open);
   if(state==c27_event::State::Complete)inspect(item.snapshot,item.finalSnapshot);
+  // Synchronous producer-side scheduling only. No consumer lease is issued.
+  if(state==c27_event::State::Pending||state==c27_event::State::Complete)
+   schedule(item.snapshot,item.finalSnapshot);
   return state;
  }
  Receipt afterPresent(std::uint32_t gen,std::uint32_t uid,
