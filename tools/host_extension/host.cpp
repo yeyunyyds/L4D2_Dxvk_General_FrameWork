@@ -4778,7 +4778,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      bool full49=false;
      if(c49::enabled){
       flow49.arrival=c43::now();
-      // Only attribute a miss to a immediately preceding, matching source.
+      // Only attribute a miss to an immediately preceding, matching source.
       if(flow49.generation!=s->generation||flow49.epoch!=f.epoch||flow49.serial+1!=f.serial)flow49.previous=0;
       flow49.generation=s->generation;flow49.epoch=f.epoch;flow49.serial=f.serial;
       full49=s->f7AsyncGpu->occupied()==ldgf_f7_async_gpu::Slots;

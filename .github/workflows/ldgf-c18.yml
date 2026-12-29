@@ -474,8 +474,29 @@ jobs:
   same-build-pose:
     needs: [v200-base, host]
     uses: ./.github/workflows/ldgf-c32.yml
+  c49-guards:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all tests/c49.cpp -o /tmp/c49
+          /tmp/c49
+          python3 tests/c49_review.py
+  c49-surface:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
+          glslangValidator -V shaders/c49_surface.comp -o /tmp/mesh.spv
+          spirv-val /tmp/mesh.spv
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers tests/c49_mesh.cpp -lvulkan -o /tmp/mesh
+          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$VK_DRIVER_FILES"
+          timeout 60s /tmp/mesh /tmp/mesh.spv
   c49-field-bin:
-    needs: [same-build-pose, c48-surface, c48-review, c48-studio, c48-check, c33-replay, c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
+    needs: [c49-guards, c49-surface, same-build-pose, c48-surface, c48-review, c48-studio, c48-check, c33-replay, c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

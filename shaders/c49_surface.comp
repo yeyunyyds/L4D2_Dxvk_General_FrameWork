@@ -1,0 +1,43 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// Triangle reference kernel, one bounded region per dispatch. No scatter into live motion.
+layout(local_size_x=8,local_size_y=8) in;
+layout(std430,binding=0) readonly buffer Poses {vec4 cur[3];vec4 prev[3];};
+layout(std430,binding=1) readonly buffer Visibility {vec2 z[];};
+layout(std430,binding=2) writeonly buffer Result {vec4 motion[];};
+layout(push_constant) uniform Limits {uvec2 size;uint admitted;} pc;
+float cross2(vec2 a,vec2 b){return a.x*b.y-b.x*a.y;}
+bool visible(float a,float b){
+ return a>0.&&a<1.&&b>0.&&b<1.&&abs(a-b)<=1e-4;
+}
+bool valid(vec4 v){
+ return !any(isnan(v))&&!any(isinf(v))&&v.w>1e-6&&v.z>=0.&&v.z<=v.w&&all(lessThanEqual(abs(v.xy),vec2(v.w)));
+}
+vec2 screen(vec4 v){return (.5+vec2(.5,-.5)*v.xy/v.w)*vec2(pc.size);}
+void main(){
+ uvec2 pixel=gl_GlobalInvocationID.xy;
+ if(any(greaterThanEqual(pixel,pc.size)))return;
+ uint n=pixel.y*pc.size.x+pixel.x;
+ motion[n]=vec4(0.);
+ if(pc.admitted!=1u)return;
+ vec2 s=vec2(pixel)+.5;
+ vec2 q[3];
+ for(int i=0;i<3;++i){
+  if(!valid(cur[i])||!valid(prev[i]))return;
+  q[i]=screen(cur[i])-s;
+ }
+ vec3 w=vec3(cross2(q[1],q[2]),cross2(q[2],q[0]),cross2(q[0],q[1]));
+ float area=w.x+w.y+w.z;
+ if(abs(area)<1e-8)return;
+ w/=area;
+ if(any(lessThan(w,vec3(0.)))||any(greaterThan(w,vec3(1.))))return;
+ w/=vec3(cur[0].w,cur[1].w,cur[2].w);
+ float depth=dot(w,vec3(cur[0].z,cur[1].z,cur[2].z));
+ if(!visible(depth,z[n].x))return;
+ vec4 old=w.x*prev[0]+w.y*prev[1]+w.z*prev[2];
+ if(!valid(old))return;
+ vec2 uv=screen(old);
+ if(any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(pc.size))))return;
+ if(!visible(old.z/old.w,z[uint(uv.y)*pc.size.x+uint(uv.x)].y))return;
+ motion[n]=vec4(uv-s,depth,1.);
+}

@@ -36,9 +36,9 @@ struct Early {
   }catch(...){stopped=true;return false;}
  }
  void service(IDirect3DDevice9* d,unsigned generation,unsigned present,bool ok,FILE* log)noexcept{
-  if(!pending||gpu.uncertain||copy.asyncPoisoned())return;
+  if(!pending||gpu.uncertain||copy.asyncPoisoned()||stopped)return;
   const auto l=ldgf_f7_stream_host::native(d);
-  if(generation!=gen||!same(l)){stopped=true;return;}
+  if(generation!=gen||!same(l)){stopped=true;gpu.uncertain=true;return;}
   if(!polls)success=uid==present&&ok;
   ++polls;
   if(!copy.asyncReady()&&!copy.pollAsync(d)){
