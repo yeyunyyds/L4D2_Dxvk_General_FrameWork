@@ -25,6 +25,7 @@
 #include "c18_receipt_wake.h"
 #include "../../integration/host_extension/f7_prehud_witness.h"
 #include "f7_alpha_blend_audit.h"
+#include "../../integration/host_extension/c50_private.h"
 
 #pragma comment(lib,"bcrypt.lib")
 namespace {
@@ -390,7 +391,29 @@ void observeAlphaTail(IDirect3DDevice9* d)noexcept{
  if(rt)rt->Release();
  g_alphaAudit.observe(z);
 }
-void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
+std::atomic<bool> g_post50{false};
+std::atomic<unsigned> g_postOk50{0},g_postMiss50{0};
+struct Draw50 {
+ ldgf_bridge::F7PreHudWitness proposal{};
+ bool armed=false;
+ HRESULT finish(IDirect3DDevice9* d,HRESULT hr)noexcept{
+  if(!armed||hr!=S_OK||!d||g_preHudReentrant||GetCurrentThreadId()!=proposal.thread||
+     proposal.serial!=g_lastStagedSerial.load()||proposal.epoch!=g_lastStagedEpoch.load())return hr;
+  g_preHudReentrant=true;
+  ldb_extension::IStream* stream=nullptr;
+  bool sent=false;
+  try{
+   if(SUCCEEDED(d->QueryInterface(ldb_extension::StreamGuid,reinterpret_cast<void**>(&stream)))&&stream&&
+      stream->Activate(ldb_extension::Version)==S_OK)
+    sent=stream->Submit(ldgf_bridge::Channel,c50::postType,&proposal,sizeof(proposal))==S_OK;
+  }catch(...){}
+  if(stream)stream->Release();
+  (sent?g_postOk50:g_postMiss50).fetch_add(1,std::memory_order_relaxed);
+  g_preHudReentrant=false;
+  return hr;
+ }
+};
+void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind,Draw50& draw)noexcept{
  const bool census=g_drawCensusEnabled.load(std::memory_order_relaxed);
  // Saturated owner-thread budget only. Never suppress the underlying game draw.
  if(census&&g_budget.eligible&&
@@ -470,7 +493,12 @@ void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
       ldgf_bridge::Channel,ldgf_bridge::F7PreHudType,
       &w,static_cast<std::uint32_t>(sizeof(w))):E_FAIL;
     stream->Release();
-    if(sent==S_OK)g_preHudSent.fetch_add(1,std::memory_order_relaxed);
+    if(sent==S_OK){
+     g_preHudSent.fetch_add(1,std::memory_order_relaxed);
+     if(c50::sample(serial)&&g_post50.load(std::memory_order_relaxed)){
+      draw.proposal=w;draw.armed=true;
+     }
+    }
     else g_preHudFailed.fetch_add(1,std::memory_order_relaxed);
    }else g_preHudFailed.fetch_add(1,std::memory_order_relaxed);
   }
@@ -480,26 +508,30 @@ void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
 }
 HRESULT STDMETHODCALLTYPE preHudDrawPrimitive(IDirect3DDevice9* d,
  D3DPRIMITIVETYPE type,UINT first,UINT count){
- beforeScreenDraw(d,1);
- return g_drawPrimitive?g_drawPrimitive(d,type,first,count):D3DERR_INVALIDCALL;
+ Draw50 draw;
+ beforeScreenDraw(d,1,draw);
+ return draw.finish(d,g_drawPrimitive?g_drawPrimitive(d,type,first,count):D3DERR_INVALIDCALL);
 }
 HRESULT STDMETHODCALLTYPE preHudDrawIndexed(IDirect3DDevice9* d,
  D3DPRIMITIVETYPE type,INT base,UINT min,UINT vertices,UINT start,UINT count){
- beforeScreenDraw(d,2);
- return g_drawIndexed?
-   g_drawIndexed(d,type,base,min,vertices,start,count):D3DERR_INVALIDCALL;
+ Draw50 draw;
+ beforeScreenDraw(d,2,draw);
+ return draw.finish(d,g_drawIndexed?
+   g_drawIndexed(d,type,base,min,vertices,start,count):D3DERR_INVALIDCALL);
 }
 HRESULT STDMETHODCALLTYPE preHudDrawUp(IDirect3DDevice9* d,
  D3DPRIMITIVETYPE type,UINT count,const void* data,UINT stride){
- beforeScreenDraw(d,3);
- return g_drawUp?g_drawUp(d,type,count,data,stride):D3DERR_INVALIDCALL;
+ Draw50 draw;
+ beforeScreenDraw(d,3,draw);
+ return draw.finish(d,g_drawUp?g_drawUp(d,type,count,data,stride):D3DERR_INVALIDCALL);
 }
 HRESULT STDMETHODCALLTYPE preHudDrawIndexedUp(IDirect3DDevice9* d,
  D3DPRIMITIVETYPE type,UINT min,UINT vertices,UINT count,
  const void* indices,D3DFORMAT format,const void* data,UINT stride){
- beforeScreenDraw(d,4);
- return g_drawIndexedUp?g_drawIndexedUp(
-   d,type,min,vertices,count,indices,format,data,stride):D3DERR_INVALIDCALL;
+ Draw50 draw;
+ beforeScreenDraw(d,4,draw);
+ return draw.finish(d,g_drawIndexedUp?g_drawIndexedUp(
+   d,type,min,vertices,count,indices,format,data,stride):D3DERR_INVALIDCALL);
 }
 bool installPreHudHooks(IDirect3DDevice9* d)noexcept{
  if(!d||g_preHudInstalled.load())return false;
@@ -559,6 +591,7 @@ DWORD WINAPI worker(void*) {
  if(_wfopen_s(&g_log,path,L"w")!=0||!g_log)return 0;
  ldgf_c18::begin(g_log,g_module,"f7");
  const auto capture=ldgf_c18::f7CaptureConfig(g_module);
+ g_post50.store(capture.steamMarker&&ldgf_c18::adjacentOptIn(g_module,L"LDGF-C50-DRAW.enable","C50_DRAW_WITNESS"));
  const bool continuous=capture.continuous,preHudRequested=capture.preHudRequested;
  std::fprintf(g_log,"LDGF_C19_CONFIG marker=%u continuous=%u prehud=%u\n",unsigned(capture.steamMarker),unsigned(continuous),unsigned(preHudRequested));
  std::fflush(g_log);
@@ -665,6 +698,7 @@ DWORD WINAPI worker(void*) {
     static_cast<unsigned long long>(g_sent.load()),
     static_cast<unsigned long long>(g_failed.load()),g_epoch.load(),
     g_ownerThread.load());
+   if(g_post50.load())std::fprintf(g_log,"LDGF_C50_POST sent=%u failed=%u replay=0\n",g_postOk50.load(),g_postMiss50.load());
    if(g_preHudWanted.load(std::memory_order_acquire))
     std::fprintf(g_log,
       "LDGF_F7_PREHUD_STATS sent=%llu refused=%llu last_serial=%llu\n",

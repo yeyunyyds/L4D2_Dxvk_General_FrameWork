@@ -40,7 +40,7 @@ class Snapshot {
  // A raw DXVK VkImage is borrowed from a D3D9/Interop COM owner.
  // Keep both owners alive until the copy fence has retired. No automatic
  // Pin destructor Release on an ambiguous GPU submission.
- ldgf_fsr_source_pin::Pin<IDirect3DSurface9,ID3D9VkInteropTexture> colorPin,depthPin;
+ ldgf_fsr_source_pin::Pin<IDirect3DSurface9,ID3D9VkInteropTexture> colorPin,depthPin,midPin50;
  ldgf_fsr_return::Gate sourceReturn;
  VkInstance instance{};
  VkPhysicalDevice physical{};
@@ -61,6 +61,9 @@ class Snapshot {
  ldgf_c16::Row* c16Row=nullptr;
  ldgf_c16::Row* preTile=nullptr;
  uint32_t readerFamily50=UINT32_MAX;
+ bool middle50=false;
+ static constexpr VkDeviceSize middleOffset50=ldgf_f7_pixels::Bytes;
+ static constexpr VkDeviceSize stageSize50=middleOffset50+c25::count*256u;
  bool regionProbe=false,regionReported=false;
  bool tinyDepthRequested=false,tinyDepthQueued=false;
  bool pending=false, completed=false, colorOnly=false;
@@ -217,7 +220,7 @@ class Snapshot {
   VkBuffer buffer{};
   VkDeviceMemory memory{};
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=ldgf_f7_pixels::Bytes;
+  bi.size=stageSize50;
   bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
   bi.sharingMode=VK_SHARING_MODE_EXCLUSIVE;
   ldgf_depth::check(vkCreateBuffer(device,&bi,nullptr,&buffer),
@@ -394,6 +397,14 @@ public:
    return c27_metadata::inspect(metadata,count,width,height);
   }catch(...){return R::Missing;}
  }
+ bool readMiddle50(unsigned char (&out)[c25::count*256])noexcept{
+  if(!middle50||!regionProbe||!asyncReady()||!tinyDepthMemory||!vkMapMemory||!vkUnmapMemory)return false;
+  void* mapped=nullptr;
+  if(vkMapMemory(device,tinyDepthMemory,0,stageSize50,0,&mapped)!=VK_SUCCESS)return false;
+  if(mapped)std::memcpy(out,static_cast<const unsigned char*>(mapped)+middleOffset50,sizeof(out));
+  vkUnmapMemory(device,tinyDepthMemory);
+  return mapped!=nullptr;
+ }
  bool readReplayTiles(c27_replay::Tiles& tiles)noexcept{
   if(!regionProbe||!tinyDepthMemory||!asyncReady()||!vkMapMemory||!vkUnmapMemory)return false;
   void* data=nullptr;
@@ -561,7 +572,7 @@ public:
   // Keep every source COM reference and all private Vulkan allocations
   // quarantined if the DXVK return/wait was interrupted or refused.
   if(!sourceReturn.canRetire(pending))return;
-  if(!device){depthPin.release();colorPin.release();return;}
+  if(!device){midPin50.release();depthPin.release();colorPin.release();return;}
   // On fence timeout or ambiguous submit, never free images that may
   // still be referenced by the GPU. This single-shot pilot intentionally
   // quarantines the native allocations until VkDevice retirement instead
@@ -575,7 +586,7 @@ public:
    vkDestroyFence(device,asyncReturnFence,nullptr);
   if(fence&&vkDestroyFence)vkDestroyFence(device,fence,nullptr);
   if(pool&&vkDestroyCommandPool)vkDestroyCommandPool(device,pool,nullptr);
-  depthPin.release();colorPin.release();
+  midPin50.release();depthPin.release();colorPin.release();
  }
  struct Result {
   uint32_t width=0,height=0,colorFormat=0,depthFormat=0;
@@ -604,8 +615,8 @@ public:
  void beginColorPairAsync(IDirect3DDevice9* d,
                           IDirect3DSurface9* preAlpha,
                           IDirect3DSurface9* finalColor,
-                          uint32_t width,uint32_t height){
-  beginPairAsync(d,preAlpha,finalColor,width,height,false);
+                          uint32_t width,uint32_t height,IDirect3DSurface9* middle=nullptr){
+  beginPairAsync(d,preAlpha,finalColor,width,height,false,middle);
  }
  void beginAsync(IDirect3DDevice9* d,IDirect3DSurface9* color,
                  IDirect3DSurface9* depth,
@@ -614,7 +625,7 @@ public:
  }
  void beginPairAsync(IDirect3DDevice9* d,IDirect3DSurface9* color,
                  IDirect3DSurface9* depth,
-                 uint32_t width,uint32_t height,bool secondIsDepth){
+                 uint32_t width,uint32_t height,bool secondIsDepth,IDirect3DSurface9* middle=nullptr){
   ldgf_depth::require(d&&color&&depth&&(!device||asyncReady()),
                       "F7 async requires fresh or fully retired owner");
   ldgf_depth::require(width>=64&&height>=64&&width<=2560&&height<=1440,
@@ -669,8 +680,33 @@ public:
     try{allocateTinyDepthBuffer();}catch(...){regionProbe=false;}
    }
   }
+  Source mid{};
+  middle50=false;
+  if(middle&&regionProbe&&!secondIsDepth){
+   try{
+    get(mid,middle,false,width,height);
+    middle50=mid.image!=a.image&&mid.image!=b.image&&mid.info.format==a.info.format&&
+       midPin50.hold(mid.surface,mid.interop.p);
+   }catch(...){middle50=false;}
+  }
   copy(a,privateColor,false,regionProbe||(c16Row&&(secondIsDepth||preTile)),(regionProbe||preTile)?c24::preOffset:0);
   copy(b,privateDepth,false,regionProbe||(c16Row&&!secondIsDepth));
+  if(middle50){
+   VkBufferImageCopy regions[c25::count]{};
+   for(unsigned i=0;i<c25::count;++i){
+    auto& region=regions[i];
+    region.bufferOffset=middleOffset50+256*i;
+    region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+    region.imageOffset={int32_t(c25::origin(width,i,0)),int32_t(c25::origin(height,i,1)),0};
+    region.imageExtent={8,8,1};
+   }
+   vkCmdCopyImageToBuffer(cmd,mid.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,tinyDepthBuffer,c25::count,regions);
+   VkBufferMemoryBarrier host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+   host.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;host.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+   host.srcQueueFamilyIndex=host.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   host.buffer=tinyDepthBuffer;host.offset=middleOffset50;host.size=256*c25::count;
+   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&host,0,nullptr);
+  }
   ldgf_depth::check(vkEndCommandBuffer(cmd),"F7 async record end");
   snapshotWidth=width;snapshotHeight=height;asyncStarted=true;
   try{
@@ -681,6 +717,10 @@ public:
    dxvk->TransitionTextureLayout(b.interop.p,&b.range,b.layout,
                                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
    b.transitioned=true;
+   if(middle50){
+    dxvk->TransitionTextureLayout(mid.interop.p,&mid.range,mid.layout,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    mid.transitioned=true;
+   }
    dxvk->FlushRenderingCommands();
    VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    sub.commandBufferCount=1;sub.pCommandBuffers=&cmd;
@@ -688,7 +728,7 @@ public:
    pending=true; // Ambiguous native submission always quarantines owner.
    const VkResult submitStatus=vkQueueSubmit(queue,1,&sub,fence);
    dxvk->ReleaseSubmissionQueue();
-   restore(b);restore(a);
+   restore(mid);restore(b);restore(a);
    dxvk->FlushRenderingCommands();
    ldgf_depth::check(submitStatus,"F7 async native copy submit");
    VkSubmitInfo marker{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -699,7 +739,7 @@ public:
    asyncReturnSubmitted=true;
   }catch(...){
    asyncFaulted=true;
-   restore(b);restore(a);dxvk->FlushRenderingCommands();
+   restore(mid);restore(b);restore(a);dxvk->FlushRenderingCommands();
    throw;
   }
  }
@@ -715,7 +755,7 @@ public:
   if(returnStatus!=VK_SUCCESS){asyncFaulted=true;return false;}
   sourceReturn.confirmedReturn(true,true);
   pending=false;completed=true;
-  colorPin.release();depthPin.release();
+  midPin50.release();colorPin.release();depthPin.release();
   return true;
  }
  bool asyncReady()const noexcept{

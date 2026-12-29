@@ -33,6 +33,9 @@ class Capture {
  struct Entry {
   IDirect3DSurface9* snapshot=nullptr;
   IDirect3DSurface9* finalSnapshot=nullptr;
+  IDirect3DSurface9* middle50=nullptr;
+  std::uint32_t afterDraw50=0;
+  ldgf_bridge::F7PreHudWitness proposal50{};
   IDirect3DSurface9* sourceBackbuffer=nullptr;
   IDirect3DQuery9* copyCompletion=nullptr;
   bool completionFailed=false;
@@ -48,6 +51,7 @@ class Capture {
  static void release(Entry& e)noexcept{
   if(e.snapshot)e.snapshot->Release();
   if(e.finalSnapshot)e.finalSnapshot->Release();
+  if(e.middle50)e.middle50->Release();
   if(e.sourceBackbuffer)e.sourceBackbuffer->Release();
   if(e.copyCompletion)e.copyCompletion->Release();
   e={};
@@ -222,6 +226,7 @@ public:
      back,nullptr,copy,nullptr,D3DTEXF_NONE);
   if(FAILED(copied)){done();return false;}
   auto& item=entries_[slot];
+  item.proposal50=w;
   item.snapshot=copy;copy=nullptr;
   item.sourceBackbuffer=back;back=nullptr; // exact COM origin
   item.stage=Stage::Pending;
@@ -240,6 +245,37 @@ public:
   }
   if(reason)*reason=0;
   done();return true;
+ }
+ // Extra private post-draw snapshot only for one unambiguous proposal.
+ bool captureMiddle50(IDirect3DDevice9* d,std::uint32_t generation,std::uint32_t uid,
+                      const ldgf_bridge::F7PreHudWitness& w)noexcept{
+  if(!d||blocked_||pending_>=Slots)return false;
+  auto& item=entries_[pending_];
+  const auto& r=item.receipt;
+  if(!pendingMatches(generation,r.candidateUid,w.serial)||r.candidateUid>=uid||
+     item.afterDraw50||item.finalSnapshot||!item.sourceBackbuffer||
+     std::memcmp(&item.proposal50,&w,sizeof(w))!=0)return false;
+  item.afterDraw50=uid; // no retry for this proposal
+  IDirect3DSurface9 *rt=nullptr,*back=nullptr,*post=nullptr;
+  const bool ok=SUCCEEDED(d->GetRenderTarget(0,&rt))&&rt&&
+     SUCCEEDED(d->GetBackBuffer(0,0,D3DBACKBUFFER_TYPE_MONO,&back))&&back&&
+     sameComIdentity(rt,back)&&sameComIdentity(back,item.sourceBackbuffer)&&
+     SUCCEEDED(d->CreateRenderTarget(w.width,w.height,D3DFORMAT(w.format),
+        D3DMULTISAMPLE_NONE,0,FALSE,&post,nullptr))&&post&&
+     SUCCEEDED(d->StretchRect(back,nullptr,post,nullptr,D3DTEXF_NONE));
+  if(ok)item.middle50=post;
+  else if(post)post->Release();
+  if(back)back->Release();
+  if(rt)rt->Release();
+  return ok;
+ }
+ IDirect3DSurface9* middle50(std::uint32_t slot,std::uint32_t before,std::uint32_t& post)const noexcept{
+  post=0;
+  if(slot>=Slots||slot!=pending_)return nullptr;
+  const auto& item=entries_[slot];
+  if(!item.middle50||item.receipt.beforePresentUid!=before||
+     item.afterDraw50<=item.receipt.candidateUid||item.afterDraw50>=before)return nullptr;
+  post=item.afterDraw50;return item.middle50;
  }
  // A second independently queued D3D9 copy in the SAME original
  // Host BeforePresent callback preserves the FINAL, already-composited

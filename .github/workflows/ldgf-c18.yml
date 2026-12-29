@@ -62,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sudo apt-get update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update -qq
           sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
           glslangValidator -V shaders/c33_replay.comp -o /tmp/replay.spv
           spirv-val /tmp/replay.spv
@@ -203,7 +203,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sudo apt-get update
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update
           sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
           mkdir -p build/asteria-lease
       - name: Reuse pinned Host depth/shader build inputs
@@ -486,12 +486,14 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all tests/c49.cpp -o /tmp/c49
           /tmp/c49
           python3 tests/c49_review.py
+          g++ -std=c++17 -O2 -Itests/c50_stubs -fsanitize=undefined -fno-sanitize-recover=all tests/c50.cpp -o /tmp/c50
+          /tmp/c50
   c49-surface:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sudo apt-get update
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 update
           sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools
           glslangValidator -V shaders/c49_surface.comp -o /tmp/mesh.spv
           spirv-val /tmp/mesh.spv
@@ -521,7 +523,7 @@ jobs:
           python3 tests/c27_staging/c36_pack.py
           mkdir build/c48-only
           unzip -qq LDGF-C50-field-bin.zip -d build/c48-only
-          test "$(find build/c48-only/bin -type f | wc -l)" = 7
+          test "$(find build/c48-only/bin -type f | wc -l)" = 8
           test -s build/c48-only/bin/.l4d2bridge/HostPlugins/hostplugin.ini
       - uses: actions/upload-artifact@v4
         with:

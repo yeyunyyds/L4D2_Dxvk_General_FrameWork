@@ -2,6 +2,7 @@
 #pragma once
 #include "c42_field.h"
 #include "c50_dual.h"
+#include "c50_hud.h"
 #include "c49_gate.h"
 namespace c49 {
 struct Early {
@@ -9,7 +10,8 @@ struct Early {
  Grid gpu{};
  c50::Dual dual{};
  bool paired=false,camera=false;
- unsigned route=0;
+ unsigned route=0,stage50=0,candidate50=0,post50=0;
+ float rows50[16]{};
  // A private queue is only obtainable for the exact registered swapchain.
  // No calls are ever made on the SDK async, Present or Acquire queues.
  void route50(const Live& l,HMODULE module,const ldgf_asteria_v2::Ticket& ticket,
@@ -50,7 +52,7 @@ struct Early {
  bool holds(unsigned index)const noexcept{return gpu.busy&&index==slot;}
  bool start(const Live& l,IDirect3DDevice9* d,IDirect3DSurface9* a,IDirect3DSurface9* b,
             VkImage z,VkImage mv,unsigned w,unsigned h,unsigned index,HMODULE module,
-            const ldgf_asteria_v2::Ticket& ticket,const ldgf_c03_queue_sharing::Plan& plan,unsigned reader) noexcept {
+            const ldgf_asteria_v2::Ticket& ticket,const ldgf_c03_queue_sharing::Plan& plan,unsigned reader,IDirect3DSurface9* middle) noexcept {
   if(stopped||pending||gpu.busy||!l.dxvk.p||!l.device||!l.queue)return false;
   slot=index;polls=0;accepted=success=false;
   try {
@@ -58,7 +60,7 @@ struct Early {
    if(!same(l))throw 1;
    if(c50::enabled)route50(l,module,ticket,plan,reader);
    copy.requestRegions();
-   copy.beginColorPairAsync(d,a,b,w,h);
+   copy.beginColorPairAsync(d,a,b,w,h,middle);
    pending=true;
    const auto r=copy.orderedResources(d);
    if(r.device!=l.device||r.physical!=l.physical||r.queue!=l.queue||r.family!=l.family||
@@ -99,6 +101,16 @@ struct Early {
   if(paired){
    if(!dual.finish(gpu,raw)){if(dual.invalid)stopped=true;return;}
    const auto& late=dual.late.tiles;
+   unsigned char mid[c25::count*256]{};
+   c50::Deltas deltas{};
+   const bool middle=post50&&raw&&copy.readMiddle50(mid);
+   if(middle)deltas.observe(raw,mid);
+   std::fprintf(log,"LDGF_C50_DRAW generation=%u epoch=%u serial=%llu uid=%u acquire=%llu stage=%u candidate=%u post=%u sampled=%u first=%u tail=%u both=%u undone=%u alpha=%u independent_ui=0 submit=0\n",
+      gen,epoch,serial,uid,acquire,stage50,candidate50,post50,middle?c48::probes:0u,deltas.first,deltas.tail,deltas.both,deltas.undone,deltas.alpha);
+   c50::Rigid rigid{};
+   if(camera)rigid.check(rows50,dual.width,dual.height,dual.pixels(gpu)+c48::probes*4);
+   std::fprintf(log,"LDGF_C50_RIGID generation=%u epoch=%u serial=%llu uid=%u acquire=%llu camera=%u scene=%u projected=%u expected=%u matched=%u zero=%u unexpected=%u model=0\n",
+     gen,epoch,serial,uid,acquire,unsigned(camera),rigid.scene,rigid.projected,rigid.expected,rigid.matched,rigid.zero,rigid.unexpected);
    std::fprintf(log,"LDGF_C50_PAIR generation=%u epoch=%u serial=%llu uid=%u acquire=%llu route=%u producer=%u reader=%u wait=1 final_fence=1 camera=%u early_moving=%u late_moving=%u finite=%u color_diff=%u depth_diff=%u motion_diff=%u original_ok=%u same_after=%u sdk=0 submit=0\n",
      gen,epoch,serial,uid,acquire,route,gpu.family,dual.late.family,unsigned(camera),
      gpu.tiles.depth.moving,late.depth.moving,late.depth.valid,dual.badColor,dual.badZ,dual.badMotion,

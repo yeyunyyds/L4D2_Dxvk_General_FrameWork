@@ -3054,8 +3054,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
            x->uid=e->uid;x->acquire=ticket.acquireId;
            ldgf_f7_stream_convert::Push camera50{};
            x->camera=ldgf_f7_stream_host::cameraPush(early,camera50);
+           std::memcpy(x->rows50,camera50.rows,sizeof(x->rows50));
+           x->stage50=color.stageUid;x->candidate50=color.candidateUid;x->post50=0;
+           auto* mid=c50::enabled?s->f7PreHud->middle50(color.slot,e->uid,x->post50):nullptr;
            const bool submitted49=x->start(live,e->device,a,b,depth,motion,current.width,current.height,outputSlot,
-             s->ticketObserver.module,fresh,plan,afterRoles.asyncCompute);
+             s->ticketObserver.module,fresh,plan,afterRoles.asyncCompute,mid);
            ldgf_asteria_v2::Ticket check49{};
            ldgf_c03_consumer_family::Observation roles49{};
            x->accepted=submitted49&&s->before&&s->lastBefore==e->uid&&
@@ -3204,7 +3207,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #ifdef LDGF_C42_READER
   if(auto* x=s->early49){
    x->service(e->device,s->generation,e->uid,ordered&&e->result==S_OK,logFile);
-   if((s->flow49.attempts>=8||s->flow49.serial>(c50::enabled?6656u:160u))&&x->close(e->device)){
+   if((s->flow49.attempts>=8||s->flow49.serial>(c50::enabled?6661u:160u))&&x->close(e->device)){
     delete x;s->early49=nullptr;s->flow49.attempts=8;
    }
   }
@@ -4650,6 +4653,16 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
  }
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
+ if(m->type==c50::postType){
+  ldgf_bridge::F7PreHudWitness w{};
+  if(c50::enabled&&s->f7PreHud&&m->device==s->phaseDevice&&
+     ldgf_bridge::f7PreHud(m->data,m->bytes,w)&&c50::sample(w.serial)&&s->flow49.attempts<8){
+   const bool ok=s->f7PreHud->captureMiddle50(m->device,s->generation,m->uid,w);
+   std::fprintf(logFile,"LDGF_C50_MARK generation=%u epoch=%u serial=%llu post=%u copied=%u replay=0\n",
+     s->generation,w.epoch,static_cast<unsigned long long>(w.serial),m->uid,unsigned(ok));
+  }
+  return;
+ }
  if(m->type==ldgf_bridge::F7PreHudType){
   ldgf_bridge::F7PreHudWitness candidate{};
   const bool valid=ldgf_bridge::f7PreHud(m->data,m->bytes,candidate);

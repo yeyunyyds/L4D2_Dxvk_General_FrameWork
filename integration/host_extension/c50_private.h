@@ -11,7 +11,7 @@ constexpr bool spare(unsigned index,unsigned appCount,unsigned earlier,bool comp
 }
 constexpr bool sample(std::uint64_t serial) noexcept {
  return serial==2||serial==5||serial==9||serial==122||
-        (serial>=3072&&serial<=6656&&serial%512==0);
+        (serial>=3077&&serial<=6661&&serial%512==5);
 }
 inline constexpr unsigned postType=0x4c443550;
 }
