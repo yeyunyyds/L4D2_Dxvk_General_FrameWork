@@ -6,7 +6,8 @@
 #include "pose_candidate.h"
 namespace c42 {
 using Lease=ldgf_asteria_copy::Lease;
-struct Stats {unsigned neighbors=0,farZ=0,still=0,rejected=0,written=0,mismatch=0,valid=0,nearCount=0;float x=0,y=0;};
+struct Colors { VkImage pre{},final{};VkFormat format{};VkImageLayout layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; };
+struct Stats {unsigned paired=0,changed=0;unsigned neighbors=0,farZ=0,still=0,rejected=0,written=0,mismatch=0,valid=0,nearCount=0;float x=0,y=0;};
 struct Reader {
  ldgf_f7_stream_convert::Ops v{};
  VkDevice device{};VkQueue queue{};uint32_t family=UINT32_MAX;
@@ -16,7 +17,8 @@ struct Reader {
  VkCommandPool pool{};VkCommandBuffer cmd{};VkFence fence{};
  VkDescriptorPool dp{};VkDescriptorSetLayout dl{};VkDescriptorSet set{};
  VkPipelineLayout pl{};VkPipeline pipeline{};VkShaderModule mod{};
- VkImageView views[2]{};
+ bool joint=false;bool selected[2560]{};
+ VkImageView views[4]{};
  VkBufferImageCopy copies[2560]{};
  unsigned duplicates=0,regions=0,seeds=0,uniqueSeeds=0;
  struct Pixel{unsigned key,index;};
@@ -52,10 +54,10 @@ struct Reader {
   checked(v.AllocateMemory(d,&ma,nullptr,&mem),"points memory");
   checked(BindBufferMemory(d,buf,mem,0),"bind");
   checked(MapMemory(d,mem,0,bi.size,0,&map),"map");
-  VkDescriptorSetLayoutBinding bindings[4]{};
-  for(unsigned i=0;i<4;++i)bindings[i]={i,i<2?VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
+  VkDescriptorSetLayoutBinding bindings[6]{};
+  for(unsigned i=0;i<6;++i)bindings[i]={i,(i<2||i>=4)?VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
   VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  li.bindingCount=4;li.pBindings=bindings;
+  li.bindingCount=6;li.pBindings=bindings;
   checked(v.CreateDescriptorSetLayout(d,&li,nullptr,&dl),"layout");
   VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,4};
   VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -68,7 +70,7 @@ struct Reader {
   ci.layout=pl;ci.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
   ci.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT;ci.stage.module=mod;ci.stage.pName="main";
   checked(v.CreateComputePipelines(d,{},1,&ci,nullptr,&pipeline),"points pipeline");
-  VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,2},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,2}};
+  VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,4},{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,2}};
   VkDescriptorPoolCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   di.maxSets=1;di.poolSizeCount=2;di.pPoolSizes=sizes;
   checked(v.CreateDescriptorPool(d,&di,nullptr,&dp),"descriptors");
@@ -104,7 +106,7 @@ struct Reader {
   device={};
  }
  bool submit(Lease* clone,const ldgf_host_pose::Sparse& packet,
-             void(*lock)(void*),void(*unlock)(void*),void* ctx,bool patch=false,bool expand=false,bool merge=false)noexcept{
+             void(*lock)(void*),void(*unlock)(void*),void* ctx,bool patch=false,bool expand=false,bool merge=false,Colors color={})noexcept{
   if(!device||uncertain||owner||!clone||!packet.count||packet.count>512||packet.dropped||
      bool(lock)!=bool(unlock)||clone->stage()!=ldgf_asteria_copy::Stage::Ready||
      !clone->gpuCopyFenceVerified()||!clone->nativeQueueTopologyBound()||
@@ -113,6 +115,11 @@ struct Reader {
   VkSemaphore waits[]={clone->nativeGraphicsReady(),clone->nativeInterpolationReady()};
   if(!waits[0]||!waits[1]||waits[0]==waits[1])return false;
   if(patch&&!upload)return false;
+  joint=color.pre!=VK_NULL_HANDLE;
+  if(joint!=bool(color.final)||(joint&&(!patch||!color.format||color.pre==color.final||
+     color.pre==clone->depthImage()||color.pre==clone->motionImage()||
+     color.final==clone->depthImage()||color.final==clone->motionImage())))return false;
+  std::fill_n(selected,2560,false);
   duplicates=0;seeds=count=packet.count;regions=uniqueSeeds=0;
   std::memcpy(map,packet.points.data(),count*sizeof(packet.points[0]));
   if(patch){
@@ -153,7 +160,7 @@ struct Reader {
       const int a=x+dx[t],b=y+dy[t];
       if(a<0||b<0||unsigned(a)>=w||unsigned(b)>=h)continue;
       auto& p=joints[count];p=joints[i];p.x=float(a)+.5f;p.y=float(b)+.5f;
-      p.fullX=float(x);p.fullY=float(y);p.pad=0;
+      p.fullX=joints[i].x;p.fullY=joints[i].y;p.pad=0;
       sorted[n++]={unsigned(b)*w+unsigned(a),count++};
      }
     }
@@ -164,6 +171,7 @@ struct Reader {
     if((j&&sorted[j-1].key==key)||(j+1<n&&sorted[j+1].key==key&&(i>=seeds||sorted[j+1].index<seeds)))continue;
     if(i<seeds)++uniqueSeeds;
     joints[i].pad=i<seeds?1.f:2.f;
+    selected[i]=true;
     auto& r=copies[regions++];r={};r.bufferOffset=bytes+16*i;
     r.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
     r.imageOffset={int(key%w),int(key/w),0};r.imageExtent={1,1,1};
@@ -183,6 +191,20 @@ struct Reader {
     images[i].imageView=views[i];images[i].imageLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     wr.descriptorType=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;wr.pImageInfo=images+i;
    }else{wr.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;wr.pBufferInfo=buffers+(i-2);}
+   v.UpdateDescriptorSets(device,1,&wr,0,nullptr);
+  }
+  for(unsigned i=0;i<2;++i){
+   VkDescriptorImageInfo info=images[0];
+   if(joint){
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image=i?color.final:color.pre;vi.format=color.format;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;
+    vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    if(v.CreateImageView(device,&vi,nullptr,&views[2+i])!=VK_SUCCESS){clearViews();return false;}
+    info.imageView=views[2+i];info.imageLayout=color.layout;
+   }
+   VkWriteDescriptorSet wr{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+   wr.dstSet=set;wr.dstBinding=4+i;wr.descriptorCount=1;
+   wr.descriptorType=VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;wr.pImageInfo=&info;
    v.UpdateDescriptorSets(device,1,&wr,0,nullptr);
   }
   VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -207,7 +229,7 @@ struct Reader {
    upload(cmd,buf,image.image,image.newLayout,regions,copies);
    std::swap(image.oldLayout,image.newLayout);std::swap(image.srcAccessMask,image.dstAccessMask);
    v.CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,0,nullptr,0,nullptr,1,&image);
-   flags|=131072u;
+   flags|=131072u;if(joint)flags|=262144u;
    v.CmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,4,&flags);
    v.CmdDispatch(cmd,(count+63)/64,1,1);
   }
@@ -236,6 +258,9 @@ struct Reader {
   auto data=reinterpret_cast<const float*>(static_cast<const unsigned char*>(map)+bytes);
   out={};
   for(unsigned i=0;i<count;i++,data+=4){
+   if(joint&&selected[i]&&data[3]>=0&&data[2]>=0&&std::isfinite(data[2])){
+    ++out.paired;if(data[2]>0.001f)++out.changed;
+   }
    if(data[3]<0)++out.mismatch;
    if(data[3]==4.f){++out.written;if(i>=seeds)++out.neighbors;}
    if(i>=seeds)continue;

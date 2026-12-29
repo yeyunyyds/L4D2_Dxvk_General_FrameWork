@@ -3,6 +3,8 @@
 layout(local_size_x=64) in;
 layout(binding=0) uniform texture2D depthTex;
 layout(binding=1) uniform texture2D motionTex;
+layout(binding=4) uniform texture2D preColor;
+layout(binding=5) uniform texture2D finalColor;
 struct Point { vec4 xyz; vec4 delta; };
 layout(std430,binding=2) readonly buffer InputPoints {Point pts[];};
 layout(std430,binding=3) buffer OutputPoints {vec4 results[];};
@@ -18,6 +20,15 @@ void main(){
    vec2 got=texelFetch(motionTex,ivec2(p.xyz.xy),0).xy;
    if(any(notEqual(got,want.xy)))results[i].w=-1.0;
    else if(want.w==3.0)results[i].w=4.0;
+   if((pc.count&262144u)!=0u){
+    ivec2 xy=ivec2(p.xyz.xy);
+    vec3 a=texelFetch(preColor,xy,0).rgb,b=texelFetch(finalColor,xy,0).rgb;
+    float depth=texelFetch(depthTex,xy,0).r;
+    bool valid=depth>=0&&depth<=1&&!any(isnan(got))&&!any(isinf(got))&&
+      all(equal(textureSize(preColor,0),textureSize(depthTex,0)))&&
+      all(equal(textureSize(finalColor,0),textureSize(depthTex,0)));
+    results[i].z=valid?dot(abs(a-b),vec3(1)):-1.0;
+   }
   }
   return;
  }
@@ -38,7 +49,9 @@ void main(){
  bool continuousZ=true;
  if(p.xyz.w==2.0){
   float center=texelFetch(depthTex,ivec2(p.delta.zw),0).r;
-  continuousZ=center>0&&center<1&&abs(center-z)<=0.00002&&abs(center-p.xyz.z)<=0.0001;
+  vec2 centerMotion=texelFetch(motionTex,ivec2(p.delta.zw),0).xy+p.delta.xy;
+  vec2 centerPrev=p.delta.zw+centerMotion;
+  continuousZ=all(greaterThanEqual(centerPrev,vec2(0)))&&all(lessThan(centerPrev,vec2(size)))&&center>0&&center<1&&abs(center-z)<=0.00002&&abs(center-p.xyz.z)<=0.0001;
  }
  bool apply=continuousZ&&patching&&p.xyz.w>=1.0&&nearZ&&z>0.0&&z<1.0&&
     !any(isnan(sum))&&!any(isinf(sum))&&length(p.delta.xy)>=0.01&&

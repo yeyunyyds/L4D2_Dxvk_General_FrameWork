@@ -671,18 +671,21 @@ int main(int argc,char** argv){
      packet.points[3].x=packet.points[4].x=float(W/2)+8;
      packet.points[4].dx+=1;
      packet.points[5]=packet.points[0];packet.count=6;
+     c42::Colors probe{expectedOutput.currentDepth,expectedOutput.previousDepth,VK_FORMAT_R32_SFLOAT,VK_IMAGE_LAYOUT_GENERAL};
+     auto alias=probe;alias.final=alias.pre;
+     if(reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true,alias))throw std::runtime_error("aliased inputs");
      packet.dropped=1;
-     if(reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true))throw std::runtime_error("truncated pose");
+     if(reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true,probe))throw std::runtime_error("truncated pose");
      packet.dropped=0;
-     if(!reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true)||
-        reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true))throw std::runtime_error("private reader admission");
+     if(!reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true,probe)||
+        reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true,probe))throw std::runtime_error("private reader admission");
      vkcheck(vkWaitForFences(d.device,1,&reader.fence,VK_TRUE,5000000000ull),"fixture reader");
      c42::Stats stats{};
-     if(!reader.poll(stats)||reader.poll(stats)||stats.valid!=5||stats.nearCount!=2||reader.duplicates!=1||reader.regions!=10||stats.written!=5||stats.neighbors!=4||stats.farZ!=1||stats.mismatch||
+     if(!reader.poll(stats)||reader.poll(stats)||stats.paired!=10||stats.valid!=5||stats.nearCount!=2||reader.duplicates!=1||reader.regions!=10||stats.written!=5||stats.neighbors!=4||stats.farZ!=1||stats.mismatch||
         std::fabs(stats.x-(expectedX+3.f))>.001f||std::fabs(stats.y-(expectedY-2.f))>.001f)
       throw std::runtime_error("private motion mismatch");
      reader.close();clone=nullptr;
-     std::cout<<"C46_PROJECT_PASS duplicate_merged=1 corrected=5 neighbors=4 conflict_skipped=1 C42_READER_PASS frame="<<frame<<" near=1 invalid=1 retired=1 layer_submit=0\n";
+     std::cout<<"C47_FOUR_PASS paired=10 synthetic=1 C46_PROJECT_PASS duplicate_merged=1 corrected=5 neighbors=4 conflict_skipped=1 C42_READER_PASS frame="<<frame<<" near=1 invalid=1 retired=1 layer_submit=0\n";
 #endif
     }else if(!clone->retire()){
      throw std::runtime_error("completed independent clone cannot retire");

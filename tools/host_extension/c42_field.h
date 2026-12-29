@@ -25,6 +25,7 @@ struct Field {
   if(reader.poll(stats)){
    std::fprintf(log,"LDGF_C42_READ uid=%u serial=%llu points=%u finite=%u near_depth=%u final_fence=1 clone_retired=1 layer_submit=0 mesh=0 generated_present=0\n",
     sourceUid,static_cast<unsigned long long>(serial),reader.seeds,stats.valid,stats.nearCount);
+   if(reader.joint)std::fprintf(log,"LDGF_C47_READ serial=%llu uid=%u regions=%u valid=%u changed=%u mismatch=%u motion_fence=1 hud_certified=0 submit=0\n",static_cast<unsigned long long>(serial),sourceUid,reader.regions,stats.paired,stats.changed,stats.mismatch);
    if(motion44)std::fprintf(log,"LDGF_C44_MOTION uid=%u serial=%llu regions=%u corrected_verified=%u mismatch=%u private_rg32f=1 mesh=0 layer_submit=0 generated_present=0\n",sourceUid,static_cast<unsigned long long>(serial),reader.regions,stats.written,stats.mismatch);
    if(expand45)std::fprintf(log,"LDGF_C45_FIELD uid=%u serial=%llu seeds=%u unique=%u depth_reject=%u stationary=%u other_reject=%u center_verified=%u neighbor_verified=%u mismatch=%u layer_submit=0\n",sourceUid,static_cast<unsigned long long>(serial),reader.seeds,reader.uniqueSeeds,stats.farZ,stats.still,stats.rejected,stats.written-stats.neighbors,stats.neighbors,stats.mismatch);
    if(c46::enabled)std::fprintf(log,"LDGF_C46_PROJECTION serial=%llu exact_duplicates=%u mesh=0 submit=0\n",static_cast<unsigned long long>(serial),reader.duplicates);
@@ -34,7 +35,7 @@ struct Field {
   }
  }
  bool start(const Live& live,Lease* clone,const ldgf_f7_stream_convert::Outputs& out,
-            unsigned uid,FILE* log)noexcept{
+            unsigned uid,FILE* log,Colors color={})noexcept{
   if((motion44&&!out.cameraRequested)||stopped||reader.owner||submitted>=12||!uid||!live.dxvk.p||!live.device||
      !live.instance||!live.physical||!live.queue||!out.fenceComplete||
      out.generation!=clone->generation())return false;
@@ -65,7 +66,7 @@ struct Field {
   }
   if(!same(live)){stopped=true;return false;}
   const bool ok=reader.submit(clone,found->data,ldgf_f7_stream_host::queueLock,
-    ldgf_f7_stream_host::queueUnlock,live.dxvk.p,motion44,expand45,c46::enabled);
+    ldgf_f7_stream_host::queueUnlock,live.dxvk.p,motion44,expand45,c46::enabled,color);
   if(!ok)stopped=true;
   else {++submitted;serial=out.currentSerial;sourceUid=uid;}
   std::fprintf(log,"LDGF_C42_GPU uid=%u view=%u generation=%u epoch=%u serial=%llu points=%u queued=%u quarantine=%u producer_family=%u concurrent=%u private_reader=1 layer_submit=0 generated_present=0\n",

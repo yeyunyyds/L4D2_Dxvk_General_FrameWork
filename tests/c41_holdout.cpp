@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "../tools/host_extension/c41_holdout.h"
 #include <cassert>
+#include "../tools/host_extension/c47_join.h"
 #include "../tools/host_extension/c46_capture.h"
 #include "../tools/host_extension/c42_order.h"
 #include <cstdio>
@@ -11,6 +12,20 @@ c26::Frame pixel(unsigned serial,unsigned src,unsigned finalCode){
  return f;
 }
 int main(){
+ {
+  using W=c47::Window;
+  W pending{};
+  assert(pending.step(true,false,false)==W::Wait);
+  assert(pending.step(true,true,false)==W::Claim);
+  pending.admitted=true;
+  assert(pending.step(true,true,false)==W::Wait);
+  assert(pending.step(true,false,true)==W::Join);
+  assert(pending.step(false,true,true)==W::Expire);
+  W late{};
+  for(unsigned i=0;i<6;++i)assert(late.step(true,false,false)==W::Wait);
+  assert(late.step(true,true,false)==W::Expire);
+  std::puts("C47_WINDOW_PASS");
+ }
  {
   for(unsigned w=1;w<=4;++w){
    for(unsigned i=0;i<8;++i)assert(c46::capture(w,0,256+i)==(i<3));

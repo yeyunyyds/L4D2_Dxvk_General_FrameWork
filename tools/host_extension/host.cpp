@@ -3,6 +3,7 @@
 #include "../../integration/host_extension/c18_launch.h"
 #include "c19_tile.h"
 #include "c43_pace.h"
+#include "c47_join.h"
 #include "c23_startup.h"
 #include "c27_layer_bootstrap.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
@@ -165,6 +166,7 @@ struct State {
 #endif
  ldgf_c03_display_gpu::Converter* f7DisplayGpu=nullptr;
  struct F7ResidualFrame{
+  bool reading47=false;
   ldgf_fsr_snapshot::Snapshot* snapshot=nullptr;
   ldgf_c03_prehud::Receipt receipt{};
   ldgf_c03_display_gpu::Source source{};
@@ -202,6 +204,14 @@ struct State {
  uint64_t f7StreamLastSubmittedSerial=0;
  bool f7StreamDisabled=false;
 #ifdef LDGF_C42_READER
+ struct Pending47{
+  c42::Lease* clone=nullptr;
+  VkDevice device{};VkQueue queue{};
+  ldgf_f7_async_gpu::Receipt depth{};
+  ldgf_f7_stream_convert::Outputs out{};
+  unsigned uid=0;
+  c47::Window window{};
+ } join47{};
  c42::Field* c42Reader=nullptr;
  bool c42Stopped=false;
 #endif
@@ -348,6 +358,60 @@ void c03StartResidual(State& s,IDirect3DDevice9* d,
  if(final)final->Release();
  if(pre)pre->Release();
 }
+#ifdef LDGF_C42_READER
+void c47Drop(State& s,IDirect3DDevice9* d)noexcept{
+ auto& p=s.join47;if(!p.clone)return;
+ const auto live=ldgf_f7_stream_host::native(d);
+ const bool safe=live.dxvk.p&&live.device==p.device&&live.queue==p.queue&&
+    p.clone->gpuCopyFenceVerified()&&p.clone->retire();
+ if(safe)delete p.clone;else s.f7StreamDisabled=true;
+ std::fprintf(logFile,"LDGF_C47_DROP serial=%llu age=%u retired=%u quarantine=%u submit=0\n",
+    static_cast<unsigned long long>(p.depth.serial),p.window.age,unsigned(safe),unsigned(!safe));
+ p={};
+}
+template<class List>
+void c47Service(State& s,IDirect3DDevice9* d,const List& colors,unsigned count,bool ok)noexcept{
+ auto& p=s.join47;
+ if(!p.clone)return;
+ auto* field=s.c42Reader;
+ const auto live=ldgf_f7_stream_host::native(d);
+ const bool valid=ok&&field&&!field->stopped&&!field->reader.owner&&!s.f7StreamDisabled&&
+  !s.f7DisplayGpuDisabled&&s.generation==p.depth.generation&&s.f7ShadowLatestEpoch==p.depth.sourceEpoch&&
+  live.dxvk.p&&live.device==p.device&&live.queue==p.queue;
+ const auto exact=[&](const auto& c){
+   return c46::matches(c,p.depth,p.uid)&&
+    ldgf_c03_exact_ticket::equalIdentity(c.nativeTicket,p.depth.observedTicket);
+ };
+ const ldgf_c03_prehud::Receipt* ready=nullptr;
+ for(unsigned i=0;i<count;++i)if(exact(colors[i]))ready=&colors[i];
+ State::F7ResidualFrame* slot=nullptr;
+ for(auto& x:s.f7ResidualFrames)
+  if(x.snapshot&&!x.quarantined&&x.submitted&&exact(x.receipt))slot=&x;
+ const auto action=p.window.step(valid,ready!=nullptr,slot!=nullptr);
+ if(action==c47::Window::Wait)return;
+ if(action==c47::Window::Claim){
+  const auto before=s.c23Copies;
+  if(before<12)c03StartResidual(s,d,*ready);
+  p.window.admitted=s.c23Copies>before;
+  return;
+ }
+ if(action==c47::Window::Join&&slot){
+  const auto& src=slot->source;
+  if(src.valid()&&src.device==live.device&&src.queue==live.queue&&src.family==live.family&&
+     src.width==p.clone->pixelWidth()&&src.height==p.clone->pixelHeight()&&
+     src.generation==p.depth.generation&&src.epoch==p.depth.sourceEpoch&&src.serial==p.depth.serial&&
+     src.presentUid==p.uid&&src.stageUid==p.depth.stageUid&&
+     field->start(live,p.clone,p.out,p.uid,logFile,{src.before,src.final,src.format})){
+    slot->reading47=true;
+    std::fprintf(logFile,"LDGF_C47_JOIN serial=%llu uid=%u acquire=%llu age=%u queued=%u quarantine=%u layer_lease=0 submit=0\n",
+     static_cast<unsigned long long>(src.serial),p.uid,static_cast<unsigned long long>(p.depth.observedTicket.acquireId),
+     p.window.age,unsigned(!field->reader.uncertain),unsigned(field->reader.uncertain));
+    p={};return;
+  }
+ }
+ c47Drop(s,d);
+}
+#endif
 void c03ServiceResidual(State& s,IDirect3DDevice9* d,uint32_t uid)noexcept{
  if(s.f7DisplayGpuDisabled||!d||!s.f7PreHud)return;
  for(auto& item:s.f7ResidualFrames){
@@ -398,9 +462,14 @@ void c03ServiceResidual(State& s,IDirect3DDevice9* d,uint32_t uid)noexcept{
     static_cast<unsigned long long>(item.receipt.serial),slot);
    continue;
   }
-  if(!s.f7DisplayGpu||
-     !s.f7DisplayGpu->poll(item.converterSlot,item.source))
+  if(item.reading47)continue;
+  if(!s.f7DisplayGpu||!s.f7DisplayGpu->poll(item.converterSlot,item.source)){
+   if(!s.f7DisplayGpu||s.f7DisplayGpu->poisoned()){
+    item.quarantined=true;s.f7DisplayGpuDisabled=true;
+    std::fprintf(logFile,"LDGF_C47_STOP residual_fence_error=1 quarantine=1\n");return;
+   }
    continue;
+  }
   ldgf_c03_display_gpu::Output out{};
   const bool observed=s.f7DisplayGpu->inspect(item.converterSlot,out);
   const bool retired=observed&&out.fenceComplete&&
@@ -438,7 +507,7 @@ void c03CloseResidual(State& s,IDirect3DDevice9* d)noexcept{
  }
  for(auto& item:s.f7ResidualFrames){
   if(!item.snapshot)continue;
-  const bool safe=converterClosed&&!item.quarantined&&
+  const bool safe=converterClosed&&!item.reading47&&!item.quarantined&&
     item.snapshot->asyncReady()&&item.snapshot->nativeMatches(d);
   if(safe){
    if(s.f7PreHud)
@@ -2269,6 +2338,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #ifdef LDGF_C42_READER
+  c47Drop(*s,e->device);
   if(auto* field=s->c42Reader){
    const auto live=ldgf_f7_stream_host::native(e->device);
    if(field->same(live)){field->poll(live,logFile);field->reader.close();}
@@ -3085,7 +3155,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
    if(field&&field->reader.owner){
     const auto live=ldgf_f7_stream_host::native(e->device);
     field->poll(live,logFile);
+    if(!field->reader.owner&&!field->reader.uncertain)
+     for(auto& r:s->f7ResidualFrames)r.reading47=false;
     if(field->stopped)s->pace43.finished44=true;
+   }
+   if(c47::enabled&&field&&!s->join47.clone&&!field->reader.owner&&field->reader.device&&
+      (!s->pace43.allow()||field->stopped)){
+    const auto live=ldgf_f7_stream_host::native(e->device);
+    if(field->same(live)){field->reader.close();field->stopped=true;}
    }
    if(field&&(!c45Field||s->pace43.allow())&&!field->stopped&&field->submitted<12&&ordered&&e->result==S_OK&&
       s->cameraSince==1&&s->poseSince&&s->currentPose.count&&
@@ -3270,12 +3347,24 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #ifdef LDGF_C42_READER
        const auto source42=item.sources.privateEarlyConversion?
           item.sources.expectedCurrentPresentUid:item.sources.current.presentUid;
-       if(s->c42Reader&&converted&&item.sources.current.exactTicketRequeried&&
+       if(c47::enabled&&s->c42Reader&&!s->c42Reader->stopped&&!s->c42Reader->reader.owner&&
+          !s->join47.clone&&s->f7PreHud&&!s->f7DisplayGpuDisabled&&s->c23Copies<12&&
+          converted&&output.cameraRequested&&output.currentSerial<192&&source42&&
+          item.sources.current.exactTicketRequeried&&item.sources.current.exactConsumerQueueObserved&&
+          item.sources.current.observedTicket.acquireId&&output.generation==s->generation){
+        for(const auto& pose:s->c42Reader->history)
+         if(pose.uid==source42&&pose.gen==output.generation&&pose.width==output.width&&
+            pose.height==output.height&&pose.data.count&&!pose.data.dropped){
+          s->join47={clone,live.device,live.queue,item.sources.current,output,source42,{}};
+          retained42=true;break;
+         }
+       }
+       if(!c47::enabled&&s->c42Reader&&converted&&item.sources.current.exactTicketRequeried&&
           item.sources.current.exactConsumerQueueObserved&&
           item.sources.current.observedTicket.acquireId&&output.generation==s->generation)
         retained42=s->c42Reader->start(live,clone,output,source42,logFile);
        // Offline-only pair of private tasks. Never rebind the old Acquire.
-       if(c46::enabled&&retained42&&!s->c42Reader->reader.uncertain&&s->f7PreHud&&
+       if(!c47::enabled&&c46::enabled&&retained42&&!s->c42Reader->reader.uncertain&&s->f7PreHud&&
           !s->f7DisplayGpuDisabled&&s->c23Copies<2&&source42&&output.currentSerial<192){
         std::array<ldgf_c03_prehud::Receipt,ldgf_c03_prehud::Slots> colors{};
         const auto n=s->f7PreHud->collectReady(colors);
@@ -3509,6 +3598,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
     // Drain existing readers before claiming a newly ready source. Never wait.
     if(c46::enabled&&f7DisplayResidualPilot)c03ServiceResidual(*s,e->device,e->uid);
     const auto readyCount=s->f7PreHud->collectReady(readyColors);
+#ifdef LDGF_C42_READER
+    if(c47::enabled)c47Service(*s,e->device,readyColors,readyCount,ordered&&e->result==S_OK);
+#endif
     for(std::uint32_t n=0;n<readyCount;++n){
      const auto& source=readyColors[n];
      if(f7DisplayResidualPilot&&!s->f7DisplayGpuDisabled&&s->c23Copies<32){
@@ -4261,6 +4353,8 @@ bool openLog(){
  c42::motion44=c43::bounded44=c43::enabled&&requestedF7StreamConvertPilot(L"C44Motion");
  c45Field=c42::expand45=c43::bounded44&&requestedF7StreamConvertPilot(L"C45Field");
  c46::enabled=c45Field&&requestedF7StreamConvertPilot(L"C46Capture");
+ c47::enabled=c46::enabled&&requestedF7StreamConvertPilot(L"C47Join");
+ std::fprintf(logFile,"LDGF_C47_CONFIG enabled=%u private_inputs=4 submit=0\n",unsigned(c47::enabled));
  std::fprintf(logFile,"LDGF_C46_CONFIG enabled=%u burst=3 color_abba=1 submit=0\n",unsigned(c46::enabled));
  std::fprintf(logFile,"LDGF_C45_CONFIG enabled=%u taps=5 hud_burst=8 submit=0\n",unsigned(c45Field));
  if(c43::bounded44)std::fprintf(logFile,"LDGF_C44_CONFIG enabled=1 clone_cap_sources=160 private_motion=1 generated_present=0\n");
