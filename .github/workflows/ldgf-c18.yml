@@ -1,4 +1,4 @@
-name: C42 private GPU reader + ordered residual / LDB v2.0.0 + Remote DXVK 2.6.1
+name: C43 Host pacing ABBA / LDB v2.0.0 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
@@ -157,6 +157,8 @@ jobs:
           /tmp/c34
           g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/c41_holdout.cpp -o /tmp/c41
           /tmp/c41
+          g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/c43_pace.cpp -o /tmp/c43
+          /tmp/c43
           g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/c38_reset.cpp -o /tmp/c38
           /tmp/c38
   c31-check:
@@ -430,7 +432,7 @@ jobs:
           if($LASTEXITCODE){throw 'staging failed'}
           ./tests/c27_staging/ipc.ps1
 
-  c42-field-bin:
+  c43-field-bin:
     needs: [c33-replay, c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
@@ -453,6 +455,6 @@ jobs:
       - run: python3 tests/c27_staging/c36_pack.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C42-field-bin
-          path: LDGF-C42-field-bin.zip
+          name: LDGF-C43-field-bin
+          path: LDGF-C43-field-bin.zip
           if-no-files-found: error

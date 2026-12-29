@@ -2,6 +2,7 @@
 #include "../../integration/host_extension/host_extension_api.h"
 #include "../../integration/host_extension/c18_launch.h"
 #include "c19_tile.h"
+#include "c43_pace.h"
 #include "c23_startup.h"
 #include "c27_layer_bootstrap.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
@@ -97,6 +98,7 @@ struct GpuHistory {
  float viewDelta=0,clipDelta=0,clip[16]{},priorClip[16]{},worldView[16]{};
 };
 struct State {
+ c43::Pace pace43{};
  uint32_t id=0,generation=1,view=0,frames=0,cameras=0,poses=0,rejected=0,orphan=0;
 #if defined(LDGF_HOST_WIRE_PRESENT)
  uint32_t wireSeen=0,wireLogged=0,wireUnpaired=0;
@@ -189,6 +191,7 @@ struct State {
   bool copying=false;
   // Real early GPU clone was enqueued while BeforePresent was open.
   bool cloneQueuedBeforePresent=false;
+  bool wantClone43=true;
   bool active=false;
   uint32_t outputSlot=UINT32_MAX;
   ldgf_f7_async_gpu::Pair sources{};
@@ -2262,6 +2265,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
 #endif
   report("destroy",*s,e->uid);clearHistory(*s);*s=State{};break;
  case ldb_host::BeforeReset:
+  s->pace43=c43::Pace{};
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #ifdef LDGF_C42_READER
@@ -2535,6 +2539,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   report("after_reset",*s,e->uid,e->result);break;
  case ldb_host::BeforePresent:{
   if(!primary(*e))break;
+  if(c43::enabled)s->pace43.begin=c43::now();
   if(s->before){++s->orphan;clearHistory(*s);}
   s->before=true;s->lastBefore=e->uid;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
@@ -2812,6 +2817,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
        entry.active=true;entry.copying=false;
        entry.cloneQueuedBeforePresent=false;
        entry.outputSlot=outputSlot;entry.sources=early;
+       entry.wantClone43=s->pace43.allow();if(c43::enabled)s->pace43.source();
        entry.native=ldgf_f7_stream_host::source(early);
        s->f7StreamLastSubmittedSerial=early.current.serial;
        // The actual Host BEFORE source Present: the converter's real
@@ -2821,7 +2827,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
        // authorizes the PRIVATE copy. Nothing here calls Layer Submit.
        const bool fencedEarly=c38Field&&!early.currentGpuOrderedQueued&&
            entry.native.currentCopyFenced&&entry.native.currentReturnFenced;
-       if(f7EarlyQueuedClonePilot&&(early.currentGpuOrderedQueued||fencedEarly)){
+       if(entry.wantClone43&&f7EarlyQueuedClonePilot&&(early.currentGpuOrderedQueued||fencedEarly)){
         const bool sampleEarly=++s->earlyChecks<=12u||s->earlyChecks%128u==0;
         const auto& current=early.current;
         const auto& plan=current.exactConsumerQueuePlan;
@@ -2854,7 +2860,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
            static_cast<unsigned long long>(current.serial),e->uid,unsigned(fencedEarly),
            unsigned(exact),unsigned(canClone),unsigned(queued),unsigned(plan.concurrent()));
         if(queued){
-         entry.copying=true;entry.cloneQueuedBeforePresent=true;
+         entry.copying=true;entry.cloneQueuedBeforePresent=true;if(c43::enabled)++s->pace43.created;
          VkImage depth{},motion{};
          VkSemaphore graphics{},interpolation{};
          if(!s->f7StreamConverter->queuedCloneHandles(
@@ -3148,7 +3154,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
          output.previousSerial==item.sources.previous.serial&&
          output.epoch==item.sources.current.sourceEpoch&&
          output.generation==item.sources.current.generation;
-      if((f7ClonePilot&&converted)||item.copying){
+      if((item.wantClone43&&f7ClonePilot&&converted)||item.copying){
        if(!item.copying){
         // A source's exact Layer V2 consumer plan was captured WHILE
         // its original BeforePresent owned the live native Acquire.
@@ -3176,6 +3182,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
            &ldgf_f7_stream_host::queueLock,
            &ldgf_f7_stream_host::queueUnlock,live.dxvk.p);
          if(!item.copying){s->f7StreamDisabled=true;break;}
+         if(c43::enabled)++s->pace43.created;
          continue;
         }
        }
@@ -3212,7 +3219,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
        }
        // No authenticated scene/UI or ticket binding exists at this callback.
        // Drop the unused fenced clone without granting a Layer lease.
-       if(f7TicketPilot){
+       if(c43::enabled)++s->pace43.completed;
+       const bool verbose43=!c43::enabled||output.currentSerial<=8||output.currentSerial%128==0;
+       if(f7TicketPilot&&verbose43){
         const auto& before=item.sources.current.observedTicket;
         ldgf_asteria_v2::Ticket now{};
         const bool queried=before.acquireId&&s->ticketObserver.query(
@@ -3232,7 +3241,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
        // Snapshot admission requires the source primary Present to have
        // returned successfully. Clone readiness is observed on a later
        // AfterPresent. The original Host submission window has elapsed.
-       std::fprintf(logFile,
+       if(verbose43)std::fprintf(logFile,
         "LDGF_C02_WINDOW schema=1 device=%u epoch=%u host_generation=%u old_serial=%llu current_serial=%llu old_slot=%u current_slot=%u old_stage_uid=%u stage_uid=%u old_present_uid=%u source_present_uid=%u clone_poll_present_uid=%u output_slot=%u source_present_returned=%u copy_fence=1 decision=source_host_window_elapsed native_boundary=unobserved submit_attempted=0 generated_present_attempted=0\n",
         s->id,output.epoch,output.generation,
         static_cast<unsigned long long>(output.previousSerial),
@@ -3264,7 +3273,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
        ldgf_f7_stream_convert::Push observedCamera{};
        const bool rigidCandidate=
          ldgf_f7_stream_host::cameraPush(item.sources,observedCamera);
-       std::fprintf(logFile,
+       if(verbose43||!dropped)std::fprintf(logFile,
         "LDGF_C01_CLONE schema=1 device=%u epoch=%u generation=%u old_serial=%llu current_serial=%llu old_stage_uid=%u stage_uid=%u old_present_uid=%u present_uid=%u old_slot=%u current_slot=%u output_slot=%u copy_fence=1 clone_unused_retired=%u motion=%s native_acquire=0 display_attempted=0 generated_present=0 reason=unbound_native_ticket_and_scene_inputs\n",
         s->id,output.epoch,output.generation,
         static_cast<unsigned long long>(output.previousSerial),
@@ -3348,6 +3357,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
         auto& pending=s->f7StreamPending[slot];
         pending.active=true;pending.outputSlot=slot;
         pending.sources=pair;
+        pending.wantClone43=s->pace43.allow();if(c43::enabled)s->pace43.source();
         pending.native=ldgf_f7_stream_host::source(pair);
         s->f7StreamLastSubmittedSerial=pair.current.serial;
        }else if(result==ldgf_f7_stream_convert::Result::Poisoned){
@@ -4014,6 +4024,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
    report("present",*s,e->uid,e->result);
   s->studioDraw.reset();
   s->oldTrackCamera=e->result==S_OK&&ordered&&s->cameraSince==1?s->trackCamera:ldgf_bridge::Camera{};
+  if(c43::enabled)s->pace43.finish(c43::now(),ordered&&e->result==S_OK,s->generation,logFile);
   s->cameraSince=s->poseSince=0;break;
  }
  default:break;
@@ -4218,6 +4229,8 @@ bool openLog(){
    unsigned(c41Frames),unsigned(f7ShadowPilot),unsigned(f7DisplayResidualPilot));
 #ifdef LDGF_C42_READER
  c42Enabled=c41Frames&&requestedF7StreamConvertPilot(L"C42PrivateReader");
+ c43::enabled=c42Enabled&&f7EarlyQueuedClonePilot&&requestedF7StreamConvertPilot(L"C43Pace");
+ std::fprintf(logFile,"LDGF_C43_CONFIG enabled=%u warm=160 settle=32 samples=384 mode=ABBA tail=off generated_present=0\n",unsigned(c43::enabled));
  std::fprintf(logFile,"LDGF_C42_CONFIG enabled=%u budget=12 layer_submit=0 generated_present=0\n",unsigned(c42Enabled));
 #endif
  const auto* bootStatus=c27_boot::prepare(module,requestedF7StreamConvertPilot(L"C27LayerAuto"),
