@@ -232,6 +232,9 @@ jobs:
           test "$(grep -c C48_GPU_PASS build/asteria-lease/f7-stream.log)" = 2
           test "$(grep -c C49_GRID_PASS build/asteria-lease/f7-stream.log)" = 3
           test "$(grep -c C50_PAIR_PASS build/asteria-lease/f7-stream.log)" = 3
+          grep -q 'C50_MIDDLE_PASS pixels=576 first=64 alpha=64 tail=0' build/asteria-lease/f7-stream.log
+          grep -q 'C50_RIGID_PASS expected=576 matched=576 zero=0' build/asteria-lease/f7-stream.log
+          grep -q 'C50_RIGID_PASS expected=576 matched=0 zero=576' build/asteria-lease/f7-stream.log
           grep -q 'C48_QUEUED_PASS native_images=4 synthetic_overlay=1 mock_layer=1 sdk=0 present=0' build/asteria-lease/f7-stream.log
           grep -q 'LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6' build/asteria-lease/f7-stream.log
           grep -q 'readers=2 first_reader_retained=1.*fenced_early_private=1 fenced_presenter=0.*producer_binary_signals=2' build/asteria-lease/f7-stream.log
@@ -243,6 +246,9 @@ jobs:
           test "$(grep -c C48_GPU_PASS build/d24.log)" = 2
           test "$(grep -c C49_GRID_PASS build/d24.log)" = 3
           test "$(grep -c C50_PAIR_PASS build/d24.log)" = 3
+          grep -q 'C50_MIDDLE_PASS pixels=576 first=64 alpha=64 tail=0' build/d24.log
+          grep -q 'C50_RIGID_PASS expected=576 matched=576 zero=0' build/d24.log
+          grep -q 'C50_RIGID_PASS expected=576 matched=0 zero=576' build/d24.log
           grep -q 'C48_QUEUED_PASS native_images=4 synthetic_overlay=1 mock_layer=1 sdk=0 present=0' build/d24.log
           grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/d24.log
           timeout 90s build/d24 build/host-deps/host-fsr-inputs.spv --late-release | tee build/pinned.log
@@ -486,6 +492,7 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -fsanitize=undefined -fno-sanitize-recover=all tests/c49.cpp -o /tmp/c49
           /tmp/c49
           python3 tests/c49_review.py
+          python3 tests/c50_review.py
           g++ -std=c++17 -O2 -Itests/c50_stubs -fsanitize=undefined -fno-sanitize-recover=all tests/c50.cpp -o /tmp/c50
           /tmp/c50
   c49-surface:

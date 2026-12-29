@@ -3,6 +3,7 @@
 // Explicitly opt-in, single-shot same-device GPU color+depth snapshot.
 // The output remains private GPU memory and is NOT an FSR3 input lease.
 #include "depth_gpu.h"
+#include "c50_middle.h"
 #include "c27_color_metadata.h"
 #include "c16_mailbox.h"
 #include "c24_layout.h"
@@ -370,6 +371,28 @@ class Snapshot {
   p={};
  }
 public:
+ // A bound sampler is not evidence of a pixel shader fetch. Only report
+ // image identity while BOTH references are held on the same device.
+ static unsigned sampler50(IDirect3DDevice9* d,unsigned& width,unsigned& height,unsigned& fmt)noexcept{
+  if(!d)return 0;
+  ldgf_depth::Ref<IDirect3DBaseTexture9> base;
+  ldgf_depth::Ref<IDirect3DTexture9> texture;
+  RefSurface rt,sample;
+  if(FAILED(d->GetTexture(0,base.put()))||!base.p||base->GetType()!=D3DRTYPE_TEXTURE||
+     FAILED(base->QueryInterface(__uuidof(IDirect3DTexture9),reinterpret_cast<void**>(texture.put())))||!texture.p||
+     FAILED(texture->GetSurfaceLevel(0,sample.put()))||!sample.p||
+     FAILED(d->GetRenderTarget(0,rt.put()))||!rt.p)return 0;
+  Source a{},b{};
+  const auto info=[](IDirect3DSurface9* s,Source& x)noexcept{
+   return SUCCEEDED(s->QueryInterface(__uuidof(ID3D9VkInteropTexture),
+             reinterpret_cast<void**>(x.interop.put())))&&x.interop.p&&
+          SUCCEEDED(x.interop->GetVulkanImageInfo(&x.image,&x.layout,&x.info))&&x.image&&
+          x.info.imageType==VK_IMAGE_TYPE_2D&&x.info.extent.width&&x.info.extent.height;
+  };
+  if(!info(rt.p,a)||!info(sample.p,b))return 0;
+  width=b.info.extent.width;height=b.info.extent.height;fmt=unsigned(b.info.format);
+  return a.image==b.image?1u:2u;
+ }
  // Stack-local DXVK metadata inspection only. Do not transition, flush,
  // retain a borrowed handle outside this call, or authorize a GPU read.
  static c27_metadata::Result inspectColors(IDirect3DDevice9* device,
@@ -692,20 +715,8 @@ public:
   copy(a,privateColor,false,regionProbe||(c16Row&&(secondIsDepth||preTile)),(regionProbe||preTile)?c24::preOffset:0);
   copy(b,privateDepth,false,regionProbe||(c16Row&&!secondIsDepth));
   if(middle50){
-   VkBufferImageCopy regions[c25::count]{};
-   for(unsigned i=0;i<c25::count;++i){
-    auto& region=regions[i];
-    region.bufferOffset=middleOffset50+256*i;
-    region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
-    region.imageOffset={int32_t(c25::origin(width,i,0)),int32_t(c25::origin(height,i,1)),0};
-    region.imageExtent={8,8,1};
-   }
-   vkCmdCopyImageToBuffer(cmd,mid.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,tinyDepthBuffer,c25::count,regions);
-   VkBufferMemoryBarrier host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
-   host.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;host.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
-   host.srcQueueFamilyIndex=host.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-   host.buffer=tinyDepthBuffer;host.offset=middleOffset50;host.size=256*c25::count;
-   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,0,nullptr,1,&host,0,nullptr);
+   c50::readTiles(cmd,mid.image,tinyDepthBuffer,width,height,middleOffset50,
+                  vkCmdCopyImageToBuffer,vkCmdPipelineBarrier);
   }
   ldgf_depth::check(vkEndCommandBuffer(cmd),"F7 async record end");
   snapshotWidth=width;snapshotHeight=height;asyncStarted=true;

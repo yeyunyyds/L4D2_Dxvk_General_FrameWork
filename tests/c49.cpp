@@ -57,5 +57,15 @@ int main(){
  assert(c50::spare(3,1,3,true,false,false));
  assert(!c50::spare(3,4,3,true,false,false)&&!c50::spare(3,1,3,true,true,false));
  assert(!c50::spare(3,1,3,false,false,false)&&!c50::spare(3,1,2,true,false,false));
+ c49::Flow cost{};cost.epoch=1;cost.generation=2;cost.last=1;
+ auto* temp=std::tmpfile();assert(temp);
+ for(unsigned j=1;j<=256;j++){
+  cost.serial=j;cost.arrival=cost.last+(j==150?20000:3000);cost.captured=cost.arrival+200;
+  cost.trace(temp,2,j,cost.captured+500,cost.captured+600,cost.captured+700,true);
+ }
+ std::rewind(temp);
+ assert(std::fgets(row,512,temp)&&std::strstr(row,"over10=1 over16=1 capture_over1=0")&&
+    std::strstr(row,"sum_capture=51200")&&std::strstr(row,"peak_us=20900 peak_stage=20000"));
+ std::fclose(temp);
  std::puts("C49_GUARDS_PASS");
 }

@@ -7,6 +7,8 @@
 #include "semantic_vulkan_fixture.h"
 #ifdef LDGF_C42_TEST
 #include "host_extension/c50_dual.h"
+#include "host_extension/c50_middle.h"
+#include "host_extension/c50_hud.h"
 #endif
 #include "host_extension/fsr_f7_camera_push_contract.h"
 #include "host_extension/fsr_f7_stream_converter.h"
@@ -182,6 +184,7 @@ int main(int argc,char** argv){
   c49::Grid earlyGrid;
   const auto gridCode=spv("build/asteria-lease/c42.spv");
   earlyGrid.init(d.device,d.queue,d.family,vkGetDeviceProcAddr,props,gridCode.data(),gridCode.size()*4);
+  float projection50[6][16]{};
   c50::Dual dual;
   dual.late.init(d.device,d.reader,d.readerFamily,vkGetDeviceProcAddr,props,gridCode.data(),gridCode.size()*4);
   dual.init(vkGetDeviceProcAddr);
@@ -345,6 +348,9 @@ int main(int argc,char** argv){
     if(earlyPrivate&&prepare(prevCam,curCam,push.rows))throw std::runtime_error("early unqualified");
     if(frame==5)curCam.cameraCandidate=false;
     push.flags[0]=prepare(prevCam,curCam,push.rows,frame<=1)?1u:0u;
+#ifdef LDGF_C42_TEST
+    std::memcpy(projection50[frame],push.rows,sizeof(push.rows));
+#endif
     if(push.flags[0]!=unsigned(frame!=5))throw std::runtime_error("camera eligibility");
     submittedSources[i]=sample;
     auto result=stream.submit(sample,push,nullptr,nullptr,nullptr,slots[i]);
@@ -755,9 +761,37 @@ int main(int argc,char** argv){
      packet.points[5]=packet.points[0];packet.count=6;
      Tiles48 fixture(d,frame==2);
      auto probe=fixture.colors();
+     if(frame==2){
+      constexpr unsigned offset=6400;
+      Buffer staging(d,offset+256*c25::count+32);
+      std::memset(staging.mapped,0x55,offset+256*c25::count+32);
+      d.begin();
+      barrier(d.cmd,probe.final,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+         VK_ACCESS_MEMORY_WRITE_BIT,VK_ACCESS_TRANSFER_READ_BIT,VK_IMAGE_ASPECT_COLOR_BIT,
+         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT);
+      c50::readTiles(d.cmd,probe.final,staging.buffer,W,H,offset,vkCmdCopyImageToBuffer,vkCmdPipelineBarrier);
+      barrier(d.cmd,probe.final,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+         VK_ACCESS_TRANSFER_READ_BIT,VK_ACCESS_SHADER_READ_BIT,VK_IMAGE_ASPECT_COLOR_BIT,
+         VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+      d.submit();
+      auto* middle=static_cast<const unsigned char*>(staging.mapped)+offset;
+      for(unsigned n=0;n<c25::count;n++)if(std::memcmp(middle+n*256,fixture.ref+n*512,256))
+       throw std::runtime_error("C50 tile extent or origin");
+      if(middle[-1]!=0x55||middle[256*c25::count]!=0x55)throw std::runtime_error("C50 tile bounds");
+      c50::Deltas delta{};delta.observe(fixture.ref,middle);
+      if(delta.first!=64||delta.tail||delta.both||delta.undone||delta.alpha!=64)
+       throw std::runtime_error("C50 first vs tail classification");
+      std::cout<<"C50_MIDDLE_PASS pixels=576 first=64 alpha=64 tail=0 independent_ui=0\n";
+     }
      scheduleGrid(clone->depthImage(),clone->motionImage(),fixture);
      vkcheck(vkWaitForFences(d.device,1,&earlyGrid.fence,VK_TRUE,5000000000ull),"fixture grid fence");
      collectGrid(fixture);
+     c50::Rigid check50{};
+     check50.check(projection50[frame],W,H,dual.pixels(earlyGrid)+c48::probes*4);
+     if(check50.expected!=576||check50.unexpected||
+         (frame==1?check50.zero!=576:check50.matched!=576))
+      throw std::runtime_error("C50 depth rejection vs rigid camera");
+     std::cout<<"C50_RIGID_PASS expected="<<check50.expected<<" matched="<<check50.matched<<" zero="<<check50.zero<<"\n";
      if(frame==2){dual.close();earlyGrid.close();}
      packet.points[0].fullX=expectedX+3.f;packet.points[0].fullY=expectedY-2.f;
      packet.points[5]=packet.points[0];

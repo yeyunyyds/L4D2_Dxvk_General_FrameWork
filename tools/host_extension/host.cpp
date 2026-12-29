@@ -4687,6 +4687,18 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
      acceptedStageUid,m->uid,candidate,&reason);
   }
   if(copied&&c46::enabled)++s->pace43.colors;
+  if(copied&&extra50){
+   unsigned tw=0,th=0,tf=0;
+   const auto identity=ldgf_fsr_snapshot::Snapshot::sampler50(m->device,tw,th,tf);
+   DWORD src=0,dst=0,op=0,mask=0;
+   const bool blend=SUCCEEDED(m->device->GetRenderState(D3DRS_SRCBLEND,&src))&&
+      SUCCEEDED(m->device->GetRenderState(D3DRS_DESTBLEND,&dst))&&
+      SUCCEEDED(m->device->GetRenderState(D3DRS_BLENDOP,&op))&&
+      SUCCEEDED(m->device->GetRenderState(D3DRS_COLORWRITEENABLE,&mask));
+   std::fprintf(logFile,"LDGF_C50_SOURCE generation=%u epoch=%u serial=%llu stage=%u candidate=%u sampler0=%u width=%u height=%u format=%u blend_known=%u src=%u dst=%u op=%u mask=%u fetch_proven=0 independent_ui=0\n",
+    s->generation,candidate.epoch,static_cast<unsigned long long>(candidate.serial),acceptedStageUid,m->uid,
+    identity,tw,th,tf,unsigned(blend),unsigned(src),unsigned(dst),unsigned(op),unsigned(mask));
+  }
   if(copied&&ldgf_c16::matches(s->id,s->generation,candidate.epoch,candidate.serial,acceptedStageUid)){
    // Host capture already verified a full, zero-origin viewport before copying.
    auto& r=ldgf_c16::preRow;
