@@ -12,6 +12,7 @@ struct Field {
  Reader reader{};
  unsigned cursor=0,submitted=0,misses=0,sourceUid=0;
  uint64_t serial=0;
+ unsigned gen48=0,epoch48=0,format48=0;
  bool stopped=false;
  using Live=ldgf_f7_stream_host::Live;
  bool same(const Live& live)const noexcept{
@@ -25,6 +26,13 @@ struct Field {
   if(reader.poll(stats)){
    std::fprintf(log,"LDGF_C42_READ uid=%u serial=%llu points=%u finite=%u near_depth=%u final_fence=1 clone_retired=1 layer_submit=0 mesh=0 generated_present=0\n",
     sourceUid,static_cast<unsigned long long>(serial),reader.seeds,stats.valid,stats.nearCount);
+   if(c48::enabled&&reader.joint){
+    const auto& t=reader.tiles;const auto& m=stats.error;
+    std::fprintf(log,"LDGF_C48_PIXELS generation=%u epoch=%u serial=%llu uid=%u format=%u reference=%u sampled=%u raw_changed=%u gpu_changed=%u rgba_mismatch=%u invalid=%u alpha_changed=%u hud_certified=0\n",
+     gen48,epoch48,static_cast<unsigned long long>(serial),sourceUid,format48,unsigned(t.known),t.sampled,t.expected,t.changed,t.different,t.invalid,t.alpha);
+    std::fprintf(log,"LDGF_C48_REPROJECT generation=%u epoch=%u serial=%llu uid=%u centers=%u invalid=%u above_half_px=%u mean_px=%.5f max_px=%.5f mesh=0\n",
+     gen48,epoch48,static_cast<unsigned long long>(serial),sourceUid,m.compared,m.bad,m.aboveHalf,m.compared?m.sum/m.compared:0.,m.peak);
+   }
    if(reader.joint)std::fprintf(log,"LDGF_C47_READ serial=%llu uid=%u regions=%u valid=%u changed=%u mismatch=%u motion_fence=1 hud_certified=0 submit=0\n",static_cast<unsigned long long>(serial),sourceUid,reader.regions,stats.paired,stats.changed,stats.mismatch);
    if(motion44)std::fprintf(log,"LDGF_C44_MOTION uid=%u serial=%llu regions=%u corrected_verified=%u mismatch=%u private_rg32f=1 mesh=0 layer_submit=0 generated_present=0\n",sourceUid,static_cast<unsigned long long>(serial),reader.regions,stats.written,stats.mismatch);
    if(expand45)std::fprintf(log,"LDGF_C45_FIELD uid=%u serial=%llu seeds=%u unique=%u depth_reject=%u stationary=%u other_reject=%u center_verified=%u neighbor_verified=%u mismatch=%u layer_submit=0\n",sourceUid,static_cast<unsigned long long>(serial),reader.seeds,reader.uniqueSeeds,stats.farZ,stats.still,stats.rejected,stats.written-stats.neighbors,stats.neighbors,stats.mismatch);
@@ -68,7 +76,7 @@ struct Field {
   const bool ok=reader.submit(clone,found->data,ldgf_f7_stream_host::queueLock,
     ldgf_f7_stream_host::queueUnlock,live.dxvk.p,motion44,expand45,c46::enabled,color);
   if(!ok)stopped=true;
-  else {++submitted;serial=out.currentSerial;sourceUid=uid;}
+  else {++submitted;serial=out.currentSerial;sourceUid=uid;gen48=out.generation;epoch48=out.epoch;format48=unsigned(color.format);}
   std::fprintf(log,"LDGF_C42_GPU uid=%u view=%u generation=%u epoch=%u serial=%llu points=%u queued=%u quarantine=%u producer_family=%u concurrent=%u private_reader=1 layer_submit=0 generated_present=0\n",
     uid,found->view,out.generation,out.epoch,static_cast<unsigned long long>(out.currentSerial),
     found->data.count,unsigned(ok),unsigned(reader.uncertain),live.family,unsigned(clone->queuePlan().concurrent()));

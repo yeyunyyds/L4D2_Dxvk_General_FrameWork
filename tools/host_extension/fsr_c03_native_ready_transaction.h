@@ -146,7 +146,8 @@ inline Result submitQueued(
     submission.depthFormat!=bound.depthFormat||submission.motionFormat!=bound.motionFormat||
     submission.imageLayout!=bound.imageLayout||submission.producerQueue!=bound.producerQueue)
    return Result::WrongProducerHandles;
- if(!(submission.flags&ldgf_asteria_v2::NoUiResources)&&
+ // Qualified input promises an independent same-frame UI. A missing pair cannot satisfy it.
+ if((submission.flags&ldgf_asteria_v2::NoUiResources)||
     (!c27_join::bindColors(bound,submission.ticket,submission.hudlessImage,
                           submission.uiImage,submission.hudlessFormat)||
      bound.uiFormat!=submission.uiFormat))return Result::WrongProducerHandles;

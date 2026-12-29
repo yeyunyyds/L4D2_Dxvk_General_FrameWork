@@ -4,19 +4,25 @@
 #include <cmath>
 #include "fsr_f7_stream_converter.h"
 #include "pose_candidate.h"
+#include "c48_evidence.h"
 namespace c42 {
 using Lease=ldgf_asteria_copy::Lease;
-struct Colors { VkImage pre{},final{};VkFormat format{};VkImageLayout layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; };
-struct Stats {unsigned paired=0,changed=0;unsigned neighbors=0,farZ=0,still=0,rejected=0,written=0,mismatch=0,valid=0,nearCount=0;float x=0,y=0;};
+struct Colors { VkImage pre{},final{};VkFormat format{};VkImageLayout layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL; const unsigned char* reference=nullptr; };
+struct Stats {c48::Motion error{};unsigned paired=0,changed=0;unsigned neighbors=0,farZ=0,still=0,rejected=0,written=0,mismatch=0,valid=0,nearCount=0;float x=0,y=0;};
 struct Reader {
  ldgf_f7_stream_convert::Ops v{};
  VkDevice device{};VkQueue queue{};uint32_t family=UINT32_MAX;
  VkBuffer buf{};VkDeviceMemory mem{};void* map=nullptr;
- static constexpr unsigned bytes=2560*sizeof(ldgf_host_pose::Joint);
- static constexpr unsigned outBytes=2560*16;
+ c48::Tiles tiles{};
+ static constexpr unsigned bytes=(2560+c48::probes)*sizeof(ldgf_host_pose::Joint);
+ static constexpr unsigned outBytes=(2560+c48::probes)*16;
  VkCommandPool pool{};VkCommandBuffer cmd{};VkFence fence{};
  VkDescriptorPool dp{};VkDescriptorSetLayout dl{};VkDescriptorSet set{};
  VkPipelineLayout pl{};VkPipeline pipeline{};VkShaderModule mod{};
+ // A private post-process may have two subsequent GPU consumers. Only
+ // fresh binary signals and a distinct unsignaled final join fence are valid.
+ struct Downstream { VkSemaphore graphics{},interpolation{};VkFence done{}; };
+ VkFence pendingReads{};
  bool joint=false;bool selected[2560]{};
  VkImageView views[4]{};
  VkBufferImageCopy copies[2560]{};
@@ -106,7 +112,7 @@ struct Reader {
   device={};
  }
  bool submit(Lease* clone,const ldgf_host_pose::Sparse& packet,
-             void(*lock)(void*),void(*unlock)(void*),void* ctx,bool patch=false,bool expand=false,bool merge=false,Colors color={})noexcept{
+             void(*lock)(void*),void(*unlock)(void*),void* ctx,bool patch=false,bool expand=false,bool merge=false,Colors color={},const Downstream* downstream=nullptr)noexcept{
   if(!device||uncertain||owner||!clone||!packet.count||packet.count>512||packet.dropped||
      bool(lock)!=bool(unlock)||clone->stage()!=ldgf_asteria_copy::Stage::Ready||
      !clone->gpuCopyFenceVerified()||!clone->nativeQueueTopologyBound()||
@@ -114,11 +120,29 @@ struct Reader {
      clone->queuePlan().producerFamily!=family)return false;
   VkSemaphore waits[]={clone->nativeGraphicsReady(),clone->nativeInterpolationReady()};
   if(!waits[0]||!waits[1]||waits[0]==waits[1])return false;
+  VkSemaphore next[2]{};
+  if(downstream){
+   if(!patch||!downstream->done||downstream->done==fence||
+      v.GetFenceStatus(device,downstream->done)!=VK_NOT_READY)return false;
+   next[0]=downstream->graphics;next[1]=downstream->interpolation;
+   if(!next[0]||!next[1]||next[0]==next[1])return false;
+   for(auto signal:next)if(signal==waits[0]||signal==waits[1])return false;
+  }
   if(patch&&!upload)return false;
   joint=color.pre!=VK_NULL_HANDLE;
   if(joint!=bool(color.final)||(joint&&(!patch||!color.format||color.pre==color.final||
      color.pre==clone->depthImage()||color.pre==clone->motionImage()||
      color.final==clone->depthImage()||color.final==clone->motionImage())))return false;
+  tiles={};
+  if(joint&&color.reference&&c48::fits(clone->pixelWidth(),clone->pixelHeight())&&
+     (color.format==VK_FORMAT_R8G8B8A8_UNORM||color.format==VK_FORMAT_B8G8R8A8_UNORM)){
+   tiles.known=true;tiles.bgra=color.format==VK_FORMAT_B8G8R8A8_UNORM;
+   std::memcpy(tiles.input,color.reference,sizeof tiles.input);
+   auto* points=static_cast<ldgf_host_pose::Joint*>(map)+2560;
+   for(unsigned i=0;i<c48::probes;++i)
+    points[i]={float(c25::origin(clone->pixelWidth(),i/64,0)+i%8),
+               float(c25::origin(clone->pixelHeight(),i/64,1)+(i/8)%8),0,0,0,0,0,0};
+  }
   std::fill_n(selected,2560,false);
   duplicates=0;seeds=count=packet.count;regions=uniqueSeeds=0;
   std::memcpy(map,packet.points.data(),count*sizeof(packet.points[0]));
@@ -233,6 +257,11 @@ struct Reader {
    v.CmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,4,&flags);
    v.CmdDispatch(cmd,(count+63)/64,1,1);
   }
+  if(tiles.known){
+   const unsigned mode=524288u;
+   v.CmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,4,&mode);
+   v.CmdDispatch(cmd,c48::probes/64,1,1);
+  }
   mb.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;mb.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
   v.CmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_HOST_BIT,
       0,1,&mb,0,nullptr,0,nullptr);
@@ -242,6 +271,8 @@ struct Reader {
   VkPipelineStageFlags stages[]={VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT};
   VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};sub.commandBufferCount=1;sub.pCommandBuffers=&cmd;
   sub.waitSemaphoreCount=2;sub.pWaitSemaphores=waits;sub.pWaitDstStageMask=stages;
+  if(downstream){sub.signalSemaphoreCount=2;sub.pSignalSemaphores=next;}
+  pendingReads=downstream?downstream->done:VK_NULL_HANDLE;
   owner=clone;
   if(lock)lock(ctx);
   const auto status=v.QueueSubmit(queue,1,&sub,fence);
@@ -255,13 +286,24 @@ struct Reader {
   const auto s=v.GetFenceStatus(device,fence);
   if(s==VK_NOT_READY)return false;
   if(s!=VK_SUCCESS){uncertain=true;return false;}
+  if(pendingReads){
+   const auto last=v.GetFenceStatus(device,pendingReads);
+   if(last==VK_NOT_READY)return false;
+   if(last!=VK_SUCCESS){uncertain=true;return false;}
+   pendingReads={};
+  }
   auto data=reinterpret_cast<const float*>(static_cast<const unsigned char*>(map)+bytes);
   out={};
+  if(tiles.known)for(unsigned i=0;i<c48::probes;i++)tiles.compare(i,data+(2560+i)*4);
   for(unsigned i=0;i<count;i++,data+=4){
    if(joint&&selected[i]&&data[3]>=0&&data[2]>=0&&std::isfinite(data[2])){
     ++out.paired;if(data[2]>0.001f)++out.changed;
    }
    if(data[3]<0)++out.mismatch;
+   if(data[3]==4.f&&i<seeds&&selected[i]){
+    const auto& pt=static_cast<const ldgf_host_pose::Joint*>(map)[i];
+    out.error.observe(data[0],data[1],pt.fullX,pt.fullY);
+   }
    if(data[3]==4.f){++out.written;if(i>=seeds)++out.neighbors;}
    if(i>=seeds)continue;
    if(data[3]==5.f)++out.farZ;

@@ -29,10 +29,10 @@ namespace {
 struct Depth {
  VkImage image{};VkDeviceMemory memory{};
 };
-Depth makeDepth(Driver& d){
+Depth makeDepth(Driver& d,VkFormat format=fixtureFormat){
  Depth result{};
  VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
- ci.imageType=VK_IMAGE_TYPE_2D;ci.format=fixtureFormat;
+ ci.imageType=VK_IMAGE_TYPE_2D;ci.format=format;
  ci.extent={W,H,1};ci.mipLevels=ci.arrayLayers=1;
  ci.samples=VK_SAMPLE_COUNT_1_BIT;
  ci.tiling=VK_IMAGE_TILING_OPTIMAL;
@@ -59,6 +59,9 @@ void barrier(VkCommandBuffer cmd,VkImage image,VkImageLayout from,
  b.subresourceRange={aspect,0,1,0,1};
  vkCmdPipelineBarrier(cmd,earlier,later,0,0,nullptr,0,nullptr,1,&b);
 }
+#ifdef LDGF_C42_TEST
+#include "../tests/c48_vulkan.h"
+#endif
 std::vector<uint32_t> spv(const char* path){
  std::ifstream file(path,std::ios::binary|std::ios::ate);
  if(!file)throw std::runtime_error("stream smoke shader not found");
@@ -419,6 +422,21 @@ int main(int argc,char** argv){
                      input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::WrongExactConsumer)
       throw std::runtime_error("actual Layer exact consumer query refusal ignored");
      mockLayer.failExactQuery=false;
+     auto noUi=input;noUi.flags|=ldgf_asteria_v2::NoUiResources;
+     noUi.uiImage=noUi.hudlessImage=0;noUi.uiFormat=noUi.hudlessFormat=0;
+     const auto blocked=submitQueued(stream,slots[i],sample,ready,exact,&mockExactConsumer,mockProvider,
+                     noUi,earlyReceipt,&mockArm);
+     if(blocked!=ldgf_c03_native_ready::Result::WrongSourceIdentity&&blocked!=ldgf_c03_native_ready::Result::WrongProducerHandles)
+      throw std::runtime_error("no UI bypass");
+     for(auto bit:{&ldgf_asteria_v2::SourceProof::trueWorldPhase,&ldgf_asteria_v2::SourceProof::gameCorrectToneMap,
+       &ldgf_asteria_v2::SourceProof::verifiedPreHudBoundary,&ldgf_asteria_v2::SourceProof::uiOverlayFromSameFrame,
+       &ldgf_asteria_v2::SourceProof::dynamicMotionCertified,&ldgf_asteria_v2::SourceProof::sceneDepthMatchesFrame,
+       &ldgf_asteria_v2::SourceProof::nativeCameraCalibrated,&ldgf_asteria_v2::SourceProof::realLeaseLifetime}){
+      auto absent=ready;absent.proof.*bit=false;
+      if(submitQueued(stream,slots[i],sample,absent,exact,&mockExactConsumer,mockProvider,
+                     input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::RefusedPreflight)
+       throw std::runtime_error("missing source proof accepted");
+     }
      auto wrongSem=ready;wrongSem.graphicsReadySemaphore++;
      if(submitQueued(stream,slots[i],sample,wrongSem,exact,&mockExactConsumer,mockProvider,
                      input,earlyReceipt,&mockArm)!=ldgf_c03_native_ready::Result::WrongProducerHandles)
@@ -671,19 +689,33 @@ int main(int argc,char** argv){
      packet.points[3].x=packet.points[4].x=float(W/2)+8;
      packet.points[4].dx+=1;
      packet.points[5]=packet.points[0];packet.count=6;
-     c42::Colors probe{expectedOutput.currentDepth,expectedOutput.previousDepth,VK_FORMAT_R32_SFLOAT,VK_IMAGE_LAYOUT_GENERAL};
+     Tiles48 fixture(d,frame==2);
+     auto probe=fixture.colors();
+     packet.points[0].fullX=expectedX+3.f;packet.points[0].fullY=expectedY-2.f;
+     packet.points[5]=packet.points[0];
      auto alias=probe;alias.final=alias.pre;
      if(reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true,alias))throw std::runtime_error("aliased inputs");
      packet.dropped=1;
      if(reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true,probe))throw std::runtime_error("truncated pose");
      packet.dropped=0;
-     if(!reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true,probe)||
+     auto invalid=fixture.outputs;
+     invalid.graphics=clone->nativeGraphicsReady();
+     if(reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true,probe,&invalid))
+       throw std::runtime_error("consumed signal reused");
+     fixture.reserve(*clone,mockLayer.current);
+     if(!reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true,probe,&fixture.outputs)||
         reader.submit(clone,packet,nullptr,nullptr,nullptr,true,true,true,probe))throw std::runtime_error("private reader admission");
-     vkcheck(vkWaitForFences(d.device,1,&reader.fence,VK_TRUE,5000000000ull),"fixture reader");
+     fixture.consume(*clone,reader,mockLayer.current,expected,expectedX+3.f,expectedY-2.f);
      c42::Stats stats{};
      if(!reader.poll(stats)||reader.poll(stats)||stats.paired!=10||stats.valid!=5||stats.nearCount!=2||reader.duplicates!=1||reader.regions!=10||stats.written!=5||stats.neighbors!=4||stats.farZ!=1||stats.mismatch||
         std::fabs(stats.x-(expectedX+3.f))>.001f||std::fabs(stats.y-(expectedY-2.f))>.001f)
       throw std::runtime_error("private motion mismatch");
+     if(reader.tiles.sampled!=576||reader.tiles.invalid||reader.tiles.different||
+        reader.tiles.changed!=(frame==2?64u:0u)||reader.tiles.expected!=reader.tiles.changed||
+        reader.tiles.alpha!=64u||stats.error.compared!=1||stats.error.peak>.001||stats.error.bad)
+      throw std::runtime_error("tile/motion oracle");
+     std::cout<<"C48_GPU_PASS rgba_or_bgra="<<unsigned(probe.format)<<" pixels=576 changed="<<reader.tiles.changed
+              <<" post_write_signals=2 consumed=2 final_reads=2 synthetic=1 sdk=0\n";
      reader.close();clone=nullptr;
      std::cout<<"C47_FOUR_PASS paired=10 synthetic=1 C46_PROJECT_PASS duplicate_merged=1 corrected=5 neighbors=4 conflict_skipped=1 C42_READER_PASS frame="<<frame<<" near=1 invalid=1 retired=1 layer_submit=0\n";
 #endif

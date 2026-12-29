@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "c46_capture.h"
+#include "c48_evidence.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -14,6 +15,14 @@ inline std::int64_t now() noexcept {
 }
 struct Pace {
  static constexpr unsigned N=384;
+ c48::Tail tail{};
+ unsigned exercise=0;
+ bool measuring() const noexcept{return c48::enabled&&colorWindow>=1&&colorWindow<=4&&exercise==0;}
+ bool capture(unsigned copies,std::uint64_t serial) const noexcept {
+  if(!c48::enabled)return c46::capture(colorWindow,copies,serial);
+  if(measuring()||colorWindow>4)return c46::full(colorWindow);
+  return serial<192||(copies<32&&c46::burst(serial));
+ }
  unsigned colorWindow=0,colors=0,omitted=0;
  unsigned phase=0,warm=0,n=0,skip=0,created=0,completed=0,inputs=0;
  unsigned lost=0,spikes=0,run=0,longest=0,adjacent=0,previous=0;
@@ -43,7 +52,22 @@ struct Pace {
   const bool valid=ok&&begin>0&&last>0&&delta>0&&elapsed>=0&&delta<=4294967295LL&&elapsed<=4294967295LL;
   const auto start=begin,prevEnd=last;
   last=ok?end:0;begin=0;
-  if(phase==0){if(warm>=160)next();return;}
+  if(phase==0){if(warm>=160){next();if(c48::enabled)exercise=512;}return;}
+  if(c48::enabled){
+   if(!valid)++tail.invalid;
+   else {
+    tail.samples[tail.n++]=unsigned(delta);
+    if(tail.n==tail.N){
+     auto r=tail.summarize();
+     ++tail.block;
+     if(log)std::fprintf(log,"LDGF_C48_TAIL generation=%u block=%u host_intervals=%u invalid=%u low1_fps=%.2f low01_fps=%.2f p95_us=%u p99_us=%u p999_us=%u peak_us=%u generated_present=0\n",
+      generation,tail.block,tail.N,tail.invalid,r.low1,r.low01,r.p95,r.p99,r.p999,r.maxUs);
+     tail.n=tail.invalid=0;
+    }
+   }
+   // Drain bounded HUD sampling before starting the 32-frame settle period.
+   if(exercise){if(valid)--exercise;return;}
+  }
   if(!valid){++lost;run=previous=0;return;}
   if(skip){if(!--skip)colors=omitted=created=completed=inputs=0;return;}
   const auto us=unsigned(delta);
@@ -59,6 +83,8 @@ struct Pace {
   previous=us;
   if(us>=10000){++spikes;++run;if(run>longest)longest=run;}else run=0;
   if(++n<N)return;
+  if(measuring()&&log)std::fprintf(log,"LDGF_C48_ABBA generation=%u window=%u samples=%u capture=%u bypass=%u lost=%u clean_counts=%u\n",
+   generation,colorWindow,N,colors,omitted,lost,unsigned(!lost&&(c46::full(colorWindow)?(colors==N&&!omitted):(!colors&&omitted==N))));
   if(c46::enabled&&log)std::fprintf(log,"LDGF_C46_COLOR window=%u full=%u captured=%u bypassed=%u samples=%u\n",colorWindow,unsigned(c46::full(colorWindow)),colors,omitted,N);
   if(bounded44&&log)std::fprintf(log,"LDGF_C44_PEAK total_us=%u outside_us=%u before_to_after_us=%u after_work_us=%u prior_us=%u next_us=%u\n",peak,outer,beforeToAfter,afterWork,prior,following);
   std::sort(dt,dt+N);std::sort(span,span+N);

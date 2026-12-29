@@ -397,11 +397,13 @@ void c47Service(State& s,IDirect3DDevice9* d,const List& colors,unsigned count,b
  }
  if(action==c47::Window::Join&&slot){
   const auto& src=slot->source;
+  c27_replay::Tiles tiles{};
+  const bool ref=c48::enabled&&slot->snapshot->readReplayTiles(tiles);
   if(src.valid()&&src.device==live.device&&src.queue==live.queue&&src.family==live.family&&
      src.width==p.clone->pixelWidth()&&src.height==p.clone->pixelHeight()&&
      src.generation==p.depth.generation&&src.epoch==p.depth.sourceEpoch&&src.serial==p.depth.serial&&
      src.presentUid==p.uid&&src.stageUid==p.depth.stageUid&&
-     field->start(live,p.clone,p.out,p.uid,logFile,{src.before,src.final,src.format})){
+     field->start(live,p.clone,p.out,p.uid,logFile,{src.before,src.final,src.format,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,ref?tiles.data:nullptr})){
     slot->reading47=true;
     std::fprintf(logFile,"LDGF_C47_JOIN serial=%llu uid=%u acquire=%llu age=%u queued=%u quarantine=%u layer_lease=0 submit=0\n",
      static_cast<unsigned long long>(src.serial),p.uid,static_cast<unsigned long long>(p.depth.observedTicket.acquireId),
@@ -3023,6 +3025,11 @@ void WINAPI onEvent(const ldb_host::Event* e){
           // defaults FALSE because no source provenance was certified.
           const auto gate=
              ldgf_c03_layer_ready_window::assessBeforeSubmit(w);
+          if(c48::enabled&&current.serial<=192)std::fprintf(logFile,
+           "LDGF_C48_WINDOW generation=%u epoch=%u serial=%llu uid=%u acquire=%llu open=%u exact=%u bound=%u event_scope=%u event=%u camera=%u gate=%u submit=0\n",
+           current.generation,current.sourceEpoch,static_cast<unsigned long long>(current.serial),e->uid,
+           static_cast<unsigned long long>(ticket.acquireId),unsigned(w.currentBeforePresentActive&&!w.originalPresentReturned),
+           unsigned(same),unsigned(bound),unsigned(eventWindow),unsigned(copyEvent),unsigned(cameraResult),unsigned(gate));
           if(c45Field&&sampleEarly)std::fprintf(logFile,
            "LDGF_C45_ADMISSION serial=%llu gate=%u same_acquire=%u sync=%u queues=%u world=%u tonemap=%u prehud=%u ui=%u motion=%u depth=%u camera=%u lease=%u submit=0\n",
            static_cast<unsigned long long>(current.serial),unsigned(gate),unsigned(proof.nativeAcquireAuthenticated),
@@ -3143,6 +3150,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
   if(s->trialSnapshotPoisoned)retireTrialSnapshot(*s,true);
 #endif
   const bool ordered=s->before&&s->lastBefore==e->uid;
+  ldgf_host_pose::Summary cachedSummary48{};
+  ldgf_host_pose::Tracks cachedTracks48{};
+  bool cached48=false;
 #if defined(LDGF_HOST_FSR_PHASE_SURFACE)
   #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
 #ifdef LDGF_C42_READER
@@ -3172,8 +3182,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
     f.width=s->trackCamera.width;f.height=s->trackCamera.height;
     f.data.count=f.data.dropped=0;
     ldgf_host_pose::Tracks t{};t.sparse=&f.data;
-    ldgf_host_pose::pairs(s->currentPose,s->previousPose,s->frames+1,
+    cachedSummary48=ldgf_host_pose::pairs(s->currentPose,s->previousPose,s->frames+1,
        &s->trackCamera,&s->oldTrackCamera,&t);
+    cachedTracks48=t;cached48=c48::enabled;
    }
   }
 #endif
@@ -3604,6 +3615,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
     for(std::uint32_t n=0;n<readyCount;++n){
      const auto& source=readyColors[n];
      if(f7DisplayResidualPilot&&!s->f7DisplayGpuDisabled&&s->c23Copies<32){
+      if(c48::enabled&&(s->pace43.measuring()||s->pace43.colorWindow>4))continue;
       if(c41Frames&&(!(c46::enabled?c46::burst(source.serial):c45Field?(source.serial>=256&&source.serial%256<8):c41::sample(source.serial))||!source.nativeTicketExactlyRequeried))continue;
       // Reserve capacity for the exact diagnostic frame while its EVENT is pending.
       const auto* page=ldgf_c16::page;
@@ -4096,9 +4108,10 @@ void WINAPI onEvent(const ldb_host::Event* e){
    if(s->currentPose.count&&s->currentPose.view==s->view&&s->poseSince&&
       s->observedViews.verifiedPoseAssociated(s->view)){
     ldgf_host_pose::Tracks tracks{};
-    ldgf_host_pose::Sparse sparse{};
+    ldgf_host_pose::Sparse sparse;
     if(c40Field)tracks.sparse=&sparse;
-    pairs=ldgf_host_pose::pairs(s->currentPose,s->previousPose,s->frames,
+    if(cached48){tracks=cachedTracks48;pairs=cachedSummary48;}
+    else pairs=ldgf_host_pose::pairs(s->currentPose,s->previousPose,s->frames,
        s->cameraSince==1?&s->trackCamera:nullptr,&s->oldTrackCamera,&tracks);
     if(pairs.pairs&&(++s->poseChecks<=12||s->poseChecks%128==0))
      std::fprintf(logFile,"LDGF_C38_POSE view=%u pairs=%u cameras=%u now_view=%u previous_view=%u projected=%u moving=%u peak_px=%.4f mesh=0 depth_verified=0\n",
@@ -4106,14 +4119,14 @@ void WINAPI onEvent(const ldb_host::Event* e){
        tracks.projected,tracks.moving,double(tracks.peakPixels));
     if(c40Field&&pairs.pairs&&(s->poseChecks<=12||s->poseChecks%128==0))
      std::fprintf(logFile,"LDGF_C40_SPARSE view=%u frame=%u count=%u dropped=%u width=%u height=%u cpu_packet=1 depth_verified=0 submit=0\n",
-       s->view,s->frames,sparse.count,sparse.dropped,s->trackCamera.width,s->trackCamera.height);
+       s->view,s->frames,tracks.sparse->count,tracks.sparse->dropped,s->trackCamera.width,s->trackCamera.height);
     if(tracks.projected&&(s->poseChecks<=12||s->poseChecks%128==0))
      std::fprintf(logFile,"LDGF_C39_MODEL view=%u frame=%u points=%u dx_px=%.4f dy_px=%.4f peak_model_px=%.4f depth_verified=0 raster=0 submit=0\n",
        s->view,s->frames,tracks.residuals,double(tracks.modelDx),double(tracks.modelDy),double(tracks.peakModel));
     if(tracks.projected&&(s->poseChecks<=12||s->frames%128==0))
      std::fprintf(logFile,"LDGF_C31_BONES view=%u frame=%u projected=%u moving=%u peak_px=%.4f mesh_coverage=0 depth_verified=0\n",
        s->view,s->frames,tracks.projected,tracks.moving,double(tracks.peakPixels));
-    if(pairs.pairs)std::fprintf(logFile,"LDGF_POSE_PAIRS view=%u frame=%u pairs=%u bones=%u moving_pairs=%u raw_handle_witness=1 certified=0\n",s->view,s->frames,pairs.pairs,pairs.bones,pairs.moving);
+    if(pairs.pairs&&(!c48::enabled||s->poseChecks<=12||s->poseChecks%128==0))std::fprintf(logFile,"LDGF_POSE_PAIRS view=%u frame=%u pairs=%u bones=%u moving_pairs=%u raw_handle_witness=1 certified=0\n",s->view,s->frames,pairs.pairs,pairs.bones,pairs.moving);
     if(pairs.pairs){
      // Geometry ownership, actual Source draw phase, depth pixels and Vulkan
      // queue/lifetime are all unverified. Never advertise the diagnostic
@@ -4140,7 +4153,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
   }else{clearHistory(*s);}
   if(s->gpuAttempts>=MaxAttempts)retireGpu(*s);
   else if(s->gpuBurstAttempts>=BurstFrames||(s->gpuBase&&s->view>=s->gpuBase&&s->view-s->gpuBase>=BurstFrames-1))s->gpuHistory={};
-  if(s->cameraSince||s->poseSince||s->frames<=3||(s->frames%120)==0||e->result!=S_OK)
+  if((!c48::enabled&&(s->cameraSince||s->poseSince))||s->frames<=3||(s->frames%120)==0||e->result!=S_OK)
    report("present",*s,e->uid,e->result);
   s->studioDraw.reset();
   s->oldTrackCamera=e->result==S_OK&&ordered&&s->cameraSince==1?s->trackCamera:ldgf_bridge::Camera{};
@@ -4354,6 +4367,8 @@ bool openLog(){
  c45Field=c42::expand45=c43::bounded44&&requestedF7StreamConvertPilot(L"C45Field");
  c46::enabled=c45Field&&requestedF7StreamConvertPilot(L"C46Capture");
  c47::enabled=c46::enabled&&requestedF7StreamConvertPilot(L"C47Join");
+ c48::enabled=c47::enabled&&requestedF7StreamConvertPilot(L"C48Evidence");
+ std::fprintf(logFile,"LDGF_C48_CONFIG enabled=%u pixels=576 submit=0\n",unsigned(c48::enabled));
  std::fprintf(logFile,"LDGF_C47_CONFIG enabled=%u private_inputs=4 submit=0\n",unsigned(c47::enabled));
  std::fprintf(logFile,"LDGF_C46_CONFIG enabled=%u burst=3 color_abba=1 submit=0\n",unsigned(c46::enabled));
  std::fprintf(logFile,"LDGF_C45_CONFIG enabled=%u taps=5 hud_burst=8 submit=0\n",unsigned(c45Field));
@@ -4555,6 +4570,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
     ++s->rejected;s->studioDraw.reset();return;
   }
   s->studioDraw.observe(d,m->uid);
+  if(c48::enabled&&s->frames>12&&s->frames%256)return;
   std::fprintf(logFile,
     "LDGF_STUDIO_DRAW device=%u generation=%u uid=%u view=%u kind=%u raw=%08x checksum=%08x bones=%u caller_rva=%08x client_class=%u stage=studio_candidate native_main_pass_verified=0 revision_verified=0 model_hex=",
     s->id,s->generation,m->uid,d.view,d.kind,d.refEHandle,d.checksum,
@@ -4578,7 +4594,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
     s->generation,m->uid,candidate,&acceptedStageUid);
   bool copied=false;
   unsigned reason=matched?10u:11u;
-  if(c46::enabled&&matched&&!c46::capture(s->pace43.colorWindow,s->c23Copies,candidate.serial)){
+  if(c46::enabled&&matched&&!s->pace43.capture(s->c23Copies,candidate.serial)){
    ++s->pace43.omitted;return;
   }
   if(matched){
