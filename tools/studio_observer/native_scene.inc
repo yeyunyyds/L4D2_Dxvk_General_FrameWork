@@ -159,6 +159,9 @@ bool bridgeCamera(NativeScene& n){
  ldgf_bridge::Camera c{};c.view=n.view;c.kind=n.kind;c.width=n.width;c.height=n.height;c.call=n.call;c.flags=n.flags;
  std::memcpy(c.clip,n.clip,64);std::memcpy(c.worldView,n.viewMatrix,64);
  if(!lease.send(ldgf_bridge::CameraType,&c,sizeof(c)))return false;
+#ifdef LDGF_C32_STREAM_ONLY
+ c48_stamp::remember(c);
+#endif
  // Diagnostic view ordinal only. This is not the native Present frame and
  // cannot attest the scene-depth or HUD boundary.
  static std::atomic<uint64_t> nextObservation{0};

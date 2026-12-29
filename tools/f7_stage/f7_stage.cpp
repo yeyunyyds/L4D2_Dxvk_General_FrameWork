@@ -18,6 +18,7 @@
 #include <iterator>
 #include "../../integration/host_extension/host_extension_client_api.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
+#include "../../integration/host_extension/c48_stamp.h"
 #include "../../integration/host_extension/f7_stage_witness.h"
 #include "../../integration/host_extension/f7_camera_witness.h"
 #include "f7_camera_claim.h"
@@ -47,7 +48,8 @@ ldgf_f7_draw::Trace g_trace;
 
 thread_local c22::Budget g_budget;
 std::atomic<unsigned long long> g_fastBatches{0};
-thread_local unsigned g_fastLocal=0;
+thread_local unsigned g_fastLocal=0,g_otherLocal48=0;
+std::atomic<unsigned long long> g_otherBatches48{0};
 std::atomic<unsigned long long> g_probes{0};
 bool permitTarget(){if(!g_budget.take())return false;++g_probes;return true;}
 std::atomic<bool> g_drawCensusEnabled{false};
@@ -311,6 +313,7 @@ extern "C" void __cdecl LDGFObserveAfterScene() noexcept {
   c18Result(active==S_OK?"type8_submit":"activate",active==S_OK?result:active,true,epoch,serial,result==S_OK);
   stream->Release();
   if(result==S_OK){
+   if(g_drawCensusEnabled.load(std::memory_order_relaxed))c48_stamp::remember(msg);
    // Only a successfully transported Type8 stage may authorize Type10.
    g_lastStagedEpoch.store(epoch,std::memory_order_release);
    g_lastStagedSerial.store(serial,std::memory_order_release);
@@ -397,6 +400,16 @@ void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
     !g_alphaAuditWanted.load(std::memory_order_acquire)){
   if(++g_fastLocal==256){g_fastLocal=0;g_fastBatches.fetch_add(1,std::memory_order_relaxed);}
   return;
+ }
+ // Non-owner draws can never pass the original admission predicate.
+ // Batch their counters per thread without taking a shared atomic per call.
+ if(census&&g_preHudInstalled.load(std::memory_order_acquire)&&!g_preHudReentrant&&d&&
+    d==g_device.load(std::memory_order_acquire)){
+  const auto owner=g_ownerThread.load(std::memory_order_relaxed);
+  if(owner&&GetCurrentThreadId()!=owner){
+   if(++g_otherLocal48==256){g_otherLocal48=0;g_otherBatches48.fetch_add(1,std::memory_order_relaxed);}
+   return;
+  }
  }
  if(census&&kind>=1&&kind<=4)g_trace.calls[kind-1].fetch_add(1,std::memory_order_relaxed);
  const auto note=[&](DrawVerdict v){return g_trace.census.record(v,census);};
@@ -659,6 +672,8 @@ DWORD WINAPI worker(void*) {
       static_cast<unsigned long long>(g_preHudFailed.load()),
       static_cast<unsigned long long>(g_lastPreHudSerial.load()));
    if(g_drawCensusEnabled.load()){g_trace.report(g_log);
+    std::fprintf(g_log,"LDGF_C48_F7 run=%016llx packet=%016llx nonowner_lower_bound=%llu census_excludes_batched=1\n",
+      c48_stamp::process(),static_cast<unsigned long long>(c48_stamp::first.load()),g_otherBatches48.load()*256ull);
     std::fprintf(g_log,"LDGF_C45_FAST bypass_lower_bound=%llu draw_census_excludes_bypass=1\n",g_fastBatches.load()*256ull);
     std::fprintf(g_log,"LDGF_C22_PROBES target_checks=%llu per_serial_limit=4 host_identity_required=1 hud_verified=0\n",g_probes.load());}
    std::fflush(g_log);

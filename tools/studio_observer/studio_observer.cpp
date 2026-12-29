@@ -8,6 +8,7 @@
 #include "../../integration/native_dxvk/native_api.h"
 #include "../../integration/host_extension/host_extension_client_api.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
+#include "../../integration/host_extension/c48_stamp.h"
 #include "../../integration/host_extension/frame_envelope.h"
 #include "../../integration/host_extension/studio_draw_wire.h"
 #include <bcrypt.h>
@@ -542,6 +543,8 @@ bool checkEntry(const Entry& e,DWORD base=0){
 }
 void report(FILE* f,unsigned second){
 #ifdef LDGF_C32_STREAM_ONLY
+ std::fprintf(f,"LDGF_C48_STUDIO run=%016llx packet=%016llx\n",c48_stamp::process(),
+  static_cast<unsigned long long>(c48_stamp::first.load()));
  std::fprintf(f,"LDGF_C32_STUDIO stream_only=1 max_views=48 camera_limit=1\n");
 #endif
  std::fprintf(f,"BRIDGE t=%u mode=%lu sent=%lu failed=%lu\n",second,bridgeMode.load(),bridgeSent.load(),bridgeFailed.load());

@@ -7,6 +7,7 @@
 #include "c23_startup.h"
 #include "c27_layer_bootstrap.h"
 #include "../../integration/host_extension/diagnostic_wire.h"
+#include "../../integration/host_extension/c48_stamp.h"
 #include "../../integration/host_extension/frame_envelope.h"
 #include "../../integration/host_extension/view_correlator.h"
 #include "../../integration/host_extension/studio_draw_wire.h"
@@ -405,6 +406,10 @@ void c47Service(State& s,IDirect3DDevice9* d,const List& colors,unsigned count,b
      src.presentUid==p.uid&&src.stageUid==p.depth.stageUid&&
      field->start(live,p.clone,p.out,p.uid,logFile,{src.before,src.final,src.format,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,ref?tiles.data:nullptr})){
     slot->reading47=true;
+    if(c48::enabled)std::fprintf(logFile,
+     "LDGF_C48_PRIVATE generation=%u epoch=%u serial=%llu uid=%u acquire=%llu after_present=1 accepted=%u submit=0\n",
+     src.generation,src.epoch,static_cast<unsigned long long>(src.serial),p.uid,
+     static_cast<unsigned long long>(p.depth.observedTicket.acquireId),unsigned(!field->reader.uncertain));
     std::fprintf(logFile,"LDGF_C47_JOIN serial=%llu uid=%u acquire=%llu age=%u queued=%u quarantine=%u layer_lease=0 submit=0\n",
      static_cast<unsigned long long>(src.serial),p.uid,static_cast<unsigned long long>(p.depth.observedTicket.acquireId),
      p.window.age,unsigned(!field->reader.uncertain),unsigned(field->reader.uncertain));
@@ -4680,6 +4685,8 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   if(!ldgf_bridge::f7Stage(m->data,m->bytes,f)){
    ++s->rejected;return;
   }
+  if(c48::enabled&&f.serial<=8)std::fprintf(logFile,"LDGF_C48_RX kind=f7 packet=%016llx\n",
+   static_cast<unsigned long long>(c48_stamp::tag(&f,sizeof f)));
   static std::atomic<unsigned> c18Receives{0};
   if(ldgf_c18::launch[0]&&c18Receives.load()<8&&c18Receives.fetch_add(1)<8){
    std::fprintf(logFile,"LDGF_C18_RX launch=%s epoch=%u serial=%llu uid=%u stage_enabled=%u device_match=%u continuous=%u\n",
@@ -4779,6 +4786,8 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
  if(m->type==ldgf_bridge::CameraType){
   ldgf_bridge::Camera c{};
   if(!ldgf_bridge::camera(m->data,m->bytes,c)||c.view<s->view){++s->rejected;return;}
+  if(c48::enabled&&s->cameras<8)std::fprintf(logFile,"LDGF_C48_RX kind=studio packet=%016llx\n",
+   static_cast<unsigned long long>(c48_stamp::tag(&c,sizeof c)));
   if(s->view!=c.view)s->currentPose.clear();
   s->trackCamera=c;
   s->view=c.view;++s->cameras;++s->cameraSince;
@@ -4814,9 +4823,9 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
   // Camera and EHANDLE message parsing are unchanged in baseline mode.
   if(syncDepthPilot)inspectDepth(*s,m->device);
   // Without the separate synchronous depth pilot these fields are not probed.
-  std::fprintf(logFile,"LDGF_DEPTH_MARKER view=%u uid=%u kind=%u call=%u flags=%08x probed=%u available=%u extent=%u,%u format=%u\n",c.view,m->uid,c.kind,c.call,c.flags,unsigned(syncDepthPilot),s->depthOk,s->depthWidth,s->depthHeight,s->depthFormat);
+  if(!c48::enabled||s->frames<12||s->frames%128==0)std::fprintf(logFile,"LDGF_DEPTH_MARKER view=%u uid=%u kind=%u call=%u flags=%08x probed=%u available=%u extent=%u,%u format=%u\n",c.view,m->uid,c.kind,c.call,c.flags,unsigned(syncDepthPilot),s->depthOk,s->depthWidth,s->depthHeight,s->depthFormat);
   gpuProbe(*s,c,m->device,m->uid);
-  report("camera",*s,m->uid);
+  if(!c48::enabled||s->frames<12||s->frames%128==0)report("camera",*s,m->uid);
  }
 #if defined(LDGF_HOST_FSR_GPU_SNAPSHOT)
  else if(m->type==ldgf_bridge::NearPhaseType){
@@ -4858,7 +4867,7 @@ extern "C" __declspec(dllexport) void WINAPI LDBHostExtensionOnMessageV1(const l
    // Neither a transport view nor a Studio draw candidate independently
    // certifies the native main world pass, model bytes or depth occlusion.
    const bool stored=ldgf_host_pose::addAssociated(s->currentPose,p,associated&&studioMatched);
-   std::fprintf(logFile,"LDGF_POSE_EHANDLE device=%u generation=%u uid=%u view=%u kind=%u raw=%08x entry=%u serial=%u checksum=%08x bones=%u stored=%u camera_envelope_associated=%u studio_draw_associated=%u native_present_verified=0 depth_visibility_verified=0\n",
+   if(!c48::enabled||s->frames<12||s->frames%128==0)std::fprintf(logFile,"LDGF_POSE_EHANDLE device=%u generation=%u uid=%u view=%u kind=%u raw=%08x entry=%u serial=%u checksum=%08x bones=%u stored=%u camera_envelope_associated=%u studio_draw_associated=%u native_present_verified=0 depth_visibility_verified=0\n",
      s->id,s->generation,m->uid,p.h.view,p.h.kind,p.h.identity,
      p.h.identity&0xfffu,p.h.identity>>12,p.h.checksum,p.h.bones,
      unsigned(stored),unsigned(associated),unsigned(studioMatched));

@@ -43,6 +43,21 @@ jobs:
           name: c31-f7
           path: build/f7/Release/LDGFF7Stage.dll
           if-no-files-found: error
+  c48-studio:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          cmake -S tools/studio_observer -B build/studio -A Win32 -DLDGF_C32_STREAM_ONLY=ON
+          if($LASTEXITCODE){throw 'Stream-only observer configure'}
+          cmake --build build/studio --config Release --parallel --target LDGFStudioObserver
+          if($LASTEXITCODE){throw 'Stream-only observer build'}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c48-observer
+          path: build/studio/Release/LDGFStudioObserver.dll
+          if-no-files-found: error
   c33-replay:
     runs-on: ubuntu-24.04
     steps:
@@ -441,8 +456,20 @@ jobs:
       - run: |
           g++ -std=c++17 -Wall -Wextra -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/c48_evidence.cpp -o /tmp/c48
           /tmp/c48
+  c48-surface:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          g++ -std=c++17 -Wall -Wextra -O2 -fsanitize=address,undefined -fno-sanitize-recover=all tests/c48_surface.cpp -o /tmp/surface
+          /tmp/surface
+  c48-review:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/c48_review.py
   c48-field-bin:
-    needs: [c48-check, c33-replay, c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
+    needs: [c48-surface, c48-review, c48-studio, c48-check, c33-replay, c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -457,13 +484,17 @@ jobs:
           path: build/join
       - uses: actions/download-artifact@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: 52043603199
-          name: c32-observer
+          name: c48-observer
           path: build/join
-      - run: python3 tests/c27_staging/c36_pack.py
+      - run: |
+          python3 tests/c27_staging/c36_pack.py
+          mkdir build/c48-only
+          unzip -qq LDGF-C48-field-bin.zip -d build/c48-only
+          test "$(find build/c48-only/bin -type f | wc -l)" = 7
+          test -s build/c48-only/bin/.l4d2bridge/HostPlugins/hostplugin.ini
       - uses: actions/upload-artifact@v4
         with:
           name: LDGF-C48-field-bin
-          path: LDGF-C48-field-bin.zip
+          path: build/c48-only/*
+          include-hidden-files: true
           if-no-files-found: error

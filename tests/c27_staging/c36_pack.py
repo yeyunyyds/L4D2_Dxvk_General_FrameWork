@@ -18,10 +18,10 @@ if not all(k in cfg.splitlines() for k in ['F7ShadowDraw=0','F7ShadowAlphaJoin=0
 manifest=(root/'c27.json').read_bytes()
 if json.loads(manifest)['layer']['library_path']!=r'.\AsteriaFrameGenerationLayer64.dll':raise ValueError('manifest path')
 files={
- x86+'LDGFStudioObserver.dll':dll('LDGFStudioObserver.dll',0x14c,[b'GetL4NPluginInstance',b'LDGF_C32_STUDIO']),
- x86+'LDGFF7Stage.dll':dll('LDGFF7Stage.dll',0x14c,[b'GetL4NPluginInstance',b'LDGF_C19_CONFIG',b'LDGF_C45_FAST']),
+ x86+'LDGFStudioObserver.dll':dll('LDGFStudioObserver.dll',0x14c,[b'GetL4NPluginInstance',b'LDGF_C32_STUDIO',b'LDGF_C48_STUDIO']),
+ x86+'LDGFF7Stage.dll':dll('LDGFF7Stage.dll',0x14c,[b'GetL4NPluginInstance',b'LDGF_C19_CONFIG',b'LDGF_C45_FAST',b'LDGF_C48_F7']),
  x86+'LDGF-C18-STEAM-PIXEL.enable':b'C18_STEAM_PIXEL_TEST\n',
- host+'LDBHostExtension.dll':dll('LDBHostExtension.dll',0x8664,[b'LDBHostExtensionGetApiV1',b'LDBHostExtensionOnMessageV1',b'LDGF_C27_BOOT',b'LDGF_C29_PAIR',b'LDGF_C31_BONES',b'LDGF_C31_OVERLAY',b'LDGF_C33_REPLAY',b'rgba8_preview=1',b'LDGF_C34_PRIVATE',b'LDGFC36LayerEvent',b'LDGF_C36_TICKET',b'LDGF_C37_RESET',b'LDGF_C37_BIND',b'LDGF_C38_SHADOW',b'LDGF_C38_WINDOW',b'LDGF_C38_POSE',b'LDGF_C39_MODEL',b'LDGF_C39_SHADOW',b'LDGF_C40_DRAW',b'LDGF_C40_SPARSE',b'LDGF_C41_CONFIG',b'LDGF_C41_HOLDOUT',b'LDGF_C42_GPU',b'LDGF_C42_READ',b'LDGF_C43_PACE',b'LDGF_C44_MOTION',b'LDGF_C45_ADMISSION',b'LDGF_C45_FIELD',b'LDGF_C46_PAIR',b'LDGF_C47_JOIN',b'LDGF_C47_READ',b'LDGF_C48_CONFIG',b'LDGF_C48_PIXELS',b'LDGF_C48_REPROJECT',b'LDGF_C48_WINDOW',b'LDGF_C48_ABBA',b'LDGF_C48_TAIL',b'LDGF_C46_COLOR',b'LDGF_C44_PEAK']),
+ host+'LDBHostExtension.dll':dll('LDBHostExtension.dll',0x8664,[b'LDBHostExtensionGetApiV1',b'LDBHostExtensionOnMessageV1',b'LDGF_C27_BOOT',b'LDGF_C29_PAIR',b'LDGF_C31_BONES',b'LDGF_C31_OVERLAY',b'LDGF_C33_REPLAY',b'rgba8_preview=1',b'LDGF_C34_PRIVATE',b'LDGFC36LayerEvent',b'LDGF_C36_TICKET',b'LDGF_C37_RESET',b'LDGF_C37_BIND',b'LDGF_C38_SHADOW',b'LDGF_C38_WINDOW',b'LDGF_C38_POSE',b'LDGF_C39_MODEL',b'LDGF_C39_SHADOW',b'LDGF_C40_DRAW',b'LDGF_C40_SPARSE',b'LDGF_C41_CONFIG',b'LDGF_C41_HOLDOUT',b'LDGF_C42_GPU',b'LDGF_C42_READ',b'LDGF_C43_PACE',b'LDGF_C44_MOTION',b'LDGF_C45_ADMISSION',b'LDGF_C45_FIELD',b'LDGF_C46_PAIR',b'LDGF_C47_JOIN',b'LDGF_C47_READ',b'LDGF_C48_CONFIG',b'LDGF_C48_RX',b'LDGF_C48_PIXELS',b'LDGF_C48_REPROJECT',b'LDGF_C48_WINDOW',b'LDGF_C48_ABBA',b'LDGF_C48_TAIL',b'LDGF_C46_COLOR',b'LDGF_C44_PEAK']),
  host+'hostplugin.ini':cfg.encode('ascii'),
  layer+'AsteriaFrameGenerationLayer64.dll':dll('AsteriaFrameGenerationLayer64.dll',0x8664,[b'AsteriaArmFrameInputReadyV1',b'AsteriaSubmitFrameInputsV2',b'LDGFC36LayerEvent']),
  layer+'c27.json':manifest,
