@@ -15,7 +15,7 @@ foreach($mode in @('off','incomplete','request','auto','field','afterDevice','af
   $cfg=Get-Content "$PSScriptRoot/hostplugin.ini"
   if($local){
    $cfg+='C27LayerAuto=1'
-   if($mode -eq 'field'){$cfg=Get-Content "$PSScriptRoot/c44.ini"}
+   if($mode -eq 'field'){$cfg=Get-Content "$PSScriptRoot/c45.ini"}
    $layerDir=New-Item -ItemType Directory -Path "$work/C27Layer"
    Copy-Item "$dir/c27.json" $layerDir.FullName
    if($mode -ne 'missing'){Copy-Item "$dir/AsteriaFrameGenerationLayer64.dll" $layerDir.FullName}
@@ -65,6 +65,8 @@ foreach($mode in $jobs.Keys){
   Write-Host 'C42_MODE_PASS'
   if($log -notmatch 'LDGF_C44_CONFIG enabled=1 clone_cap_sources=160 private_motion=1 generated_present=0'){throw 'C44 mode missing'}
   Write-Host 'C44_MODE_PASS'
+  if($log -notmatch 'LDGF_C45_CONFIG enabled=1 taps=5 hud_burst=8 submit=0'){throw 'C45 mode missing'}
+  Write-Host 'C45_MODE_PASS'
   Write-Host 'C41_MODE_PASS host_draw_replay=0 native_session=1 game_draws=0'
   Write-Host 'C36_FIELD_PASS host_registered=1 before_swapchain=1 harness_provider=0 generated_present=0'
  }elseif($log -match 'LDGF_C36_DEVICE'){throw 'C36 opt-in leak'}

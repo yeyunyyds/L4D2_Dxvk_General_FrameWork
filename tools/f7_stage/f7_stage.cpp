@@ -46,6 +46,8 @@ using DrawVerdict=ldgf_f7_draw::Verdict;
 ldgf_f7_draw::Trace g_trace;
 
 thread_local c22::Budget g_budget;
+std::atomic<unsigned long long> g_fastBatches{0};
+thread_local unsigned g_fastLocal=0;
 std::atomic<unsigned long long> g_probes{0};
 bool permitTarget(){if(!g_budget.take())return false;++g_probes;return true;}
 std::atomic<bool> g_drawCensusEnabled{false};
@@ -387,6 +389,15 @@ void observeAlphaTail(IDirect3DDevice9* d)noexcept{
 }
 void beforeScreenDraw(IDirect3DDevice9* d,std::uint32_t kind)noexcept{
  const bool census=g_drawCensusEnabled.load(std::memory_order_relaxed);
+ // Saturated owner-thread budget only. Never suppress the underlying game draw.
+ if(census&&g_budget.eligible&&
+    g_budget.eligible>=(g_budget.serial%128==0?128u:1u)&&
+    g_lastStagedSerial.load(std::memory_order_acquire)==g_budget.serial&&
+    g_lastStagedEpoch.load(std::memory_order_acquire)==g_budget.epoch&&
+    !g_alphaAuditWanted.load(std::memory_order_acquire)){
+  if(++g_fastLocal==256){g_fastLocal=0;g_fastBatches.fetch_add(1,std::memory_order_relaxed);}
+  return;
+ }
  if(census&&kind>=1&&kind<=4)g_trace.calls[kind-1].fetch_add(1,std::memory_order_relaxed);
  const auto note=[&](DrawVerdict v){return g_trace.census.record(v,census);};
  if(!g_preHudInstalled.load(std::memory_order_acquire)||g_preHudReentrant||!d){
@@ -648,6 +659,7 @@ DWORD WINAPI worker(void*) {
       static_cast<unsigned long long>(g_preHudFailed.load()),
       static_cast<unsigned long long>(g_lastPreHudSerial.load()));
    if(g_drawCensusEnabled.load()){g_trace.report(g_log);
+    std::fprintf(g_log,"LDGF_C45_FAST bypass_lower_bound=%llu draw_census_excludes_bypass=1\n",g_fastBatches.load()*256ull);
     std::fprintf(g_log,"LDGF_C22_PROBES target_checks=%llu per_serial_limit=4 host_identity_required=1 hud_verified=0\n",g_probes.load());}
    std::fflush(g_log);
   }

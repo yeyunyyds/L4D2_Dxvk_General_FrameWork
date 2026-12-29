@@ -1,4 +1,4 @@
-name: C44 private motion image + pacing / LDB v2.0.0 + Remote DXVK 2.6.1
+name: C45 depth-limited motion cross + draw bypass / LDB v2.0.0 + Remote DXVK 2.6.1
 on:
   push:
     branches: [research/ldgf-c27-integrate]
@@ -214,14 +214,14 @@ jobs:
           test -n "$icd"
           export VK_DRIVER_FILES="$icd"
           timeout 90s build/asteria-lease/f7-stream-native build/asteria-lease/f7-camera.spv | tee build/asteria-lease/f7-stream.log
-          test "$(grep -c C44_RG32F_PASS build/asteria-lease/f7-stream.log)" = 2
+          test "$(grep -c C45_CROSS_PASS build/asteria-lease/f7-stream.log)" = 2
           grep -q 'LDGF_F7_STREAM_CONVERTER_PASS dispatches=12 pairs=6' build/asteria-lease/f7-stream.log
           grep -q 'readers=2 first_reader_retained=1.*fenced_early_private=1 fenced_presenter=0.*producer_binary_signals=2' build/asteria-lease/f7-stream.log
           grep -q 'no_present=1 validation_errors=0' build/asteria-lease/f7-stream.log
           else
           g++ -DLDGF_C27_D24 -std=c++17 -O2 -DLDGF_C42_TEST -Itools tools/fsr_f7_stream_converter_vulkan_smoke.cpp -lvulkan -o build/d24
           timeout 90s build/d24 build/asteria-lease/f7-camera.spv | tee build/d24.log
-          test "$(grep -c C44_RG32F_PASS build/d24.log)" = 2
+          test "$(grep -c C45_CROSS_PASS build/d24.log)" = 2
           grep -q 'source_format=129 mock_layer=1.*no_present=1 validation_errors=0' build/d24.log
           timeout 90s build/d24 build/host-deps/host-fsr-inputs.spv --late-release | tee build/pinned.log
           grep -q C40_LATE_RELEASE_PASS build/pinned.log
@@ -432,7 +432,7 @@ jobs:
           if($LASTEXITCODE){throw 'staging failed'}
           ./tests/c27_staging/ipc.ps1
 
-  c44-field-bin:
+  c45-field-bin:
     needs: [c33-replay, c34-join, c31-check, v200-f7-ipc, v200-host-process, same-build-integration, f7-production, replay-contract, vulkan]
     runs-on: ubuntu-24.04
     steps:
@@ -455,6 +455,6 @@ jobs:
       - run: python3 tests/c27_staging/c36_pack.py
       - uses: actions/upload-artifact@v4
         with:
-          name: LDGF-C44-field-bin
-          path: LDGF-C44-field-bin.zip
+          name: LDGF-C45-field-bin
+          path: LDGF-C45-field-bin.zip
           if-no-files-found: error

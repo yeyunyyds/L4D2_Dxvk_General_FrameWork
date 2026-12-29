@@ -13,7 +13,7 @@ void main(){
  Point p=pts[i];
  bool patching=(pc.count&65536u)!=0u;
  if((pc.count&131072u)!=0u){
-  if(p.xyz.w==1.0){
+  if(p.xyz.w>=1.0){
    vec4 want=results[i];
    vec2 got=texelFetch(motionTex,ivec2(p.xyz.xy),0).xy;
    if(any(notEqual(got,want.xy)))results[i].w=-1.0;
@@ -35,9 +35,16 @@ void main(){
  float err=abs(z-p.xyz.z);
  vec2 sum=mv+p.delta.xy;
  bool nearZ=err<=0.0001;
- bool apply=patching&&p.xyz.w==1.0&&nearZ&&z>0.0&&z<1.0&&
+ bool continuousZ=true;
+ if(p.xyz.w==2.0){
+  float center=texelFetch(depthTex,ivec2(p.delta.zw),0).r;
+  continuousZ=center>0&&center<1&&abs(center-z)<=0.00002&&abs(center-p.xyz.z)<=0.0001;
+ }
+ bool apply=continuousZ&&patching&&p.xyz.w>=1.0&&nearZ&&z>0.0&&z<1.0&&
     !any(isnan(sum))&&!any(isinf(sum))&&length(p.delta.xy)>=0.01&&
     all(lessThanEqual(abs(p.delta.xy),vec2(64)))&&
     all(greaterThanEqual(p.xyz.xy+sum,vec2(0)))&&all(lessThan(p.xyz.xy+sum,vec2(size)));
- results[i]=vec4((!patching||apply)?sum:mv,err,apply?3.0:(nearZ?2.0:1.0));
+ float reason=nearZ?2.0:1.0;
+ if(patching&&p.xyz.w>=1.0&&!apply)reason=!nearZ?5.0:(length(p.delta.xy)<0.01?6.0:7.0);
+ results[i]=vec4((!patching||apply)?sum:mv,err,apply?3.0:reason);
 }

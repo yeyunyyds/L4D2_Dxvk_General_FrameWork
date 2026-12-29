@@ -267,7 +267,7 @@ struct State {
 std::array<State,8> states{};
 // Used by private shadow GPU ownership helpers declared below.
 bool f7ShadowAlphaJoinPilot=false;
-bool c41Frames=false,c42Enabled=false;
+bool c41Frames=false,c42Enabled=false,c45Field=false;
 bool f7ReplayTiles=false,f7PrivateJoin=false;
 // C03 display source pixels are copied by D3D9 on the owning Host thread.
 // Two follow-up Vulkan phases run without blocking Present: first a
@@ -2953,6 +2953,12 @@ void WINAPI onEvent(const ldb_host::Event* e){
           // defaults FALSE because no source provenance was certified.
           const auto gate=
              ldgf_c03_layer_ready_window::assessBeforeSubmit(w);
+          if(c45Field&&sampleEarly)std::fprintf(logFile,
+           "LDGF_C45_ADMISSION serial=%llu gate=%u same_acquire=%u sync=%u queues=%u world=%u tonemap=%u prehud=%u ui=%u motion=%u depth=%u camera=%u lease=%u submit=0\n",
+           static_cast<unsigned long long>(current.serial),unsigned(gate),unsigned(proof.nativeAcquireAuthenticated),
+           unsigned(proof.gpuReadyForNativeSubmit()),unsigned(proof.queueOwnershipResolved),unsigned(proof.trueWorldPhase),
+           unsigned(proof.gameCorrectToneMap),unsigned(proof.verifiedPreHudBoundary),unsigned(proof.uiOverlayFromSameFrame),
+           unsigned(proof.dynamicMotionCertified),unsigned(proof.sceneDepthMatchesFrame),unsigned(proof.nativeCameraCalibrated),unsigned(proof.realLeaseLifetime));
           const bool unsafe=
              gate==ldgf_c03_layer_ready_window::Decision::CandidateOnly;
           if(unsafe)s->f7StreamDisabled=true; // regression guard
@@ -3081,7 +3087,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
     field->poll(live,logFile);
     if(field->stopped)s->pace43.finished44=true;
    }
-   if(field&&!field->stopped&&field->submitted<12&&ordered&&e->result==S_OK&&
+   if(field&&(!c45Field||s->pace43.allow())&&!field->stopped&&field->submitted<12&&ordered&&e->result==S_OK&&
       s->cameraSince==1&&s->poseSince&&s->currentPose.count&&
       s->currentPose.view==s->view&&s->observedViews.verifiedPoseAssociated(s->view)){
     auto& f=field->history[field->cursor++%8];
@@ -3486,7 +3492,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
     for(std::uint32_t n=0;n<readyCount;++n){
      const auto& source=readyColors[n];
      if(f7DisplayResidualPilot&&!s->f7DisplayGpuDisabled&&s->c23Copies<32){
-      if(c41Frames&&(!c41::sample(source.serial)||!source.nativeTicketExactlyRequeried))continue;
+      if(c41Frames&&(!(c45Field?(source.serial>=256&&source.serial%256<8):c41::sample(source.serial))||!source.nativeTicketExactlyRequeried))continue;
       // Reserve capacity for the exact diagnostic frame while its EVENT is pending.
       const auto* page=ldgf_c16::page;
       const bool scoped=page&&page->device==s->id&&page->generation==s->generation&&page->epoch==source.epoch;
@@ -4233,6 +4239,8 @@ bool openLog(){
  c42Enabled=c41Frames&&requestedF7StreamConvertPilot(L"C42PrivateReader");
  c43::enabled=c42Enabled&&f7EarlyQueuedClonePilot&&requestedF7StreamConvertPilot(L"C43Pace");
  c42::motion44=c43::bounded44=c43::enabled&&requestedF7StreamConvertPilot(L"C44Motion");
+ c45Field=c42::expand45=c43::bounded44&&requestedF7StreamConvertPilot(L"C45Field");
+ std::fprintf(logFile,"LDGF_C45_CONFIG enabled=%u taps=5 hud_burst=8 submit=0\n",unsigned(c45Field));
  if(c43::bounded44)std::fprintf(logFile,"LDGF_C44_CONFIG enabled=1 clone_cap_sources=160 private_motion=1 generated_present=0\n");
  else std::fprintf(logFile,"LDGF_C43_CONFIG enabled=%u warm=160 settle=32 samples=384 mode=ABBA tail=off generated_present=0\n",unsigned(c43::enabled));
  std::fprintf(logFile,"LDGF_C42_CONFIG enabled=%u budget=12 layer_submit=0 generated_present=0\n",unsigned(c42Enabled));

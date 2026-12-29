@@ -6,19 +6,21 @@
 #include "pose_candidate.h"
 namespace c42 {
 using Lease=ldgf_asteria_copy::Lease;
-struct Stats {unsigned written=0,mismatch=0,valid=0,nearCount=0;float x=0,y=0;};
+struct Stats {unsigned neighbors=0,farZ=0,still=0,rejected=0,written=0,mismatch=0,valid=0,nearCount=0;float x=0,y=0;};
 struct Reader {
  ldgf_f7_stream_convert::Ops v{};
  VkDevice device{};VkQueue queue{};uint32_t family=UINT32_MAX;
  VkBuffer buf{};VkDeviceMemory mem{};void* map=nullptr;
- static constexpr unsigned bytes=512*sizeof(ldgf_host_pose::Joint);
- static constexpr unsigned outBytes=512*16;
+ static constexpr unsigned bytes=2560*sizeof(ldgf_host_pose::Joint);
+ static constexpr unsigned outBytes=2560*16;
  VkCommandPool pool{};VkCommandBuffer cmd{};VkFence fence{};
  VkDescriptorPool dp{};VkDescriptorSetLayout dl{};VkDescriptorSet set{};
  VkPipelineLayout pl{};VkPipeline pipeline{};VkShaderModule mod{};
  VkImageView views[2]{};
- VkBufferImageCopy copies[512]{};
- unsigned regions=0;
+ VkBufferImageCopy copies[2560]{};
+ unsigned regions=0,seeds=0,uniqueSeeds=0;
+ struct Pixel{unsigned key,index;};
+ Pixel sorted[2560]{};
  PFN_vkCmdCopyBufferToImage upload=nullptr;
  Lease* owner=nullptr;unsigned count=0;bool uncertain=false;
  Reader()=default;Reader(const Reader&)=delete;
@@ -102,7 +104,7 @@ struct Reader {
   device={};
  }
  bool submit(Lease* clone,const ldgf_host_pose::Sparse& packet,
-             void(*lock)(void*),void(*unlock)(void*),void* ctx,bool patch=false)noexcept{
+             void(*lock)(void*),void(*unlock)(void*),void* ctx,bool patch=false,bool expand=false)noexcept{
   if(!device||uncertain||owner||!clone||!packet.count||packet.count>512||packet.dropped||
      bool(lock)!=bool(unlock)||clone->stage()!=ldgf_asteria_copy::Stage::Ready||
      !clone->gpuCopyFenceVerified()||!clone->nativeQueueTopologyBound()||
@@ -111,11 +113,10 @@ struct Reader {
   VkSemaphore waits[]={clone->nativeGraphicsReady(),clone->nativeInterpolationReady()};
   if(!waits[0]||!waits[1]||waits[0]==waits[1])return false;
   if(patch&&!upload)return false;
-  count=packet.count;regions=0;
+  seeds=count=packet.count;regions=uniqueSeeds=0;
   std::memcpy(map,packet.points.data(),count*sizeof(packet.points[0]));
   if(patch){
-   struct Pixel{unsigned key,index;};
-   Pixel sorted[512];unsigned n=0;
+   unsigned n=0;
    const auto w=clone->pixelWidth(),h=clone->pixelHeight();
    auto* joints=static_cast<ldgf_host_pose::Joint*>(map);
    for(unsigned i=0;i<count;++i){
@@ -125,10 +126,28 @@ struct Reader {
       sorted[n++]={unsigned(p.y)*w+unsigned(p.x),i};
    }
    std::sort(sorted,sorted+n,[](Pixel a,Pixel b){return a.key<b.key;});
+   const unsigned centers=n;
+   if(expand){
+    for(unsigned j=0;j<centers;++j){
+     const auto key=sorted[j].key,i=sorted[j].index;
+     if((j&&sorted[j-1].key==key)||(j+1<centers&&sorted[j+1].key==key))continue;
+     const int x=int(key%w),y=int(key/w);
+     constexpr int dx[]={1,-1,0,0},dy[]={0,0,1,-1};
+     for(unsigned t=0;t<4;t++){
+      const int a=x+dx[t],b=y+dy[t];
+      if(a<0||b<0||unsigned(a)>=w||unsigned(b)>=h)continue;
+      auto& p=joints[count];p=joints[i];p.x=float(a)+.5f;p.y=float(b)+.5f;
+      p.fullX=float(x);p.fullY=float(y);p.pad=0;
+      sorted[n++]={unsigned(b)*w+unsigned(a),count++};
+     }
+    }
+    std::sort(sorted,sorted+n,[](Pixel a,Pixel b){return a.key!=b.key?a.key<b.key:a.index<b.index;});
+   }
    for(unsigned j=0;j<n;++j){
     const auto key=sorted[j].key,i=sorted[j].index;
-    if((j&&sorted[j-1].key==key)||(j+1<n&&sorted[j+1].key==key))continue;
-    joints[i].pad=1;
+    if((j&&sorted[j-1].key==key)||(j+1<n&&sorted[j+1].key==key&&(i>=seeds||sorted[j+1].index<seeds)))continue;
+    if(i<seeds)++uniqueSeeds;
+    joints[i].pad=i<seeds?1.f:2.f;
     auto& r=copies[regions++];r={};r.bufferOffset=bytes+16*i;
     r.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
     r.imageOffset={int(key%w),int(key/w),0};r.imageExtent={1,1,1};
@@ -202,7 +221,12 @@ struct Reader {
   out={};
   for(unsigned i=0;i<count;i++,data+=4){
    if(data[3]<0)++out.mismatch;
-   if(data[3]==4.f)++out.written;
+   if(data[3]==4.f){++out.written;if(i>=seeds)++out.neighbors;}
+   if(i>=seeds)continue;
+   if(data[3]==5.f)++out.farZ;
+   if(data[3]==6.f)++out.still;
+   if(data[3]==7.f)++out.rejected;
+   if(data[3]>=5.f){++out.valid;if(data[3]!=5.f)++out.nearCount;continue;}
    if(data[3]==1.f||data[3]==2.f||data[3]==4.f)++out.valid;
    if(data[3]==2.f||data[3]==4.f){++out.nearCount;out.x=data[0];out.y=data[1];}
   }
