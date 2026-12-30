@@ -29,7 +29,11 @@ jobs:
           if('${{ matrix.producer }}' -eq 'studio_observer'){$args51+='-DLDGF_C32_STREAM_ONLY=ON'}
           cmake -S tools/${{ matrix.producer }} -B build -A Win32 @args51
           if($LASTEXITCODE){throw 'configure'}
-          cmake --build build --config Release --parallel
+          $targets=@("LDGFStudioObserver")
+          if('${{ matrix.producer }}' -eq 'f7_stage'){
+           $targets=@("LDGFF7Stage","C18ReceiptWakeTest","C20DrawTest","C21IdentityTest")
+          }
+          cmake --build build --config Release --parallel --target @targets
           if($LASTEXITCODE){throw 'producer compile'}
           if('${{ matrix.producer }}' -eq 'f7_stage'){
            foreach($test in 'C18ReceiptWakeTest','C20DrawTest','C21IdentityTest'){
