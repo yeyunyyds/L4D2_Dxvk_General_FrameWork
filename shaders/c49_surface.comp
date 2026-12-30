@@ -4,7 +4,12 @@
 layout(local_size_x=8,local_size_y=8) in;
 layout(std430,binding=0) readonly buffer Poses {vec4 cur[3];vec4 prev[3];};
 layout(std430,binding=1) readonly buffer Visibility {vec2 z[];};
+#ifdef LDGF_C51_MOTION
+layout(binding=2,rg32f) writeonly uniform image2D destination;
+layout(binding=3,rg32f) readonly uniform image2D camera;
+#else
 layout(std430,binding=2) writeonly buffer Result {vec4 motion[];};
+#endif
 layout(push_constant) uniform Limits {uvec2 size;uint admitted;} pc;
 float cross2(vec2 a,vec2 b){return a.x*b.y-b.x*a.y;}
 bool visible(float a,float b){
@@ -18,7 +23,11 @@ void main(){
  uvec2 pixel=gl_GlobalInvocationID.xy;
  if(any(greaterThanEqual(pixel,pc.size)))return;
  uint n=pixel.y*pc.size.x+pixel.x;
+#ifdef LDGF_C51_MOTION
+ imageStore(destination,ivec2(pixel),imageLoad(camera,ivec2(pixel)));
+#else
  motion[n]=vec4(0.);
+#endif
  if(pc.admitted!=1u)return;
  vec2 s=vec2(pixel)+.5;
  vec2 q[3];
@@ -39,5 +48,9 @@ void main(){
  vec2 uv=screen(old);
  if(any(lessThan(uv,vec2(0.)))||any(greaterThanEqual(uv,vec2(pc.size))))return;
  if(!visible(old.z/old.w,z[uint(uv.y)*pc.size.x+uint(uv.x)].y))return;
+#ifdef LDGF_C51_MOTION
+ imageStore(destination,ivec2(pixel),vec4(uv-s,0.,0.));
+#else
  motion[n]=vec4(uv-s,depth,1.);
+#endif
 }

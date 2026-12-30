@@ -1,0 +1,40 @@
+name: C51 private motion to FSR3 and independent HUD
+on:
+  push:
+    branches: [research/ldgf-c51-core]
+    paths:
+      - '.github/workflows/c51-stream.yml'
+      - 'tests/c51_compute.h'
+      - 'tests/c51_stream.cpp'
+      - 'tools/core/**'
+      - 'shaders/c49_surface.comp'
+      - 'shaders/c51_composite.comp'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  integrated:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: c51-validated-sdk
+          run-id: 52648225483
+          github-token: ${{ github.token }}
+          path: build/c51
+      - run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=2 update -qq
+          sudo apt-get install -y libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers glslang-tools spirv-tools
+          glslangValidator -V -DLDGF_C51_MOTION=1 shaders/c49_surface.comp -o /tmp/mv.spv
+          glslangValidator -V shaders/c51_composite.comp -o /tmp/composite.spv
+          glslangValidator -V shaders/c49_surface.comp -o /tmp/original.spv
+          for shader in /tmp/{mv,composite,original}.spv; do spirv-val "$shader"; done
+          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name '*lvp*' -print -quit)"
+          test -n "$VK_DRIVER_FILES"
+          g++ -std=c++17 -O2 -Itools tests/c49_mesh.cpp -lvulkan -o /tmp/mesh
+          /tmp/mesh /tmp/original.spv
+          g++ -std=c++17 -O2 -Itools -Wall -Wextra -Wno-missing-field-initializers -fsanitize=undefined -fno-sanitize-recover=all tests/c51_stream.cpp -lvulkan -ldl -o /tmp/c51
+          timeout 120 /tmp/c51 "$(realpath build/c51/libLDGFFsrTrial64.so)" /tmp/mv.spv /tmp/composite.spv | tee /tmp/c51.txt
+          grep -q 'C51_PRIVATE_PASS frames=64 reset_gap=1 dynamic_pixels=.* ui_pixels=3932160 synthetic_sources=1 final_fences=64 generated_present=0' /tmp/c51.txt
