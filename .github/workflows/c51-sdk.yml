@@ -1,0 +1,72 @@
+name: C51 pinned FSR3 reference
+on:
+  push:
+    branches: [research/ldgf-c51-core]
+    paths: ['.github/workflows/c51-sdk.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools from runner's signed Ubuntu repositories
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libvulkan-dev git python3 glslang-tools spirv-tools mesa-vulkan-drivers vulkan-validationlayers vulkan-tools gdb g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+      - name: Map system shader and Windows cross-tools into isolated build paths
+        run: |
+          set -euo pipefail
+          mkdir -p .research/tools/root/usr/bin .research/windows-tools/root/usr/bin
+          for exe in glslangValidator spirv-val; do
+            ln -s "$(command -v "$exe")" ".research/tools/root/usr/bin/$exe"
+          done
+          for exe in x86_64-w64-mingw32-g++-posix x86_64-w64-mingw32-dlltool x86_64-w64-mingw32-as x86_64-w64-mingw32-objdump; do
+            ln -s "$(command -v "$exe")" ".research/windows-tools/root/usr/bin/$exe"
+          done
+      - name: Fetch exact FidelityFX and Vulkan header revisions
+        run: python3 scripts/prepare_research.py --only fidelityfx vulkan_headers
+      - name: Build pinned SDK components and shader blobs
+        run: python3 scripts/build_fsr_vulkan.py
+      - name: Exercise 24 frames of REAL official FSR3 FI/OF GPU work on validation-layer Vulkan
+        env:
+          VK_LOADER_DRIVERS_SELECT: "*lvp*"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          set -euo pipefail
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          unset VK_LOADER_DRIVERS_SELECT
+          export VK_DRIVER_FILES="$icd"
+          mkdir -p .research/fsr-vulkan/ci-smoke
+          timeout 150s .research/fsr-vulkan/fsr_vulkan_smoke .research/fsr-vulkan/ci-smoke | tee .research/fsr-vulkan/ci-smoke/console.log
+          grep -q '"status":"passed"' .research/fsr-vulkan/ci-smoke/console.log
+          grep -q '"source_frames":24' .research/fsr-vulkan/ci-smoke/console.log
+          grep -q '"validation_errors":0' .research/fsr-vulkan/ci-smoke/console.log
+      - name: Build separate native official trial library for later isolated ABI testing
+        run: |
+          python3 scripts/build_fsr_backend.py --target native --ldgf-trial
+          test -s .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so
+          nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetTrialInterface
+          nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetSceneInterface
+          nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetSceneStreamInterface
+      - name: Execute six frames of actual official FSR3 with distinct retained output images
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -euo pipefail
+          icd="$(find /usr/share/vulkan/icd.d -maxdepth 1 -name '*lvp*' -print -quit)"
+          test -n "$icd"
+          export VK_DRIVER_FILES="$icd"
+          c++ -std=c++17 -O2 -Wno-missing-field-initializers -Itools -I.research/sources/vulkan_headers/include tools/fsr_stream_backend_vulkan_smoke.cpp -lvulkan -ldl -o .research/fsr-backend/native-ldgf-trial/fsr_stream_backend_vulkan_smoke
+          timeout 120s .research/fsr-backend/native-ldgf-trial/fsr_stream_backend_vulkan_smoke "$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)" | tee .research/fsr-backend/native-ldgf-trial/stream-smoke.log
+          grep -q 'FSR3_NATIVE_STREAM_PASS input_frames=7 distinct_outputs=7 history_reset_after_gap=1' .research/fsr-backend/native-ldgf-trial/stream-smoke.log
+          grep -q 'validation_errors=0 generated_present=0' .research/fsr-backend/native-ldgf-trial/stream-smoke.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c51-validated-sdk
+          path: .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so
+          if-no-files-found: error
+          retention-days: 14
