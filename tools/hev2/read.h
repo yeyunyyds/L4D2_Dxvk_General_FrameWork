@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <ldb_gpu.h>
+#include "../core/frame.h"
+namespace ldgf::hev2 {
+// One recording and one token at a time per slot, on the Host thread.
+// Never retain a borrowed COM, image or queue. The plugin owns its command pool
+// and destination until Complete. An interrupted slot cannot be silently reused.
+enum class ReadState { Free, Busy, Complete, Invalidated };
+class ReadSlot {
+ ReadState state=ReadState::Free;
+ uint64_t token=0,gen=0,render=0;
+ uint32_t id=0;
+public:
+ ReadSlot()=default;
+ ReadSlot(const ReadSlot&)=delete;
+ ReadSlot& operator=(const ReadSlot&)=delete;
+ ReadState phase()const noexcept{return state;}
+ HRESULT issue(const LDBGpuApi& api,IDirect3DDevice9* device,uint32_t deviceId,
+               uint64_t generation,uint64_t frame,IDirect3DResource9* resource,
+               LDBGpuRecord record,void* scratch)noexcept{
+  if(state!=ReadState::Free)return D3DERR_WASSTILLDRAWING;
+  if(!device||!deviceId||!generation||!frame||!resource||!record||!scratch||
+     api.version!=LDB_GPU_REVISION||api.size<sizeof(api)||
+     !api.submitRead||!api.completion||!api.release)return E_INVALIDARG;
+  uint64_t t=0;
+  auto hr=api.submitRead(device,&resource,1,record,scratch,&t);
+  if(hr!=S_OK){
+   if(t||hr==D3DERR_DEVICELOST||hr==E_FAIL)state=ReadState::Invalidated;
+   return hr;
+  }
+  if(!t){state=ReadState::Invalidated;return E_FAIL;}
+  token=t;id=deviceId;gen=generation;render=frame;state=ReadState::Busy;return hr;
+ }
+ ReadState poll(const LDBGpuApi& api,IDirect3DDevice9* device,uint32_t deviceId,uint64_t generation)noexcept{
+  if(state!=ReadState::Busy)return state;
+  if(!device||id!=deviceId||gen!=generation)return state;
+  auto hr=api.completion(device,token);
+  if(hr==S_FALSE)return state;
+  if(hr!=S_OK||api.release(device,token)!=S_OK)return state=ReadState::Invalidated;
+  token=0;return state=ReadState::Complete;
+ }
+ bool consume(uint32_t dev,uint64_t generation,uint64_t frame)noexcept{
+  if(state!=ReadState::Complete||dev!=id||gen!=generation||render!=frame)return false;
+  state=ReadState::Free;return true;
+ }
+ void retire()noexcept{token=0;state=ReadState::Invalidated;}
+};
+}

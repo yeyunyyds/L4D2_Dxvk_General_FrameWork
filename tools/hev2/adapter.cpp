@@ -8,7 +8,8 @@ void WINAPI receive(const LDBMessageV2* m){session.message(m);}
 void WINAPI observe(const LDBEventV2* e){session.event(e);}
 void beforeNative(const LDBPresentCallV2* c){session.present(c);}
 }
-extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v,LDBPluginV2* out){
+#pragma comment(linker, "/EXPORT:LDBHostExtensionGetApiV2")
+extern "C" BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v,LDBPluginV2* out){
  if(!out||v!=LDB_ABI_V2||out->version!=v||out->size<sizeof(*out))return FALSE;
  *out={sizeof(*out),LDB_ABI_V2,UINT64_C(0x4c44474643353101),
    LDB_CAP_LIFECYCLE|LDB_CAP_ORDERED,LDB_CAP_GPU_QUERY|LDB_CAP_PRESENT_ONCE,
