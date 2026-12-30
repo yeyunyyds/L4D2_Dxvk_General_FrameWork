@@ -1,0 +1,39 @@
+name: C51 dual client build
+on:
+  push:
+    branches: [research/ldgf-c51-core]
+    paths: ['.github/workflows/c51-client.yml','integration/host_extension/host_extension_client_api.h','tools/f7_stage/**','tools/studio_observer/**']
+permissions:
+  contents: read
+jobs:
+  producers:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [v1, hev2]
+        producer: [f7_stage, studio_observer]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: matrix.abi == 'hev2'
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: 0b0408c2ffde4e93cd631877ddc030d6c6e814f4
+          path: ldb
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          $args51=@()
+          if('${{ matrix.abi }}' -eq 'hev2'){$args51+="-DLDGF_HEV2_INCLUDE=$env:GITHUB_WORKSPACE/ldb/plugins/host"}
+          if('${{ matrix.producer }}' -eq 'studio_observer'){$args51+='-DLDGF_C32_STREAM_ONLY=ON'}
+          cmake -S tools/${{ matrix.producer }} -B build -A Win32 @args51
+          if($LASTEXITCODE){throw 'configure'}
+          cmake --build build --config Release --parallel
+          if($LASTEXITCODE){throw 'producer compile'}
+          if('${{ matrix.producer }}' -eq 'f7_stage'){
+           foreach($test in 'C18ReceiptWakeTest','C20DrawTest','C21IdentityTest'){
+            & "./build/Release/$test.exe"
+            if($LASTEXITCODE){throw "control $test"}
+           }
+          }
