@@ -22,6 +22,11 @@ struct Session {
   if(gpu->context(d,&ctx)==S_OK)stats.granted=negotiation.inspect(ctx.device,ctx.queue);
  }
  const LDBGpuApi* gpu=nullptr;
+ const LDBExchangeV2* exchange=nullptr;
+ using Borrow=void (*)(const LDBEventV2&,const LDBGpuApi&,IDirect3DResource9*);
+ uint64_t producer=0;
+ unsigned topic=0;
+ Borrow consume=nullptr;
  uint32_t id=0,uid=0,drawUid=0;
  uint64_t draw=0,lastFrame=0;
  bool adopt(uint32_t dev,uint64_t gen,uint64_t frame)noexcept{
@@ -37,6 +42,10 @@ struct Session {
    auto* service=static_cast<const LDBGpuApi*>(h->queryInterface(LDB_GPU_V2,LDB_GPU_REVISION));
    if(service&&service->version==LDB_GPU_REVISION&&service->size>=sizeof(*service)&&
       service->context&&service->submitRead&&service->completion&&service->release)gpu=service;
+  }
+  if((h->granted&LDB_CAP_EXCHANGE)&&h->queryInterface){
+   auto* ex=static_cast<const LDBExchangeV2*>(h->queryInterface(LDB_EXCHANGE_V2,1));
+   if(ex&&ex->size>=sizeof(*ex)&&ex->version==1&&ex->read)exchange=ex;
   }
   stats.gpu=gpu!=nullptr;
   // No Acquire service or independently controlled Present in this HEV2 revision.
@@ -82,7 +91,11 @@ struct Session {
     draw=0;break;
    case LDB_BEFORE_PRESENT:
     if(pending||draw){++stats.invalid;pending=false;draw=0;return;}
-    uid=e->uid;pending=true;routed=false;++stats.attempts;break;
+    uid=e->uid;pending=true;routed=false;++stats.attempts;
+    if(gpu&&exchange&&consume&&producer&&producer!=owner&&topic){
+     if(auto* image=exchange->read(producer,topic))consume(*e,*gpu,image);
+    }
+    break;
    case LDB_AFTER_PRESENT:
     if(!pending||uid!=e->uid||(stats.once&&!routed))++stats.invalid;
     else if(e->result==S_OK)++stats.ok;

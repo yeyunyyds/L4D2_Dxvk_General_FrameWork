@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT
+// Isolated Windows DXVK device + pinned HEV2 Host manager, no game/Steam.
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
+#include "m129_host.h"
+#include "hev2_route.h"
+#include "../tools/hev2/session.h"
+#include "../tools/hev2/read.h"
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
+using namespace ldb_host;
+using namespace ldgf::hev2;
+namespace {
+void check(bool ok,const char* what){
+ if(!ok){std::fprintf(stderr,"FAILED %s\n",what);std::exit(2);}
+}
+#define OK(call) do{auto rc=(call);if(rc!=0){std::fprintf(stderr,"%s -> %08x\n",#call,unsigned(rc));std::exit(3);}}while(0)
+constexpr uint64_t publisher=0x5133;
+const LDBExchangeV2* ex;
+const LDBGpuApi* api;
+IDirect3DTexture9* texture;
+ReadSlot slot;
+uint64_t rendered,gen;
+unsigned consumed;
+BOOL WINAPI producerStart(const LDBHostV2* h){
+ ex=static_cast<const LDBExchangeV2*>(h->queryInterface(LDB_EXCHANGE_V2,1));
+ return ex!=nullptr;
+}
+void WINAPI produce(const Event* e){
+ if(e->kind==BeforePresent){
+  assert(ex->publish(9,texture)&&!ex->publish(9,texture));
+  assert(!ex->read(publisher,9));
+ }
+}
+BOOL WINAPI describe(uint32_t,Api* a){
+ *a={sizeof(Api),2,publisher,LDB_CAP_EXCHANGE,0,LDB_EVENT_BIT(LDB_BEFORE_PRESENT),
+     producerStart,produce,nullptr,nullptr};return TRUE;
+}
+// All Vulkan calls are obtained from the actual borrowed context. Resources
+// owned by the test live across reads, input image handles never do.
+VkCommandPool pool{};
+VkCommandBuffer cmd{};
+VkDeviceMemory memory{};
+VkBuffer dst{};
+uint32_t* pixel{};
+#define VK(name) auto name=reinterpret_cast<PFN_##name>(lookup(instance,#name));assert(name)
+void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
+ auto instance=(VkInstance)ctx->instance;auto device=(VkDevice)ctx->device;
+ auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(ctx->getInstanceProcAddr);
+ if(!pool)std::printf("borrow format=%u layout=%u usage=%u samples=%u\n",a->format,a->layout,a->usage,a->samples);
+ if(count!=1||a->samples!=1||a->width!=64||a->height!=64||a->layers!=1||a->mipLevels!=1||
+    !(a->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||a->format!=VK_FORMAT_B8G8R8A8_UNORM)return nullptr;
+ if(!pool){
+  VK(vkCreateCommandPool);VK(vkAllocateCommandBuffers);VK(vkCreateBuffer);VK(vkGetBufferMemoryRequirements);
+  VK(vkGetPhysicalDeviceMemoryProperties);VK(vkAllocateMemory);VK(vkBindBufferMemory);VK(vkMapMemory);
+  VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pi.queueFamilyIndex=ctx->queueFamily;OK(vkCreateCommandPool(device,&pi,nullptr,&pool));
+  VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  ai.commandPool=pool;ai.commandBufferCount=1;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  OK(vkAllocateCommandBuffers(device,&ai,&cmd));
+  VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bi.size=4;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
+  VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,dst,&req);
+  VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties((VkPhysicalDevice)ctx->physicalDevice,&props);
+  VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ma.allocationSize=req.size;
+  constexpr auto flags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  for(;ma.memoryTypeIndex<props.memoryTypeCount;++ma.memoryTypeIndex)
+   if((req.memoryTypeBits&(1u<<ma.memoryTypeIndex))&&
+      (props.memoryTypes[ma.memoryTypeIndex].propertyFlags&flags)==flags)break;
+  assert(ma.memoryTypeIndex<props.memoryTypeCount);
+  OK(vkAllocateMemory(device,&ma,nullptr,&memory));OK(vkBindBufferMemory(device,dst,memory,0));
+  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,4,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
+ }
+ VK(vkResetCommandPool);VK(vkBeginCommandBuffer);VK(vkEndCommandBuffer);
+ VK(vkCmdPipelineBarrier);VK(vkCmdCopyImageToBuffer);
+ OK(vkResetCommandPool(device,pool,0));
+ VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+ OK(vkBeginCommandBuffer(cmd,&begin));
+ VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+ b.image=(VkImage)a->image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+ b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+ b.oldLayout=VkImageLayout(a->layout);b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+ b.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+ vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+ VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+ region.imageOffset={32,32,0};region.imageExtent={1,1,1};
+ vkCmdCopyImageToBuffer(cmd,b.image,b.newLayout,dst,1,&region);
+ std::swap(b.oldLayout,b.newLayout);b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+ b.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+ VkMemoryBarrier cpu{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+ cpu.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;cpu.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+ vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,
+   0,1,&cpu,0,nullptr,1,&b);
+ OK(vkEndCommandBuffer(cmd));return cmd;
+}
+void consume(const Event& e,const LDBGpuApi& service,IDirect3DResource9* input){
+ assert(input==texture&&gen==e.deviceGeneration);
+ rendered=e.renderFrameId;api=&service;
+ OK(slot.issue(service,e.device,7,gen,rendered,input,record,&slot));++consumed;
+}
+void closeResources(IDirect3DDevice9* d){
+ LDBGpuContext c{};OK(api->context(d,&c));
+ auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
+ auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
+ VK(vkDestroyCommandPool);VK(vkUnmapMemory);VK(vkDestroyBuffer);VK(vkFreeMemory);
+ vkDestroyCommandPool(device,pool,nullptr);vkUnmapMemory(device,memory);
+ vkDestroyBuffer(device,dst,nullptr);vkFreeMemory(device,memory,nullptr);
+}
+}
+int main(){
+ setvbuf(stdout,nullptr,_IONBF,0);
+ auto backend=LoadLibraryW(L".\\d3d9vk_x64.dll");check(backend!=nullptr,"backend");
+ auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(backend,"Direct3DCreate9"));assert(create);
+ Entry entry;assert(parse("Producer.dll",entry)&&ldb_host::bind(entry,nullptr,describe));
+ initialize(true,[](const char* s){std::puts(s);});
+ auto plugin=GetModuleHandleW(L"LDGF51.dll");assert(plugin&&live==2);
+ auto inspect=reinterpret_cast<void(WINAPI*)(Stats*)>(GetProcAddress(plugin,"Inspect51"));
+ auto subscribe=reinterpret_cast<void(WINAPI*)(uint64_t,unsigned,Session::Borrow)>(GetProcAddress(plugin,"Subscribe51"));
+ assert(inspect&&subscribe);subscribe(publisher,9,consume);
+ auto factory=create(D3D_SDK_VERSION);assert(factory);
+ HWND window=CreateWindowW(L"STATIC",L"C51",WS_OVERLAPPEDWINDOW,0,0,320,240,nullptr,nullptr,nullptr,nullptr);
+ assert(window);ShowWindow(window,SW_SHOW);
+ D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;
+ pp.hDeviceWindow=window;pp.BackBufferWidth=128;pp.BackBufferHeight=96;
+ pp.BackBufferFormat=D3DFMT_A8R8G8B8;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
+ IDirect3DDevice9* d=nullptr;
+ OK(factory->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&d));
+ dispatch(DeviceCreated,7,d,1);Stats stats{};inspect(&stats);gen=stats.generation;
+ std::printf("capabilities gpu=%u request=%u grant=%u\n",stats.gpu,stats.requested,stats.granted);
+ assert(stats.gpu&&stats.requested&&!stats.nativeWSI&&gen);
+ OK(d->CreateTexture(64,64,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&texture,nullptr));
+ IDirect3DSurface9* s=nullptr;OK(texture->GetSurfaceLevel(0,&s));
+ unsigned calls=0;
+ for(unsigned i=1;i<=16;++i){
+  DWORD color=0xff0055aeu+0x00090000u*i;
+  OK(d->ColorFill(s,nullptr,color));
+  dispatch(BeforePresent,7,d,i);
+  assert(consumed==i&&!ex->read(publisher,9));
+  auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
+  dispatch(AfterPresent,7,d,i,hr);OK(hr);
+  // Test driver waits outside callbacks. The adapter only polls once per call.
+  auto deadline=GetTickCount64()+3000;
+  while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
+  assert(slot.consume(7,gen,rendered));assert(pixel&&*pixel==color);
+ }
+ inspect(&stats);assert(calls==16&&stats.ok==16&&!stats.invalid);
+ closeResources(d);s->Release();texture->Release();
+ dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
+ std::puts("C51_DXVK_PASS real_texture=1 exchanged=16 reads=16 pixel_match=16 original_present=16 generated=0 game=0");
+}

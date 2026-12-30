@@ -2,9 +2,10 @@ name: C51 HEV2 adapter
 on:
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['tools/hev2/**', 'tests/c51_manager.cpp', 'tests/c51_gpu.cpp', 'tests/c51_d3d_fixture.h', '.github/workflows/c51-hev2.yml']
+    paths: ['tools/hev2/**', 'tests/c51_dxvk.cpp', 'tests/c51_manager.cpp', 'tests/c51_gpu.cpp', 'tests/c51_d3d_fixture.h', '.github/workflows/c51-hev2.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
   manager:
     runs-on: windows-2022
@@ -13,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
-          ref: 096aa0fe5cb734116e97ba13f57f696ab3b41f31
+          ref: 0b0408c2ffde4e93cd631877ddc030d6c6e814f4
           path: ldb
           persist-credentials: false
       - shell: cmd
@@ -34,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
-          ref: 096aa0fe5cb734116e97ba13f57f696ab3b41f31
+          ref: 0b0408c2ffde4e93cd631877ddc030d6c6e814f4
           path: ldb
           persist-credentials: false
       - run: |
@@ -45,3 +46,90 @@ jobs:
           test -n "$VK_DRIVER_FILES"
           g++ -std=c++17 -O2 -Ildb/tests/hev2_gpu_mocks -Ildb/plugins/sdk/v2 -Ildb/plugins/backend -fsanitize=undefined -fno-sanitize-recover=all tests/c51_gpu.cpp -lvulkan -o /tmp/read
           timeout 30 /tmp/read
+  dxvk:
+    timeout-minutes: 16
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: 0b0408c2ffde4e93cd631877ddc030d6c6e814f4
+          path: ldb
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan
+          persist-credentials: false
+      - shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          set "FLAGS=/nologo /EHsc /std:c++17 /Ildb\plugins\host /Ildb\plugins\backend /Ildb\plugins\sdk\v2 /Ildb\scripts"
+          mkdir HostPlugins
+          cl %FLAGS% /LD tools\hev2\adapter.cpp /Fe:LDGF51-default.dll || exit /b 1
+          cl %FLAGS% /DLDGF_HEV2_TEST /DLDGF_HEV2_TEST_DRAW /LD tools\hev2\adapter.cpp /Fe:HostPlugins\LDGF51.dll || exit /b 1
+          cl %FLAGS% /Ivulkan\include tests\c51_dxvk.cpp /Fe:c51.exe user32.lib || exit /b 1
+          > HostPlugins\plugins.txt echo LDGF51.dll 3 @present
+      - name: Require completed external DXVK build at the same HEV2 commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $url="repos/yeyunyyds/L4D2_Dxvk_32to64_Bridge/actions/runs/52658815991"
+          for($i=0;$i -lt 32;$i++){
+            $run=gh api $url | ConvertFrom-Json
+            if(!$run -or $run.head_sha -ne '0b0408c2ffde4e93cd631877ddc030d6c6e814f4'){throw 'Wrong DXVK commit'}
+            if($run.status -eq 'completed'){break}
+            Start-Sleep 15
+          }
+          if($run.conclusion -ne 'success'){throw 'Upstream DXVK artifact unavailable'}
+      - uses: actions/download-artifact@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          run-id: 52658815991
+          github-token: ${{ github.token }}
+          name: HEV2-offline-v2.6.1-x64
+          path: .
+      - name: Private test window on software Vulkan, scoped ICD setup and removal
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Get-FileHash d3d9vk_x64.dll
+          $Arch='x64'
+          $view=if($Arch -eq 'x86'){32}else{64}
+          $icd=if($Arch -eq 'x86'){'lvp_icd.x86.json'}else{'lvp_icd.x86_64.json'}
+          $ErrorActionPreference='Stop'
+          function Get-CheckedArchive($url,$name,$hash) {
+              Invoke-WebRequest -MaximumRetryCount 4 -RetryIntervalSec 3 -Uri $url -OutFile $name
+              if ((Get-FileHash $name).Hash -ne $hash) { throw "Unexpected digest for $name" }
+          }
+          Get-CheckedArchive 'https://sdk.lunarg.com/sdk/download/1.4.328.1/windows/VulkanRT-X64-1.4.328.1-Components.zip' 'rt.zip' '293efbb2c11e60429df7770f40e3c5c811a7fa42af81de0cc41e8718ddb2b373'
+          Expand-Archive rt.zip rt
+          Copy-Item rt/*/$Arch/vulkan-1.dll .
+          Get-CheckedArchive 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z' 'mesa.7z' '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c'
+          7z x mesa.7z "$Arch/*" -omesa | Out-Null
+          if ($LASTEXITCODE) { throw 'Mesa extraction failed' }
+          $env:VK_DRIVER_FILES=(Resolve-Path "mesa/$Arch/$icd").Path
+          $env:VK_ICD_FILENAMES=$env:VK_DRIVER_FILES
+          $env:PATH="$pwd\mesa\$Arch;$env:PATH"
+          $env:DXVK_LOG_PATH="$pwd"
+          $env:DXVK_LOG_LEVEL="debug"
+          $env:VK_LOADER_DEBUG="error,warn,driver"
+          $env:LP_NUM_THREADS="2"
+          Get-ChildItem vulkan-1.dll,mesa/$Arch/vulkan_lvp.dll
+          # Elevated Windows runners can ignore VK_DRIVER_FILES. Register only the
+          # pinned test ICD in the runner's matching view for this invocation.
+          $key='HKLM\SOFTWARE\Khronos\Vulkan\Drivers'
+          reg.exe add $key /v $env:VK_DRIVER_FILES /t REG_DWORD /d 0 /reg:$view /f
+          if ($LASTEXITCODE) { throw 'Vulkan ICD registration failed' }
+          try {
+              & ./c51.exe
+              $status=$LASTEXITCODE
+          } finally {
+              reg.exe delete $key /v $env:VK_DRIVER_FILES /reg:$view /f
+          }
+          Get-ChildItem -Filter "*.log" | ForEach-Object { Get-Content $_.FullName -Tail 40 }
+          if ($status) { throw "$Arch HEV2 exchange failed $status" }
