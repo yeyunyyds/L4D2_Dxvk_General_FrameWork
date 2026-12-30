@@ -3,6 +3,7 @@
 #include "frame.h"
 #include "../ldgf_fsr_stream_api.h"
 #include <cmath>
+namespace ldgf::hev2 { class StreamRead; }
 namespace ldgf::core {
 // One external, serialized owner (queue access held by the adapter). No calls to
 // a device after loss. The final fence covers the WHOLE command, including
@@ -14,6 +15,7 @@ struct Token {
  bool operator==(Token b)const noexcept{return owner&&owner==b.owner&&sequence&&sequence==b.sequence;}
 };
 class Stream {
+ friend class ldgf::hev2::StreamRead;
  using Frame=ldgf_fsr_stream::Frame;
  const U64 owner;
  const ldgf_fsr_stream::Api* const api;
@@ -25,6 +27,10 @@ class Stream {
  Source last{};
  VkFence finalUse{};
  bool released=false;
+ Result complete() noexcept{
+  finalUse={};state=released?Step::Idle:Step::Retained;
+  return released?Result::Ok:Result::Busy;
+ }
  Result lose() noexcept{state=Step::Lost;return Result::Lost;}
 public:
  // Owner is a non-recycled session identifier, not a handle or an address.
@@ -71,12 +77,11 @@ public:
  Result poll()noexcept{
   if(state==Step::Lost)return Result::Lost;
   if(state==Step::Idle)return Result::Ok;
-  if(state!=Step::Pending)return Result::Busy;
+  if(state!=Step::Pending||!finalUse)return Result::Busy;
   VkResult r=status(device,finalUse);
   if(r==VK_NOT_READY)return Result::Busy;
   if(r!=VK_SUCCESS)return lose();
-  finalUse={};state=released?Step::Idle:Step::Retained;
-  return released?Result::Ok:Result::Busy;
+  return complete();
  }
  bool release(Token t)noexcept{
   if(!(t==token)||released||(state!=Step::Pending&&state!=Step::Retained))return false;

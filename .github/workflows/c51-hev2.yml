@@ -2,7 +2,7 @@ name: C51 HEV2 adapter
 on:
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['tools/hev2/**', 'tests/c51_manager.cpp', 'tests/c51_gpu.cpp', '.github/workflows/c51-hev2.yml']
+    paths: ['tools/hev2/**', 'tests/c51_manager.cpp', 'tests/c51_gpu.cpp', 'tests/c51_d3d_fixture.h', '.github/workflows/c51-hev2.yml']
 permissions:
   contents: read
 jobs:

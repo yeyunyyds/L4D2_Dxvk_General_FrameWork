@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/c51-stream.yml'
       - 'tests/c51_compute.h'
+      - 'tools/hev2/stream_read.h'
+      - 'tools/hev2/read.h'
+      - 'tests/c51_d3d_fixture.h'
       - 'tests/c51_stream.cpp'
       - 'tools/core/stream.h'
       - 'tools/core/frame.h'
@@ -22,9 +25,20 @@ jobs:
     uses: ./.github/workflows/c51-sdk.yml
   integrated:
     needs: reference
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [direct, service]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: matrix.mode == 'service'
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: 096aa0fe5cb734116e97ba13f57f696ab3b41f31
+          path: ldb
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: c51-validated-sdk
@@ -41,6 +55,13 @@ jobs:
           test -n "$VK_DRIVER_FILES"
           g++ -std=c++17 -O2 -Itools tests/c49_mesh.cpp -lvulkan -o /tmp/mesh
           /tmp/mesh /tmp/original.spv
-          g++ -std=c++17 -O2 -Itools -Wall -Wextra -Wno-missing-field-initializers -fsanitize=undefined -fno-sanitize-recover=all tests/c51_stream.cpp -lvulkan -ldl -o /tmp/c51
+          extra=()
+          if [[ "${{ matrix.mode }}" == service ]]; then
+            extra=(-DLDGF_C51_SERVICE -Ildb/tests/hev2_gpu_mocks -Ildb/plugins/sdk/v2 -Ildb/plugins/backend)
+          fi
+          g++ "${extra[@]}" -std=c++17 -O2 -Itools -Wall -Wextra -Wno-missing-field-initializers -fsanitize=undefined -fno-sanitize-recover=all tests/c51_stream.cpp -lvulkan -ldl -o /tmp/c51
           timeout 120 /tmp/c51 "$(realpath build/c51/libLDGFFsrTrial64.so)" /tmp/mv.spv /tmp/composite.spv | tee /tmp/c51.txt
           grep -q 'C51_PRIVATE_PASS frames=64 reset_gap=1 dynamic_pixels=.* ui_pixels=3932160 synthetic_sources=1 final_fences=64 generated_present=0' /tmp/c51.txt
+          if [[ "${{ matrix.mode }}" == service ]]; then
+            grep -q C51_SERVICE_STREAM_PASS /tmp/c51.txt
+          fi

@@ -10,6 +10,10 @@
 #include <dlfcn.h>
 #include <chrono>
 #include <thread>
+#ifdef LDGF_C51_SERVICE
+#include "c51_d3d_fixture.h"
+#include "../tools/hev2/stream_read.h"
+#endif
 namespace {
 using namespace ldgf::core;
 using namespace c48_surface;
@@ -97,8 +101,19 @@ void run(const char* path,const char* motionPath,const char* uiPath){
   f.viewProjection[14]=1.f;
   f.output=output.image;
   Stream session(1,stream,ctx,d.device,vkGetFenceStatus);
+#ifdef LDGF_C51_SERVICE
+  driver=&d;src=&color;sourceLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  ldgf::hev2::StreamRead service(session);
+  auto& api=*static_cast<const LDBGpuApi*>(ldb_gpu::queryInterface(LDB_GPU_V2,LDB_GPU_REVISION));
+  VkCommandBuffer second{};
+  VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  alloc.commandPool=d.pool;alloc.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;alloc.commandBufferCount=1;
+  vkcheck(vkAllocateCommandBuffers(d.device,&alloc,&second),"service cmd");
+  f.color={};
+#else
   VkFence fence{};VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   vkcheck(vkCreateFence(d.device,&fi,nullptr,&fence),"fence");
+#endif
   ldgf_bridge::Pose now{},old{};
  now.h.version=ldgf_bridge::VerifiedPoseVersion;now.h.identity=4097;now.h.bones=2;
  now.h.view=2;now.h.checksum=31;
@@ -141,12 +156,31 @@ void run(const char* path,const char* motionPath,const char* uiPath){
    }
    d.begin();
    color.upload(world,i==0,compute);
-   raster.dispatch(admitted);
-   motion.transition(general,general,VK_ACCESS_SHADER_WRITE_BIT,rw,compute,compute);
    Token token{};
    auto record=[&](){return session.record(key,d.cmd,f,token,err,sizeof(err));};
+#ifdef LDGF_C51_SERVICE
+   // Synthetic producer. The Host service records only AFTER this queue submit.
+   vkcheck(vkEndCommandBuffer(d.cmd),"producer");
+   VkSubmitInfo producer{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+   producer.commandBufferCount=1;producer.pCommandBuffers=&d.cmd;
+   vkcheck(vkQueueSubmit(d.queue,1,&producer,{}),"producer submit");
+   std::swap(second,d.cmd);
+   auto commands=[&](const LDBGpuContext& gpu,VkImage borrowed)->VkCommandBuffer{
+    assert(gpu.queueFamily==d.family&&gpu.queue==d.queue&&!locked);
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    vkcheck(vkBeginCommandBuffer(d.cmd,&begin),"service begin");
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.image=borrowed;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+    b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+    b.oldLayout=b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    b.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(d.cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,compute,0,0,nullptr,0,nullptr,1,&b);
+    f.color=borrowed;
+#endif
+   raster.dispatch(admitted);
+   motion.transition(general,general,VK_ACCESS_SHADER_WRITE_BIT,rw,compute,compute);
    if(!i){
-    f.output=color.image;assert(record()==Result::Invalid);f.output=output.image;
+    f.output=f.color;assert(record()==Result::Invalid);f.output=output.image;
    }else{
     key.epoch=2;assert(record()==Result::Recreate);key.epoch=1;
     if(i==32){f.resetHistory=0;assert(record()==Result::Invalid);f.resetHistory=1;}
@@ -164,24 +198,47 @@ void run(const char* path,const char* motionPath,const char* uiPath){
    VkMemoryBarrier sync{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
    sync.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;sync.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
    vkCmdPipelineBarrier(d.cmd,transfer,VK_PIPELINE_STAGE_HOST_BIT,0,1,&sync,0,nullptr,0,nullptr);
+#ifdef LDGF_C51_SERVICE
+    b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b.dstAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_MEMORY_READ_BIT;
+    vkCmdPipelineBarrier(d.cmd,compute,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&b);
+    f.color={};
+    vkcheck(vkEndCommandBuffer(d.cmd),"service end");
+    return d.cmd;
+   };
+   {
+    ldb_gpu::ReadScope scope(&dev);
+    if(service.issue(api,&dev,7,key,200+3*i,&surface,commands)!=S_OK)
+     throw std::runtime_error(std::string("service rejected: ")+err);
+    assert(service.issue(api,&dev,7,key,200+3*i,&surface,commands)==D3DERR_WASSTILLDRAWING);
+   }
+   assert(session.poll()==Result::Busy&&service.poll(api,&dev,7,2)==Result::Busy);
+   auto pollStream=[&](){return service.poll(api,&dev,7,1);};
+#else
    vkcheck(vkEndCommandBuffer(d.cmd),"end");
    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
    submit.commandBufferCount=1;submit.pCommandBuffers=&d.cmd;
    assert(vkGetFenceStatus(d.device,fence)==VK_NOT_READY);
    auto submitted=vkQueueSubmit(d.queue,1,&submit,fence);
    if(session.submitted(token,fence,submitted)!=Result::Ok)throw std::runtime_error("queue submit");
+   auto pollStream=[&](){return session.poll();};
+#endif
    assert(!session.release(prior)&&record()==Result::Busy);
    if(i%2==0)assert(session.release(token)&&!session.release(token));
    // The CI consumer needs host pixels. Runtime poll itself does not spin or wait.
    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
    while(session.phase()==Step::Pending){
-    if(session.poll()==Result::Lost||std::chrono::steady_clock::now()>deadline)
+    if(pollStream()==Result::Lost||std::chrono::steady_clock::now()>deadline)
       throw std::runtime_error("GPU timeout/lost");
     std::this_thread::sleep_for(std::chrono::microseconds(100));
    }
    if(i%2)assert(session.phase()==Step::Retained&&record()==Result::Busy&&session.release(token));
    assert(session.phase()==Step::Idle&&!session.release(token));
-   prior=token;vkcheck(vkResetFences(d.device,1,&fence),"reset");
+   prior=token;
+#ifdef LDGF_C51_SERVICE
+   ldb_gpu::poll();assert(surface.refs==1&&f.color==VK_NULL_HANDLE);
+#else
+   vkcheck(vkResetFences(d.device,1,&fence),"reset");
+#endif
    auto* v=static_cast<const float*>(mv.mapped);
    for(unsigned y=0;y<H;++y)for(unsigned x=0;x<W;++x){
     unsigned k=y*W+x;
@@ -199,7 +256,12 @@ void run(const char* path,const char* motionPath,const char* uiPath){
   }
   assert(dynamic&&occluded&&varied);
   session.deviceLost();assert(session.poll()==Result::Lost);
+#ifdef LDGF_C51_SERVICE
+  assert(flushes==64&&locks==64&&dev.refs==1&&tex.refs==1);
+  std::puts("C51_SERVICE_STREAM_PASS host_tokens=64 real_vulkan=1 d3d_mock=1 no_repeats=1");
+#else
   vkDestroyFence(d.device,fence,nullptr);
+#endif
   legacy->destroy(ctx);ctx=nullptr;
   std::cout<<"C51_PRIVATE_PASS frames=64 reset_gap=1 dynamic_pixels="<<dynamic
            <<" ui_pixels="<<checked<<" synthetic_sources=1 final_fences=64 generated_present=0\n";
