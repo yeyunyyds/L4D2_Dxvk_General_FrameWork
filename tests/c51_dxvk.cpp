@@ -109,7 +109,9 @@ void closeResources(IDirect3DDevice9* d){
  vkDestroyBuffer(device,dst,nullptr);vkFreeMemory(device,memory,nullptr);
 }
 }
-int main(int argc,char**){
+int main(int argc,char** argv){
+ const char* mode=argc>1?argv[1]:"draw";
+ const auto use=[&](const char* s){return !std::strcmp(mode,s);};
  setvbuf(stdout,nullptr,_IONBF,0);
  auto backend=LoadLibraryW(L".\\d3d9vk_x64.dll");check(backend!=nullptr,"backend");
  auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(backend,"Direct3DCreate9"));assert(create);
@@ -134,13 +136,35 @@ int main(int argc,char**){
  IDirect3DSurface9* s=nullptr;OK(texture->GetSurfaceLevel(0,&s));
  IDirect3DSurface9* src=nullptr;
  OK(d->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&src,nullptr));
- unsigned calls=0,wrong=0;
+ IDirect3DSurface9* back=nullptr;
+ OK(d->GetRenderTarget(0,&back));
+ unsigned calls=0,wrong=0,previous=0,zero=0;
  for(unsigned i=1;i<=16;++i){
   DWORD color=0xff0055aeu+0x00090000u*i;
-  if(argc==1){
+  if(use("stretch")){
    OK(d->ColorFill(src,nullptr,color));
    OK(d->StretchRect(src,nullptr,s,nullptr,D3DTEXF_NONE));
-  }else OK(d->ColorFill(s,nullptr,color));
+  }else if(use("partial")){
+   RECT region{1,1,63,63};OK(d->ColorFill(s,&region,color));
+  }else if(use("full")){
+   OK(d->ColorFill(s,nullptr,color));
+  }else{
+   OK(d->SetRenderTarget(0,s));
+   if(use("clear")){
+    OK(d->Clear(0,nullptr,D3DCLEAR_TARGET,color,1,0));
+   }else{
+    assert(use("draw"));
+    struct V {float x,y,z,w;DWORD diffuse;};
+    V quad[]={{0,0,.5f,1,color},{64,0,.5f,1,color},{0,64,.5f,1,color},{64,64,.5f,1,color}};
+    OK(d->BeginScene());
+    OK(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE));
+    OK(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));
+    OK(d->SetRenderState(D3DRS_LIGHTING,FALSE));
+    OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(V)));
+    OK(d->EndScene());
+   }
+   OK(d->SetRenderTarget(0,back));
+  }
   dispatch(BeforePresent,7,d,i);
   assert(consumed==i&&!ex->read(publisher,9));
   auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
@@ -150,14 +174,15 @@ int main(int argc,char**){
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
   assert(slot.consume(7,gen,rendered));assert(pixel);
   if(*pixel!=color){
-   ++wrong;std::printf("C51_COMPARE sample=%u expected=%08x actual=%08x\n",i,unsigned(color),*pixel);
+   previous+=i>1&&*pixel==color-0x00090000u;zero+=*pixel==0;
+   ++wrong;if(wrong<=2)std::printf("C51_COMPARE sample=%u expected=%08x actual=%08x\n",i,unsigned(color),*pixel);
   }
  }
  inspect(&stats);assert(calls==16&&stats.ok==16&&!stats.invalid);
- closeResources(d);src->Release();s->Release();texture->Release();
+ closeResources(d);back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
- std::printf("C51_DXVK_COMPARE stretch=%u mismatches=%u total=16\n",unsigned(argc==1),wrong);
- if(argc>1)return 0; // isolated lazy-clear characterization, never authorizes use
- if(wrong)return 4;
+ std::printf("C51_DXVK_COMPARE mode=%s mismatches=%u previous=%u zero=%u total=16 eligible=%u\n",mode,wrong,previous,zero,unsigned(!wrong));
+ if(wrong)return use("draw")?4:0; // other modes characterize alternate producers
+
  std::puts("C51_DXVK_PASS real_texture=1 exchanged=16 reads=16 pixel_match=16 original_present=16 generated=0 game=0");
 }
