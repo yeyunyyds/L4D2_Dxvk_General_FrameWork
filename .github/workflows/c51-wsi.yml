@@ -1,0 +1,20 @@
+name: C51 independent WSI
+on:
+  push:
+    branches: [research/ldgf-c51-core]
+    paths: ['tools/core/frame.h','tools/core/present.h','tools/semantic_vulkan_fixture.h','tests/c51_wsi.cpp','.github/workflows/c51-wsi.yml']
+permissions:
+  contents: read
+jobs:
+  xcb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y libxcb1-dev xvfb xauth libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
+          export VK_DRIVER_FILES="$(find /usr/share/vulkan/icd.d -name '*lvp*' -print -quit)"
+          test -n "$VK_DRIVER_FILES"
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -fsanitize=undefined -fno-sanitize-recover=all tests/c51_wsi.cpp -lvulkan -lxcb -o /tmp/wsi
+          timeout 45 xvfb-run -a /tmp/wsi
