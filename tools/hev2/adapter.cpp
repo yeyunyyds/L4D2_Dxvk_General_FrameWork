@@ -3,7 +3,14 @@
 #include "session.h"
 namespace {
 ldgf::hev2::Session session;
-BOOL WINAPI start(const LDBHostV2* host){return session.start(host);}
+BOOL WINAPI start(const LDBHostV2* host){
+ if(!session.start(host))return FALSE;
+ auto module=GetModuleHandleW(L"d3d9vk_x64.dll");
+ if(module&&session.gpu)session.stats.requested=session.negotiation.begin(
+  reinterpret_cast<LdbHev2RequestDeviceFn>(GetProcAddress(module,"LdbHev2RequestDeviceV2")),
+  reinterpret_cast<LdbHev2QueryDeviceFn>(GetProcAddress(module,"LdbHev2QueryDeviceV2")));
+ return TRUE;
+}
 void WINAPI receive(const LDBMessageV2* m){session.message(m);}
 void WINAPI observe(const LDBEventV2* e){session.event(e);}
 void beforeNative(const LDBPresentCallV2* c){session.present(c);}
@@ -11,7 +18,7 @@ void beforeNative(const LDBPresentCallV2* c){session.present(c);}
 #pragma comment(linker, "/EXPORT:LDBHostExtensionGetApiV2")
 extern "C" BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v,LDBPluginV2* out){
  if(!out||v!=LDB_ABI_V2||out->version!=v||out->size<sizeof(*out))return FALSE;
- *out={sizeof(*out),LDB_ABI_V2,UINT64_C(0x4c44474643353101),
+ *out={sizeof(*out),LDB_ABI_V2,ldgf::hev2::owner,
    LDB_CAP_LIFECYCLE|LDB_CAP_ORDERED,LDB_CAP_GPU_QUERY|LDB_CAP_PRESENT_ONCE,
    LDB_LIFECYCLE_MASK
 #ifdef LDGF_HEV2_TEST_DRAW

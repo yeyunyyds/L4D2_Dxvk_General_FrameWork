@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <hev2.h>
+#include "device.h"
+#include <cstddef>
 #include <ldb_gpu.h>
 #include "../core/frame.h"
 namespace ldgf::hev2 {
@@ -8,10 +10,17 @@ namespace ldgf::hev2 {
 // renderFrameId shares a counter with drawId and generation. Never use frame+1.
 struct Stats {
  uint64_t generation{},frame{},lastPresent{},messages{},pairs{},attempts{},ok{},failed{},invalid{},resets{};
- unsigned gpu{},once{},nativeWSI{};
+ unsigned gpu{},once{},nativeWSI{},requested{},granted{};
 };
 struct Session {
  Stats stats{};
+ Negotiation negotiation{};
+ void inspectDevice(IDirect3DDevice9* d)noexcept{
+  stats.granted=0;
+  if(!negotiation.query||!gpu)return;
+  LDBGpuContext ctx{};
+  if(gpu->context(d,&ctx)==S_OK)stats.granted=negotiation.inspect(ctx.device,ctx.queue);
+ }
  const LDBGpuApi* gpu=nullptr;
  uint32_t id=0,uid=0,drawUid=0;
  uint64_t draw=0,lastFrame=0;
@@ -49,17 +58,17 @@ struct Session {
      !e->deviceGeneration||!e->renderFrameId){++stats.invalid;return;}
   if(e->kind==LDB_DEVICE_CREATED){
    if(id){++stats.invalid;return;}
-   id=e->deviceId;stats.generation=e->deviceGeneration;stats.frame=e->renderFrameId;return;
+   id=e->deviceId;stats.generation=e->deviceGeneration;stats.frame=e->renderFrameId;inspectDevice(e->device);return;
   }
   if(!id||id!=e->deviceId){++stats.invalid;return;}
   if(e->kind==LDB_DEVICE_DESTROY||e->kind==LDB_BEFORE_RESET){
-   pending=routed=false;draw=0;reset=e->kind==LDB_BEFORE_RESET;
+   stats.granted=0;pending=routed=false;draw=0;reset=e->kind==LDB_BEFORE_RESET;
    if(!reset){id=0;stats.frame=stats.generation=0;}
    return;
   }
   if(e->kind==LDB_AFTER_RESET){
    if(!reset||e->result!=S_OK||e->deviceGeneration==stats.generation){++stats.invalid;return;}
-   reset=false;stats.generation=e->deviceGeneration;stats.frame=e->renderFrameId;++stats.resets;return;
+   reset=false;stats.generation=e->deviceGeneration;stats.frame=e->renderFrameId;++stats.resets;inspectDevice(e->device);return;
   }
   if(reset||stats.generation!=e->deviceGeneration){++stats.invalid;return;}
   if(!adopt(e->deviceId,e->deviceGeneration,e->renderFrameId)){++stats.invalid;return;}
@@ -83,7 +92,7 @@ struct Session {
   }
  }
  void present(const LDBPresentCallV2* c)noexcept{
-  if(!stats.once||!pending||routed||!c||c->size<sizeof(*c)||id!=c->deviceId||uid!=c->commandUid||
+  if(!stats.once||!pending||routed||!c||c->size<offsetof(LDBPresentCallV2,presentOnce)+sizeof(c->presentOnce)||id!=c->deviceId||uid!=c->commandUid||
      !c->presentId||stats.lastPresent>=c->presentId||!c->device||!c->context||!c->presentOnce){
    ++stats.invalid;return;
   }

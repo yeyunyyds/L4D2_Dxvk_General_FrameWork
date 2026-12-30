@@ -27,7 +27,7 @@ int main(int argc,char**){
   dispatch(BeforeDraw,7,d,uid);dispatch(AfterDraw,7,d,uid);
   dispatch(BeforePresent,7,d,uid);
   int32_t expected=i==87?E_FAIL:S_OK;
-  auto hr=routePresent(presentHandler(),7,uid,d,nullptr,0,[&](){++native;return expected;},disablePresent);
+  auto hr=routePresent(presentHandler(7),7,uid,d,nullptr,0,[&](){++native;return expected;},disablePresent,[](uint32_t,void*,int32_t(*)(void*))->int32_t{assert(false);return -1;});
   assert(hr==expected);
   dispatch(AfterPresent,7,d,uid,hr);
   if(i==60){dispatch(BeforeReset,7,d,uid);dispatch(AfterReset,7,d,uid);}

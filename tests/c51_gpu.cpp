@@ -100,10 +100,10 @@ int main(){
   }
   assert(!slot.consume(7,2,i)&&!slot.consume(7,1,i+1)&&slot.consume(7,1,i)&&!slot.consume(7,1,i));
   assert(*static_cast<uint32_t*>(b.mapped)==0xffff00ffu);
-  poll(&dev);assert(surface.refs==1);
+  poll();assert(surface.refs==1);
  }
  {ReadScope scope(&dev);assert(issue(33)==S_OK);}
- retire(&dev);slot.retire();
+ assert(retire(&dev));slot.retire();
  assert(slot.poll(api,&dev,7,1)==ReadState::Invalidated&&surface.refs==1);
  assert(!locked&&locks==33&&flushes==33&&bridge.refs==1&&dev.refs==1&&tex.refs==1);
  }

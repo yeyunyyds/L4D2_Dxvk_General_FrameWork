@@ -37,7 +37,7 @@ int main(){
  sc.surface=surface;sc.minImageCount=caps.minImageCount;sc.imageFormat=fmt->format;
  sc.imageColorSpace=fmt->colorSpace;sc.imageExtent={W,H};sc.imageArrayLayers=1;
  sc.imageUsage=VK_IMAGE_USAGE_TRANSFER_DST_BIT;sc.imageSharingMode=VK_SHARING_MODE_EXCLUSIVE;
- sc.preTransform=caps.currentTransform;sc.compositeAlpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT;
+ sc.preTransform=caps.currentTransform;sc.compositeAlpha=VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
  sc.presentMode=VK_PRESENT_MODE_FIFO_KHR;sc.clipped=VK_TRUE;
  Target old{};
  for(unsigned gen=1;gen<=2;++gen){
