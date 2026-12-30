@@ -23,7 +23,27 @@ int main(int argc,char**){
  unsigned native=0;
  for(unsigned i=0;i<128;++i){
   unsigned uid=0xffffffc0u+i;
-  dispatchMessage(7,d,uid,3,4,"x",1);
+  using namespace ldgf_bridge;
+  auto send=[&](unsigned type,auto& payload){
+   dispatchMessage(7,d,uid,Channel,type,&payload,sizeof(payload));
+  };
+  F7StageWitness stage{};stage.width=320;stage.height=192;stage.thread=8;stage.epoch=1;stage.serial=i+1;
+  F7EngineCameraWitness cam{};cam.width=320;cam.height=192;cam.thread=8;cam.epoch=1;cam.serial=i+1;
+  cam.status=F7EngineCameraReady;cam.worldToView[0]=cam.worldToScreen[0]=1;
+  F7PreHudWitness ui{};ui.width=320;ui.height=192;ui.thread=8;ui.epoch=1;ui.serial=i+1;ui.format=21;ui.drawKind=1;
+  if(i==2)++cam.serial;
+  if(i==3)++ui.thread;
+  if(i==4)cam.status=F7EngineCameraUnavailable; // invalid nonempty matrix
+  send(F7EngineCameraType,cam);send(F7StageType,stage);send(F7PreHudType,ui);
+  if(i==5)++ui.epoch;
+  send(c50::postType,ui);
+  VerifiedPose pose{};pose.h.refEHandle=4097;pose.h.view=i+1;pose.h.checksum=123;pose.h.bones=1;
+  pose.matrices[0]=pose.matrices[5]=pose.matrices[10]=1;
+  StudioDraw draw{};draw.view=i+1;draw.refEHandle=4097;draw.checksum=123;draw.bones=1;
+  draw.handleStatus=6;draw.clientClass=1;draw.callerRva=0x6a35d;
+  if(i==6)draw.checksum++;
+  send(StudioDrawType,draw);
+  dispatchMessage(7,d,uid,Channel,VerifiedPoseType,&pose,sizeof(pose.h)+48);
   dispatch(BeforeDraw,7,d,uid);dispatch(AfterDraw,7,d,uid);
   dispatch(BeforePresent,7,d,uid);
   int32_t expected=i==87?E_FAIL:S_OK;
@@ -33,10 +53,11 @@ int main(int argc,char**){
   if(i==60){dispatch(BeforeReset,7,d,uid);dispatch(AfterReset,7,d,uid);}
  }
  inspect(&s);
- assert(native==128&&s.messages==128&&s.pairs==128&&s.attempts==128&&s.ok==127&&s.failed==1&&
+ assert(native==128&&s.messages==768&&s.pairs==128&&s.attempts==128&&s.ok==127&&s.failed==1&&
         s.generation!=gen&&s.resets==1&&!s.invalid&&s.lastPresent==128);
+ assert(s.stages==124&&s.cameraPairs==124&&s.badInputs==4&&s.alphaWindows==124&&s.posePairs==123);
  dispatch(BeforeReset,7,d,6);dispatch(AfterReset,7,d,6,E_FAIL);
- dispatchMessage(7,d,8,3,4,"x",1);inspect(&s);assert(s.invalid==2&&s.messages==128);
+ dispatchMessage(7,d,8,ldgf_bridge::Channel,4,"x",1);inspect(&s);assert(s.invalid==2&&s.messages==768);
  dispatch(DeviceDestroy,7,d,9);inspect(&s);assert(!s.generation);
- std::puts("C51_HEV2_MANAGER_PASS x64=1 simulated_events=128 reset=1 uid_wrap=1 native_once=128 gpu_service=1 wsi=0");
+ std::puts("C51_HEV2_MANAGER_PASS x64=1 simulated_events=128 reset=1 uid_wrap=1 native_once=128 gpu_service=1 f7=124 rejected=4 studio_pairs=123 wsi=0");
 }

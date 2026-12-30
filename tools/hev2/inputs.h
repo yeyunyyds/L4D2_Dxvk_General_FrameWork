@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "../../integration/host_extension/f7_stage_witness.h"
+#include "../../integration/host_extension/f7_camera_witness.h"
+#include "../../integration/host_extension/f7_prehud_witness.h"
+#include "../../integration/host_extension/studio_draw_wire.h"
+#include "../../integration/host_extension/c50_private.h"
+#include "../core/frame.h"
+namespace ldgf::hev2 {
+// Bounded by one Host render interval. No owning COM, pixel or mesh references.
+// A validated camera packet is not evidence of hardware depth alignment.
+// A paired Studio message does not identify DirectSpan GPU draws.
+struct Inputs {
+ ldgf_bridge::F7EngineCameraWitness camera{};
+ ldgf_bridge::F7StageWitness stage{};
+ ldgf_bridge::F7PreHudWitness candidate{};
+ ldgf_bridge::StudioDraw draw{};
+ bool haveDraw=false,post=false,bad=false;
+ unsigned paired=0;
+ template<class A,class B>
+ static bool same(const A& a,const B& b)noexcept{
+  return a.epoch&&a.epoch==b.epoch&&a.thread==b.thread&&a.serial==b.serial&&
+         a.width==b.width&&a.height==b.height;
+ }
+ bool accept(uint32_t type,const void* bytes,uint32_t size)noexcept{
+  using namespace ldgf_bridge;
+  if(bad)return false;
+  bool ok=true;
+  switch(type){
+   case F7EngineCameraType:
+    ok=!camera.epoch&&!stage.epoch&&f7Camera(bytes,size,camera);
+    break;
+   case F7StageType:
+    ok=!stage.epoch&&f7Stage(bytes,size,stage)&&(!camera.epoch||same(camera,stage));
+    break;
+   case F7PreHudType:
+    ok=!candidate.epoch&&f7PreHud(bytes,size,candidate)&&same(stage,candidate);
+    break;
+   case c50::postType:{
+    F7PreHudWitness after{};
+    ok=!post&&f7PreHud(bytes,size,after)&&same(candidate,after)&&
+       candidate.format==after.format&&candidate.drawKind==after.drawKind;
+    post=ok;break;
+   }
+   case StudioDrawType:
+    haveDraw=studioDraw(bytes,size,draw);ok=haveDraw;
+    break;
+   case VerifiedPoseType:{
+    Pose pose{};
+    ok=verifiedPose(bytes,size,pose);
+    if(ok&&haveDraw&&drawMatchesPose(draw,pose))++paired;
+    haveDraw=false;break;
+   }
+   default:break;
+  }
+  if(!ok)bad=true;
+  return ok;
+ }
+ core::Source source(uint64_t generation)const noexcept{
+  if(bad||!stage.epoch)return {};
+  return {generation,stage.epoch,stage.serial,stage.width,stage.height};
+ }
+};
+}

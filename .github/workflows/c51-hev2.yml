@@ -26,7 +26,7 @@ jobs:
           cl %FLAGS% /DLDGF_HEV2_TEST /DLDGF_HEV2_TEST_DRAW /LD tools\hev2\adapter.cpp /Fe:HostPlugins\LDGF51.dll || exit /b 1
           cl %FLAGS% tests\c51_manager.cpp /Fe:manager.exe || exit /b 1
           manager.exe missing || exit /b 1
-          > HostPlugins\plugins.txt echo LDGF51.dll 3 @present
+          > HostPlugins\plugins.txt echo LDGF51.dll 1179075660 @present
           manager.exe || exit /b 1
   read:
     runs-on: ubuntu-24.04
@@ -71,7 +71,7 @@ jobs:
           cl %FLAGS% /LD tools\hev2\adapter.cpp /Fe:LDGF51-default.dll || exit /b 1
           cl %FLAGS% /DLDGF_HEV2_TEST /DLDGF_HEV2_TEST_DRAW /LD tools\hev2\adapter.cpp /Fe:HostPlugins\LDGF51.dll || exit /b 1
           cl %FLAGS% /Ivulkan\include tests\c51_dxvk.cpp /Fe:c51.exe user32.lib || exit /b 1
-          > HostPlugins\plugins.txt echo LDGF51.dll 3 @present
+          > HostPlugins\plugins.txt echo LDGF51.dll 1179075660 @present
       - name: Require completed external DXVK build at the same HEV2 commit
         shell: pwsh
         env:

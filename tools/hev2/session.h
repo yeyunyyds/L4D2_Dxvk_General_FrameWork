@@ -2,6 +2,7 @@
 #pragma once
 #include <hev2.h>
 #include "device.h"
+#include "inputs.h"
 #include <cstddef>
 #include <ldb_gpu.h>
 #include "../core/frame.h"
@@ -9,11 +10,24 @@ namespace ldgf::hev2 {
 // Host thread only. Keep scalar identity only: callback COM and message pointers expire.
 // renderFrameId shares a counter with drawId and generation. Never use frame+1.
 struct Stats {
+ uint64_t stages{},cameraPairs{},alphaWindows{},posePairs{},badInputs{},gaps{};
  uint64_t generation{},frame{},lastPresent{},messages{},pairs{},attempts{},ok{},failed{},invalid{},resets{};
  unsigned gpu{},once{},nativeWSI{},requested{},granted{};
 };
 struct Session {
  Stats stats{};
+ Inputs inputs{};
+ core::Source prior{},attempt{};
+ void inspectInputs()noexcept{
+  attempt=inputs.source(stats.generation);
+  if(inputs.bad){++stats.badInputs;return;}
+  stats.posePairs+=inputs.paired;
+  if(!attempt.valid())return;
+  ++stats.stages;
+  if(prior.valid()&&!attempt.follows(prior))++stats.gaps;
+  stats.cameraPairs+=inputs.camera.status==ldgf_bridge::F7EngineCameraReady;
+  stats.alphaWindows+=inputs.post;
+ }
  Negotiation negotiation{};
  void inspectDevice(IDirect3DDevice9* d)noexcept{
   stats.granted=0;
@@ -60,7 +74,9 @@ struct Session {
      !m->device||!m->channel||!m->type||!adopt(m->deviceId,m->deviceGeneration,m->renderFrameId)){
    ++stats.invalid;return;
   }
+  if(pending){++stats.invalid;inputs.bad=true;return;}
   ++stats.messages;
+  if(m->channel==ldgf_bridge::Channel)inputs.accept(m->type,m->data,m->bytes);
  }
  void event(const LDBEventV2* e)noexcept{
   if(!e||e->size<sizeof(*e)||e->version!=2||e->reserved||!e->deviceId||!e->device||
@@ -71,7 +87,7 @@ struct Session {
   }
   if(!id||id!=e->deviceId){++stats.invalid;return;}
   if(e->kind==LDB_DEVICE_DESTROY||e->kind==LDB_BEFORE_RESET){
-   stats.granted=0;pending=routed=false;draw=0;reset=e->kind==LDB_BEFORE_RESET;
+   inputs={};prior=attempt={};stats.granted=0;pending=routed=false;draw=0;reset=e->kind==LDB_BEFORE_RESET;
    if(!reset){id=0;stats.frame=stats.generation=0;}
    return;
   }
@@ -91,16 +107,17 @@ struct Session {
     draw=0;break;
    case LDB_BEFORE_PRESENT:
     if(pending||draw){++stats.invalid;pending=false;draw=0;return;}
-    uid=e->uid;pending=true;routed=false;++stats.attempts;
+    uid=e->uid;pending=true;routed=false;++stats.attempts;inspectInputs();
     if(gpu&&exchange&&consume&&producer&&producer!=owner&&topic){
      if(auto* image=exchange->read(producer,topic))consume(*e,*gpu,image);
     }
     break;
    case LDB_AFTER_PRESENT:
+    prior={};
     if(!pending||uid!=e->uid||(stats.once&&!routed))++stats.invalid;
-    else if(e->result==S_OK)++stats.ok;
+    else if(e->result==S_OK){++stats.ok;if(!inputs.bad)prior=attempt;}
     else ++stats.failed;
-    pending=routed=false;lastFrame=stats.frame;stats.frame=0;break;
+    inputs={};attempt={};pending=routed=false;lastFrame=stats.frame;stats.frame=0;break;
    default:++stats.invalid;
   }
  }
