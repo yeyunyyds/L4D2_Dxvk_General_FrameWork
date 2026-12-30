@@ -9,6 +9,7 @@
 #include <cassert>
 #include <dlfcn.h>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
 #ifdef LDGF_C51_SERVICE
 #include "c51_d3d_fixture.h"
@@ -57,7 +58,19 @@ void run(const char* path,const char* motionPath,const char* uiPath){
      VK_IMAGE_USAGE_SAMPLED_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|
      VK_IMAGE_USAGE_TRANSFER_DST_BIT;
  {
+#ifdef LDGF_C51_SERVICE
+  const bool bgra=std::getenv("LDGF_TEST_BGRA")!=nullptr;
+  if(bgra)sourceFormat=VK_FORMAT_B8G8R8A8_UNORM;
+  VkFormatProperties srcProps{},dstProps{};
+  vkGetPhysicalDeviceFormatProperties(d.physical,VkFormat(sourceFormat),&srcProps);
+  vkGetPhysicalDeviceFormatProperties(d.physical,VK_FORMAT_R8G8B8A8_UNORM,&dstProps);
+  const bool canBlit=(srcProps.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_SRC_BIT)&&
+                     (dstProps.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_DST_BIT);
+  Image color(d,VkFormat(sourceFormat),srcUsage);
+  Image scratch(d,VK_FORMAT_R8G8B8A8_UNORM,srcUsage);
+#else
   Image color(d,VK_FORMAT_R8G8B8A8_UNORM,srcUsage);
+#endif
   Image depth(d,VK_FORMAT_R32_SFLOAT,srcUsage);
   Image motion(d,VK_FORMAT_R32G32_SFLOAT,srcUsage);
   Image camera(d,VK_FORMAT_R32G32_SFLOAT,srcUsage),ui(d,VK_FORMAT_R8G8B8A8_UNORM,srcUsage);
@@ -78,6 +91,9 @@ void run(const char* path,const char* motionPath,const char* uiPath){
   constexpr auto rw=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
   constexpr auto read=VK_ACCESS_TRANSFER_READ_BIT;
   d.begin();
+#ifdef LDGF_C51_SERVICE
+  clearSource(d,scratch,general,0.f);
+#endif
   clearSource(d,depth,general,.5f);clearSource(d,camera,general,1.f);
   for(auto* img:{&output,&composite,&motion})
    img->transition(VK_IMAGE_LAYOUT_UNDEFINED,general,0,rw,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,compute);
@@ -102,7 +118,7 @@ void run(const char* path,const char* motionPath,const char* uiPath){
   f.output=output.image;
   Stream session(1,stream,ctx,d.device,vkGetFenceStatus);
 #ifdef LDGF_C51_SERVICE
-  driver=&d;src=&color;sourceLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  driver=&d;src=&color;sourceLayout=bgra?VK_IMAGE_LAYOUT_GENERAL:VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   ldgf::hev2::StreamRead service(session);
   auto& api=*static_cast<const LDBGpuApi*>(ldb_gpu::queryInterface(LDB_GPU_V2,LDB_GPU_REVISION));
   VkCommandBuffer second{};
@@ -131,7 +147,7 @@ void run(const char* path,const char* motionPath,const char* uiPath){
  ldgf::motion_admission::Evidence e{true,true,true,true,true,true,true,true,true};
   unsigned dynamic=0,occluded=0,checked=0;
   Token prior{};
-  unsigned long long varied=0;
+  unsigned long long varied=0,signature=0;
   for(unsigned i=0;i<64;i++){
    f.frame=2+i+(i>=32?2:0);
    f.resetHistory=i==32;
@@ -153,9 +169,20 @@ void run(const char* path,const char* motionPath,const char* uiPath){
     pixels[k]=(x+3*i)%256;pixels[k+1]=(2*y+i)%256;
     pixels[k+2]=(x>80+int(120*offset(a.view))&&y>=48&&x+2*y<368)?210:30;
     pixels[k+3]=255;
+#ifdef LDGF_C51_SERVICE
+    if(bgra)std::swap(pixels[k],pixels[k+2]);
+#endif
    }
    d.begin();
+#ifdef LDGF_C51_SERVICE
+   if(i&&bgra)color.transition(general,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+       VK_ACCESS_MEMORY_READ_BIT,VK_ACCESS_SHADER_READ_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,compute);
+#endif
    color.upload(world,i==0,compute);
+#ifdef LDGF_C51_SERVICE
+   if(bgra)color.transition(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,general,
+       VK_ACCESS_SHADER_READ_BIT,VK_ACCESS_MEMORY_READ_BIT,compute,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+#endif
    Token token{};
    auto record=[&](){return session.record(key,d.cmd,f,token,err,sizeof(err));};
 #ifdef LDGF_C51_SERVICE
@@ -165,17 +192,13 @@ void run(const char* path,const char* motionPath,const char* uiPath){
    producer.commandBufferCount=1;producer.pCommandBuffers=&d.cmd;
    vkcheck(vkQueueSubmit(d.queue,1,&producer,{}),"producer submit");
    std::swap(second,d.cmd);
-   auto commands=[&](const LDBGpuContext& gpu,VkImage borrowed)->VkCommandBuffer{
+   auto commands=[&](const LDBGpuContext& gpu,const LDBGpuImage& borrowed)->VkCommandBuffer{
     assert(gpu.queueFamily==d.family&&gpu.queue==d.queue&&!locked);
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     vkcheck(vkBeginCommandBuffer(d.cmd,&begin),"service begin");
-    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    b.image=borrowed;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
-    b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-    b.oldLayout=b.newLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    b.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;b.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(d.cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,compute,0,0,nullptr,0,nullptr,1,&b);
-    f.color=borrowed;
+    if(bgra)assert(!ColorRead::begin(borrowed,d.cmd,scratch.image,false,vkCmdPipelineBarrier,vkCmdBlitImage));
+    f.color=ColorRead::begin(borrowed,d.cmd,scratch.image,canBlit,vkCmdPipelineBarrier,vkCmdBlitImage);
+    assert(f.color&&(bgra?f.color==scratch.image:f.color==color.image));
 #endif
    raster.dispatch(admitted);
    motion.transition(general,general,VK_ACCESS_SHADER_WRITE_BIT,rw,compute,compute);
@@ -199,8 +222,7 @@ void run(const char* path,const char* motionPath,const char* uiPath){
    sync.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;sync.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
    vkCmdPipelineBarrier(d.cmd,transfer,VK_PIPELINE_STAGE_HOST_BIT,0,1,&sync,0,nullptr,0,nullptr);
 #ifdef LDGF_C51_SERVICE
-    b.srcAccessMask=VK_ACCESS_SHADER_READ_BIT;b.dstAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_MEMORY_READ_BIT;
-    vkCmdPipelineBarrier(d.cmd,compute,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&b);
+    ColorRead::end(borrowed,d.cmd,f.color,vkCmdPipelineBarrier);
     f.color={};
     vkcheck(vkEndCommandBuffer(d.cmd),"service end");
     return d.cmd;
@@ -249,6 +271,7 @@ void run(const char* path,const char* motionPath,const char* uiPath){
     for(unsigned c=0;c<3;c++){
      int expected=hud[4*k+c]+(source[4*k+c]*(255-hud[4*k+3])+127)/255;
      assert(std::abs(int(dest[4*k+c])-expected)<=1);
+     signature=signature*131+source[4*k+c];
     }
     assert(dest[4*k+3]==255);++checked;
     varied+=source[4*k]!=source[4*k+1];
@@ -263,6 +286,7 @@ void run(const char* path,const char* motionPath,const char* uiPath){
   vkDestroyFence(d.device,fence,nullptr);
 #endif
   legacy->destroy(ctx);ctx=nullptr;
+  std::cout<<"C51_OUTPUT "<<signature<<"\n";
   std::cout<<"C51_PRIVATE_PASS frames=64 reset_gap=1 dynamic_pixels="<<dynamic
            <<" ui_pixels="<<checked<<" synthetic_sources=1 final_fences=64 generated_present=0\n";
  }

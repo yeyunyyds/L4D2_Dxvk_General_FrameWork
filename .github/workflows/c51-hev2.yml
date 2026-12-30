@@ -126,6 +126,8 @@ jobs:
           reg.exe add $key /v $env:VK_DRIVER_FILES /t REG_DWORD /d 0 /reg:$view /f
           if ($LASTEXITCODE) { throw 'Vulkan ICD registration failed' }
           try {
+              & ./c51.exe lazy
+              if($LASTEXITCODE){throw "Lazy-clear control exited $LASTEXITCODE"}
               & ./c51.exe
               $status=$LASTEXITCODE
           } finally {

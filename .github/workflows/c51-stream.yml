@@ -7,6 +7,7 @@ on:
       - 'tests/c51_compute.h'
       - 'tools/hev2/stream_read.h'
       - 'tools/hev2/read.h'
+      - 'tools/hev2/color.h'
       - 'tests/c51_d3d_fixture.h'
       - 'tests/c51_stream.cpp'
       - 'tools/core/stream.h'
@@ -36,7 +37,7 @@ jobs:
         if: matrix.mode == 'service'
         with:
           repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
-          ref: 096aa0fe5cb734116e97ba13f57f696ab3b41f31
+          ref: 0b0408c2ffde4e93cd631877ddc030d6c6e814f4
           path: ldb
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -64,4 +65,8 @@ jobs:
           grep -q 'C51_PRIVATE_PASS frames=64 reset_gap=1 dynamic_pixels=.* ui_pixels=3932160 synthetic_sources=1 final_fences=64 generated_present=0' /tmp/c51.txt
           if [[ "${{ matrix.mode }}" == service ]]; then
             grep -q C51_SERVICE_STREAM_PASS /tmp/c51.txt
+            LDGF_TEST_BGRA=1 timeout 120 /tmp/c51 "$(realpath build/c51/libLDGFFsrTrial64.so)" /tmp/mv.spv /tmp/composite.spv | tee /tmp/bgra.txt
+            grep -q C51_SERVICE_STREAM_PASS /tmp/bgra.txt
+            grep -q '^C51_OUTPUT ' /tmp/c51.txt
+            diff <(grep '^C51_OUTPUT ' /tmp/c51.txt) <(grep '^C51_OUTPUT ' /tmp/bgra.txt)
           fi

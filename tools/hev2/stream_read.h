@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "read.h"
+#include "color.h"
 #include "../core/stream.h"
 namespace ldgf::hev2 {
 // The service, not the plugin, owns queue submission and the final VkFence.
@@ -18,12 +19,8 @@ class StreamRead {
   static void* WINAPI run(void* p,const LDBGpuContext* ctx,const LDBGpuImage* input,uint32_t n){
    auto& self=*static_cast<Call*>(p);
    if(!ctx||ctx->device!=self.stream.device||!input||n!=1||!input->image||
-      input->width!=self.width||input->height!=self.height||input->depth!=1||
-      input->samples!=1||input->layers!=1||input->mipLevels!=1||
-      input->format!=VK_FORMAT_R8G8B8A8_UNORM||
-      input->layout!=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL||
-      !(input->usage&VK_IMAGE_USAGE_SAMPLED_BIT)||!(input->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))return nullptr;
-   auto cmd=self.record(*ctx,(VkImage)input->image);
+      input->width!=self.width||input->height!=self.height||!ColorRead::accepts(*input))return nullptr;
+   auto cmd=self.record(*ctx,*input);
    return self.stream.phase()==core::Step::Recorded?cmd:nullptr;
   }
  };

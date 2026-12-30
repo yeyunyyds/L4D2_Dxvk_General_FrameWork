@@ -109,7 +109,7 @@ void closeResources(IDirect3DDevice9* d){
  vkDestroyBuffer(device,dst,nullptr);vkFreeMemory(device,memory,nullptr);
 }
 }
-int main(){
+int main(int argc,char**){
  setvbuf(stdout,nullptr,_IONBF,0);
  auto backend=LoadLibraryW(L".\\d3d9vk_x64.dll");check(backend!=nullptr,"backend");
  auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(backend,"Direct3DCreate9"));assert(create);
@@ -132,10 +132,15 @@ int main(){
  assert(stats.gpu&&stats.requested&&!stats.nativeWSI&&gen);
  OK(d->CreateTexture(64,64,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&texture,nullptr));
  IDirect3DSurface9* s=nullptr;OK(texture->GetSurfaceLevel(0,&s));
- unsigned calls=0;
+ IDirect3DSurface9* src=nullptr;
+ OK(d->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&src,nullptr));
+ unsigned calls=0,wrong=0;
  for(unsigned i=1;i<=16;++i){
   DWORD color=0xff0055aeu+0x00090000u*i;
-  OK(d->ColorFill(s,nullptr,color));
+  if(argc==1){
+   OK(d->ColorFill(src,nullptr,color));
+   OK(d->StretchRect(src,nullptr,s,nullptr,D3DTEXF_NONE));
+  }else OK(d->ColorFill(s,nullptr,color));
   dispatch(BeforePresent,7,d,i);
   assert(consumed==i&&!ex->read(publisher,9));
   auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
@@ -143,10 +148,16 @@ int main(){
   // Test driver waits outside callbacks. The adapter only polls once per call.
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
-  assert(slot.consume(7,gen,rendered));assert(pixel&&*pixel==color);
+  assert(slot.consume(7,gen,rendered));assert(pixel);
+  if(*pixel!=color){
+   ++wrong;std::printf("C51_COMPARE sample=%u expected=%08x actual=%08x\n",i,unsigned(color),*pixel);
+  }
  }
  inspect(&stats);assert(calls==16&&stats.ok==16&&!stats.invalid);
- closeResources(d);s->Release();texture->Release();
+ closeResources(d);src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
+ std::printf("C51_DXVK_COMPARE stretch=%u mismatches=%u total=16\n",unsigned(argc==1),wrong);
+ if(argc>1)return 0; // isolated lazy-clear characterization, never authorizes use
+ if(wrong)return 4;
  std::puts("C51_DXVK_PASS real_texture=1 exchanged=16 reads=16 pixel_match=16 original_present=16 generated=0 game=0");
 }

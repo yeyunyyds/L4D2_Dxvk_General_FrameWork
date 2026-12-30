@@ -12,6 +12,7 @@ using namespace ldgf::hev2;
 using namespace ldb_gpu;
 static Driver* driver;
 static Image* src;
+static uint32_t sourceFormat=VK_FORMAT_R8G8B8A8_UNORM;
 static uint32_t sourceLayout=VK_IMAGE_LAYOUT_GENERAL;
 static bool locked=false;
 static unsigned flushes=0,locks=0;
@@ -33,7 +34,7 @@ struct Dev : IDirect3DDevice9 {
 struct T : Texture {
  HRESULT image(uint64_t* h,uint32_t* layout,ImageInfo* info)override{
   *h=(uint64_t)src->image;*layout=sourceLayout;
-  info->width=W;info->height=H;info->format=VK_FORMAT_R8G8B8A8_UNORM;
+  info->width=W;info->height=H;info->format=sourceFormat;
   info->samples=info->mips=info->depth=info->layers=1;
   info->usage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
   return S_OK;
