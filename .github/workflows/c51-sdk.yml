@@ -1,8 +1,6 @@
 name: C51 pinned FSR3 reference
 on:
-  push:
-    branches: [research/ldgf-c51-core]
-    paths: ['.github/workflows/c51-sdk.yml']
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,7 +50,7 @@ jobs:
           nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetTrialInterface
           nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetSceneInterface
           nm -D .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so | grep -q LdgfFsrGetSceneStreamInterface
-      - name: Execute six frames of actual official FSR3 with distinct retained output images
+      - name: Execute seven frames of actual official FSR3 with distinct retained output images
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: |

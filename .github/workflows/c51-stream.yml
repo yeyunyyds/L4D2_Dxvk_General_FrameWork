@@ -6,22 +6,28 @@ on:
       - '.github/workflows/c51-stream.yml'
       - 'tests/c51_compute.h'
       - 'tests/c51_stream.cpp'
-      - 'tools/core/**'
+      - 'tools/core/stream.h'
+      - 'tools/core/frame.h'
+      - 'tools/semantic_vulkan_fixture.h'
+      - '.github/workflows/c51-sdk.yml'
+      - 'tools/fsr_backend.cpp'
+      - 'tools/ldgf_fsr_stream_api.h'
       - 'shaders/c49_surface.comp'
       - 'shaders/c51_composite.comp'
 permissions:
   contents: read
   actions: read
 jobs:
+  reference:
+    uses: ./.github/workflows/c51-sdk.yml
   integrated:
+    needs: reference
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: c51-validated-sdk
-          run-id: 52648225483
-          github-token: ${{ github.token }}
           path: build/c51
       - run: |
           set -euo pipefail

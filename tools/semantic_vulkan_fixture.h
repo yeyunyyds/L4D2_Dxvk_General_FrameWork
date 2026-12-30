@@ -42,10 +42,15 @@ struct Driver {
   explicit Driver(bool validate=true,bool compute=false,int deviceIndex=-1,bool fsrSdk=false,bool splitRead=false) {
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "LDGF semantic motion raster test";
-    app.apiVersion = VK_API_VERSION_1_1;
+    // scripts/build_fsr_vulkan.py targets Vulkan 1.2 (SPIR-V 1.5).
+    app.apiVersion = fsrSdk ? VK_API_VERSION_1_2 : VK_API_VERSION_1_1;
     const char *layer = "VK_LAYER_KHRONOS_validation";
     const char *extensions[]{VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
-                             VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME};
+                             VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME
+#ifdef LDGF_FIXTURE_XCB
+                             ,VK_KHR_SURFACE_EXTENSION_NAME,VK_KHR_XCB_SURFACE_EXTENSION_NAME
+#endif
+    };
     VkDebugUtilsMessengerCreateInfoEXT debug{
         VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT};
     debug.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT |
@@ -64,7 +69,7 @@ struct Driver {
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ci.pApplicationInfo = &app;
     if(validate){ci.enabledLayerCount = 1;ci.ppEnabledLayerNames = &layer;
-    ci.enabledExtensionCount = 2;ci.ppEnabledExtensionNames = extensions;ci.pNext = &validationFeatures;}
+    ci.enabledExtensionCount = sizeof(extensions)/sizeof(*extensions);ci.ppEnabledExtensionNames = extensions;ci.pNext = &validationFeatures;}
     vkcheck(vkCreateInstance(&ci, nullptr, &instance), "Instance");
     if(validate){auto createDebug = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
         vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT"));
@@ -88,6 +93,8 @@ struct Driver {
     if(compute){for(size_t i=0;i<devices.size();++i){VkPhysicalDeviceProperties p{};vkGetPhysicalDeviceProperties(devices[i],&p);std::cout<<"adapter="<<i<<" selected="<<(devices[i]==physical?1:0)<<" name="<<p.deviceName<<'\n';}}
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(physical, &props);
+    if(fsrSdk&&props.apiVersion<VK_API_VERSION_1_2)
+      throw std::runtime_error("SDK shader target requires Vulkan 1.2");
     name = props.deviceName;
     vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, nullptr);
     std::vector<VkQueueFamilyProperties> queues(count);
@@ -124,6 +131,10 @@ struct Driver {
     di.queueCreateInfoCount = readerFamily==family?1:2;
     di.pQueueCreateInfos = infos;
     di.pEnabledFeatures = &features;
+#ifdef LDGF_FIXTURE_XCB
+    const char* wsi=VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    di.enabledExtensionCount=1;di.ppEnabledExtensionNames=&wsi;
+#endif
     vkcheck(vkCreateDevice(physical, &di, nullptr, &device), "Device");
     vkGetDeviceQueue(device, family, 0, &queue);
     vkGetDeviceQueue(device,readerFamily,qi.queueCount-1,&reader);
