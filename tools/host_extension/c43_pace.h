@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "c46_capture.h"
+#include "../core/cadence.h"
 #include "c48_evidence.h"
 #include <algorithm>
 #include <chrono>
@@ -16,6 +17,7 @@ inline std::int64_t now() noexcept {
 struct Pace {
  static constexpr unsigned N=384;
  c48::Tail tail{};
+ ldgf::core::Cadence cadence{};
  unsigned exercise=0;
  bool measuring() const noexcept{return c48::enabled&&colorWindow>=1&&colorWindow<=4&&exercise==0;}
  bool capture(unsigned copies,std::uint64_t serial) const noexcept {
@@ -54,15 +56,19 @@ struct Pace {
   last=ok?end:0;begin=0;
   if(phase==0){if(warm>=160){next();if(c48::enabled)exercise=512;}return;}
   if(c48::enabled){
-   if(!valid)++tail.invalid;
+   if(!valid){++tail.invalid;cadence.gap();}
    else {
+    cadence.add(unsigned(delta));
     tail.samples[tail.n++]=unsigned(delta);
     if(tail.n==tail.N){
      auto r=tail.summarize();
      ++tail.block;
      if(log)std::fprintf(log,"LDGF_C48_TAIL generation=%u block=%u host_intervals=%u invalid=%u low1_fps=%.2f low01_fps=%.2f p95_us=%u p99_us=%u p999_us=%u peak_us=%u generated_present=0\n",
       generation,tail.block,tail.N,tail.invalid,r.low1,r.low01,r.p95,r.p99,r.p999,r.maxUs);
-     tail.n=tail.invalid=0;
+     if(log)std::fprintf(log,"LDGF_C51_HOST_JITTER generation=%u block=%u edges=%u mean_delta_us=%llu peak_delta_us=%u up1ms=%u down1ms=%u reversals=%u longest_alternating=%u displayed=0\n",
+      generation,tail.block,cadence.edges,static_cast<unsigned long long>(cadence.edges?cadence.variation/cadence.edges:0),
+      cadence.peak,cadence.up,cadence.down,cadence.turns,cadence.longest);
+     cadence={};tail.n=tail.invalid=0;
     }
    }
    // Drain bounded HUD sampling before starting the 32-frame settle period.

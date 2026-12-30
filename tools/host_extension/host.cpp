@@ -2996,9 +2996,7 @@ void WINAPI onEvent(const ldb_host::Event* e){
           proof.producerGpuQueuedOnExactQueue=queued;
           proof.producerReadySignalsSubmitted=queued;
           proof.nativeReadyWaitsSupported=
-            s->ticketObserver.module&&
-            GetProcAddress(s->ticketObserver.module,
-                           "AsteriaArmFrameInputReadyV1");
+            s->ticketObserver.legacy.ready;
           proof.graphicsReadySemaphore=w.graphicsReadySemaphore;
           proof.interpolationReadySemaphore=w.interpolationReadySemaphore;
           proof.queueOwnershipResolved=plan.valid();
@@ -3057,8 +3055,9 @@ void WINAPI onEvent(const ldb_host::Event* e){
            std::memcpy(x->rows50,camera50.rows,sizeof(x->rows50));
            x->stage50=color.stageUid;x->candidate50=color.candidateUid;x->post50=0;
            auto* mid=c50::enabled?s->f7PreHud->middle50(color.slot,e->uid,x->post50):nullptr;
+           c51_legacy::Borrow reader51{s->ticketObserver.legacy,fresh};
            const bool submitted49=x->start(live,e->device,a,b,depth,motion,current.width,current.height,outputSlot,
-             s->ticketObserver.module,fresh,plan,afterRoles.asyncCompute,mid);
+             reader51.backend(),c51_legacy::target(fresh),plan,afterRoles.asyncCompute,mid);
            ldgf_asteria_v2::Ticket check49{};
            ldgf_c03_consumer_family::Observation roles49{};
            x->accepted=submitted49&&s->before&&s->lastBefore==e->uid&&

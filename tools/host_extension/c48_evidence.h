@@ -66,7 +66,10 @@ struct Tail {
  unsigned samples[N]{},n=0,invalid=0,block=0,copy=0,omit=0;
  struct Report {double low1,low01;unsigned p95,p99,p999,maxUs;};
  Report summarize() noexcept{
-  std::sort(samples,samples+N);
+  // Only the slowest 5% are needed in order. No full-block sort.
+  constexpr unsigned start=(N*95+99)/100-1;
+  std::nth_element(samples,samples+start,samples+N);
+  std::sort(samples+start,samples+N);
   const auto tail=[&](unsigned divisor){
    const unsigned count=(N+divisor-1)/divisor;
    double sum=0;for(unsigned i=N-count;i<N;++i)sum+=samples[i];

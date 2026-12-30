@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "../core/frame.h"
 #include "c42_field.h"
 #include "c50_dual.h"
 #include "c50_hud.h"
@@ -14,27 +15,25 @@ struct Early {
  float rows50[16]{};
  // A private queue is only obtainable for the exact registered swapchain.
  // No calls are ever made on the SDK async, Present or Acquire queues.
- void route50(const Live& l,HMODULE module,const ldgf_asteria_v2::Ticket& ticket,
+ void route50(const Live& l,const ldgf::core::Backend& backend,const ldgf::core::Target& target,
               const ldgf_c03_queue_sharing::Plan& plan,unsigned family){
-  using Query=uint32_t(WINAPI*)(const ldgf_asteria_v2::Ticket*,uint32_t);
   auto dll=GetModuleHandleW(L"vulkan-1.dll");
-  if(!dll||!module||!plan.valid()||!plan.includes(family)||plan.producerFamily!=l.family||
-     ticket.device!=plan.device||ticket.device!=reinterpret_cast<uintptr_t>(l.device))throw 1;
-  auto get=reinterpret_cast<Query>(GetProcAddress(module,"LDGFC50PrivateReader"));
+  if(!dll||!target.valid()||!plan.valid()||!plan.includes(family)||plan.producerFamily!=l.family||
+     target.device!=plan.device||target.device!=reinterpret_cast<uintptr_t>(l.device))throw 1;
   auto ip=reinterpret_cast<PFN_vkGetInstanceProcAddr>(GetProcAddress(dll,"vkGetInstanceProcAddr"));
   if(!ip)throw 1;
   auto dp=reinterpret_cast<PFN_vkGetDeviceProcAddr>(ip(l.instance,"vkGetDeviceProcAddr"));
   if(!dp)throw 1;
-  const auto index=get&&family!=l.family?get(&ticket,family):UINT32_MAX;
+  const auto r=backend.reader(target,l.family,family,plan.concurrent());
   VkQueue q=l.queue;
   unsigned f=l.family;
-  if(index!=UINT32_MAX&&index>=3&&plan.concurrent()){
+  if(r.advertised){
    auto queueFn=reinterpret_cast<PFN_vkGetDeviceQueue>(dp(l.device,"vkGetDeviceQueue"));
    if(!queueFn)throw 1;
-   queueFn(l.device,family,index,&q);
+   queueFn(l.device,family,r.index,&q);
    if(!q||q==l.queue)throw 1;
    f=family;route=2;
-  }else route=get?1u:0u;
+  }else route=backend.privateReader?1u:0u;
   if(!copy.shareColors50(f))throw 1;
   if(!dual.late.device){
    c42::startReader(dual.late,l,q,f);dual.init(dp);
@@ -51,14 +50,14 @@ struct Early {
  }
  bool holds(unsigned index)const noexcept{return gpu.busy&&index==slot;}
  bool start(const Live& l,IDirect3DDevice9* d,IDirect3DSurface9* a,IDirect3DSurface9* b,
-            VkImage z,VkImage mv,unsigned w,unsigned h,unsigned index,HMODULE module,
-            const ldgf_asteria_v2::Ticket& ticket,const ldgf_c03_queue_sharing::Plan& plan,unsigned reader,IDirect3DSurface9* middle) noexcept {
+            VkImage z,VkImage mv,unsigned w,unsigned h,unsigned index,const ldgf::core::Backend& backend,
+            const ldgf::core::Target& target,const ldgf_c03_queue_sharing::Plan& plan,unsigned reader,IDirect3DSurface9* middle) noexcept {
   if(stopped||pending||gpu.busy||!l.dxvk.p||!l.device||!l.queue)return false;
   slot=index;polls=0;accepted=success=false;
   try {
    if(!gpu.device)c42::startReader(gpu,l);
    if(!same(l))throw 1;
-   if(c50::enabled)route50(l,module,ticket,plan,reader);
+   if(c50::enabled)route50(l,backend,target,plan,reader);
    copy.requestRegions();
    copy.beginColorPairAsync(d,a,b,w,h,middle);
    pending=true;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <windows.h>
+#include "c51_legacy.h"
 #include "fsr_asteria_v2_provider.h"
 #include "fsr_c03_exact_ticket_contract.h"
 #include "fsr_c03_consumer_family_gate.h"
@@ -11,6 +12,7 @@ namespace ldgf_c01 {
 // issues the registration and can refuse it if another provider is active.
 struct TicketObserver {
  HMODULE module{};
+ c51_legacy::Exports legacy{};
  ldgf_asteria_v2::UnregisterFn unregisterProvider{};
  ldgf_asteria_v2::QueryFn queryTicket{};
  ldgf_asteria_v2::QueryConsumerFn queryConsumerFn{};
@@ -58,7 +60,7 @@ struct TicketObserver {
   if(reg(&settings,&id)!=ldgf_asteria_v2::Ok||!id){
    reason="registration_refused";FreeLibrary(loaded);return false;
   }
-  module=loaded;registration=id;return true;
+  legacy.bind(loaded);module=loaded;registration=id;return true;
  }
  bool query(uint64_t device,uint64_t exactSwapchain,ldgf_asteria_v2::Ticket& out) noexcept {
   out={};
