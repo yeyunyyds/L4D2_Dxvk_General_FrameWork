@@ -23,12 +23,27 @@ IDirect3DTexture9* texture;
 ReadSlot slot;
 uint64_t rendered,gen;
 unsigned consumed;
+bool closePass=false;
+// Test-only control for DXVK 2.6.1 at 2b1a284. In that version transformImage
+// calls spillRenderPass(false) before testing layout equality. An equal-layout
+// marker is NOT a portable or guaranteed synchronization contract.
+void materialize(IDirect3DDevice9* d){
+ ldb_gpu::Ref<ldb_gpu::Device> dev;
+ ldb_gpu::Ref<ldb_gpu::Texture> tex;
+ OK(dev.query(d,ldb_gpu::deviceId));
+ OK(tex.query(texture,ldb_gpu::textureId));
+ uint32_t layout=0;
+ OK(tex.p->image(nullptr,&layout,nullptr));assert(layout!=0);
+ VkImageSubresourceRange only{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+ dev.p->transition(tex.p,&only,layout,layout);
+}
 BOOL WINAPI producerStart(const LDBHostV2* h){
  ex=static_cast<const LDBExchangeV2*>(h->queryInterface(LDB_EXCHANGE_V2,1));
  return ex!=nullptr;
 }
 void WINAPI produce(const Event* e){
  if(e->kind==BeforePresent){
+  if(closePass)materialize(e->device);
   assert(ex->publish(9,texture)&&!ex->publish(9,texture));
   assert(!ex->read(publisher,9));
  }
@@ -110,6 +125,7 @@ void closeResources(IDirect3DDevice9* d){
 }
 }
 int main(int argc,char** argv){
+ closePass=argc>2;
  const char* mode=argc>1?argv[1]:"draw";
  const auto use=[&](const char* s){return !std::strcmp(mode,s);};
  setvbuf(stdout,nullptr,_IONBF,0);
@@ -181,8 +197,8 @@ int main(int argc,char** argv){
  inspect(&stats);assert(calls==16&&stats.ok==16&&!stats.invalid);
  closeResources(d);back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
- std::printf("C51_DXVK_COMPARE mode=%s mismatches=%u previous=%u zero=%u total=16 eligible=%u\n",mode,wrong,previous,zero,unsigned(!wrong));
- if(wrong)return use("draw")?4:0; // other modes characterize alternate producers
+ std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
+ if(wrong)return (closePass||use("partial")||use("draw"))?4:0; // other modes characterize alternate producers
 
  std::puts("C51_DXVK_PASS real_texture=1 exchanged=16 reads=16 pixel_match=16 original_present=16 generated=0 game=0");
 }

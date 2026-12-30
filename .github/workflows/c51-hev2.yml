@@ -130,6 +130,10 @@ jobs:
                 & ./c51.exe $mode
                 if($LASTEXITCODE){throw "DXVK $mode exited $LASTEXITCODE"}
               }
+              foreach($mode in 'full','stretch','partial','clear','draw'){
+                & ./c51.exe $mode marker
+                if($LASTEXITCODE){throw "DXVK $mode materialization exited $LASTEXITCODE"}
+              }
               $status=$LASTEXITCODE
           } finally {
               reg.exe delete $key /v $env:VK_DRIVER_FILES /reg:$view /f
