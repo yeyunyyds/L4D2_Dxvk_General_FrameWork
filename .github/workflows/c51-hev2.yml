@@ -1,0 +1,29 @@
+name: C51 HEV2 adapter
+on:
+  push:
+    branches: [research/ldgf-c51-core]
+    paths: ['tools/hev2/**', 'tests/c51_manager.cpp', 'tests/c51_gpu.cpp', '.github/workflows/c51-hev2.yml']
+permissions:
+  contents: read
+jobs:
+  manager:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: d7fca48fd2d1730b9121f2e84f583f5dad0732f6
+          path: ldb
+          persist-credentials: false
+      - shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          set "FLAGS=/nologo /EHsc /std:c++17 /Ildb\plugins\host /Ildb\plugins\backend /Ildb\plugins\sdk\v2 /Ildb\scripts"
+          mkdir HostPlugins
+          cl %FLAGS% /LD tools\hev2\adapter.cpp /Fe:LDGF51-default.dll || exit /b 1
+          cl %FLAGS% /DLDGF_HEV2_TEST /DLDGF_HEV2_TEST_DRAW /LD tools\hev2\adapter.cpp /Fe:HostPlugins\LDGF51.dll || exit /b 1
+          cl %FLAGS% tests\c51_manager.cpp /Fe:manager.exe || exit /b 1
+          manager.exe missing || exit /b 1
+          > HostPlugins\plugins.txt echo LDGF51.dll 3 @present
+          manager.exe || exit /b 1

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <hev2.h>
+#include <ldb_gpu.h>
+#include "../core/frame.h"
+namespace ldgf::hev2 {
+// Host thread only. Keep scalar identity only: callback COM and message pointers expire.
+// renderFrameId shares a counter with drawId and generation. Never use frame+1.
+struct Stats {
+ uint64_t generation{},frame{},lastPresent{},messages{},pairs{},attempts{},ok{},failed{},invalid{},resets{};
+ unsigned gpu{},once{},nativeWSI{};
+};
+struct Session {
+ Stats stats{};
+ const LDBGpuApi* gpu=nullptr;
+ uint32_t id=0,uid=0,drawUid=0;
+ uint64_t draw=0,lastFrame=0;
+ bool adopt(uint32_t dev,uint64_t gen,uint64_t frame)noexcept{
+  if(!stats.frame&&id&&dev==id&&gen==stats.generation&&!reset&&frame>lastFrame)stats.frame=frame;
+  return matches(dev,gen,frame);
+ }
+ bool pending=false,routed=false,reset=false;
+ bool start(const LDBHostV2* h)noexcept{
+  constexpr uint64_t mandatory=LDB_CAP_LIFECYCLE|LDB_CAP_ORDERED;
+  if(!h||h->size<sizeof(*h)||h->version!=LDB_ABI_V2||(h->granted&mandatory)!=mandatory)return false;
+  stats.once=bool(h->granted&LDB_CAP_PRESENT_ONCE);
+  if((h->granted&LDB_CAP_GPU_QUERY)&&h->queryInterface){
+   auto* service=static_cast<const LDBGpuApi*>(h->queryInterface(LDB_GPU_V2,LDB_GPU_REVISION));
+   if(service&&service->version==LDB_GPU_REVISION&&service->size>=sizeof(*service)&&
+      service->context&&service->submitRead&&service->completion&&service->release)gpu=service;
+  }
+  stats.gpu=gpu!=nullptr;
+  // No Acquire service or independently controlled Present in this HEV2 revision.
+  stats.nativeWSI=0;
+  return true;
+ }
+ bool matches(uint32_t dev,uint64_t gen,uint64_t frame)const noexcept{
+  return id&&dev==id&&!reset&&gen&&gen==stats.generation&&frame&&frame==stats.frame;
+ }
+ void message(const LDBMessageV2* m)noexcept{
+  if(!m||m->size<sizeof(*m)||m->version!=2||m->reserved||!m->data||!m->bytes||
+     !m->device||!m->channel||!m->type||!adopt(m->deviceId,m->deviceGeneration,m->renderFrameId)){
+   ++stats.invalid;return;
+  }
+  ++stats.messages;
+ }
+ void event(const LDBEventV2* e)noexcept{
+  if(!e||e->size<sizeof(*e)||e->version!=2||e->reserved||!e->deviceId||!e->device||
+     !e->deviceGeneration||!e->renderFrameId){++stats.invalid;return;}
+  if(e->kind==LDB_DEVICE_CREATED){
+   if(id){++stats.invalid;return;}
+   id=e->deviceId;stats.generation=e->deviceGeneration;stats.frame=e->renderFrameId;return;
+  }
+  if(!id||id!=e->deviceId){++stats.invalid;return;}
+  if(e->kind==LDB_DEVICE_DESTROY||e->kind==LDB_BEFORE_RESET){
+   pending=routed=false;draw=0;reset=e->kind==LDB_BEFORE_RESET;
+   if(!reset){id=0;stats.frame=stats.generation=0;}
+   return;
+  }
+  if(e->kind==LDB_AFTER_RESET){
+   if(!reset||e->result!=S_OK||e->deviceGeneration==stats.generation){++stats.invalid;return;}
+   reset=false;stats.generation=e->deviceGeneration;stats.frame=e->renderFrameId;++stats.resets;return;
+  }
+  if(reset||stats.generation!=e->deviceGeneration){++stats.invalid;return;}
+  if(!adopt(e->deviceId,e->deviceGeneration,e->renderFrameId)){++stats.invalid;return;}
+  switch(e->kind){
+   case LDB_BEFORE_FIFO_DRAW:
+    if(!e->drawId||draw||pending){++stats.invalid;draw=0;return;}
+    draw=e->drawId;drawUid=e->uid;break;
+   case LDB_AFTER_FIFO_DRAW:
+    if(draw&&draw==e->drawId&&drawUid==e->uid&&e->result==S_OK)++stats.pairs;
+    else ++stats.invalid;
+    draw=0;break;
+   case LDB_BEFORE_PRESENT:
+    if(pending||draw){++stats.invalid;pending=false;draw=0;return;}
+    uid=e->uid;pending=true;routed=false;++stats.attempts;break;
+   case LDB_AFTER_PRESENT:
+    if(!pending||uid!=e->uid||(stats.once&&!routed))++stats.invalid;
+    else if(e->result==S_OK)++stats.ok;
+    else ++stats.failed;
+    pending=routed=false;lastFrame=stats.frame;stats.frame=0;break;
+   default:++stats.invalid;
+  }
+ }
+ void present(const LDBPresentCallV2* c)noexcept{
+  if(!stats.once||!pending||routed||!c||c->size<sizeof(*c)||id!=c->deviceId||uid!=c->commandUid||
+     !c->presentId||stats.lastPresent>=c->presentId||!c->device||!c->context||!c->presentOnce){
+   ++stats.invalid;return;
+  }
+  stats.lastPresent=c->presentId;routed=true;
+  // Deliberately leave native dispatch to the route's default action.
+ }
+};
+}

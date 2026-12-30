@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: MIT
+#include "m129_host.h"
+#include "hev2_route.h"
+#include "../tools/hev2/session.h"
+#include <cassert>
+#include <cstdio>
+using namespace ldb_host;
+int main(int argc,char**){
+ initialize(false,nullptr);assert(!active());
+ initialize(true,[](const char* t){std::puts(t);});
+ if(argc==2){assert(!active());return 0;}
+ assert(active()&&messagesActive()&&live==1&&presentHandler());
+ auto module=GetModuleHandleW(L"LDGF51.dll");assert(module);
+ using Inspect=void(WINAPI*)(ldgf::hev2::Stats*);
+ auto inspect=reinterpret_cast<Inspect>(GetProcAddress(module,"Inspect51"));assert(inspect);
+ auto q=reinterpret_cast<LDBQueryV2>(GetProcAddress(module,"LDBHostExtensionGetApiV2"));
+ Api a{};a.version=2;a.size=sizeof(a)-1;assert(q&&!q(2,&a));a.size=sizeof(a);assert(!q(1,&a));
+ auto d=reinterpret_cast<IDirect3DDevice9*>(uintptr_t(1)); // opaque event identity only
+ ldgf::hev2::Stats s{};
+ dispatch(DeviceCreated,7,d,1);inspect(&s);
+ assert(s.gpu&&s.once&&!s.nativeWSI&&s.generation);
+ auto gen=s.generation;
+ unsigned native=0;
+ for(unsigned i=0;i<128;++i){
+  unsigned uid=0xffffffc0u+i;
+  dispatchMessage(7,d,uid,3,4,"x",1);
+  dispatch(BeforeDraw,7,d,uid);dispatch(AfterDraw,7,d,uid);
+  dispatch(BeforePresent,7,d,uid);
+  int32_t expected=i==87?E_FAIL:S_OK;
+  auto hr=routePresent(presentHandler(),7,uid,d,nullptr,0,[&](){++native;return expected;},disablePresent);
+  assert(hr==expected);
+  dispatch(AfterPresent,7,d,uid,hr);
+  if(i==60){dispatch(BeforeReset,7,d,uid);dispatch(AfterReset,7,d,uid);}
+ }
+ inspect(&s);
+ assert(native==128&&s.messages==128&&s.pairs==128&&s.attempts==128&&s.ok==127&&s.failed==1&&
+        s.generation!=gen&&s.resets==1&&!s.invalid&&s.lastPresent==128);
+ dispatch(BeforeReset,7,d,6);dispatch(AfterReset,7,d,6,E_FAIL);
+ dispatchMessage(7,d,8,3,4,"x",1);inspect(&s);assert(s.invalid==2&&s.messages==128);
+ dispatch(DeviceDestroy,7,d,9);inspect(&s);assert(!s.generation);
+ std::puts("C51_HEV2_MANAGER_PASS x64=1 simulated_events=128 reset=1 uid_wrap=1 native_once=128 gpu_service=1 wsi=0");
+}
