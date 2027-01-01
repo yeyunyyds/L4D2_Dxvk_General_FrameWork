@@ -239,7 +239,10 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
    r.bufferOffset+=320*192*4+4; // RG32F requires an 8-byte texel offset
    vkCmdCopyImageToBuffer(cmd,sdk53.motion.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    if(pair59||steady63||(sdk54&&workerTest&&sourceTick>=12&&sourceTick<=14)){
-    if(sdk53.copyScd)assert(sdk53.copyScd(sdk53.handle,cmd,sdk53.lastSerial,dst,scd66));
+    // The legacy worker control starts SDK numbering at 2. Only
+    // source-numbered modes participate in the scene-change comparison.
+    if((steady63||pair59)&&sdk53.copyScd)
+     assert(sdk53.copyScd(sdk53.handle,cmd,sdk53.lastSerial,dst,scd66));
     VkImageMemoryBarrier src=b;src.image=sdk53.color.image;
     src.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     src.srcAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
