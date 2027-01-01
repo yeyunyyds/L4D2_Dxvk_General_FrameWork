@@ -295,7 +295,7 @@ bool finish56(IDirect3DDevice9* d){
  auto state=slot.poll(*api,d,7,gen);
  if(state==ReadState::Busy)return false;
  assert(slot.consume(7,gen,heldRender56)&&pixel&&heldSerial56);
- assert(pixel[4096]==0xff0055aeu+0x00090000u*heldSerial56);
+ assert(pixel[4096]==0xff0055aeu+0x00090000u*(stable65?1u:heldSerial56));
  float z=0;
  if(depthFormat==VK_FORMAT_D24_UNORM_S8_UINT)z=float(pixel[0]&0xffffffu)/16777215.f;
  else std::memcpy(&z,pixel,4);
@@ -305,6 +305,16 @@ bool finish56(IDirect3DDevice9* d){
   const unsigned j=8*3*320+5*heldSerial56;
   float v,mv[2];std::memcpy(&v,pixel+4097+j,4);
   std::memcpy(mv,pixel+4098+320*192+2*j,8);
+  if(stable65){
+   // A constant background cannot encode frame identity. Verify the entire
+   // foreground span on the captured source and its converted depth instead.
+   for(unsigned x=0;x<320;++x){
+    float depth;std::memcpy(&depth,pixel+4097+36*320+x,4);
+    const bool fg=x>=5*heldSerial56&&x<5*(heldSerial56+10);
+    assert(std::abs(depth-(fg?.75f:.875f))<.00000015f);
+    assert(((pixel[row61/4+320+x]>>8)&255)==(fg?255u:85u));
+   }
+  }
   assert(v==.75f&&mv[0]==(sdk53.contiguous?-5.f:0.f)&&mv[1]==0);
  }
  if(reading60){
@@ -425,10 +435,11 @@ void closeResources(IDirect3DDevice9* d,Scratch58& b=main58){
 int main(int argc,char** argv){
  bool replay=argc>3&&!std::strcmp(argv[3],"replay");
  sdk54=argc>3&&!std::strcmp(argv[3],"sdk54");
- pair59=sdk54&&argc==4&&!std::strcmp(argv[2],"recover");
+ const bool fixed67=sdk54&&argc==4&&!std::strcmp(argv[2],"recover-fixed");
+ pair59=fixed67||sdk54&&argc==4&&!std::strcmp(argv[2],"recover");
  split65=sdk54&&argc==4&&!std::strcmp(argv[2],"split");
- stable65=sdk54&&argc==4&&!std::strcmp(argv[2],"stable");
- steady63=stable65||split65||sdk54&&argc==4&&!std::strcmp(argv[2],"steady");
+ stable65=fixed67||sdk54&&argc==4&&!std::strcmp(argv[2],"stable");
+ steady63=(stable65&&!fixed67)||split65||sdk54&&argc==4&&!std::strcmp(argv[2],"steady");
  pacedSdk57=steady63||pair59||sdk54&&argc==4&&!std::strcmp(argv[2],"paced");
  gpuRoute=(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
  workerTest=argc>2&&!std::strcmp(argv[2],"output");
@@ -742,6 +753,10 @@ int main(int argc,char** argv){
    if(pair59){
     assert(finished56==sdk53.recorded);
     assert(rows61==retired59&&changed61);
+    if(stable65){
+     assert(interior62==retired59&&different61==retired59);
+     std::printf("C67_FIXED_DEFERRED consecutive_pairs=%u midpoint=%u worker=0 scanout=0\n",retired59,interior62);
+    }
     std::printf("C62_EDGE_COUNTS near_half=%u endpoint=%u other=%u\n",interior62,endpoint62,outside62);
     std::printf("C61_ROW rows=%u changes=%u differs_both=%u novel_rows=%u novel_rgb=%u sampled_y=36 scanout=0\n",rows61,changed61,different61,mixed61,newPixels61);
     std::printf("C60_PAIR_PASS completed=%u resets=%u adjacent=%u deferred=%u native=16 frame_loop_waits=0 worker=0\n",finished56,sdk53.resets,finished56-1-sdk53.resets,retired59);

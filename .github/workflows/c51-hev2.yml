@@ -175,6 +175,8 @@ jobs:
                 & ./c51.exe bound split sdk54
                 if($LASTEXITCODE){throw "fixed gap SDK control failed $LASTEXITCODE"}
                 & ./c51.exe bound recover sdk54
+                if($LASTEXITCODE){throw "deferred SDK failed $LASTEXITCODE"}
+                & ./c51.exe bound recover-fixed sdk54
                 $status=$LASTEXITCODE
               } elseif ('${{ inputs.replay }}' -eq 'true') {
                 & ./c51.exe draw output replay
