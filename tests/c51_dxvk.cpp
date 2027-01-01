@@ -117,6 +117,26 @@ constexpr unsigned capacity61=row61+320*8;
 unsigned rows61{},different61{},newPixels61{},changed61{},mixed61{};
 uint32_t previous61[320]{},priorInput61[320]{};
 unsigned inputSerial61{};
+unsigned interior62{},endpoint62{},outside62{};
+// Fixture G is 85 behind the object and 255 inside. Integrate occupancy
+// on each edge separately, including partially mixed pixels.
+void edges62(const uint32_t* prev,const uint32_t* curr,const uint32_t* out,unsigned serial){
+ auto left=5*(serial-1),right=left+50;
+ auto green=[](uint32_t c){return int((c>>8)&255);};
+ int lead=0,trail=0;
+ for(unsigned x=0;x<320;++x){
+  assert(green(prev[x])==(x>=left&&x<right?255:85));
+  assert(green(curr[x])==(x>=left+5&&x<right+5?255:85));
+  if(x>=left&&x<left+5)trail+=255-green(out[x]);
+  if(x>=right&&x<right+5)lead+=green(out[x])-85;
+ }
+ // 850 = 5 pixels * 170 channel levels. Allow +/- one pixel around halfway.
+ if(std::abs(lead-425)<=170&&std::abs(trail-425)<=170)++interior62;
+ else if((std::abs(lead)<=85&&std::abs(trail)<=85)||
+         (std::abs(lead-850)<=85&&std::abs(trail-850)<=85))++endpoint62;
+ else ++outside62;
+ std::printf("C62_EDGE serial=%u lead=%d trail=%d half=425 scale=170\n",serial,lead,trail);
+}
 ldgf::core::Deferred deferred60;
 ldgf::core::Source prior60{};
 bool reading60=false;
@@ -265,6 +285,7 @@ bool finish56(IDirect3DDevice9* d){
   if(rows61&&std::memcmp(row,previous61,sizeof(previous61)))++changed61;
   std::memcpy(previous61,row,sizeof(previous61));
   assert(inputSerial61+1==heldSerial56);
+  edges62(priorInput61,row+320,row,heldSerial56);
   unsigned a=0,b=0,novel=0;
   for(unsigned x=0;x<320;++x){
    auto actual=row[x]&0xffffffu;
@@ -656,6 +677,7 @@ int main(int argc,char** argv){
    if(pair59){
     assert(finished56==sdk53.recorded);
     assert(rows61==retired59&&changed61);
+    std::printf("C62_EDGE_COUNTS near_half=%u endpoint=%u other=%u\n",interior62,endpoint62,outside62);
     std::printf("C61_ROW rows=%u changes=%u differs_both=%u novel_rows=%u novel_rgb=%u sampled_y=36 scanout=0\n",rows61,changed61,different61,mixed61,newPixels61);
     std::printf("C60_PAIR_PASS completed=%u resets=%u adjacent=%u deferred=%u native=16 frame_loop_waits=0 worker=0\n",finished56,sdk53.resets,finished56-1-sdk53.resets,retired59);
     return 0;

@@ -1,4 +1,4 @@
-name: C61 FFX row comparison with matching SDK build
+name: C62 FFX leading and trailing edges with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]
