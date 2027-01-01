@@ -27,6 +27,15 @@ public:
   if(!staged||!ok||device!=id||renders[count]!=render){cut();return false;}
   ++count;staged=false;return true;
  }
+ // Both originals have receipts, but B's private snapshot was consumed
+ // during the next frame. Only a fresh idle completion may open output.
+ bool probeSaved(Source current,U64 id,U64 render,U64 present,U64 deadline,IdlePlan& out)const noexcept{
+  out={};
+  if(staged||count!=2||!id||id!=device||!deadline||!present||
+     render<=renders[1]||!current.follows(images[1]))return false;
+  out={images[0],images[1],images[0],current,id,render,present,0,deadline,renders[1]};
+  return true;
+ }
  // Delayed: both originals succeeded. Same-source: B's receipt is
  // still pending, and IdleRoute requires it before invoking the probe.
  bool plan(Source current,U64 id,U64 render,U64 present,U64 ready,U64 deadline,IdlePlan& out)const noexcept{

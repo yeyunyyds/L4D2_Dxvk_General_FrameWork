@@ -28,6 +28,16 @@ int main(){
  first();assert(held.copy(1,7,901,b,true)&&held.receipt(7,901,true));
  assert(!held.plan(c,7,902,16,0,110,observed));
  assert(held.plan(c,7,902,16,100,110,observed)&&observed.native.serial==a.serial);
+ IdlePair saved;
+ assert(!held.probeSaved(b,7,902,16,110,observed));
+ assert(!held.probeSaved(c,7,901,16,110,observed));
+ assert(held.probeSaved(c,7,902,16,110,observed)&&observed.savedRender==901);
+ assert(!saved.arm(observed,100)&&saved.reserve(observed,100,true));
+ assert(saved.afterNative(7,4,902,16,true)&&!saved.take(7,16,1,105));
+ ++observed.present;
+ assert(saved.reserve(observed,100,true)&&saved.afterNative(7,4,902,17,true));
+ assert(saved.prove(4,14,105)&&saved.take(7,17,1,106)&&!saved.take(7,17,1,107));
+ std::puts("C103_PENDING_PASS separate_source=1 one_use=1 missing_completion=reject");
  held.cut();assert(!held.plan(c,7,902,16,100,110,observed));
  std::puts("C90_HELD_PASS copy_failure=1 gap=1 wrong_device=1 failed_present=1 reset=1");
  IdlePair gate;

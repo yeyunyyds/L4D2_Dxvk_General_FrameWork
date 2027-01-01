@@ -1,4 +1,4 @@
-name: C102 native-qualified FSR3 snapshot integration
+name: C103 saved input to qualified idle probe
 on:
   push:
     branches: [research/ldgf-c51-core]

@@ -53,6 +53,7 @@ public:
   if(!c||c->size<offsetof(LDBPresentCallV2,scheduleIdle)+sizeof(c->scheduleIdle)||
      !s.routed||invalid!=s.stats.invalid||c->swapchain||!c->scheduleContext||!c->scheduleIdle||
      c->deviceId!=p.device||c->presentId!=p.present||p.render!=s.stats.frame||
+     (p.savedRender&&(p.savedRender!=s.lastFrame||!same(s.prior,p.b)))||
      !same(s.attempt,p.current)||!gate.reserve(p,idleNs(),probe!=nullptr))return true;
   auto hr=c->presentOnce(c->context);
   if(gate.afterNative(c->deviceId,s.stats.generation,s.stats.frame,c->presentId,hr==S_OK)){

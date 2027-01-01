@@ -78,7 +78,7 @@ struct Submit80{
     n,before[mid],inside[mid],after[mid],before[n-1],inside[n-1],after[n-1]);
  }
 } phases80;
-bool overlap100{};
+bool overlap100{},saved103{};
 struct Snapshot100 {
  ldgf::core::Snapshot lease;
  ldgf::core::SavedInput active{};
@@ -506,7 +506,8 @@ unsigned polls72{};
 uint64_t submitted72{},inflight75{};
 unsigned serial75{},finished75{};
 bool proof72(void* device,uint64_t generation,uint64_t serial,uint64_t render){
- assert(!polls72++&&serial==15&&serial==sdk53.lastSerial&&generation==gen&&render==submitted72);
+ assert(!polls72++&&serial==(saved103?14u:15u)&&serial==sdk53.lastSerial&&generation==gen&&render==submitted72);
+ if(saved103)assert(reading60&&snap100.active.source.serial==serial&&inflight75==render&&snap100.active.render<render);
  const bool done=slot.poll(*api,static_cast<IDirect3DDevice9*>(device),7,gen)==ReadState::Complete;
  proof73=idleNs();ready76=done;
  if(!done)return false;
@@ -559,8 +560,14 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   }
   auto now83=guard83?idleNs():0;
   bool allow=!guard83||budget83.admit(sourceTick==1?now83:arrival77,now83,period77);
-  const bool free=collect75(e.device);
-  if(overlap100&&!free&&sourceTick<=12&&serial75&&serial75+1==sourceTick&&
+  // Separate stress profile. Leave two FIFO opportunities before A for
+  // retiring older work. Collect without blocking. Preserve both originals.
+  if(saved103&&(sourceTick==11||sourceTick==12)){
+   collect75(e.device);++skipped56;return;
+  }
+  const bool captureB=saved103&&sourceTick==14&&serial75==13&&deferred60.empty()&&snap100.lease.empty();
+  const bool free=!captureB&&collect75(e.device);
+  if(overlap100&&!free&&(sourceTick<=10||(saved103&&sourceTick==14)||(!saved103&&sourceTick<=12))&&serial75&&serial75+1==sourceTick&&
      key.follows(prior60)&&snap100.lease.empty()){
    // Snapshot B while A owns the only FFX context. Preserve B's own
    // pose and clock. The spare bank never records an FFX dispatch.
@@ -592,6 +599,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
    useSaved59=reading60=true;
    sdk53.elapsed94=snap100.active.ms;
   }
+  if(saved103&&sourceTick>=14&&!useSaved59){++skipped56;return;}
   if(overlap100&&!useSaved59)prior60=key;
   if(!first94)first94=sourceTick;
   inflight75=rendered;serial75=useSaved59?second58.serial:sourceTick;
@@ -706,7 +714,9 @@ int main(int argc,char** argv){
   control79=!std::strcmp(argv[2],"native160")?1:!std::strcmp(argv[2],"capture160")?2:0;
   if(control79){fps73=160;rate77=true;period77=6250000;}
   for(unsigned hz:{60u,160u,220u}){
-   char name[24];std::snprintf(name,sizeof(name),"overlap%u",hz);
+   char name[24];std::snprintf(name,sizeof(name),"saved%u",hz);
+   if(!std::strcmp(argv[2],name)){saved103=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
+   std::snprintf(name,sizeof(name),"overlap%u",hz);
    if(!std::strcmp(argv[2],name)){overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"delayed%u",hz);
    if(!std::strcmp(argv[2],name)){delayed96=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
@@ -727,7 +737,7 @@ int main(int argc,char** argv){
  burst75=rate77||sdk54&&argc==4&&!std::strcmp(argv[2],"burst");
  sdk53.burst=burst75;
  late72=burst75||fps73||sdk54&&argc==4&&!std::strcmp(argv[2],"probe");
- if(late72&&!delayed96)sdk53.firstOutput=14;
+ if(late72&&!delayed96&&!saved103)sdk53.firstOutput=14;
  reject74=sdk54&&argc==4&&!std::strcmp(argv[2],"reject");
  skip91=sdk54&&!std::strcmp(argv[2],"rolling-miss");
  overlay93=sdk54&&!std::strcmp(argv[2],"overlay");
@@ -1070,7 +1080,11 @@ int main(int argc,char** argv){
    auto now=idleNs();
    stop73=fps73?start73+1000000000ull/fps73:now+1000000000ull;
    ldgf::core::IdlePlan plan{};
-   if(delayed96){
+   if(saved103){
+    eligible75=serial75==14&&reading60&&sdk53.contiguous&&inflight75==rendered&&
+     pair90.probeSaved(bound90,7,rendered,i,stop73,plan)&&plan.savedRender==snap100.active.render;
+    if(eligible75)assert(arm70&&arm70(&plan,held70[0],proof72));
+   }else if(delayed96){
     eligible75=complete96&&now<stop73&&pair90.plan(bound90,7,rendered,i,now,stop73,plan);
     if(eligible75){
      auto& src=privateImages[1];
@@ -1442,6 +1456,8 @@ int main(int argc,char** argv){
     native73>=stop73?"native_overrun":
     native73+1000000ull>=stop73?"idle_too_short":
     polls72&&!ready76?"pending_after_native":"missed_idle";
+  if(saved103)std::printf("C103_SAVED hz=%u eligible=%u polls=%u hit=%u reason=%s native=16\n",
+    fps73,unsigned(eligible75),polls72,unsigned(sent72.load()),reason);
   std::printf("C96_PACED_PIN hz=%u delayed=%u pinned=%u posed=%u reason=%s native=16 frame_loop_gpu_waits=0 scanout=0\n",
     fps73,unsigned(delayed96),count87,projected89,reason);
  }else if(pinned87){

@@ -6,7 +6,7 @@ namespace ldgf::core {
 // midpoint separately. Time values share one monotonic clock.
 struct IdlePlan {
  Source a{},b{},native{},current{};
- U64 device{},render{},present{},readyAt{},expires{};
+ U64 device{},render{},present{},readyAt{},expires{},savedRender{};
 };
 class IdlePair {
  IdlePlan key{};
@@ -21,6 +21,10 @@ public:
  // prove completion at the idle callback, after the native receipt.
  bool reserve(const IdlePlan& p,U64 now,bool checkLater)noexcept{
   bool same=p.current.serial==p.b.serial&&p.current.follows(p.a);
+  if(p.savedRender){
+   if(!checkLater||p.savedRender>=p.render||!p.current.follows(p.b))return false;
+   same=true;
+  }
   if(!now||pending||open||!p.b.follows(p.a)||(checkLater?!same:!p.current.follows(p.b))||
      !p.b.follows(p.native)||!p.device||!p.render||!p.present||p.present<=highWater||
      (checkLater?p.readyAt!=0:!p.readyAt)||p.readyAt>now||now>=p.expires)return false;
