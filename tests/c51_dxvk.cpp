@@ -55,6 +55,22 @@ unsigned fps73{};
 struct Budget78 {
  uint64_t begin{},issue{},record{},recordEnd{},issued{},beforeEnd{},copies{},copied{},native{},returned{};
 } trace78;
+struct Submit80{
+ uint64_t before[16]{},inside[16]{},after[16]{},enter{},record{},leave{};
+ unsigned n{};
+ void finish(){
+  auto end=idleNs();
+  assert(n<16&&enter&&enter<=record&&record<=leave&&leave<=end);
+  before[n]=record-enter;inside[n]=leave-record;after[n]=end-leave;++n;
+ }
+ void report(){
+  if(!n)return;
+  auto mid=(n-1)/2;
+  for(auto* v:{before,inside,after})std::sort(v,v+n);
+  std::printf("C80_NS n=%u pre50=%llu record50=%llu post50=%llu premax=%llu recordmax=%llu postmax=%llu\n",
+    n,before[mid],inside[mid],after[mid],before[n-1],inside[n-1],after[n-1]);
+ }
+} phases80;
 bool rate77{};
 unsigned control79{}; // 0 FFX, 1 native endpoints only, 2 capture only
 uint64_t periods79[15]{},host79[16]{};
@@ -191,7 +207,8 @@ unsigned serial69[2]{},workerMid69{};
 uint32_t inputs69[2][2][320]{};
 #include "c52_final_probe.h"
 void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
- if(late72&&sourceTick==15)trace78.record=idleNs();
+ if(late72)phases80.record=idleNs();
+ if(late72&&sourceTick==15)trace78.record=phases80.record;
  auto& bank=scratch==&second58?second58:main58;
  auto& pool=bank.pool;auto& cmd=bank.cmd;auto& memory=bank.memory;
  auto& dst=bank.dst;auto& pixel=bank.pixel;
@@ -313,7 +330,8 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,
    0,1,&cpu,0,nullptr,1,&b);
  OK(vkEndCommandBuffer(cmd));
- if(late72&&sourceTick==15)trace78.recordEnd=idleNs();
+ if(late72)phases80.leave=idleNs();
+ if(late72&&sourceTick==15)trace78.recordEnd=phases80.leave;
  return cmd;
 }
 // C56: single-slot backpressure. Only the harness drain may wait.
@@ -495,8 +513,10 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   if(pair59&&!useSaved59)prior60=key;
   heldRender56=rendered;heldSerial56=useSaved59?second58.serial:sourceTick;
  }
- if(late72&&sourceTick==15)trace78.issue=idleNs();
+ if(late72)phases80.enter=idleNs();
+ if(late72&&sourceTick==15)trace78.issue=phases80.enter;
  OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds));++consumed;
+ if(late72)phases80.finish();
  if(late72&&sourceTick==15)trace78.issued=idleNs();
  if(useSaved59){useSaved59=false;second58.serial=0;}
 }
@@ -914,7 +934,9 @@ int main(int argc,char** argv){
   for(auto& image:privateImages)image.close(context);
   if(late72){
    auto q=queue73[1].load();
+   phases80.report();
    auto& t=trace78;
+   std::printf("C80_TARGET_NS pre=%llu post=%llu\n",t.record-t.issue,t.issued-t.recordEnd);
    assert(start73<=t.begin&&t.begin<=t.beforeEnd&&t.beforeEnd<=t.copies&&t.copies<=t.copied&&
           t.copied<=t.native&&t.native<=t.returned&&t.returned<=native73);
    if(t.issue)assert(t.issue>=t.begin&&t.record>=t.issue&&t.recordEnd>=t.record&&t.issued>=t.recordEnd&&t.beforeEnd>=t.issued);
@@ -995,7 +1017,7 @@ int main(int argc,char** argv){
  std::printf("C52_WSI mode=%s links=%u calls=%u success=%u miss=%u mask=%x unmatchedOrigins=%u sdk_route=%u\n",
    mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unmatchedOrigins.load(),unsigned(sdk54&&sdkMode));
  assert(displayProbe.links==16+extra&&displayProbe.calls==16+extra&&displayProbe.ok==16+extra&&!displayProbe.miss&&seen==0x1fffe&&!unmatchedOrigins);
- if(!paced56)std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
+ if(!paced56&&!late72&&!split65)std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
  if(wrong)return 4;
  if(bound55){
   assert(stats.stages==16&&stats.cameraPairs==16&&stats.badInputs==0);

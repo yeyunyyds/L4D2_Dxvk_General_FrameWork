@@ -10,7 +10,7 @@ struct IdlePlan {
 };
 class IdlePair {
  IdlePlan key{};
- U64 highWater{};
+ U64 highWater{},reservedAt{};
  bool pending{},open{};
 public:
  IdlePair()=default;
@@ -21,14 +21,14 @@ public:
  // prove completion at the idle callback, after the native receipt.
  bool reserve(const IdlePlan& p,U64 now,bool checkLater)noexcept{
   bool same=p.current.serial==p.b.serial&&p.current.follows(p.a);
-  if(pending||open||!p.b.follows(p.a)||(checkLater?!same:!p.current.follows(p.b))||
+  if(!now||pending||open||!p.b.follows(p.a)||(checkLater?!same:!p.current.follows(p.b))||
      !p.b.follows(p.native)||!p.device||!p.render||!p.present||p.present<=highWater||
      (checkLater?p.readyAt!=0:!p.readyAt)||p.readyAt>now||now>=p.expires)return false;
-  key=p;highWater=p.present;pending=true;return true;
+  key=p;reservedAt=now;highWater=p.present;pending=true;return true;
  }
  bool arm(const IdlePlan& p,U64 now)noexcept{return reserve(p,now,false);}
  bool prove(U64 generation,U64 serial,U64 when)noexcept{
-  if(!open||key.readyAt||!when||when>=key.expires||
+  if(!open||key.readyAt||when<reservedAt||when>=key.expires||
      key.b.generation!=generation||key.b.serial!=serial){cancel();return false;}
   key.readyAt=when;return true;
  }
@@ -39,7 +39,7 @@ public:
  }
  bool take(U64 device,U64 present,unsigned ordinal,U64 now)noexcept{
   bool match=open&&ordinal==1&&device==key.device&&present==key.present&&
-             key.readyAt&&now>=key.readyAt&&now<key.expires;
+             key.readyAt&&now>=reservedAt&&now>=key.readyAt&&now<key.expires;
   cancel();return match;
  }
 };

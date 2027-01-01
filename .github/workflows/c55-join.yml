@@ -1,4 +1,4 @@
-name: C79 compare native, capture and FFX intervals with matching SDK build
+name: C80 partition HEV2 submission before and after command recording with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]

@@ -29,5 +29,7 @@ int main(){
   if(test)assert(gate.prove(4+(test==1),14+(test==2),test==3?110:105)==(test==4));
   assert(gate.take(7,p.present,1,106)==(test==4));
  }
+ ++p.present;assert(gate.reserve(p,100,true)&&gate.afterNative(7,4,912,p.present,true));
+ assert(!gate.prove(4,14,99)&&!gate.take(7,p.present,1,106));
  std::puts("C70_IDLE_PASS one_use=1 native_first=1 stale=reject late=reject synthetic=1");
 }
