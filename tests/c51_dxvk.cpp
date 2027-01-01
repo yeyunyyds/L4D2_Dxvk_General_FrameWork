@@ -111,6 +111,12 @@ unsigned verified58=0,pairs58=0,last58=0;
 PrivateImage53 saved59;
 bool pair59=false,useSaved59=false;
 unsigned retired59=0;
+// One horizontal row across both silhouette edges, test harness only.
+constexpr unsigned row61=depthBytes+8+320*192*12;
+constexpr unsigned capacity61=row61+320*8;
+unsigned rows61{},different61{},newPixels61{},changed61{},mixed61{};
+uint32_t previous61[320]{},priorInput61[320]{};
+unsigned inputSerial61{};
 ldgf::core::Deferred deferred60;
 ldgf::core::Source prior60{};
 bool reading60=false;
@@ -141,7 +147,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
   ai.commandPool=pool;ai.commandBufferCount=1;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   OK(vkAllocateCommandBuffers(device,&ai,&cmd));
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=depthBytes+8+320*192*12;bi.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
+  bi.size=capacity61;bi.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
   VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,dst,&req);
   VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties((VkPhysicalDevice)ctx->physicalDevice,&props);
   VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -152,7 +158,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
       (props.memoryTypes[ma.memoryTypeIndex].propertyFlags&flags)==flags)break;
   assert(ma.memoryTypeIndex<props.memoryTypeCount);
   OK(vkAllocateMemory(device,&ma,nullptr,&memory));OK(vkBindBufferMemory(device,dst,memory,0));
-  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,depthBytes+8+320*192*12,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
+  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,capacity61,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
  }
  VK(vkResetCommandPool);VK(vkBeginCommandBuffer);VK(vkEndCommandBuffer);
  VK(vkCmdPipelineBarrier);VK(vkCmdCopyImageToBuffer);
@@ -206,6 +212,20 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
    vkCmdCopyImageToBuffer(cmd,sdk53.depth.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    r.bufferOffset+=320*192*4+4; // RG32F requires an 8-byte texel offset
    vkCmdCopyImageToBuffer(cmd,sdk53.motion.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
+   if(pair59){
+    VkImageMemoryBarrier src=b;src.image=sdk53.color.image;
+    src.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    src.srcAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&src);
+    r.bufferOffset=row61+320*4;r.imageOffset={0,36,0};r.imageExtent={320,1,1};
+    vkCmdCopyImageToBuffer(cmd,src.image,src.newLayout,dst,1,&r);
+    std::swap(src.oldLayout,src.newLayout);std::swap(src.srcAccessMask,src.dstAccessMask);
+    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&src);
+   }
+   if(useSaved59){
+    r.bufferOffset=row61;r.imageOffset={0,36,0};r.imageExtent={320,1,1};
+    vkCmdCopyImageToBuffer(cmd,sdk53.result.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
+   }
   }
  }
  if(!sdk54&&gpuRoute&&sourceTick>=13&&sourceTick<=14)privateImages[sourceTick-13].produce(cmd,b.image);
@@ -241,8 +261,24 @@ bool finish56(IDirect3DDevice9* d){
  }
  if(reading60){
   assert(sdk53.contiguous&&deferred60.retireAfterRead(7,gen,heldRender56,heldSerial56));
+  auto* row=pixel+row61/4;
+  if(rows61&&std::memcmp(row,previous61,sizeof(previous61)))++changed61;
+  std::memcpy(previous61,row,sizeof(previous61));
+  assert(inputSerial61+1==heldSerial56);
+  unsigned a=0,b=0,novel=0;
+  for(unsigned x=0;x<320;++x){
+   auto actual=row[x]&0xffffffu;
+   bool da=actual!=(priorInput61[x]&0xffffffu),db=actual!=(row[320+x]&0xffffffu);
+   a+=da;b+=db;novel+=da&&db;
+  }
+  ++rows61;different61+=a&&b;newPixels61+=novel;
+  mixed61+=novel>0;
   reading60=false;saved59.recorded=false;
   ++retired59;
+ }
+ if(pair59){
+  std::memcpy(priorInput61,pixel+row61/4+320,sizeof(priorInput61));
+  inputSerial61=heldSerial56;
  }
  ++finished56;heldSerial56=0;return true;
 }
@@ -619,6 +655,8 @@ int main(int argc,char** argv){
   if(paced56){
    if(pair59){
     assert(finished56==sdk53.recorded);
+    assert(rows61==retired59&&changed61);
+    std::printf("C61_ROW rows=%u changes=%u differs_both=%u novel_rows=%u novel_rgb=%u sampled_y=36 scanout=0\n",rows61,changed61,different61,mixed61,newPixels61);
     std::printf("C60_PAIR_PASS completed=%u resets=%u adjacent=%u deferred=%u native=16 frame_loop_waits=0 worker=0\n",finished56,sdk53.resets,finished56-1-sdk53.resets,retired59);
     return 0;
    }
