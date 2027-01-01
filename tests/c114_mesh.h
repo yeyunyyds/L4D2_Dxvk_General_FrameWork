@@ -9,6 +9,9 @@ Scratch58 staging114;
 uint64_t ticket114{},generation114{};
 unsigned char expected114[92]{};
 unsigned verified114{};
+uint64_t drawSerial115{};
+IDirect3DVertexBuffer9* drawVB115{};
+IDirect3DIndexBuffer9* drawIB115{};
 void draw114(IDirect3DDevice9* d,const void* vertices){
  if(!vb114){
   OK(d->CreateVertexBuffer(80,D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&vb114,nullptr));
@@ -21,6 +24,13 @@ void draw114(IDirect3DDevice9* d,const void* vertices){
  OK(vb114->Lock(0,80,&ptr,D3DLOCK_DISCARD));std::memcpy(ptr,vertices,80);OK(vb114->Unlock());
  OK(ib114->Lock(0,12,&ptr,D3DLOCK_DISCARD));std::memcpy(ptr,indices,12);OK(ib114->Unlock());
  OK(d->SetStreamSource(0,vb114,0,20));OK(d->SetIndices(ib114));
+ // Record the binding at the indexed draw. UI DrawPrimitiveUP can
+ // clear stream zero well before the following BeforePresent.
+ assert(!drawVB115&&!drawIB115);
+ UINT offset{},stride{};
+ OK(d->GetStreamSource(0,&drawVB115,&offset,&stride));OK(d->GetIndices(&drawIB115));
+ assert(drawVB115==vb114&&drawIB115==ib114&&!offset&&stride==20);
+ drawSerial115=sourceTick;
  OK(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,4,0,2));
 }
 void* WINAPI record114(void*,const LDBGpuContext* ctx,const LDBGpuBuffer* a,uint32_t count){
@@ -78,10 +88,60 @@ void* WINAPI record114(void*,const LDBGpuContext* ctx,const LDBGpuBuffer* a,uint
  OK(vkEndCommandBuffer(cmd));return cmd;
 }
 void submit114(IDirect3DDevice9* d,uint64_t generation){
- IDirect3DVertexBuffer9* vb{};IDirect3DIndexBuffer9* ib{};UINT offset{},stride{};
- OK(d->GetStreamSource(0,&vb,&offset,&stride));OK(d->GetIndices(&ib));
- assert(vb==vb114&&ib==ib114&&!offset&&stride==20&&!ticket114);
- IDirect3DResource9* inputs[]={vb,ib};generation114=generation;
+ assert(drawSerial115==sourceTick&&!ticket114&&drawVB115&&drawIB115);
+ IDirect3DResource9* inputs[]={drawVB115,drawIB115};generation114=generation;
  OK(slices114->submit(d,inputs,2,record114,nullptr,&ticket114,generation));
- assert(ticket114);vb->Release();ib->Release();
+ assert(ticket114);drawVB115->Release();drawIB115->Release();
+ drawVB115=nullptr;drawIB115=nullptr;
+}
+// Fixture-only XYZRHW mesh, with known immutable contents between
+// indexed draw and snapshot. Compare against actual SDK input images.
+struct Vertex115 {float x,y,z,w;uint32_t color;};
+Vertex115 prior115[4]{};
+unsigned last115{},moving115{},hidden115{},stationary115{};
+void verify115(unsigned serial,const uint32_t* frame){
+ Vertex115 now[4];unsigned short indices[6];
+ static_assert(sizeof(now)==80);
+ std::memcpy(now,staging114.pixel,80);std::memcpy(indices,staging114.pixel+20,12);
+ assert(serial==drawSerial115);
+ for(auto index:indices)assert(index<4);
+ if(last115){
+  assert(serial==last115+1);
+  for(unsigned y=0;y<64;++y)for(unsigned x=0;x<64;++x){
+   float dx=0,dy=0,depth{};
+   unsigned offset=(3*y+1)*320+5*x+2;
+   std::memcpy(&depth,frame+4097+offset,4);
+   for(unsigned j:{0u,3u}){
+    auto i=indices[j],k=indices[j+1],l=indices[j+2];
+    auto a=now[i],b=now[k],c=now[l];
+    float u=b.x-a.x,v=b.y-a.y,s=c.x-a.x,t=c.y-a.y;
+    float px=x+.5f-a.x,py=y+.5f-a.y,det=u*t-v*s;
+    assert(det!=0.f);
+    float beta=(px*t-py*s)/det,gamma=(u*py-v*px)/det,alpha=1-beta-gamma;
+    if(alpha<0||beta<0||gamma<0)continue;
+    assert(a.z==b.z&&b.z==c.z&&a.w==1&&b.w==1&&c.w==1);
+    if(std::abs(depth-a.z)>0.000001f){assert(depth<a.z);++hidden115;break;}
+    dx=5*(alpha*(prior115[i].x-a.x)+beta*(prior115[k].x-b.x)+gamma*(prior115[l].x-c.x));
+    dy=3*(alpha*(prior115[i].y-a.y)+beta*(prior115[k].y-b.y)+gamma*(prior115[l].y-c.y));
+    ++moving115;break;
+   }
+   if(!dx&&!dy)++stationary115;
+   float vector[2];std::memcpy(vector,frame+4098+320*192+offset*2,8);
+   assert(std::abs(dx-vector[0])<.0001f&&std::abs(dy-vector[1])<.0001f);
+  }
+ }
+ last115=serial;std::memcpy(prior115,now,80);
+}
+
+// Match only the independently owned fixture buffers. No COM or queue
+// operations inside the synchronous render event and no borrowed storage.
+uint64_t op115{};
+unsigned closed115{};
+void observe115(const LdbRenderEvent* e){
+ if(!mesh114||!e||e->kind!=LDB_R_INDEXED)return;
+ assert(e->size>=sizeof(LdbRenderEvent)&&e->operation&&e->generation==gen&&
+        e->indices==drawIB115&&e->streams[0].buffer==drawVB115&&
+        !e->streams[0].offset&&e->streams[0].stride==20&&drawSerial115==sourceTick);
+ if(!e->after){assert(!op115);op115=e->operation;}
+ else{assert(op115==e->operation&&!e->result);op115=0;++closed115;}
 }

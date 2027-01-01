@@ -843,9 +843,10 @@ int main(int argc,char** argv){
  if(late72&&!delayed96&&!saved103)sdk53.firstOutput=14;
  reject74=sdk54&&argc==4&&!std::strcmp(argv[2],"reject");
  skip91=sdk54&&!std::strcmp(argv[2],"rolling-miss");
- compose104=sdk54&&!std::strcmp(argv[2],"compose");
+ bool joint115=sdk54&&!std::strcmp(argv[2],"joint");
+ compose104=joint115||sdk54&&!std::strcmp(argv[2],"compose");
  overlay93=compose104||sdk54&&!std::strcmp(argv[2],"overlay");
- mesh114=sdk54&&!std::strcmp(argv[2],"mesh");
+ mesh114=joint115||sdk54&&!std::strcmp(argv[2],"mesh");
  occlusion95=mesh114||sdk54&&!std::strcmp(argv[2],"occlusion");
  rolling91=occlusion95||overlay93||skip91||(sdk54&&!std::strcmp(argv[2],"rolling"));
  idleTest70=rolling91||reject74||late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
@@ -982,8 +983,8 @@ int main(int argc,char** argv){
  if(rolling91){
   for(auto& t:taps92){t.draw92=true;t.init(&context,64,64);}
   auto subscribe92=reinterpret_cast<LdbRegisterRenderFn>(GetProcAddress(backend,"LdbHev2RegisterRenderV2"));
-  LdbRenderSink sink{sizeof(LdbRenderSink),2,LDB_RENDER_BIT(LDB_R_UP),0,gen,nullptr,
-   [](void*,const LdbRenderEvent* e){window92.observe(e);}};
+  LdbRenderSink sink{sizeof(LdbRenderSink),2,LDB_RENDER_BIT(LDB_R_UP)|(mesh114?LDB_RENDER_BIT(LDB_R_INDEXED):0u),0,gen,nullptr,
+   [](void*,const LdbRenderEvent* e){observe115(e);window92.observe(e);}};
   assert(subscribe92&&release92&&subscribe92(publisher,d,&sink)==1);
   filter92.stages=pass;
   filter92.stages.base.size=sizeof(filter92);filter92.stages.base.version=6;
@@ -1315,6 +1316,7 @@ int main(int argc,char** argv){
    // Offline verification only, after the later same-queue color token.
    OK(api->completion(d,ticket114));OK(api->release(d,ticket114));ticket114=0;
    assert(!std::memcmp(staging114.pixel,expected114,92));++verified114;
+   verify115(i,pixel);
   }
   if(compose104&&(i==13||i==14))std::memcpy(reference104[i-13],pixel+before104/4,sizeof(reference104[0]));
   if(workerTest&&sdk54&&i>=sdk53.firstOutput-1&&i<=sdk53.firstOutput+1)
@@ -1635,6 +1637,9 @@ int main(int argc,char** argv){
  }
  if(sdkMode)sdk53.close(context);
  if(mesh114){
+  assert(closed115==3&&!op115&&moving115==240&&hidden115==80&&stationary115==7952);
+  assert(!wrong);
+  std::printf("C115_INDEX_PASS joint=%u operations=3 projected=240 occluded=80 stationary=7952 controlled=1\n",unsigned(joint115));
   assert(!ticket114&&verified114==3);closeResources(d,staging114);
   vb114->Release();ib114->Release();
   std::puts("C114_MESH_PASS pairs=3 indexed_draw=1 verified_bytes=276 controlled=1 game_owner=0");

@@ -1,4 +1,4 @@
-name: C114 verify HEV2 indexed draw snapshots
+name: C115 indexed binding and motion plus UI composition
 on:
   push:
     branches: [research/ldgf-c51-core]

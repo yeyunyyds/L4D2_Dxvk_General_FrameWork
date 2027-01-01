@@ -172,6 +172,8 @@ jobs:
                 if ('${{ inputs.freshness_only }}' -eq 'true') {
                   & ./c51.exe pin compose sdk54
                   if($LASTEXITCODE){throw "paired UI failed $LASTEXITCODE"}
+                  & ./c51.exe pin joint sdk54
+                  if($LASTEXITCODE){throw "joint geometry/UI failed $LASTEXITCODE"}
                   & ./c51.exe pin mesh sdk54
                   if($LASTEXITCODE){throw "indexed geometry failed $LASTEXITCODE"}
                   foreach($profile in 'near60','near160','near220','fresh60','fresh160','fresh220','fast60','fast160','fast220'){
@@ -209,6 +211,8 @@ jobs:
                   if($LASTEXITCODE){throw "independent UI composition failed $LASTEXITCODE"}
                 }
                 if($env:LDGF_REQUIRE_SCD66 -or (Test-Path ./depth95.spv)){
+                  & ./c51.exe pin joint sdk54
+                  if($LASTEXITCODE){throw "joint geometry/UI failed $LASTEXITCODE"}
                   & ./c51.exe pin mesh sdk54
                   if($LASTEXITCODE){throw "indexed geometry failed $LASTEXITCODE"}
                   & ./c51.exe pin occlusion sdk54
