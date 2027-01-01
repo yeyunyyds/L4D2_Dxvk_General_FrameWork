@@ -1,4 +1,4 @@
-name: C63 continuous vs deferred FFX with matching SDK build
+name: C65 controlled FFX source gaps with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]

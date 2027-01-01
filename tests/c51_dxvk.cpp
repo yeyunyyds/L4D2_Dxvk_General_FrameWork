@@ -109,6 +109,9 @@ unsigned verified58=0,pairs58=0,last58=0;
 #include "c53_sdk.h"
 // C60 repeated handoff. Second capture is immutable until SDK retirement.
 PrivateImage53 saved59;
+// Fixed gap control from the C62 trace. The DXVK device still presents every tick.
+bool split65=false,stable65=false;
+bool take65(unsigned i){return i%5==1||i%5==2;}
 bool steady63=false,pair59=false,useSaved59=false;
 unsigned retired59=0;
 // One horizontal row across both silhouette edges, test harness only.
@@ -355,6 +358,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
  if(sourceTick==1&&!paced56&&!sdkMode)verifyBinding64(e,svc);
  rendered=e.renderFrameId;api=&svc;
+ if(split65&&!take65(sourceTick)){++skipped56;return;}
  if(dual58){
   if(sourceTick!=2)collect58(e.device);
   if(main58.serial&&second58.serial){++skipped56;return;}
@@ -412,7 +416,9 @@ int main(int argc,char** argv){
  bool replay=argc>3&&!std::strcmp(argv[3],"replay");
  sdk54=argc>3&&!std::strcmp(argv[3],"sdk54");
  pair59=sdk54&&argc==4&&!std::strcmp(argv[2],"recover");
- steady63=sdk54&&argc==4&&!std::strcmp(argv[2],"steady");
+ split65=sdk54&&argc==4&&!std::strcmp(argv[2],"split");
+ stable65=sdk54&&argc==4&&!std::strcmp(argv[2],"stable");
+ steady63=stable65||split65||sdk54&&argc==4&&!std::strcmp(argv[2],"steady");
  pacedSdk57=steady63||pair59||sdk54&&argc==4&&!std::strcmp(argv[2],"paced");
  gpuRoute=(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
  workerTest=argc>2&&!std::strcmp(argv[2],"output");
@@ -515,7 +521,7 @@ int main(int argc,char** argv){
  unsigned calls=0,wrong=0,previous=0,zero=0;
  for(unsigned i=1;i<=16;++i){
   sourceTick=i;
-  DWORD color=0xff0055aeu+0x00090000u*i;
+  DWORD color=0xff0055aeu+0x00090000u*(stable65?1u:i);
   float z=sdk54?0.875f:i/32.0f;
   if(depthTarget){
    OK(d->SetRenderTarget(0,s));
@@ -601,13 +607,13 @@ int main(int argc,char** argv){
    assert(switched>=3&&!unmatchedOrigins);
   }
   if(workerTest&&i==16)assert(!workerArmed&&!publishRT(15,3,initial));
-  if(paced56)continue;
+  if(paced56||(split65&&!take65(i)))continue;
   // Test driver waits outside callbacks. The adapter only polls once per call.
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
   assert(slot.consume(7,gen,rendered));assert(pixel);
   if(steady63){
-   if(i>1)compare63(i);
+   if(sdk53.contiguous)compare63(i);
    std::memcpy(priorInput61,pixel+row61/4+320,sizeof(priorInput61));
    inputSerial61=i;
   }
@@ -630,7 +636,7 @@ int main(int argc,char** argv){
     float expected=foreground?.75f:z;
     if(!(v>=expected-0.00000015f&&v<=expected+0.00000015f))++wrong;
     float mv[2];std::memcpy(mv,pixel+4098+320*192+2*j,8);
-    if(mv[0]!=(foreground&&i>1?-5.f:0.f)||mv[1]!=0)++wrong;
+    if(mv[0]!=(foreground&&sdk53.contiguous?-5.f:0.f)||mv[1]!=0)++wrong;
    }
    for(unsigned j=0;j<4096;++j){
     float value{};
@@ -682,8 +688,8 @@ int main(int argc,char** argv){
   std::puts("C52_BLIT_PASS source_pixels_match=2 gpu_retired=2 scanout=0");
  }
  if(drawDepth){
-  if(!paced56)std::printf("C54_PAIR depth_format=%u paired=16 pixels=65536 wrong=%u\n",depthFormat,wrong);
-  if(sdkMode){unpack54.close(context);if(!paced56)std::printf("C55_DEPTH_MOTION pixels=983040 moving=36000 control_geometry=1 errors=%u\n",wrong);}
+  if(!paced56&&!split65)std::printf("C54_PAIR depth_format=%u paired=16 pixels=65536 wrong=%u\n",depthFormat,wrong);
+  if(sdkMode){unpack54.close(context);if(!paced56&&!split65)std::printf("C55_DEPTH_MOTION pixels=983040 moving=36000 control_geometry=1 errors=%u\n",wrong);}
   drawDepth->Release();
  }
  if(initial)initial->Release();
@@ -703,9 +709,14 @@ int main(int argc,char** argv){
  if(wrong)return 4;
  if(bound55){
   assert(stats.stages==16&&stats.cameraPairs==16&&stats.badInputs==0);
+  if(split65){
+   assert(rows61==3&&sdk53.resets==3&&sdk53.recorded==7&&skipped56==9);
+   std::printf("C65_FIXED_GAPS rows=%u near_half=%u endpoint=%u other=%u differs_both=%u waits_outside_callback=1 native=16 deferred=0\n",rows61,interior62,endpoint62,outside62,different61);
+   return 0;
+  }
   if(steady63){
    assert(rows61==15&&!sdk53.resets&&sdk53.recorded==16);
-   std::printf("C63_STEADY rows=%u near_half=%u endpoint=%u other=%u differs_both=%u novel_rows=%u waits_outside_callback=1 worker=0\n",rows61,interior62,endpoint62,outside62,different61,mixed61);
+   std::printf("C63_STEADY stable=%u rows=%u near_half=%u endpoint=%u other=%u differs_both=%u novel_rows=%u waits_outside_callback=1 worker=0\n",unsigned(stable65),rows61,interior62,endpoint62,outside62,different61,mixed61);
    return 0;
   }
   if(dual58){

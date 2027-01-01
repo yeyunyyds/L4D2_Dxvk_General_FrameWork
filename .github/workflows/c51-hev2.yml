@@ -169,6 +169,10 @@ jobs:
                 if($LASTEXITCODE){throw "paced SDK failed $LASTEXITCODE"}
                 & ./c51.exe bound steady sdk54
                 if($LASTEXITCODE){throw "steady SDK control failed $LASTEXITCODE"}
+                & ./c51.exe bound stable sdk54
+                if($LASTEXITCODE){throw "stable background SDK control failed $LASTEXITCODE"}
+                & ./c51.exe bound split sdk54
+                if($LASTEXITCODE){throw "fixed gap SDK control failed $LASTEXITCODE"}
                 & ./c51.exe bound recover sdk54
                 $status=$LASTEXITCODE
               } elseif ('${{ inputs.replay }}' -eq 'true') {
