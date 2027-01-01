@@ -96,6 +96,7 @@ void verify83(){
 }
 unsigned control79{}; // 0 FFX, 1 native endpoints only, 2 capture only
 uint64_t periods79[15]{},host79[16]{};
+struct Stage99{uint64_t before,after,native,returned;} stages99[16]{};
 uint64_t period77{},arrival77{},first77{},last77{};
 unsigned overruns77{};
 
@@ -966,9 +967,12 @@ int main(int argc,char** argv){
   }
   if(late72&&i==15)start73=rate77?arrival77:idleNs();
   const bool measured=late72&&i==15;
+  auto& marks99=stages99[i-1];
+  if(measured94)marks99.before=idleNs();
   if(measured)trace78.begin=idleNs();
   dispatch(BeforePresent,7,d,i);
   if(measured)trace78.beforeEnd=idleNs();
+  if(measured94)marks99.after=idleNs();
   if(overlay93&&i==13)assert(sealed93&&sealed93==rendered);
   if(noIdle71&&i==16)assert(!ldb_host::idle.callback&&!captures[1].token.load());
   if(bound55){
@@ -1028,7 +1032,9 @@ int main(int argc,char** argv){
   if(workerTest&&!idleTest70&&i==15)prepare(initial,i);
   expectedRenderIds[i]=rendered;auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){
    ++calls;if(measured)trace78.native=idleNs();
+   if(measured94)marks99.native=idleNs();
    auto result=d->Present(nullptr,nullptr,nullptr,nullptr);
+   if(measured94)marks99.returned=idleNs();
    if(measured)trace78.returned=idleNs();
    return result;
   },disablePresent);
@@ -1263,16 +1269,26 @@ int main(int argc,char** argv){
   if(rate77){
    if(measured94){
     assert(first94>=2&&noDelta94&&sdk53.measuredRecords==finished75);
+    unsigned worst=0;
+    for(unsigned n=1;n<16;++n)if(host79[n]>host79[worst])worst=n;
+    auto& m=stages99[worst];
+    assert(m.before&&m.before<=m.after&&m.after<=m.native&&m.native<=m.returned);
+    auto before=m.after-m.before,native=m.returned-m.native;
+    assert(host79[worst]>=before+native);
+    std::printf("C99_PEAK frame=%u host_ns=%llu before_ns=%llu present_ns=%llu other_ns=%llu\n",
+     worst+1,host79[worst],before,native,host79[worst]-before-native);
     unsigned over=0,edges=0;uint64_t peak=0,turn=0;
     for(unsigned n=first94+1;n<15;++n){
-     auto dt=periods79[n],prev=periods79[n-1];
+     auto dt=periods79[n];
      if(dt>period77+1000000)++over;
      if(dt>peak)peak=dt;
+     if(n==first94+1)continue; // no edge across the warmup boundary
+     auto prev=periods79[n-1];
      auto change=dt>prev?dt-prev:prev-dt;
      if(change>turn)turn=change;
      ++edges;
     }
-    std::printf("C94_CLOCK hz=%u actual=%u invalid=%u startup_ns=%llu post_start_edges=%u over_1ms=%u peak_ns=%llu swing_ns=%llu adjacent=%u hit=%u\n",
+    std::printf("C94_CLOCK hz=%u actual=%u invalid=%u first_submit_host_ns=%llu post_start_edges=%u over_1ms=%u peak_ns=%llu swing_ns=%llu adjacent=%u hit=%u\n",
      fps73,sdk53.measuredRecords,noDelta94,host79[first94-1],edges,over,peak,turn,finished75-1-sdk53.resets,unsigned(!missed));
    }
    std::sort(periods79,periods79+15);std::sort(host79,host79+16);

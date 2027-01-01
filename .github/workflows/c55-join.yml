@@ -1,4 +1,4 @@
-name: C98 pinned FSR3 motion, input and native identity regression
+name: C99 split native, callback and other peak costs in measured FSR3 controls
 on:
   push:
     branches: [research/ldgf-c51-core]
