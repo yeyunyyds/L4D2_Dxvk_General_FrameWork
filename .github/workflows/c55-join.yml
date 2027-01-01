@@ -1,4 +1,4 @@
-name: C83 bounded GPU submission pressure controls
+name: C86 final-reader retirement during live HEV2 registration
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -11,5 +11,5 @@ jobs:
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      timing_only: true
+      timing_only: false
       sdk_run: '53111296763'

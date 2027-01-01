@@ -14,12 +14,12 @@ struct OutputKey {
  }
 };
 class OutputRead {
- enum class Phase:unsigned { Empty, Ready, Recording, Pending, Resolving, Complete, Quarantine };
+ enum class Phase:unsigned { Empty, Ready, Recording, Pending, Complete, Quarantine };
  std::atomic<Phase> phase{Phase::Empty};
  OutputKey key{};
- uint64_t token{};
+ std::atomic<uint64_t> token{};
 public:
- // Serialized producer. No republish until prior registration drains.
+ // Serialized producer. New output keys must be distinct within a registration.
  bool publish(OutputKey k)noexcept{
   if(!k.matches(k)||phase.load()!=Phase::Empty)return false;
   key=k;phase.store(Phase::Ready);return true;
@@ -28,18 +28,23 @@ public:
   auto expected=Phase::Ready;
   if(!t||!phase.compare_exchange_strong(expected,Phase::Recording))return false;
   if(!key.matches(k)){phase.store(Phase::Ready);return false;}
-  token=t;phase.store(Phase::Pending);return true;
+  phase.store(Phase::Pending);token.store(t);return true;
  }
- // Called with the retirement of this registration. Other token callbacks
- // can overlap. The per-slot token never changes until full detach.
+ // LdbPassFrameV2 tokens are unique within this live registration.
+ // CAS the token itself: an old callback paused across slot reuse must
+ // never resolve a later submission just because it is Pending again.
  bool retire(uint64_t t,bool done)noexcept{
-  auto expected=Phase::Pending;
-  if(!t||phase.load()!=expected||token!=t||
-     !phase.compare_exchange_strong(expected,Phase::Resolving))return false;
+  if(!t||!token.compare_exchange_strong(t,0))return false;
   phase.store(done?Phase::Complete:Phase::Quarantine);return true;
  }
  bool completed()const noexcept{return phase.load()==Phase::Complete;}
  bool quarantined()const noexcept{return phase.load()==Phase::Quarantine;}
+ // Producer only, after the source's last read. Does not release the
+ // callback context, held native frames or any other reader's resources.
+ bool recycleCompleted()noexcept{
+  auto expected=Phase::Complete;
+  return phase.compare_exchange_strong(expected,Phase::Empty);
+ }
  // Only after provider detach and thread drain. A skipped read has no commands.
  bool recycleAfterDrain()noexcept{
   auto p=phase.load();

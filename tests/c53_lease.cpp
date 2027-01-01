@@ -17,9 +17,20 @@ int main(){
  auto done=[&]{if(lease.retire(10,true))++winners;};
  std::thread a(done),b(done);a.join();b.join();
  assert(winners==1&&lease.completed()&&!lease.claim(key,11)&&lease.recycleAfterDrain());
+ std::atomic<bool> stop{};
+ std::thread stale([&]{while(!stop.load())assert(!lease.retire(10,true));});
+ for(unsigned i=1;i<=4096;++i){
+  ++key.present;++key.render;
+  assert(lease.publish(key)&&!lease.recycleCompleted());
+  assert(lease.claim(key,100+i)&&!lease.recycleCompleted());
+  assert(!lease.retire(99+i,true)&&lease.retire(100+i,true));
+  assert(lease.recycleCompleted()&&!lease.recycleCompleted());
+ }
+ stop=true;stale.join();
+ std::puts("C86_RECYCLE_PASS cycles=4096 stale=reject unclaimed=retain pending=retain");
  key.revision=2;
  assert(lease.publish(key)&&lease.claim(key,20)&&!lease.retire(10,true));
  assert(lease.retire(20,false)&&lease.quarantined()&&!lease.completed());
- assert(!lease.retire(20,true)&&!lease.recycleAfterDrain()&&!lease.publish(key));
+ assert(!lease.retire(20,true)&&!lease.recycleCompleted()&&!lease.recycleAfterDrain()&&!lease.publish(key));
  std::puts("C53_LEASE_PASS duplicate=1 stale=1 concurrent=1 quarantined=1");
 }

@@ -931,6 +931,8 @@ int main(int argc,char** argv){
   auto until=GetTickCount64()+4000;
   for(;;){auto r=release();if(r==1)return;assert(r==2&&GetTickCount64()<until);Sleep(1);}
  };
+ bool live86=idleTest70&&!reject74&&privateImages[1].lease.recycleCompleted();
+ if(live86)std::puts("C86_LIVE_RETIRE_PASS proof=pass_retired before_detach=1");
  drain([&]{return detachP(publisher,device);});
  if(depthTarget){
   std::printf("C52_DEPTH format=%u mismatches=%u samples=16\n",depthFormat,wrong);
@@ -954,7 +956,7 @@ int main(int argc,char** argv){
   assert(captures[1].status==1);
   edges62(workerRows68[1],workerRows68[2],captures[1].pixel+36*320,sdk53.firstOutput+1);
   captures[1].verify(context,1,false);
-  assert(interior62==1&&privateImages[1].lease.completed()&&privateImages[1].lease.recycleAfterDrain());
+  assert(interior62==1&&(live86||(privateImages[1].lease.completed()&&privateImages[1].lease.recycleAfterDrain())));
   }
   for(auto& image:privateImages)image.close(context);
   if(late72){
