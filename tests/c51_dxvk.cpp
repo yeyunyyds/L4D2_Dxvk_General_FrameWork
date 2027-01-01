@@ -543,9 +543,12 @@ using Probe72=bool (*)(void*,uint64_t,uint64_t,uint64_t);
 unsigned polls72{};
 uint64_t submitted72{},inflight75{};
 unsigned serial75{},finished75{};
+bool fast108{},direct108{};
+uint64_t source108{},reader108{};
 bool proof72(void* device,uint64_t generation,uint64_t serial,uint64_t render){
  assert(!polls72++&&serial==(early105?13u:saved103?14u:15u)&&serial==sdk53.lastSerial&&generation==gen&&render==submitted72);
- if(saved103)assert(reading60&&snap100.active.source.serial==serial&&inflight75==(early105?middle105:render)&&snap100.active.render<inflight75);
+ if(direct108)assert(!reading60&&reader108==inflight75&&reader108<render);
+ else if(saved103)assert(reading60&&snap100.active.source.serial==serial&&inflight75==(early105?middle105:render)&&snap100.active.render<inflight75);
  const bool done=slot.poll(*api,static_cast<IDirect3DDevice9*>(device),7,gen)==ReadState::Complete;
  proof73=idleNs();ready76=done;
  if(!done)return false;
@@ -591,6 +594,8 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  bound90=key;
  rendered=e.renderFrameId;api=&svc;
  if(control79==1){++skipped56;return;}
+ if(fast108&&sourceTick==13)source108=arrival77;
+ if(direct108&&sourceTick==15){++skipped56;return;}
  if(delayed96&&sourceTick==15){
   // No new submission in the target slot. Poll the original token once.
   adjacent96=serial75==14&&sdk53.contiguous&&sdk53.lastSerial==14;
@@ -616,7 +621,11 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
    collect75(e.device);++skipped56;return;
   }
   const bool captureB=saved103&&sourceTick==target&&serial75==target-1&&deferred60.empty()&&snap100.lease.empty();
-  const bool free=!captureB&&collect75(e.device);
+  // Prefer the original B slot when A's GPU use is already retired.
+  const bool free=(!captureB||fast108)&&collect75(e.device);
+  if(fast108&&captureB&&free&&allow&&key.follows(prior60)&&sdk53.lastSerial==target-1){
+   direct108=true;reader108=rendered;
+  }
   if(overlap100&&!free&&(sourceTick<=target-4||(saved103&&sourceTick==target)||(!saved103&&sourceTick<=12))&&serial75&&serial75+1==sourceTick&&
      key.follows(prior60)&&snap100.lease.empty()){
    if(!allow||(guard83&&!finished75)){
@@ -654,7 +663,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
    useSaved59=reading60=true;
    sdk53.elapsed94=snap100.active.ms;
   }
-  if(saved103&&sourceTick>=target&&!useSaved59){++skipped56;return;}
+  if(saved103&&!direct108&&sourceTick>=target&&!useSaved59){++skipped56;return;}
   if(overlap100&&!useSaved59)prior60=key;
   if(!first94)first94=sourceTick;
   inflight75=rendered;serial75=useSaved59?second58.serial:sourceTick;
@@ -780,6 +789,8 @@ int main(int argc,char** argv){
   for(unsigned hz:{60u,160u,220u}){
    char name[24];std::snprintf(name,sizeof(name),"saved%u",hz);
    if(!std::strcmp(argv[2],name)){saved103=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
+   std::snprintf(name,sizeof(name),"fast%u",hz);
+   if(!std::strcmp(argv[2],name)){fast108=saved103=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"visible%u",hz);
    if(!std::strcmp(argv[2],name)){visible106=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"safe%u",hz);
@@ -1163,7 +1174,15 @@ int main(int argc,char** argv){
    auto now=idleNs();
    stop73=fps73?start73+1000000000ull/fps73:now+1000000000ull;
    ldgf::core::IdlePlan plan{};
-   if(early105){
+   if(fast108){
+    auto limit=source108+3*period77;
+    if(stop73>limit)stop73=limit;
+    eligible75=source108&&now+1000000ull<stop73&&serial75==14&&sdk53.contiguous&&
+     pair90.probeSaved(bound90,7,rendered,i,stop73,plan)&&
+     (direct108?(!reading60&&inflight75==reader108&&plan.savedRender==reader108):
+      (reading60&&inflight75==rendered&&plan.savedRender==snap100.active.render));
+    if(eligible75)assert(arm70&&arm70(&plan,held70[0],proof72));
+   }else if(early105){
     auto ageLimit=stamp105+4*period77;
     if(stop73>ageLimit)stop73=ageLimit;
     eligible75=stamp105&&now<stop73&&serial75==13&&reading60&&sdk53.contiguous&&
@@ -1582,7 +1601,9 @@ int main(int argc,char** argv){
     native73>=stop73?"native_overrun":
     native73+1000000ull>=stop73?"idle_too_short":
     polls72&&!ready76?"pending_after_native":"missed_idle";
-  if(early105)std::printf("C105_EARLY hz=%u eligible=%u polls=%u hit=%u reason=%s age_at_start_ns=%llu native=16\n",
+  if(fast108)std::printf("C108_FAST hz=%u direct=%u age_ns=%llu eligible=%u hit=%u reason=%s native=16\n",
+    fps73,unsigned(direct108),source108?start73-source108:0,unsigned(eligible75),unsigned(sent72.load()),stop73<=start73?"expired":reason);
+  else if(early105)std::printf("C105_EARLY hz=%u eligible=%u polls=%u hit=%u reason=%s age_at_start_ns=%llu native=16\n",
     fps73,unsigned(eligible75),polls72,unsigned(sent72.load()),stop73<=start73?"expired":reason,stamp105?start73-stamp105:0);
   else if(saved103)std::printf("C103_SAVED hz=%u eligible=%u polls=%u hit=%u reason=%s native=16\n",
     fps73,unsigned(eligible75),polls72,unsigned(sent72.load()),reason);
