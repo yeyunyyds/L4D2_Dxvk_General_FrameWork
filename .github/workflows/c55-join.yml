@@ -1,4 +1,4 @@
-name: C108 direct B with bounded idle proof
+name: C110 continuous source freshness versus reserved gaps
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -11,5 +11,5 @@ jobs:
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      timing_only: true
+      freshness_only: true
       sdk_run: '53181385915'
