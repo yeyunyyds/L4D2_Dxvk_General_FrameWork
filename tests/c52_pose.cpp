@@ -1,10 +1,31 @@
 // SPDX-License-Identifier: MIT
 #include "../tools/hev2/pose_history.h"
+#include "../tools/hev2/inputs.h"
 #include <cassert>
 #include <cstdio>
 using namespace ldgf;
 using History=hev2::PoseHistory;
 int main(){
+ {
+  using namespace ldgf_bridge;
+  History observed{};
+  for(unsigned loss=0;loss<4;++loss){
+   observed.reset();hev2::Inputs in{};
+   StudioDraw model{};model.view=3;model.refEHandle=4097;model.bones=1;
+   model.checksum=7;model.clientClass=8;model.handleStatus=6;model.callerRva=0x6a35d;
+   VerifiedPose packet{};packet.h.view=3;packet.h.refEHandle=4097;
+   packet.h.checksum=7;packet.h.bones=1;
+   auto draw=[&]{assert(in.accept(StudioDrawType,&model,sizeof(model),&observed));};
+   auto pose=[&]{assert(in.accept(VerifiedPoseType,&packet,sizeof(packet.h)+48,&observed));};
+   draw();if(loss!=1)pose();
+   if(loss){draw();if(loss!=2)pose();}
+   auto* e=observed.banks[0].find(4097);
+   assert(bool(e&&!e->ambiguous)==!loss);
+   model.refEHandle=packet.h.refEHandle=4098;draw();pose();
+   auto* other=observed.banks[0].find(4098);assert(other&&!other->ambiguous);
+  }
+  std::puts("C111_OWNER_PASS lost_first=reject lost_last=reject duplicate=reject other_entity=keep");
+ }
  History h{};
  unsigned hits=0;
  auto add=[&](unsigned frame,unsigned id=1,unsigned checksum=7){

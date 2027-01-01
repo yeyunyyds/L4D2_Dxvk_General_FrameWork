@@ -17,6 +17,21 @@ struct Inputs {
  ldgf_bridge::F7PreHudWitness candidate{};
  ldgf_bridge::StudioDraw draw{};
  bool haveDraw=false,post=false,bad=false;
+ // A draw remains ambiguous even when one of its pose packets was lost.
+ // Track observed draws separately from successfully paired poses.
+ uint32_t seen[8]{}; unsigned seenCount{};
+ bool repeated{};
+ void noteDraw(PoseHistory& history)noexcept{
+  repeated=false;
+  auto& bank=history.banks[history.current];
+  for(unsigned i=0;i<seenCount;++i)if(seen[i]==draw.refEHandle){
+   repeated=true;
+   if(auto* entry=bank.find(draw.refEHandle))entry->ambiguous=true;
+   return;
+  }
+  if(seenCount==8){bank.overflow=true;repeated=true;return;}
+  seen[seenCount++]=draw.refEHandle;
+ }
  // Only observed FIFO draws count. DirectSpan may be invisible, so even
  // one match is a bracket candidate, never proof of UI composition.
  uint64_t bracketDraw{};
@@ -70,11 +85,12 @@ struct Inputs {
    }
    case StudioDrawType:
     haveDraw=studioDraw(bytes,size,draw);ok=haveDraw;
+    if(ok&&history)noteDraw(*history);
     break;
    case VerifiedPoseType:{
     Pose pose{};
     ok=verifiedPose(bytes,size,pose);
-    if(ok&&haveDraw&&drawMatchesPose(draw,pose)){++paired;if(history)history->add(draw,pose);}
+    if(ok&&haveDraw&&drawMatchesPose(draw,pose)){++paired;if(history&&!repeated)history->add(draw,pose);}
     haveDraw=false;break;
    }
    default:break;
