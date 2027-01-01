@@ -35,7 +35,11 @@ void beforeNative(const LDBPresentCallV2* c){
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v,LDBPluginV2* out){
  if(!out||v!=LDB_ABI_V2||out->version!=v||out->size<sizeof(*out))return FALSE;
  *out={sizeof(*out),LDB_ABI_V2,ldgf::hev2::owner,
-   LDB_CAP_LIFECYCLE|LDB_CAP_ORDERED,LDB_CAP_GPU_QUERY|LDB_CAP_PRESENT_ONCE|LDB_CAP_EXCHANGE,
+   LDB_CAP_LIFECYCLE|LDB_CAP_ORDERED,LDB_CAP_GPU_QUERY|LDB_CAP_PRESENT_ONCE|LDB_CAP_EXCHANGE
+#ifdef LDGF_HEV2_TEST
+   |LDB_CAP_TELEMETRY
+#endif
+   ,
    LDB_LIFECYCLE_MASK
 #ifdef LDGF_HEV2_TEST_DRAW
    |LDB_FIFO_DRAW_MASK
@@ -47,6 +51,12 @@ extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v
 // Only used by the isolated producer after arming, before unloading the test DLL.
 extern "C" __declspec(dllexport) BOOL WINAPI Update52(uint64_t present,uint64_t revision,void* image){
  return publishReady&&image&&publishReady(present,revision,&image,1);
+}
+extern "C" __declspec(dllexport) void WINAPI Timing54(uint64_t* values){
+ auto& t=session.timing;using S=ldgf::hev2::HostTiming::Sample;
+ values[0]=t.total;values[1]=t.invalid;values[2]=t.failed;
+ values[3]=t.percentile(50,&S::interval);values[4]=t.percentile(99,&S::interval);
+ values[5]=t.percentile(99,&S::callback);values[6]=t.percentile(99,&S::native);
 }
 // Test driver retains the immutable RT through disarm. No borrowed Host pointer retained.
 extern "C" __declspec(dllexport) void WINAPI Prepare52(IDirect3DSurface9* surface,uint64_t present){

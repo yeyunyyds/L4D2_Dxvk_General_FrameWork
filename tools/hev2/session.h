@@ -3,6 +3,7 @@
 #include <hev2.h>
 #include "device.h"
 #include "inputs.h"
+#include "host_timing.h"
 #include <cstddef>
 #include <ldb_gpu.h>
 #include "../core/frame.h"
@@ -16,6 +17,7 @@ struct Stats {
 };
 struct Session {
  Stats stats{};
+ HostTiming timing{};
 #ifdef LDGF_HEV2_TEST
  PoseHistory motion{};
 #endif
@@ -54,6 +56,7 @@ struct Session {
  bool start(const LDBHostV2* h)noexcept{
   constexpr uint64_t mandatory=LDB_CAP_LIFECYCLE|LDB_CAP_ORDERED;
   if(!h||h->size<sizeof(*h)||h->version!=LDB_ABI_V2||(h->granted&mandatory)!=mandatory)return false;
+  timing.start(h);
   stats.once=bool(h->granted&LDB_CAP_PRESENT_ONCE);
   if((h->granted&LDB_CAP_GPU_QUERY)&&h->queryInterface){
    auto* service=static_cast<const LDBGpuApi*>(h->queryInterface(LDB_GPU_V2,LDB_GPU_REVISION));
@@ -97,6 +100,7 @@ struct Session {
 #ifdef LDGF_HEV2_TEST
    motion.reset();
 #endif
+   timing.take(id,stats.generation,lastFrame);timing.cut();lastFrame=0;
    inputs={};prior=attempt={};stats.granted=0;pending=routed=false;draw=0;reset=e->kind==LDB_BEFORE_RESET;
    if(!reset){id=0;stats.frame=stats.generation=0;}
    return;
@@ -117,6 +121,7 @@ struct Session {
     draw=0;break;
    case LDB_BEFORE_PRESENT:
     if(pending||draw){++stats.invalid;pending=false;draw=0;return;}
+    timing.take(id,stats.generation,lastFrame);
     uid=e->uid;pending=true;routed=false;++stats.attempts;inspectInputs();
     if(gpu&&exchange&&consume&&producer&&producer!=owner&&topic){
      if(auto* image=exchange->read(producer,topic))consume(*e,*gpu,image);

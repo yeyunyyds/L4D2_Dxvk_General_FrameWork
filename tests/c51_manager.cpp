@@ -60,6 +60,11 @@ int main(int argc,char**){
  std::puts("C52_POSE_CANDIDATES adjacent=118 simulated=1 gpu_binding=0");
  dispatch(BeforeReset,7,d,6);dispatch(AfterReset,7,d,6,E_FAIL);
  dispatchMessage(7,d,8,ldgf_bridge::Channel,4,"x",1);inspect(&s);assert(s.invalid==2&&s.messages==768);
+ auto timing=reinterpret_cast<void(WINAPI*)(uint64_t*)>(GetProcAddress(module,"Timing54"));
+ assert(timing);uint64_t samples[7]{};timing(samples);
+ std::printf("C54_HOST_TIMING intervals=%llu invalid=%llu failed=%llu p50=%llu p99=%llu callback99=%llu native99=%llu simulated=1\n",
+  samples[0],samples[1],samples[2],samples[3],samples[4],samples[5],samples[6]);
+ assert(samples[0]>0&&samples[0]<=124&&!samples[1]&&samples[2]==1&&samples[3]<=samples[4]);
  dispatch(DeviceDestroy,7,d,9);inspect(&s);assert(!s.generation);
  std::puts("C51_HEV2_MANAGER_PASS x64=1 simulated_events=128 reset=1 uid_wrap=1 native_once=128 gpu_service=1 f7=124 rejected=4 studio_pairs=123 wsi=0");
 }
