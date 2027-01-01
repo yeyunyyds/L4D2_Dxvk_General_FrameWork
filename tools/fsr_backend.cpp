@@ -712,6 +712,27 @@ extern "C" FSR_EXPORT const ldgf_fsr_scene::Api *
 LdgfFsrGetSceneInterface(uint32_t version) {
   return version==ldgf_fsr_scene::Version?&sceneApi:nullptr;
 }
+#ifdef LDGF_C54_WINDOW_TEST
+// Test window only. Queue a one-word copy, without exporting a borrowed image.
+// SDK v1.1.4 reads the low nibble of SCD history texel (1,0).
+extern "C" FSR_EXPORT int LdgfWindowCopyScd66(void* context,VkCommandBuffer cmd,
+    uint64_t serial,VkBuffer destination,VkDeviceSize offset) {
+  auto* p=static_cast<Backend*>(context);
+  if(!p||!cmd||!destination||!serial||offset%4||p->streamFaulted||
+     p->streamLastFrame!=serial||p->images.size()<=6)return 0;
+  auto& scd=p->images[6];
+  auto& desc=scd.resource.description;
+  if(desc.format!=FFX_SURFACE_FORMAT_R32_UINT||desc.width!=3||desc.height!=1)return 0;
+  VkBufferImageCopy region{};
+  region.bufferOffset=offset;
+  region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+  region.imageOffset={1,0,0};region.imageExtent={1,1,1};
+  p->barrier(cmd,scd.image,VK_IMAGE_LAYOUT_GENERAL,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  vkCmdCopyImageToBuffer(cmd,scd.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,destination,1,&region);
+  p->barrier(cmd,scd.image,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_IMAGE_LAYOUT_GENERAL);
+  return 1;
+}
+#endif
 extern "C" FSR_EXPORT const ldgf_fsr_stream::Api *
 #ifdef LDGF_C54_WINDOW_TEST
 LdgfFsrGetTestWindowStream(uint32_t version) {

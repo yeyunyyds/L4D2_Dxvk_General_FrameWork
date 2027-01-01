@@ -116,7 +116,9 @@ bool steady63=false,pair59=false,useSaved59=false;
 unsigned retired59=0;
 // One horizontal row across both silhouette edges, test harness only.
 constexpr unsigned row61=depthBytes+8+320*192*12;
-constexpr unsigned capacity61=row61+320*8;
+constexpr unsigned scd66=row61+320*8;
+constexpr unsigned capacity61=scd66+4;
+unsigned cuts66{},clear66{},cutMid66{},clearMid66{};
 unsigned rows61{},different61{},newPixels61{},changed61{},mixed61{};
 uint32_t previous61[320]{},priorInput61[320]{};
 unsigned inputSerial61{};
@@ -236,6 +238,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
    r.bufferOffset+=320*192*4+4; // RG32F requires an 8-byte texel offset
    vkCmdCopyImageToBuffer(cmd,sdk53.motion.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    if(pair59||steady63){
+    if(sdk53.copyScd)assert(sdk53.copyScd(sdk53.handle,cmd,sdk53.lastSerial,dst,scd66));
     VkImageMemoryBarrier src=b;src.image=sdk53.color.image;
     src.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     src.srcAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
@@ -271,7 +274,14 @@ void compare63(unsigned serial){
   if(rows61&&std::memcmp(row,previous61,sizeof(previous61)))++changed61;
   std::memcpy(previous61,row,sizeof(previous61));
   assert(inputSerial61+1==serial);
+  auto before66=interior62;
   edges62(priorInput61,row+320,row,serial);
+  if(sdk53.copyScd){
+   auto mask=pixel[scd66/4]&15u;
+   if(mask){++cuts66;cutMid66+=interior62-before66;}
+   else {++clear66;clearMid66+=interior62-before66;}
+   std::printf("C66_SCD serial=%u mask=%u midpoint=%u\n",serial,mask,interior62-before66);
+  }
   unsigned a=0,b=0,novel=0;
   for(unsigned x=0;x<320;++x){
    auto actual=row[x]&0xffffffu;
@@ -697,6 +707,11 @@ int main(int argc,char** argv){
  if(pair59){
   assert(retired59>=2&&deferred60.empty()&&!reading60);
   saved59.close(context);closeResources(d,second58);
+ }
+ if((pair59||steady63)&&sdk53.copyScd){
+  assert(cuts66+clear66==rows61);
+  std::printf("C66_SUMMARY stable=%u split=%u deferred=%u cut=%u clear=%u mid_cut=%u mid_clear=%u\n",
+   unsigned(stable65),unsigned(split65),unsigned(pair59),cuts66,clear66,cutMid66,clearMid66);
  }
  if(sdkMode)sdk53.close(context);
  closeResources(d);back->Release();src->Release();s->Release();texture->Release();

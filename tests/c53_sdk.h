@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include <cstdlib>
 #include "../tools/fsr_backend_api.h"
 #include "../tools/ldgf_fsr_stream_api.h"
 // Same DXVK device, real ordered BGRA color, controlled depth and motion.
@@ -7,6 +8,8 @@
 inline bool sdk54=false,pacedSdk57=false;
 struct Sdk53 {
  HMODULE module{};
+ using ScdCopy=int (*)(void*,VkCommandBuffer,uint64_t,VkBuffer,VkDeviceSize);
+ ScdCopy copyScd{};
  const LdbFsrApi* legacy{};
  const ldgf_fsr_stream::Api* stream{};
  void* handle{};
@@ -17,6 +20,8 @@ struct Sdk53 {
  bool contiguous=false;
  void init(const LDBGpuContext& c){
   module=LoadLibraryW(L".\\LDGFFsrTrial64.dll");check(module!=nullptr,"load trial");
+  copyScd=reinterpret_cast<ScdCopy>(GetProcAddress(module,"LdgfWindowCopyScd66"));
+  if(std::getenv("LDGF_REQUIRE_SCD66"))assert(copyScd);
   auto a=reinterpret_cast<LdbFsrGetApi>(GetProcAddress(module,"LdbFsrGetInterface"));
   auto b=reinterpret_cast<ldgf_fsr_stream::GetApi>(GetProcAddress(module,sdk54?"LdgfFsrGetTestWindowStream":"LdgfFsrGetSceneStreamInterface"));
   assert(a&&b);legacy=a(LDB_FSR_API_VERSION);stream=b(ldgf_fsr_stream::Version);
