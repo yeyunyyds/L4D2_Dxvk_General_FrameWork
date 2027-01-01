@@ -21,6 +21,12 @@ constexpr uint64_t publisher=0x5133;
 const LDBExchangeV2* ex;
 const LDBGpuApi* api;
 IDirect3DTexture9* texture;
+IDirect3DSurface9* depthTarget;
+unsigned depthFormat;
+IDirect3DResource9* published(){
+ if(depthTarget)return depthTarget;
+ return texture;
+}
 ReadSlot slot;
 uint64_t rendered,gen;
 unsigned consumed;
@@ -60,7 +66,7 @@ BOOL WINAPI producerStart(const LDBHostV2* h){
 void WINAPI produce(const Event* e){
  if(e->kind==BeforePresent){
   if(closePass)materialize(e->device);
-  assert(ex->publish(9,texture)&&!ex->publish(9,texture));
+  assert(ex->publish(9,published())&&!ex->publish(9,published()));
   assert(!ex->read(publisher,9));
  }
 }
@@ -80,8 +86,10 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
  auto instance=(VkInstance)ctx->instance;auto device=(VkDevice)ctx->device;
  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(ctx->getInstanceProcAddr);
  if(!pool)std::printf("borrow format=%u layout=%u usage=%u samples=%u\n",a->format,a->layout,a->usage,a->samples);
+ if(depthTarget)depthFormat=a->format;
  if(count!=1||a->samples!=1||a->width!=64||a->height!=64||a->layers!=1||a->mipLevels!=1||
-    !(a->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||a->format!=VK_FORMAT_B8G8R8A8_UNORM)return nullptr;
+    !(a->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||
+    (depthTarget?(a->format!=VK_FORMAT_D24_UNORM_S8_UINT&&a->format!=VK_FORMAT_D32_SFLOAT_S8_UINT):a->format!=VK_FORMAT_B8G8R8A8_UNORM))return nullptr;
  if(!pool){
   VK(vkCreateCommandPool);VK(vkAllocateCommandBuffers);VK(vkCreateBuffer);VK(vkGetBufferMemoryRequirements);
   VK(vkGetPhysicalDeviceMemoryProperties);VK(vkAllocateMemory);VK(vkBindBufferMemory);VK(vkMapMemory);
@@ -110,12 +118,12 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
  OK(vkBeginCommandBuffer(cmd,&begin));
  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
- b.image=(VkImage)a->image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+ b.image=(VkImage)a->image;b.subresourceRange={VkImageAspectFlags(depthTarget?VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT:VK_IMAGE_ASPECT_COLOR_BIT),0,1,0,1};
  b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
  b.oldLayout=VkImageLayout(a->layout);b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
  b.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
- VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+ VkBufferImageCopy region{};region.imageSubresource={depthTarget?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
  region.imageOffset={32,32,0};region.imageExtent={1,1,1};
  vkCmdCopyImageToBuffer(cmd,b.image,b.newLayout,dst,1,&region);
  std::swap(b.oldLayout,b.newLayout);b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
@@ -127,7 +135,7 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
  OK(vkEndCommandBuffer(cmd));return cmd;
 }
 void consume(const Event& e,const LDBGpuApi& service,IDirect3DResource9* input){
- assert(input==texture&&gen==e.deviceGeneration);
+ assert(input==published()&&gen==e.deviceGeneration);
  rendered=e.renderFrameId;api=&service;
  OK(slot.issue(service,e.device,7,gen,rendered,input,record,&slot));++consumed;
 }
@@ -196,10 +204,21 @@ int main(int argc,char** argv){
   OK(d->CreateRenderTarget(128,96,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&alternative,nullptr));
   OK(d->ColorFill(alternative,nullptr,0xff34cd87));
  }
+ if(use("depth")){
+  assert(!closePass);
+  OK(d->CreateDepthStencilSurface(64,64,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&depthTarget,nullptr));
+ }
  unsigned calls=0,wrong=0,previous=0,zero=0;
  for(unsigned i=1;i<=16;++i){
   DWORD color=0xff0055aeu+0x00090000u*i;
-  if(use("stretch")){
+  float z=i/32.0f;
+  if(depthTarget){
+   OK(d->SetRenderTarget(0,s));
+   OK(d->SetDepthStencilSurface(depthTarget));
+   OK(d->Clear(0,nullptr,D3DCLEAR_ZBUFFER|D3DCLEAR_STENCIL,0,z,128+i));
+   OK(d->SetDepthStencilSurface(nullptr));
+   OK(d->SetRenderTarget(0,back));
+  }else if(use("stretch")){
    OK(d->ColorFill(src,nullptr,color));
    OK(d->StretchRect(src,nullptr,s,nullptr,D3DTEXF_NONE));
   }else if(use("partial")){
@@ -232,7 +251,7 @@ int main(int argc,char** argv){
    assert(workerArmed);
    auto limit=GetTickCount64()+5000;
    while(extra<3&&!unmatchedOrigins&&GetTickCount64()<limit)Sleep(1);
-   std::printf("C52_WORKER observed=%u rejected=%u\\n",extra.load(),unmatchedOrigins.load());
+   std::printf("C52_WORKER observed=%u rejected=%u\n",extra.load(),unmatchedOrigins.load());
    assert(extra>=3);
   }
   if(workerTest&&i==16)assert(!workerArmed);
@@ -240,7 +259,14 @@ int main(int argc,char** argv){
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
   assert(slot.consume(7,gen,rendered));assert(pixel);
-  if(*pixel!=color){
+  if(depthTarget){
+   float actual{};
+   if(depthFormat==VK_FORMAT_D24_UNORM_S8_UINT)actual=float(*pixel&0xffffffu)/16777215.f;
+   else std::memcpy(&actual,pixel,4);
+   if(!(actual>=z-0.00000013f&&actual<=z+0.00000013f)){
+    std::printf("C52_DEPTH_FAIL i=%u raw=%x decoded=%f expected=%f\n",i,*pixel,actual,z);++wrong;
+   }
+  }else if(*pixel!=color){
    previous+=i>1&&*pixel==color-0x00090000u;zero+=*pixel==0;
    ++wrong;if(wrong<=2)std::printf("C51_COMPARE sample=%u expected=%08x actual=%08x\n",i,unsigned(color),*pixel);
   }
@@ -253,11 +279,15 @@ int main(int argc,char** argv){
   for(;;){auto r=release();if(r==1)return;assert(r==2&&GetTickCount64()<until);Sleep(1);}
  };
  drain([&]{return detachP(publisher,device);});
+ if(depthTarget){
+  std::printf("C52_DEPTH format=%u mismatches=%u samples=16\n",depthFormat,wrong);
+  depthTarget->Release();
+ }
  if(alternative)alternative->Release();
  closeResources(d);back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
  drain([&]{return detachW(publisher);});
- std::printf("C52_WSI mode=%s links=%u calls=%u success=%u miss=%u mask=%x unmatchedOrigins=%u generated=0\\n",
+ std::printf("C52_WSI mode=%s links=%u calls=%u success=%u miss=%u mask=%x unmatchedOrigins=%u generated=0\n",
    mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unmatchedOrigins.load());
  assert(displayProbe.links==16+extra&&displayProbe.calls==16+extra&&displayProbe.ok==16+extra&&!displayProbe.miss&&seen==0x1fffe&&!unmatchedOrigins);
  std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);

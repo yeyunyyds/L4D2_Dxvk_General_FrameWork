@@ -125,6 +125,8 @@ jobs:
                 & ./c51.exe $mode marker
                 if($LASTEXITCODE){throw "DXVK $mode materialization exited $LASTEXITCODE"}
               }
+              & ./c51.exe depth
+              if($LASTEXITCODE){throw "DEPTH failed $LASTEXITCODE"}
               & ./c51.exe draw output
               $status=$LASTEXITCODE
           } finally {
