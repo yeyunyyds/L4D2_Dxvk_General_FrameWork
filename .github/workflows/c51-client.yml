@@ -1,4 +1,4 @@
-name: C51 dual client build
+name: C52 dual client build
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -19,7 +19,7 @@ jobs:
         if: matrix.abi == 'hev2'
         with:
           repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
-          ref: 0b0408c2ffde4e93cd631877ddc030d6c6e814f4
+          ref: 17fcd68de71435a9f506f2d3fe0bfe16a99e2bf2
           path: ldb
           persist-credentials: false
       - shell: pwsh
