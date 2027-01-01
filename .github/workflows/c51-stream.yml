@@ -89,3 +89,8 @@ jobs:
       - run: |
           cmp c52-direct-rgba/verified.rgba c52-service-rgba/verified.rgba
           sha256sum c52-*-rgba/verified.rgba
+  windows-output:
+    needs: compare
+    uses: ./.github/workflows/c51-hev2.yml
+    with:
+      replay: true

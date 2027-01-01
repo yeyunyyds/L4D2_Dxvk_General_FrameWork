@@ -1,13 +1,19 @@
 name: C51 HEV2 adapter
 on:
+  workflow_call:
+    inputs:
+      replay:
+        type: boolean
+        default: false
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['tools/hev2/**', 'tests/c51_dxvk.cpp', 'tests/c51_manager.cpp', 'tests/c51_gpu.cpp', 'tests/c51_d3d_fixture.h', '.github/workflows/c51-hev2.yml']
+    paths: ['tests/c52_output.h', 'tools/hev2/**', 'tests/c51_dxvk.cpp', 'tests/c51_manager.cpp', 'tests/c51_gpu.cpp', 'tests/c51_d3d_fixture.h', '.github/workflows/c51-hev2.yml']
 permissions:
   contents: read
   actions: read
 jobs:
   manager:
+    if: ${{ !inputs.replay }}
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +35,7 @@ jobs:
           > HostPlugins\plugins.txt echo LDGF51.dll 1179075660 @present
           manager.exe || exit /b 1
   read:
+    if: ${{ !inputs.replay }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +91,11 @@ jobs:
           $files=@(Get-ChildItem unpack -Recurse -Filter d3d9vk_x64.dll)
           if ($files.Count -ne 1) { throw "Expected one x64 backend" }
           Copy-Item $files[0].FullName .
+      - uses: actions/download-artifact@v4
+        if: inputs.replay
+        with:
+          name: c52-service-rgba
+          path: .
       - name: Private test window on software Vulkan, scoped ICD setup and removal
         shell: pwsh
         run: |
@@ -117,6 +129,10 @@ jobs:
           reg.exe add $key /v $env:VK_DRIVER_FILES /t REG_DWORD /d 0 /reg:$view /f
           if ($LASTEXITCODE) { throw 'Vulkan ICD registration failed' }
           try {
+              if ('${{ inputs.replay }}' -eq 'true') {
+                & ./c51.exe draw output replay
+                $status=$LASTEXITCODE
+              } else {
               foreach($mode in 'full','stretch','partial','clear','draw'){
                 & ./c51.exe $mode
                 if($LASTEXITCODE){throw "DXVK $mode exited $LASTEXITCODE"}
@@ -130,6 +146,7 @@ jobs:
               & ./c51.exe draw output
               $status=$LASTEXITCODE
               if($depthResult){throw "DEPTH failed $depthResult"}
+              }
           } finally {
               reg.exe delete $key /v $env:VK_DRIVER_FILES /reg:$view /f
           }

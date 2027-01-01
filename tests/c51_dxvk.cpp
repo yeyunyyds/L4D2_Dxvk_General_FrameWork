@@ -10,6 +10,7 @@
 #include "../tools/hev2/display.h"
 #include <cstdio>
 #include <cstdlib>
+#include "c52_output.h"
 using namespace ldb_host;
 using namespace ldgf::hev2;
 namespace {
@@ -149,6 +150,7 @@ void closeResources(IDirect3DDevice9* d){
 }
 }
 int main(int argc,char** argv){
+ bool replay=argc>3&&!std::strcmp(argv[3],"replay");
  workerTest=argc>2&&!std::strcmp(argv[2],"output");
  closePass=argc>2&&!workerTest;
  const char* mode=argc>1?argv[1]:"draw";
@@ -177,7 +179,7 @@ int main(int argc,char** argv){
  HWND window=CreateWindowW(L"STATIC",L"C51",WS_OVERLAPPEDWINDOW,0,0,320,240,nullptr,nullptr,nullptr,nullptr);
  assert(window);ShowWindow(window,SW_SHOW);
  D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;
- pp.hDeviceWindow=window;pp.BackBufferWidth=128;pp.BackBufferHeight=96;
+ pp.hDeviceWindow=window;pp.BackBufferWidth=replay?320:128;pp.BackBufferHeight=replay?192:96;
  pp.BackBufferFormat=D3DFMT_A8R8G8B8;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
  IDirect3DDevice9* d=nullptr;
  OK(factory->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_SOFTWARE_VERTEXPROCESSING|(workerTest?D3DCREATE_MULTITHREADED:0),&pp,&d));
@@ -201,8 +203,11 @@ int main(int argc,char** argv){
   dropOutput=[](void* image){static_cast<IDirect3DSurface9*>(image)->Release();};
   outputSurface=reinterpret_cast<LDBOutputSurfaceV2>(GetProcAddress(backend,"LdbHev2OutputSurfaceV2"));
   assert(prepare&&pinOutput&&outputSurface);
-  OK(d->CreateRenderTarget(128,96,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&alternative,nullptr));
-  OK(d->ColorFill(alternative,nullptr,0xff34cd87));
+  OK(d->CreateRenderTarget(pp.BackBufferWidth,pp.BackBufferHeight,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&alternative,nullptr));
+  if(replay){
+   check(fixture52::upload(d,alternative),"output staging mismatch");
+   std::puts("C52_OUTPUT_RT verified_pixels=61440 cpu_fixture=1 live_generation=0");
+  }else OK(d->ColorFill(alternative,nullptr,0xff34cd87));
  }
  if(use("depth")){
   assert(!closePass);
