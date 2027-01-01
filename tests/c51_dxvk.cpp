@@ -26,17 +26,17 @@ uint64_t rendered,gen;
 unsigned consumed;
 bool closePass=false;
 ldgf::hev2::Display displayProbe;
-std::atomic<uint64_t> frames[17]{};
-std::atomic<unsigned> seen{},unexpected{};
+std::atomic<uint64_t> expectedRenderIds[17]{};
+std::atomic<unsigned> seen{},unmatchedOrigins{};
 void observe(const ldb::DisplayIdentity& id){
  const auto& o=id.origin;
  if(!o.presentId||o.presentId>16||o.commandUid!=o.presentId||o.deviceId!=7||o.mode!=1||
     !o.deviceGeneration||o.deviceGeneration!=gen||!o.renderFrameId||
-    frames[o.presentId].load()!=o.renderFrameId||!id.acquireId||!id.source.outputFrameId){
-  ++unexpected;return;
+    expectedRenderIds[o.presentId].load()!=o.renderFrameId||!id.acquireId||!id.source.outputFrameId){
+  ++unmatchedOrigins;return;
  }
  unsigned bit=1u<<o.presentId;
- if(seen.fetch_or(bit)&bit)++unexpected;
+ if(seen.fetch_or(bit)&bit)++unmatchedOrigins;
 }
 // Test-only control for DXVK 2.6.1 at 2b1a284. In that version transformImage
 // calls spillRenderPass(false) before testing layout equality. An equal-layout
@@ -212,7 +212,7 @@ int main(int argc,char** argv){
   }
   dispatch(BeforePresent,7,d,i);
   assert(consumed==i&&!ex->read(publisher,9));
-  frames[i]=rendered;auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
+  expectedRenderIds[i]=rendered;auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
   dispatch(AfterPresent,7,d,i,hr);OK(hr);
   // Test driver waits outside callbacks. The adapter only polls once per call.
   auto deadline=GetTickCount64()+3000;
@@ -234,9 +234,9 @@ int main(int argc,char** argv){
  closeResources(d);back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
  drain([&]{return detachW(publisher);});
- std::printf("C52_WSI mode=%s links=%u calls=%u success=%u miss=%u mask=%x unexpected=%u generated=0\\n",
-   mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unexpected.load());
- assert(displayProbe.links==16&&displayProbe.calls==16&&displayProbe.ok==16&&!displayProbe.miss&&seen==0x1fffe&&!unexpected);
+ std::printf("C52_WSI mode=%s links=%u calls=%u success=%u miss=%u mask=%x unmatchedOrigins=%u generated=0\\n",
+   mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unmatchedOrigins.load());
+ assert(displayProbe.links==16&&displayProbe.calls==16&&displayProbe.ok==16&&!displayProbe.miss&&seen==0x1fffe&&!unmatchedOrigins);
  std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
  if(wrong)return 4;
 
