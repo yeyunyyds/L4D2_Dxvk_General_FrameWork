@@ -89,17 +89,28 @@ BOOL WINAPI describe(uint32_t,Api* a){
 }
 // All Vulkan calls are obtained from the actual borrowed context. Resources
 // owned by the test live across reads, input image handles never do.
+struct Scratch58 {
 VkCommandPool pool{};
 VkCommandBuffer cmd{};
 VkDeviceMemory memory{};
 VkBuffer dst{};
 uint32_t* pixel{};
+ ReadSlot token;
+ uint64_t render{};
+ unsigned serial{},format{};
+} main58,second58;
+auto& pixel=main58.pixel;
+bool dual58=false;
+unsigned verified58=0,pairs58=0,last58=0;
 #define VK(name) auto name=reinterpret_cast<PFN_##name>(lookup(instance,#name));assert(name)
 #include "c53_private.h"
 #include "c54_depth.h"
 #include "c53_sdk.h"
 #include "c52_final_probe.h"
-void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
+void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
+ auto& bank=scratch==&second58?second58:main58;
+ auto& pool=bank.pool;auto& cmd=bank.cmd;auto& memory=bank.memory;
+ auto& dst=bank.dst;auto& pixel=bank.pixel;
  auto instance=(VkInstance)ctx->instance;auto device=(VkDevice)ctx->device;
  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(ctx->getInstanceProcAddr);
  if(!pool)std::printf("borrow format=%u layout=%u usage=%u samples=%u\n",a->format,a->layout,a->usage,a->samples);
@@ -207,10 +218,38 @@ bool finish56(IDirect3DDevice9* d){
  }
  ++finished56;heldSerial56=0;return true;
 }
+// Two independent capture slots. No concurrent use of FFX scratch.
+// Retire oldest first so completion order never changes source order.
+bool collect58(IDirect3DDevice9* d){
+ for(unsigned n=0;n<2;++n){
+  auto& b=(!main58.serial||(second58.serial&&second58.serial<main58.serial))?second58:main58;
+  if(!b.serial)return true;
+  if(b.token.poll(*api,d,7,gen)==ReadState::Busy)return false;
+  assert(b.token.consume(7,gen,b.render)&&b.serial>last58);
+  assert(b.pixel[4096]==0xff0055aeu+0x00090000u*b.serial);
+  for(unsigned j=0;j<4096;j+=257){
+   float z{};
+   if(b.format==VK_FORMAT_D24_UNORM_S8_UINT)z=float(b.pixel[j]&0xffffffu)/16777215.f;
+   else std::memcpy(&z,b.pixel+j,4);
+   assert(std::abs(z-b.serial/32.f)<.00000015f);
+  }
+  pairs58+=last58&&b.serial==last58+1;last58=b.serial;
+  ++verified58;b.serial=0;
+ }
+ return true;
+}
 void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
                   IDirect3DSurface9* rt,IDirect3DSurface9* ds){
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
  rendered=e.renderFrameId;api=&svc;
+ if(dual58){
+  if(sourceTick!=2)collect58(e.device);
+  if(main58.serial&&second58.serial){++skipped56;return;}
+  auto& b=main58.serial?second58:main58;
+  OK(b.token.issue(svc,e.device,7,gen,rendered,rt,record,&b,ds));
+  b.serial=sourceTick;b.render=rendered;b.format=depthFormat;++consumed;
+  return;
+ }
  if(paced56){
   // Deliberately withhold one poll to exercise native fallback deterministically.
   if(heldSerial56&&(sourceTick==2||!finish56(e.device))){
@@ -227,7 +266,9 @@ void consume(const Event& e,const LDBGpuApi& service,IDirect3DResource9* input){
  assert(other==drawDepth);
  OK(slot.issue(service,e.device,7,gen,rendered,input,record,&slot,other));++consumed;
 }
-void closeResources(IDirect3DDevice9* d){
+void closeResources(IDirect3DDevice9* d,Scratch58& b=main58){
+ auto pool=b.pool;auto dst=b.dst;auto memory=b.memory;
+ assert(pool&&!b.serial);
  LDBGpuContext c{};OK(api->context(d,&c));
  auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
@@ -250,7 +291,8 @@ int main(int argc,char** argv){
  auto backend=LoadLibraryW(L".\\d3d9vk_x64.dll");check(backend!=nullptr,"backend");
  auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(backend,"Direct3DCreate9"));assert(create);
  bound55=use("bound");
- paced56=bound55&&(argc==3||pacedSdk57)&&!std::strcmp(argv[2],"paced");
+ dual58=bound55&&argc==3&&!std::strcmp(argv[2],"dual");
+ paced56=dual58||bound55&&(argc==3||pacedSdk57)&&!std::strcmp(argv[2],"paced");
  Entry entry;if(!bound55)assert(parse("Producer.dll",entry)&&ldb_host::bind(entry,nullptr,describe));
  initialize(true,[](const char* s){std::puts(s);});
  auto plugin=GetModuleHandleW(L"LDGF51.dll");assert(plugin&&live==(bound55?1:2));
@@ -463,7 +505,12 @@ int main(int argc,char** argv){
    ++wrong;if(wrong<=2)std::printf("C51_COMPARE sample=%u expected=%08x actual=%08x\n",i,unsigned(color),*pixel);
   }
  }
- if(paced56){
+ if(dual58){
+  auto limit58=GetTickCount64()+4000;
+  while(!collect58(d)){assert(GetTickCount64()<limit58);Sleep(1);}
+  assert(pairs58&&verified58==consumed&&verified58+skipped56==16);
+  closeResources(d,second58);
+ }else if(paced56){
   auto until=GetTickCount64()+3000;
   while(heldSerial56&&!finish56(d)){assert(GetTickCount64()<until);Sleep(1);}
   assert(finished56==consumed&&finished56>1&&skipped56&&finished56+skipped56==16);
@@ -513,6 +560,10 @@ int main(int argc,char** argv){
  if(wrong)return 4;
  if(bound55){
   assert(stats.stages==16&&stats.cameraPairs==16&&stats.badInputs==0);
+  if(dual58){
+   std::printf("C58_DUAL_PASS completed=%u adjacent=%u skips=%u native=16 frame_loop_waits=0 sdk=0\n",verified58,pairs58,skipped56);
+   return 0;
+  }
   if(paced56){
    if(pacedSdk57){
     assert(finished56==sdk53.recorded&&sdk53.resets>0);
