@@ -1,0 +1,24 @@
+# HEV2 C91–C99 integration evidence
+
+The research branch uses the unchanged LDB HEV2 source `17fcd68de71435a9f506f2d3fe0bfe16a99e2bf2`. The Windows harness loads the matching DXVK backend, the HEV2 test adapter and the FFX window build on software Vulkan. The game observer and shipping stream contract remain unchanged.
+
+## What the controls establish
+
+* [C91](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53152589840) holds three original RTs. Two consecutive overlapping pairs produce A, AB, B, BC, C. With the first idle opportunity suppressed the order is A, B, BC, C. Both paths check output ancestry, final-blit pixels and final reader tokens. The harness deliberately drives idle and waits outside callbacks. It only exercises two midpoint slots.
+* [C92](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53152742929) selects one DXVK operation using the V6 filter. Two read-only RT0 passes on the same operation retire separately and find 160 changed pixels in the test quad. [C93](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53152859700) uses ordered F7 pre/post messages to bracket a controlled alpha draw on a copy. All 128 covered pixels match the blend within one byte per channel, with 3968 pixels unchanged. The pristine scene stays separate. This does not extract an arbitrary game UI layer or restore it on the generated frame.
+* [C95](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53153136774) tests a projected rigid fixture against actual D24S8 visibility. The nearer occluder reduces the paired RT delta to 120 pixels. Across 15 adjacent pairs the output grid has 27000 active, 9000 occluded and 14400 unrelated equal-depth samples. Bounds and mesh size are fixture inputs. A bone origin alone cannot identify game mesh coverage.
+* In a separate worker regression, counting all WSI successes let repeated frames displace the last native receipt. [C97](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53153337129) keeps the final-pass registration through all 16 native identities and WSI successes. The bounded drain is confined to test teardown. [C98](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53153452289) rejects eight invalid or ambiguous draw brackets.
+
+## Time and ownership
+
+C94 samples one monotonic arrival time per source. Missing history, a discontinuity, a non-increasing clock, or an interval outside 1–250 ms cannot supply an FFX input delta. A processed-frame gap resets history. C96 compares a current-source probe after native Present with a delayed pair that must complete before the target native Present. The delayed path omits a new GPU submission on the target and adds one source interval of latency. It never relabels the older image as the current source. The timed harness still schedules arrivals and simulates an idle opportunity. A successful WSI call does not demonstrate scanout.
+
+The [full SDK run](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53153280922), [joined C98 run](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53153452252) and [C99 run](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53153538388) reported no eligible pair for the timed 160/220 Hz target. In each of the four C99 high-rate trials there were zero adjacent processed pairs. At 60 Hz three adjacent pairs occurred elsewhere but the chosen target still had no pair. Both 160/220 Hz paths preserved the 16 native calls.
+
+The C99 software Vulkan trace put the largest Host interval at frame 3. Native Present accounted for over 1.61 s in each timed run, with under 10 microseconds in that frame's BeforePresent section. This identifies where the thread spent time. Earlier queued work can contribute, and this does not isolate a cause on a physical GPU. C99 excludes the transition across the startup boundary from the short-window swing metric. Do not use older swing figures for a steady-state comparison.
+
+## Remaining release gates
+
+1. Preserve an adjacent source when the previous SDK read is busy. A second bounded capture needs its own pinned color, depth, timing, pose and completion identity. Keep the original on any missed deadline. Reuse the deferred-copy controls and require a matching final reader before recycling.
+2. Replace controlled UI provenance and rigid extents with independent scene and overlay resources plus visible mesh coverage. Test recomposition on both original and generated outputs.
+3. Replace fixture exports, fixed target indices and forced idle with the plugin's rolling owner, including loss, Reset and shutdown. Require sustained results and long-window native timing before a single field ZIP. The current passive C54 artifact is not that ZIP.
