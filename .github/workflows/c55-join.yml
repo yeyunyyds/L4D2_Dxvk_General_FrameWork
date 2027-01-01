@@ -1,4 +1,4 @@
-name: C112 current B and one-period-old A versus saved input
+name: C113 moving UI on original and generated outputs
 on:
   push:
     branches: [research/ldgf-c51-core]

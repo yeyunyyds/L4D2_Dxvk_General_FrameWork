@@ -225,12 +225,13 @@ constexpr unsigned row61=depthBytes+8+320*192*12;
 constexpr unsigned scd66=row61+320*8;
 constexpr unsigned capacity61=scd66+4;
 constexpr unsigned offset104=(capacity61+255)&~255u,before104=offset104+depthBytes;
-Depth54 layer104;
-uint32_t reference104[320*192]{};
+Depth54 layer104[2];
+unsigned uiSerial113{};
+uint32_t reference104[2][320*192]{};
 // The timed runs never inspect converted depth and motion on the CPU.
 // Keep the raw depth input and one color row. Full verification stays in controls.
 unsigned row81(){return burst75?depthBytes+8:row61;}
-unsigned capacity81(){return compose104?before104+sizeof(reference104):burst75?row81()+320*4+(visible106?3*320*8:0):capacity61;}
+unsigned capacity81(){return compose104?before104+sizeof(reference104[0]):burst75?row81()+320*4+(visible106?3*320*8:0):capacity61;}
 unsigned cuts66{},clear66{},cutMid66{},clearMid66{};
 unsigned rows61{},different61{},newPixels61{},changed61{},mixed61{};
 uint32_t previous61[320]{},priorInput61[320]{};
@@ -274,7 +275,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(ctx->getInstanceProcAddr);
  if(!pool)std::printf("borrow format=%u layout=%u usage=%u samples=%u\n",a->format,a->layout,a->usage,a->samples);
  if(depthTarget)depthFormat=a->format;
- const bool blend=compose104&&sourceTick==13;
+ const bool blend=compose104&&(sourceTick==13||sourceTick==14);
  if(drawDepth){
   if(count!=(blend?3u:2u)||a[1].samples!=1||a[1].width!=64||a[1].height!=64||a[1].image==a->image||
     !(a[1].usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||a[1].layers!=1||a[1].mipLevels!=1||
@@ -352,8 +353,9 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
   auto* retain69=join69&&useSaved59&&retired59<2?&privateImages[retired59]:nullptr;
   sdk53.run(cmd,source59,useSaved59?second58.serial:sourceTick,retain69);
   if(blend){
-   assert(privateImages[0].recorded&&sealed93==rendered);
-   if(!layer104.bound)layer104.bind(*ctx,dst,offset104);
+   unsigned k=sourceTick-13;
+   assert(privateImages[k].recorded&&uiSerial113==sourceTick&&(k||sealed93==rendered));
+   if(!layer104[k].bound)layer104[k].bind(*ctx,dst,offset104);
    VkImageMemoryBarrier u=b;u.image=(VkImage)a[2].image;u.oldLayout=VkImageLayout(a[2].layout);
    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&u);
    VkBufferImageCopy ui{};ui.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
@@ -365,11 +367,11 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
    sync.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;sync.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&sync,0,nullptr,0,nullptr);
    ui.imageExtent={320,192,1};ui.bufferOffset=before104;
-   vkCmdCopyImageToBuffer(cmd,privateImages[0].image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&ui);
+   vkCmdCopyImageToBuffer(cmd,privateImages[k].image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&ui);
    sync.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_MEMORY_READ_BIT;
    sync.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&sync,0,nullptr,0,nullptr);
-   layer104.dispatch(cmd,64,0.f);
+   layer104[k].dispatch(cmd,64,0.f);
   }
   if(drawDepth){
    VkMemoryBarrier readDepth{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -745,7 +747,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
    assert(slot.issue(svc,e.device,7,gen+1,rendered,rt,record,&slot,ds,pin87,current)==E_INVALIDARG);
    assert(slot.phase()==ReadState::Free&&!current[0].imageId&&!current[1].imageId);
   }
-  if(compose104&&sourceTick==13){
+  if(compose104&&(sourceTick==13||sourceTick==14)){
    LDBGpuIdentity ui{};
    OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds,pin87,current,ui104,&ui));
    assert(ui.deviceGeneration==gen&&ui.imageId&&ui.imageId!=current[0].imageId&&ui.imageId!=current[1].imageId);
@@ -1017,7 +1019,7 @@ int main(int argc,char** argv){
  if(bound55||use("pair"))OK(d->CreateDepthStencilSurface(64,64,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&drawDepth,nullptr));
  if(compose104){
   OK(d->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&ui104,nullptr));
-  layer104.init(context,privateImages[0].image,sdk53.motion.image,true);
+  for(unsigned j=0;j<2;++j)layer104[j].init(context,privateImages[j].image,sdk53.motion.image,true);
  }
  if(drawDepth&&sdkMode)unpack54.init(context,sdk53.depth.image,sdk53.motion.image);
  if(use("depth")){
@@ -1114,7 +1116,7 @@ int main(int argc,char** argv){
    }
    dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7EngineCameraType,&camera,sizeof(camera));
    dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7StageType,&stage,sizeof(stage));
-   if(overlay93&&i==13){
+   if((overlay93&&i==13)||(compose104&&(i==12||i==14))){
     // Independent controlled UI layer on a separate composited RT. Keep
     // the original scene RT untouched for pinned FSR input.
     OK(d->SetDepthStencilSurface(nullptr));OK(d->SetRenderTarget(0,back));
@@ -1124,16 +1126,18 @@ int main(int argc,char** argv){
     OK(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));
     OK(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
     OK(d->SetRenderState(D3DRS_SCISSORTESTENABLE,TRUE));
-    RECT clip{4,28,20,36};OK(d->SetScissorRect(&clip));
+    LONG left113=LONG(i-12)*4;
+    RECT clip{left113,28,left113+16,36};OK(d->SetScissorRect(&clip));
     struct UI {float x,y,z,w;DWORD rgba;};
     UI ui[]={{0,0,0,1,0x80ffffff},{64,0,0,1,0x80ffffff},{0,64,0,1,0x80ffffff},{64,64,0,1,0x80ffffff}};
     ldgf_bridge::F7PreHudWitness m{};m.epoch=1;m.thread=7;m.serial=i;m.width=m.height=64;m.format=21;m.drawKind=3;
     OK(d->BeginScene());
-    dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7PreHudType,&m,sizeof(m));
+    if(i==13)dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7PreHudType,&m,sizeof(m));
     OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,ui,sizeof(UI)));
-    dispatchMessage(7,d,i,ldgf_bridge::Channel,c50::postType,&m,sizeof(m));
+    if(i==13)dispatchMessage(7,d,i,ldgf_bridge::Channel,c50::postType,&m,sizeof(m));
     OK(d->EndScene());
     if(compose104){
+     uiSerial113=i;
      OK(d->SetRenderTarget(0,ui104));
      OK(d->ColorFill(ui104,nullptr,0));
      OK(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));
@@ -1182,7 +1186,7 @@ int main(int argc,char** argv){
    }
    if(i>=12&&i<=14){
     if(i==14)assert(pair90.advance());
-    auto hr=d->StretchRect(s,nullptr,held70[i-12],nullptr,D3DTEXF_POINT);
+    auto hr=d->StretchRect(compose104?src:s,nullptr,held70[i-12],nullptr,D3DTEXF_POINT);
     assert(pair90.copy(i==12?0:1,7,rendered,bound90,hr==S_OK));
    }
   }else if(idleTest70&&i==15){
@@ -1299,7 +1303,7 @@ int main(int argc,char** argv){
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
   assert(slot.consume(7,gen,rendered));assert(pixel);
-  if(compose104&&i==13)std::memcpy(reference104,pixel+before104/4,sizeof(reference104));
+  if(compose104&&(i==13||i==14))std::memcpy(reference104[i-13],pixel+before104/4,sizeof(reference104[0]));
   if(workerTest&&sdk54&&i>=sdk53.firstOutput-1&&i<=sdk53.firstOutput+1)
    std::memcpy(workerRows68[i+1-sdk53.firstOutput],pixel+row61/4+320,sizeof(workerRows68[0]));
   if(steady63){
@@ -1435,6 +1439,14 @@ int main(int argc,char** argv){
  }
  if(rolling91){
   assert(order70==(skip91?4u:5u)&&extra==(skip91?1u:2u)&&!unmatchedOrigins);
+  if(compose104)for(unsigned j=0;j<3;++j){
+   assert(native70[j].status==1);
+   for(unsigned x=0;x<320;++x){
+    bool covered=x>=j*20&&x<j*20+80;
+    int green=(native70[j].pixel[90*320+x]>>8)&255;
+    assert(std::abs(green-(covered?170:85))<=1);
+   }
+  }
   for(unsigned j=0;j<3;++j){native70[j].verify(context,j,false);held70[j]->Release();}
   for(unsigned j=0;j<2;++j){
    auto& lease=privateImages[j].lease;
@@ -1442,12 +1454,12 @@ int main(int argc,char** argv){
    else{
     assert(lease.completed()&&captures[j].status==1);
     edges62(workerRows68[j],workerRows68[j+1],captures[j].pixel+36*320,13+j);
-    if(compose104&&!j){
+    if(compose104){
      unsigned covered=0;
      for(unsigned n=0;n<320*192;++n){
       unsigned x=(n%320)/5,y=(n/320)/3;
-      bool on=x>=4&&x<20&&y>=28&&y<36;covered+=on;
-      auto scene=reference104[n],actual=captures[j].pixel[n];
+      bool on=x>=4+4*j&&x<20+4*j&&y>=28&&y<36;covered+=on;
+      auto scene=reference104[j][n],actual=captures[j].pixel[n];
       for(unsigned ch=0;ch<3;++ch){
        int input=(scene>>(8*ch))&255,value=(actual>>(8*(2-ch)))&255;
        assert(on?std::abs(value-(128+(input*127+127)/255))<=1:value==input);
@@ -1459,7 +1471,10 @@ int main(int argc,char** argv){
     }
     captures[j].verify(context,j,false);assert(lease.recycleCompleted());
    }
-   if(compose104&&!j){layer104.close(context);ui104->Release();}
+   if(compose104){
+    layer104[j].close(context);
+    if(j){ui104->Release();std::puts("C113_UI_PASS native_rows=3 composed=2 shifted=1 stale=0 fixture=1 game_hud=0");}
+   }
    privateImages[j].close(context);
   }
   assert(interior62==extra);

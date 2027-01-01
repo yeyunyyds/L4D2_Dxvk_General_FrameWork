@@ -170,6 +170,8 @@ jobs:
           try {
               if ('${{ inputs.sdk }}' -eq 'true') {
                 if ('${{ inputs.freshness_only }}' -eq 'true') {
+                  & ./c51.exe pin compose sdk54
+                  if($LASTEXITCODE){throw "paired UI failed $LASTEXITCODE"}
                   foreach($profile in 'near60','near160','near220','fresh60','fresh160','fresh220','fast60','fast160','fast220'){
                     & ./c51.exe pin $profile sdk54
                     if($LASTEXITCODE){throw "freshness $profile failed $LASTEXITCODE"}
