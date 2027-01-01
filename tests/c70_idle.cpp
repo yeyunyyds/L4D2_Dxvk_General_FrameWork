@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: MIT
 #include "../tools/core/held_pair.h"
 #include <cassert>
+#include "../tools/core/source_clock.h"
 #include <cstdio>
 using namespace ldgf::core;
 int main(){
  Source a{4,8,13,320,192},b{4,8,14,320,192},c{4,8,15,320,192};
  IdlePlan p{a,b,a,c,7,912,15,100,110};
+ SourceClock timing;
+ assert(!timing.sample(a,1)&&timing.sample(b,6250001)==6.25f);
+ assert(!timing.sample(c,6250001));
+ assert(!timing.sample(a,10)&&!timing.sample(c,9000010));
+ timing.cut();assert(!timing.sample(a,1)&&!timing.sample(b,250000002));
+ assert(timing.sample(c,251000002)==1.f);
+ timing.cut();assert(!timing.sample(a,1)&&!timing.sample(b,1000000));
+ std::puts("C94_CLOCK_PASS gaps=1 nonmonotonic=1 long=1 short=1 recovery=1");
  HeldPair held;IdlePlan observed{};
  auto first=[&]{assert(held.copy(0,7,900,a,true)&&held.receipt(7,900,true));};
  assert(!held.copy(0,7,900,a,false));

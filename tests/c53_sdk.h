@@ -17,6 +17,7 @@ struct Sdk53 {
  PFN_vkCmdClearColorImage clear{};
  unsigned recorded=0,resets=0,firstOutput=13;
  uint64_t lastSerial=0;
+ float elapsed94{};unsigned measuredRecords{};
  float fixtureMs=16.f;
  float dx=-5.f; // Legacy fixed controls. Pinned tests overwrite from pose projection.
  bool contiguous=false,burst=false;
@@ -90,7 +91,10 @@ struct Sdk53 {
   if(pacedSdk57||firstOutput==14){
    f.frame=serial;
    f.resetHistory=recorded&&!contiguous;
-   f.frameTimeMs=fixtureMs*(recorded?float(serial-lastSerial):1.f);
+   // On a reset there is no usable history. Use the last observed native
+   // interval, not the time since a non-adjacent processed frame.
+   if(elapsed94){f.frameTimeMs=elapsed94;++measuredRecords;}
+   else f.frameTimeMs=fixtureMs*(recorded?float(serial-lastSerial):1.f);
    resets+=f.resetHistory;
    lastSerial=serial;
   }

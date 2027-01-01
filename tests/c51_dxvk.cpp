@@ -11,6 +11,7 @@
 #include <cassert>
 #include <algorithm>
 #include "../tools/core/held_pair.h"
+#include "../tools/core/source_clock.h"
 #include "../tools/core/submit_budget.h"
 #include "../tools/hev2/idle_clock.h"
 #include "../tools/core/deferred.h"
@@ -76,7 +77,9 @@ struct Submit80{
     n,before[mid],inside[mid],after[mid],before[n-1],inside[n-1],after[n-1]);
  }
 } phases80;
-bool rate77{},guard83{};
+bool rate77{},guard83{},measured94{};
+ldgf::core::SourceClock clock94;
+unsigned noDelta94{},first94{};
 ldgf::core::SubmitBudget budget83;
 void verify83(){
  ldgf::core::SubmitBudget b;
@@ -518,9 +521,16 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  if(control79==1){++skipped56;return;}
  if(late72&&sourceTick==16){++skipped56;return;}
  if(burst75){
+  if(measured94){
+   sdk53.elapsed94=clock94.sample(key,arrival77);
+   if(!sdk53.elapsed94){
+    ++noDelta94;++skipped56;collect75(e.device);return;
+   }
+  }
   auto now83=guard83?idleNs():0;
   bool allow=!guard83||budget83.admit(sourceTick==1?now83:arrival77,now83,period77);
   if(!collect75(e.device)||!allow){++skipped56;return;}
+  if(!first94)first94=sourceTick;
   inflight75=rendered;serial75=sourceTick;
  }
  if(split65&&!take65(sourceTick)){++skipped56;return;}
@@ -624,7 +634,9 @@ int main(int argc,char** argv){
   control79=!std::strcmp(argv[2],"native160")?1:!std::strcmp(argv[2],"capture160")?2:0;
   if(control79){fps73=160;rate77=true;period77=6250000;}
   for(unsigned hz:{60u,160u,220u}){
-   char name[24];std::snprintf(name,sizeof(name),"guard%u",hz);
+   char name[24];std::snprintf(name,sizeof(name),"measured%u",hz);
+   if(!std::strcmp(argv[2],name)){measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
+   std::snprintf(name,sizeof(name),"guard%u",hz);
    if(!std::strcmp(argv[2],name)){guard83=true;verify83();fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"rate%u",hz);
    if(!std::strcmp(argv[2],name)){fps73=hz;rate77=true;period77=1000000000ull/hz;}
@@ -1191,6 +1203,20 @@ int main(int argc,char** argv){
   }
   if(burst75&&sdkMode)std::printf("C81_TRIM full_depth_mv_readback=0 raw_depth_input=1 scratch_bytes=%u sdk=%u\n",capacity81(),unsigned(sdkMode));
   if(rate77){
+   if(measured94){
+    assert(first94>=2&&noDelta94&&sdk53.measuredRecords==finished75);
+    unsigned over=0,edges=0;uint64_t peak=0,turn=0;
+    for(unsigned n=first94+1;n<15;++n){
+     auto dt=periods79[n],prev=periods79[n-1];
+     if(dt>period77+1000000)++over;
+     if(dt>peak)peak=dt;
+     auto change=dt>prev?dt-prev:prev-dt;
+     if(change>turn)turn=change;
+     ++edges;
+    }
+    std::printf("C94_CLOCK hz=%u actual=%u invalid=%u startup_ns=%llu post_start_edges=%u over_1ms=%u peak_ns=%llu swing_ns=%llu adjacent=%u hit=%u\n",
+     fps73,sdk53.measuredRecords,noDelta94,host79[first94-1],edges,over,peak,turn,finished75-1-sdk53.resets,unsigned(!missed));
+   }
    std::sort(periods79,periods79+15);std::sort(host79,host79+16);
    std::printf("C79_NS control=%u hz=%u median_interval=%llu max_interval=%llu median_host=%llu max_host=%llu reads=%u\n",
       control79,fps73,periods79[7],periods79[14],host79[7],host79[15],finished75);
