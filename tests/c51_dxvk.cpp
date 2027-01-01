@@ -51,6 +51,10 @@ std::atomic<unsigned> order70{};
 std::atomic<uint64_t> queue73[3]{};
 uint64_t start73{},native73{},proof73{},stop73{};
 unsigned fps73{};
+bool rate77{};
+uint64_t period77{},arrival77{},first77{},last77{};
+unsigned overruns77{};
+
 HANDLE timer76{};
 uint64_t begin76{},wake76{};
 bool ready76{};
@@ -515,13 +519,19 @@ int main(int argc,char** argv){
  gpuRoute=join69||(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
  noIdle71=sdk54&&argc==4&&!std::strcmp(argv[2],"no-idle");
  if(sdk54&&argc==4)fps73=!std::strcmp(argv[2],"budget220")?220:!std::strcmp(argv[2],"budget160")?160:0;
- if(sdk54&&argc==4&&(!std::strcmp(argv[2],"timer220")||!std::strcmp(argv[2],"timer160"))){
-  fps73=!std::strcmp(argv[2],"timer220")?220:160;
+ if(sdk54&&argc==4){
+  for(unsigned hz:{60u,160u,220u}){
+   char name[24];std::snprintf(name,sizeof(name),"rate%u",hz);
+   if(!std::strcmp(argv[2],name)){fps73=hz;rate77=true;period77=1000000000ull/hz;}
+  }
+ }
+ if(rate77||sdk54&&argc==4&&(!std::strcmp(argv[2],"timer220")||!std::strcmp(argv[2],"timer160"))){
+  if(!rate77)fps73=!std::strcmp(argv[2],"timer220")?220:160;
   // Test-only replacement for the synthetic empty FIFO wait. No global timer changes.
   timer76=CreateWaitableTimerExW(nullptr,nullptr,0x2,TIMER_MODIFY_STATE|SYNCHRONIZE);
   assert(timer76);
  }
- burst75=sdk54&&argc==4&&!std::strcmp(argv[2],"burst");
+ burst75=rate77||sdk54&&argc==4&&!std::strcmp(argv[2],"burst");
  sdk53.burst=burst75;
  late72=burst75||fps73||sdk54&&argc==4&&!std::strcmp(argv[2],"probe");
  if(late72)sdk53.firstOutput=14;
@@ -652,6 +662,19 @@ int main(int argc,char** argv){
  }
  unsigned calls=0,wrong=0,previous=0,zero=0;
  for(unsigned i=1;i<=16;++i){
+  if(rate77){
+   // The test producer controls arrivals independently of GPU completion.
+   auto now=idleNs();
+   if(arrival77&&now<arrival77+period77){
+    LARGE_INTEGER due{};due.QuadPart=-LONGLONG((arrival77+period77-now+99)/100);
+    assert(SetWaitableTimer(timer76,&due,0,nullptr,nullptr,FALSE));
+    assert(WaitForSingleObject(timer76,1000)==WAIT_OBJECT_0);
+   }else if(arrival77)++overruns77;
+   arrival77=idleNs();
+   if(!first77)first77=arrival77;
+   last77=arrival77;
+   sdk53.fixtureMs=1000.f/fps73;
+  }
   sourceTick=i;
   DWORD color=0xff0055aeu+0x00090000u*(stable65?1u:i);
   float z=sdk54?0.875f:i/32.0f;
@@ -706,7 +729,7 @@ int main(int argc,char** argv){
    dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7EngineCameraType,&camera,sizeof(camera));
    dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7StageType,&stage,sizeof(stage));
   }
-  if(late72&&i==15)start73=idleNs();
+  if(late72&&i==15)start73=rate77?arrival77:idleNs();
   dispatch(BeforePresent,7,d,i);
   if(noIdle71&&i==16)assert(!ldb_host::idle.callback&&!captures[1].token.load());
   if(bound55){
@@ -738,7 +761,7 @@ int main(int argc,char** argv){
   if(idleTest70&&i==15){
    native73=idleNs();
    assert(!workerArmed&&(!eligible75||ldb_host::idle.callback||(fps73&&native73>=stop73)));
-   if(!noIdle71&&ldb_host::idle.callback){
+   if(!noIdle71&&ldb_host::idle.callback&&(!rate77||native73+1000000ull<stop73)){
     ldb_host::idlePeek(1,peek76,[]{return GetTickCount64();},[]{return true;});
     ldb_host::tickIdle();assert(!ldb_host::idle.callback);
    }
@@ -822,7 +845,7 @@ int main(int argc,char** argv){
   auto until=GetTickCount64()+3000;
   while(!collect75(d)){assert(GetTickCount64()<until);Sleep(1);}
   assert(finished75==sdk53.recorded&&finished75==consumed&&consumed+skipped56==16);
-  assert(polls72==unsigned(eligible75));
+  assert(rate77?polls72<=unsigned(eligible75):polls72==unsigned(eligible75));
  }else if(late72){
   // Only teardown may drain. No second opportunity to publish an old image.
   auto limit=GetTickCount64()+3000;
@@ -872,7 +895,8 @@ int main(int argc,char** argv){
    std::printf("C73_WINDOW fps=%u budget_ns=%llu native_return_ns=%llu poll_ns=%llu mid_wsi_ns=%llu admitted=%u before_deadline=%u\n",
     fps73,stop73-start73,native73-start73,proof73?proof73-start73:0,q?q-start73:0,unsigned(!missed),unsigned(q&&q<stop73));
   }
-  if(burst75)std::printf("C75_BURST_PASS completed=%u skipped=%u resets=%u eligible=%u polls=%u hit=%u warmup_waits=0 native=16 forced_idle=%u scanout=0\n",finished75,skipped56,sdk53.resets,unsigned(eligible75),polls72,unsigned(!missed),unsigned(eligible75));
+  if(rate77)std::printf("C77_RATE hz=%u mean_interval_ns=%llu overruns=%u completed=%u skipped=%u resets=%u eligible=%u hit=%u gpu_waits=0 timed_producer=1\n",fps73,(last77-first77)/15,overruns77,finished75,skipped56,sdk53.resets,unsigned(eligible75),unsigned(!missed));
+  else if(burst75)std::printf("C75_BURST_PASS completed=%u skipped=%u resets=%u eligible=%u polls=%u hit=%u warmup_waits=0 native=16 forced_idle=%u scanout=0\n",finished75,skipped56,sdk53.resets,unsigned(eligible75),polls72,unsigned(!missed),unsigned(eligible75));
   else if(late72)std::printf("C72_PROBE_PASS hit=%u held=1 native=16 polls=%u warmup_waits=14 idle_request_ms=1 target_gpu_waits=0 scanout=0\n",unsigned(!missed),polls72);
   else if(!noIdle71&&!reject74)std::puts("C70_IDLE_GPU_PASS order=A,mid,B native=16 idle=1 held=2 forced_idle=1 driver_waits=1 scanout=0");
  }else if(workerTest){

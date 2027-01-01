@@ -204,6 +204,11 @@ jobs:
                 if($LASTEXITCODE){throw "rejected copy failed $LASTEXITCODE"}
                 & ./c51.exe bound burst sdk54
                 }
+                if($LASTEXITCODE){throw "source admission failed $LASTEXITCODE"}
+                foreach($mode in 'rate220','rate160','rate60'){
+                  & ./c51.exe bound $mode sdk54
+                  if($LASTEXITCODE){throw "$mode admission failed $LASTEXITCODE"}
+                }
                 $status=$LASTEXITCODE
               } elseif ('${{ inputs.replay }}' -eq 'true') {
                 & ./c51.exe draw output replay

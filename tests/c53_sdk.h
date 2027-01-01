@@ -17,6 +17,7 @@ struct Sdk53 {
  PFN_vkCmdClearColorImage clear{};
  unsigned recorded=0,resets=0,firstOutput=13;
  uint64_t lastSerial=0;
+ float fixtureMs=16.f;
  bool contiguous=false,burst=false;
  void init(const LDBGpuContext& c){
   module=LoadLibraryW(L".\\LDGFFsrTrial64.dll");check(module!=nullptr,"load trial");
@@ -88,7 +89,7 @@ struct Sdk53 {
   if(pacedSdk57||firstOutput==14){
    f.frame=serial;
    f.resetHistory=recorded&&!contiguous;
-   f.frameTimeMs=16.f*(recorded?float(serial-lastSerial):1.f);
+   f.frameTimeMs=fixtureMs*(recorded?float(serial-lastSerial):1.f);
    resets+=f.resetHistory;
    lastSerial=serial;
   }

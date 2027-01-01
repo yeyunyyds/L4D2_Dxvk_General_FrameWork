@@ -1,4 +1,4 @@
-name: C76 idle wake versus GPU readiness with matching SDK build
+name: C77 paced producer without GPU waits with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]
