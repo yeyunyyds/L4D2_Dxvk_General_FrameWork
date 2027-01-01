@@ -1,0 +1,16 @@
+from c54_read import assess
+boot="LDGF_C54_BOOT observer=1 abi=2 generated_present=0\n"
+line=("LDGF_C54 event=3 gen=1 render=71 epoch=2 serial=3 size=320x192 "
+      "color=320x192/21/0 depth=320x192/75/0 probes=1 matching=1 messages=7 "
+      "stages=2 camera=2 alpha_windows=2 pose_pairs=2 adjacent=1 attempts=3 resets=0 bad=0 "
+      "interval50_ns=5000000 interval99_ns=6000000 callback99_ns=24000 native99_ns=250000 "
+      "timing_n=1 generated_present=0 hud_certified=0\n")
+assert assess(boot)['state']=='boot_only'
+assert assess(boot*2)['state']=='multiple_sessions'
+r=assess(boot+line)
+assert r['state']=='observed' and r['host_timing'] is None and not r['generated_display_verified']
+assert assess(boot+line.replace('matching=1','matching=2'))['state']=='inconsistent'
+assert assess(boot+line+line.replace('messages=7','messages=6'))['state']=='counter_regression'
+assert assess(boot+line.replace('hud_certified=0','hud_certified=1'))['state']=='profile_mismatch'
+assert assess(boot+line.replace('timing_n=1','timing_n=125'))['host_timing']['interval99_ns']==6000000
+print("C54_READER_PASS")

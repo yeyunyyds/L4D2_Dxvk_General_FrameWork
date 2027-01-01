@@ -1,0 +1,13 @@
+name: C54 metadata checker
+on:
+  push:
+    branches: [research/ldgf-c51-core]
+    paths: ['scripts/c54_read.py','scripts/test_c54_read.py','.github/workflows/c54-read.yml']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/test_c54_read.py
