@@ -1,4 +1,4 @@
-name: C99 split native, callback and other peak costs in measured FSR3 controls
+name: C100 decoupled pinned input capture during FSR3 work
 on:
   push:
     branches: [research/ldgf-c51-core]

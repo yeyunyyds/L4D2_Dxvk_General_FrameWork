@@ -213,7 +213,7 @@ jobs:
                 & ./c51.exe bound burst sdk54
                 }
                 if($LASTEXITCODE){throw "source admission failed $LASTEXITCODE"}
-                foreach($timed in 'measured160','delayed160','measured220','delayed220','delayed60'){
+                foreach($timed in 'overlap160','overlap220','measured160','delayed160','measured220','delayed220','delayed60'){
                   & ./c51.exe pin $timed sdk54
                   if($LASTEXITCODE){throw "timed pinned $timed failed $LASTEXITCODE"}
                 }

@@ -78,6 +78,12 @@ struct Submit80{
     n,before[mid],inside[mid],after[mid],before[n-1],inside[n-1],after[n-1]);
  }
 } phases80;
+bool overlap100{};
+struct Snapshot100 {
+ float ms{},dx{};
+ LDBGpuIdentity ids[2]{};
+ unsigned copied{},replayed{},discarded{},busy{};
+} snap100;
 bool rate77{},guard83{},measured94{},delayed96{},adjacent96{},complete96{};
 ldgf::core::SourceClock clock94;
 unsigned noDelta94{},first94{};
@@ -323,7 +329,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
   region.bufferOffset=depthBytes;
  }
  VkImage source59=b.image;
- if(pair59&&scratch==&second58)saved59.produce(cmd,b.image);
+ if((pair59||overlap100)&&scratch==&second58)saved59.produce(cmd,b.image);
  if(useSaved59){
   assert(saved59.recorded&&scratch==&slot&&depthFormat==second58.format);
   VkImageMemoryBarrier old=b;old.image=source59=saved59.image;
@@ -345,7 +351,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
    r.bufferOffset+=320*192*4+4; // RG32F requires an 8-byte texel offset
    vkCmdCopyImageToBuffer(cmd,sdk53.motion.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    }
-   if(pair59||steady63||(sdk54&&workerTest&&sourceTick>=sdk53.firstOutput-1&&sourceTick<=sdk53.firstOutput+1)){
+   if(overlap100||pair59||steady63||(sdk54&&workerTest&&sourceTick>=sdk53.firstOutput-1&&sourceTick<=sdk53.firstOutput+1)){
     // The legacy worker control starts SDK numbering at 2. Only
     // source-numbered modes participate in the scene-change comparison.
     if((steady63||pair59)&&sdk53.copyScd)
@@ -359,7 +365,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
     std::swap(src.oldLayout,src.newLayout);std::swap(src.srcAccessMask,src.dstAccessMask);
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&src);
    }
-   if(useSaved59||steady63){
+   if((useSaved59&&!burst75)||steady63){
     r.bufferOffset=row61;r.imageOffset={0,36,0};r.imageExtent={320,1,1};
     vkCmdCopyImageToBuffer(cmd,retain69?retain69->image:sdk53.result.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    }
@@ -512,6 +518,20 @@ bool collect75(IDirect3DDevice9* d){
  if(slot.poll(*api,d,7,gen)==ReadState::Busy)return false;
  assert(slot.consume(7,gen,inflight75)&&(control79||serial75==sdk53.lastSerial));
  if(!control79&&serial75>=sdk53.firstOutput&&serial75<=sdk53.firstOutput+1)std::memcpy(workerRows68[serial75-sdk53.firstOutput+1],pixel+row81()/4,sizeof(workerRows68[0]));
+ if(overlap100&&reading60){
+  assert(sdk53.contiguous&&deferred60.retireAfterRead(7,gen,inflight75,serial75));
+  for(unsigned x=0;x<64;++x){
+   auto raw=pixel[12*64+x];
+   float z{};
+   if(depthFormat==VK_FORMAT_D24_UNORM_S8_UINT)z=float(raw&0xffffffu)/16777215.f;
+   else std::memcpy(&z,&raw,4);
+   bool fg=x>=serial75&&x<serial75+10;
+   assert(std::abs(z-(fg?.75f:.875f))<.00000015f);
+   for(unsigned j=0;j<5;++j)assert(((pixel[row81()/4+5*x+j]>>8)&255)==(fg?255u:85u));
+  }
+  assert(sdk53.dx==snap100.dx);
+  ++snap100.replayed;reading60=false;saved59.recorded=false;
+ }
  ++finished75;serial75=0;return true;
 }
 void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
@@ -537,9 +557,39 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   }
   auto now83=guard83?idleNs():0;
   bool allow=!guard83||budget83.admit(sourceTick==1?now83:arrival77,now83,period77);
-  if(!collect75(e.device)||!allow){++skipped56;return;}
+  const bool free=collect75(e.device);
+  if(overlap100&&!free&&sourceTick<=12&&serial75&&serial75+1==sourceTick&&
+     key.follows(prior60)&&deferred60.empty()){
+   // Snapshot B while A owns the only FFX context. Preserve B's own
+   // pose and clock. The spare bank never records an FFX dispatch.
+   PoseHistory::Anchor anchor{};
+   assert(preview89(rendered,4097,1,&anchor)&&anchor.dy==0);
+   assert(deferred60.begin(prior60,key,e.deviceId,rendered));
+   auto& b=second58;
+   snap100.ms=sdk53.elapsed94;snap100.dx=anchor.dx*320.f/key.width;
+   phases80.enter=idleNs();
+   OK(b.token.issue(svc,e.device,7,gen,rendered,rt,record,&b,ds,pin87,snap100.ids));
+   phases80.finish();
+   assert(snap100.ids[0].imageId&&snap100.ids[1].imageId&&
+    snap100.ids[0].imageId!=snap100.ids[1].imageId&&
+    snap100.ids[0].deviceGeneration==gen&&snap100.ids[1].deviceGeneration==gen);
+   b.serial=sourceTick;b.render=rendered;b.format=depthFormat;
+   ++snap100.copied;++skipped56;return;
+  }
+  if(!free||!allow){++skipped56;if(overlap100)++snap100.busy;return;}
+  if(overlap100&&second58.serial){
+   auto& b=second58;
+   if(b.token.poll(svc,e.device,7,gen)==ReadState::Busy){++skipped56;++snap100.busy;return;}
+   assert(b.token.consume(7,gen,b.render));
+   ldgf::core::Source saved{};
+   assert(deferred60.borrowAfterCopy(7,b.render,rendered,key,saved)&&saved.serial==b.serial&&
+          saved.serial==sdk53.lastSerial+1);
+   useSaved59=reading60=true;
+   sdk53.elapsed94=snap100.ms;
+  }
+  if(overlap100&&!useSaved59)prior60=key;
   if(!first94)first94=sourceTick;
-  inflight75=rendered;serial75=sourceTick;
+  inflight75=rendered;serial75=useSaved59?second58.serial:sourceTick;
  }
  if(split65&&!take65(sourceTick)){++skipped56;return;}
  if(dual58){
@@ -577,7 +627,10 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  if(late72)phases80.enter=idleNs();
  if(late72&&sourceTick==15)trace78.issue=phases80.enter;
  if(pinned87){
-  if(sdk54){
+  if(useSaved59){
+   assert(overlap100&&snap100.dx==-5.f);
+   sdk53.dx=snap100.dx;++projected89;
+  }else if(sdk54){
    PoseHistory::Anchor anchor{};
    assert(!preview89(rendered+1,4097,1,&anchor));
    bool valid=preview89(rendered,4097,1,&anchor)!=0;
@@ -648,7 +701,9 @@ int main(int argc,char** argv){
   control79=!std::strcmp(argv[2],"native160")?1:!std::strcmp(argv[2],"capture160")?2:0;
   if(control79){fps73=160;rate77=true;period77=6250000;}
   for(unsigned hz:{60u,160u,220u}){
-   char name[24];std::snprintf(name,sizeof(name),"delayed%u",hz);
+   char name[24];std::snprintf(name,sizeof(name),"overlap%u",hz);
+   if(!std::strcmp(argv[2],name)){overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
+   std::snprintf(name,sizeof(name),"delayed%u",hz);
    if(!std::strcmp(argv[2],name)){delayed96=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"measured%u",hz);
    if(!std::strcmp(argv[2],name)){measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
@@ -735,7 +790,7 @@ int main(int argc,char** argv){
  LDBGpuContext context{};OK(ldb_gpu::context(d,&context));
  auto device=VkDevice(context.device);
  if(sdkMode)sdk53.init(context);
- if(pair59)saved59.init(context);
+ if(pair59||overlap100)saved59.init(context);
  auto pass=displayProbe.finalPass();
  if(workerTest){
   if(gpuRoute)for(auto& image:privateImages)image.init(context,sdk54?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_UNDEFINED);
@@ -1144,6 +1199,11 @@ int main(int argc,char** argv){
  if(burst75){
   auto until=GetTickCount64()+3000;
   while(!collect75(d)){assert(GetTickCount64()<until);Sleep(1);}
+  if(overlap100&&second58.serial){
+   auto& b=second58;
+   while(b.token.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<until);Sleep(1);}
+   assert(b.token.consume(7,gen,b.render));deferred60.quarantine();b.serial=0;++snap100.discarded;
+  }
   assert((control79||finished75==sdk53.recorded)&&finished75==consumed&&consumed+skipped56==16);
   assert(rate77?polls72<=unsigned(eligible75):polls72==unsigned(eligible75));
  }else if(late72){
@@ -1340,6 +1400,13 @@ int main(int argc,char** argv){
  }
  if(initial)initial->Release();
  if(alternative)alternative->Release();
+ if(overlap100){
+  assert(!reading60&&snap100.copied==snap100.replayed+snap100.discarded);
+  assert(snap100.replayed<=finished75-1-sdk53.resets);
+  std::printf("C100_OVERLAP hz=%u copied=%u replayed=%u discarded=%u busy=%u adjacent=%u native=%u loop_waits=0\n",
+   fps73,snap100.copied,snap100.replayed,snap100.discarded,snap100.busy,finished75-1-sdk53.resets,calls);
+  saved59.close(context);if(second58.pool)closeResources(d,second58);
+ }
  if(pair59){
   assert(retired59>=2&&deferred60.empty()&&!reading60);
   saved59.close(context);closeResources(d,second58);
