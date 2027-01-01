@@ -3,7 +3,8 @@
 #include "../tools/fsr_backend_api.h"
 #include "../tools/ldgf_fsr_stream_api.h"
 // Same DXVK device, real ordered BGRA color, controlled depth and motion.
-// The private ABI forbids presentation. This harness never exports its output.
+// Standard ABI stays offscreen. Only the separate test-window build accepts worker output.
+inline bool sdk54=false;
 struct Sdk53 {
  HMODULE module{};
  const LdbFsrApi* legacy{};
@@ -15,7 +16,7 @@ struct Sdk53 {
  void init(const LDBGpuContext& c){
   module=LoadLibraryW(L".\\LDGFFsrTrial64.dll");check(module!=nullptr,"load trial");
   auto a=reinterpret_cast<LdbFsrGetApi>(GetProcAddress(module,"LdbFsrGetInterface"));
-  auto b=reinterpret_cast<ldgf_fsr_stream::GetApi>(GetProcAddress(module,"LdgfFsrGetSceneStreamInterface"));
+  auto b=reinterpret_cast<ldgf_fsr_stream::GetApi>(GetProcAddress(module,sdk54?"LdgfFsrGetTestWindowStream":"LdgfFsrGetSceneStreamInterface"));
   assert(a&&b);legacy=a(LDB_FSR_API_VERSION);stream=b(ldgf_fsr_stream::Version);
   assert(legacy&&stream&&stream->size==sizeof(*stream)&&stream->record);
   auto instance=(VkInstance)c.instance;
@@ -49,15 +50,17 @@ struct Sdk53 {
     transition(x->image,write,general);
    }
   }
-  transition(result.image,recorded?general:VK_IMAGE_LAYOUT_UNDEFINED,general);
+  auto* retained=sdk54&&sourceTick>=13&&sourceTick<=14?&privateImages[sourceTick-13]:nullptr;
+  auto out=retained?retained->image:result.image;
+  transition(out,recorded&&!retained?general:VK_IMAGE_LAYOUT_UNDEFINED,general);
   transition(color.image,recorded?read:VK_IMAGE_LAYOUT_UNDEFINED,write);
   VkImageBlit r{};r.srcSubresource=r.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
   r.srcOffsets[1]={64,64,1};r.dstOffsets[1]={320,192,1};
   color.blit(command,source,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,color.image,write,1,&r,VK_FILTER_NEAREST);
   transition(color.image,write,read);
-  ldgf_fsr_stream::Frame f{};f.flags=ldgf_fsr_stream::Required;
+  ldgf_fsr_stream::Frame f{};f.flags=sdk54?(ldgf_fsr_stream::PrivateOffscreen|0x100u):ldgf_fsr_stream::Required;
   f.width=320;f.height=192;f.generation=1;f.frame=2+recorded;
-  f.color=color.image;f.depth=depth.image;f.motion=motion.image;f.output=result.image;
+  f.color=color.image;f.depth=depth.image;f.motion=motion.image;f.output=out;
   f.frameTimeMs=16.66f; // controlled input interval
   f.viewProjection[0]=1.09829f;f.viewProjection[5]=1.83049f;
   f.viewProjection[10]=100.f/99.9f;f.viewProjection[11]=-10.f/99.9f;f.viewProjection[14]=1.f;
@@ -65,13 +68,14 @@ struct Sdk53 {
   int rc=stream->record(handle,command,&f,error,sizeof(error));
   if(rc<=0)std::printf("C53_RECORD_FAILURE rc=%d reason=%s\n",rc,error);
   assert(rc>0);++recorded;
+  if(retained){transition(out,general,general);retained->recorded=true;}
  }
  void close(const LDBGpuContext& c){
   assert(recorded==16);
   legacy->destroy(handle);
   for(auto* x:{&color,&depth,&motion,&result})x->close(c);
   FreeLibrary(module);
-  std::puts("C53_WINDOWS_SDK_PASS same_device=1 records=16 completed=16 synthetic_depth_motion=1 generated_present=0");
+  std::puts("C53_WINDOWS_SDK_PASS same_device=1 records=16 completed=16 synthetic_depth_motion=1");
  }
 };
 Sdk53 sdk53;

@@ -9,11 +9,15 @@ import struct
 import subprocess
 from prepare_research import ROOT,require_source
 
-def build(target, ldgf_trial=False):
+def build(target, ldgf_trial=False, window_test=False):
+    if window_test and (not ldgf_trial or target!='windows'):
+        raise ValueError('Window test requires isolated Windows trial')
     source=ROOT/'.research/sources/fidelityfx'
     lock=json.loads((ROOT/'research/sources.lock.json').read_text())
     require_source(source,lock['sources']['fidelityfx']['commit'])
     out=ROOT/'.research/fsr-backend'/(target+'-ldgf-trial' if ldgf_trial else target);out.mkdir(parents=True,exist_ok=True)
+    if window_test:
+        out=ROOT/'.research/fsr-backend/window-test';out.mkdir(parents=True,exist_ok=True)
     gpu=ROOT/'.research/tools/root/usr/bin'
     for name,symbol in [('fsr_inputs','fsrInputsSpirv'),('fsr_compose','fsrComposeSpirv')]:
         spv=out/(name+'.spv')
@@ -33,6 +37,7 @@ def build(target, ldgf_trial=False):
     if target!='windows':include.insert(0,native/'include')
     common=[compiler,'-std=c++17','-O2','-DFFX_GCC','-D_DEBUG','-DNOMINMAX','-include',str(ROOT/'tools/fsr_sdk_portability.h'),*[f'-I{p}' for p in include]]
     if target!='windows':common+=['-fPIC','-g','-fno-omit-frame-pointer']
+    if window_test:common+=['-DLDGF_C54_WINDOW_TEST=1']
     if ldgf_trial:common+=['-DLDGF_FSR_TRIAL_ENABLED=1']
     objects=[]
     for src in sources:
@@ -63,5 +68,6 @@ def build(target, ldgf_trial=False):
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--target',choices=['windows','native'],default='windows')
     p.add_argument('--ldgf-trial',action='store_true',help='Build separate experimental LDGF FSR3 admission ABI; never overwrite normal backend')
+    p.add_argument('--window-test',action='store_true')
     a=p.parse_args()
-    build(a.target,a.ldgf_trial)
+    build(a.target,a.ldgf_trial,a.window_test)

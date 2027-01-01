@@ -394,7 +394,11 @@ struct Backend {
       throw std::runtime_error("LDGF cannot mix 2-frame and continuous SDK contexts");
     if(!cmd||f.size!=sizeof(f)||
        f.version!=ldgf_fsr_stream::Version||
+#ifdef LDGF_C54_WINDOW_TEST
+       f.flags!=(ldgf_fsr_stream::PrivateOffscreen|0x100u)||f.reserved||f.reservedEnd||
+#else
        f.flags!=ldgf_fsr_stream::Required||f.reserved||f.reservedEnd||
+#endif
        !f.generation||!f.frame||f.width!=width||f.height!=height||
        !f.color||!f.depth||!f.motion||!f.output||
        f.color==f.depth||f.color==f.motion||f.color==f.output||
@@ -709,7 +713,11 @@ LdgfFsrGetSceneInterface(uint32_t version) {
   return version==ldgf_fsr_scene::Version?&sceneApi:nullptr;
 }
 extern "C" FSR_EXPORT const ldgf_fsr_stream::Api *
+#ifdef LDGF_C54_WINDOW_TEST
+LdgfFsrGetTestWindowStream(uint32_t version) {
+#else
 LdgfFsrGetSceneStreamInterface(uint32_t version) {
+#endif
   return version==ldgf_fsr_stream::Version?&streamApi:nullptr;
 }
 #endif

@@ -7,6 +7,7 @@ struct FinalProbe {
  VkDeviceMemory memory{};
  VkBuffer dst{};
  uint32_t* pixel{};
+ uint64_t signature{};
  std::atomic<uint64_t> token{};
  std::atomic<unsigned> status{};
  uint32_t width{},height{},bytes{};
@@ -28,7 +29,7 @@ struct FinalProbe {
   ai.commandPool=pool;ai.commandBufferCount=1;ai.level=VK_COMMAND_BUFFER_LEVEL_SECONDARY;
   OK(vkAllocateCommandBuffers(device,&ai,&cmd));
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=bytes;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
+  bi.size=2*bytes;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
   VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,dst,&req);
   VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties((VkPhysicalDevice)ctx->physicalDevice,&props);
   VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -39,7 +40,7 @@ struct FinalProbe {
       (props.memoryTypes[ma.memoryTypeIndex].propertyFlags&flags)==flags)break;
   assert(ma.memoryTypeIndex<props.memoryTypeCount);
   OK(vkAllocateMemory(device,&ma,nullptr,&memory));OK(vkBindBufferMemory(device,dst,memory,0));
-  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,bytes,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
+  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,2*bytes,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
 
  }
  VkCommandBuffer capture(const LdbPassFrameV2* a,unsigned index){
@@ -54,7 +55,7 @@ struct FinalProbe {
  OK(beginFn(cmd,&begin));
  if(gpuRoute){
   auto& src=privateImages[index];
-  if(!src.ready.load()||!ldgf::hev2::writeWorker(cmd,*a,src.device,src.image,{64,64},src.barrier,src.blit)){
+  if(!src.ready.load()||!ldgf::hev2::writeWorker(cmd,*a,src.device,src.image,sdk54?VkExtent2D{320,192}:VkExtent2D{64,64},src.barrier,src.blit)){
    status=4;return nullptr;
   }
  }
@@ -67,6 +68,10 @@ struct FinalProbe {
  VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
  region.imageExtent=a->extent;
  copyFn(cmd,b.image,b.newLayout,dst,1,&region);
+ if(sdk54){
+  region.bufferOffset=bytes;
+  copyFn(cmd,privateImages[index].image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&region);
+ }
  std::swap(b.oldLayout,b.newLayout);b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
  b.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
  VkMemoryBarrier cpu{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -78,7 +83,14 @@ struct FinalProbe {
 
  void verify(const LDBGpuContext& c,unsigned index,bool replay){
   assert(status==1&&token);
-  if(replay){
+  if(sdk54){
+   auto* p=reinterpret_cast<unsigned char*>(pixel);
+   for(unsigned j=0;j<bytes;j+=4){
+    auto* ref=p+bytes+j;
+    assert(p[j]==ref[2]&&p[j+1]==ref[1]&&p[j+2]==ref[0]&&p[j+3]==ref[3]);
+    signature=signature*131+pixel[j/4];
+   }
+  }else if(replay){
    std::ifstream input(index?"verified.rgba":"previous.rgba",std::ios::binary);
    std::vector<unsigned char> ref(bytes);
    assert(input.read(reinterpret_cast<char*>(ref.data()),bytes));

@@ -137,7 +137,7 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
  VkBufferImageCopy region{};region.imageSubresource={VkImageAspectFlags(depthTarget?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT),0,0,1};
  if(sdkMode)sdk53.run(cmd,b.image);
- if(gpuRoute&&sourceTick>=13&&sourceTick<=14)privateImages[sourceTick-13].produce(cmd,b.image);
+ if(!sdk54&&gpuRoute&&sourceTick>=13&&sourceTick<=14)privateImages[sourceTick-13].produce(cmd,b.image);
  region.imageOffset={32,32,0};region.imageExtent={1,1,1};
  vkCmdCopyImageToBuffer(cmd,b.image,b.newLayout,dst,1,&region);
  std::swap(b.oldLayout,b.newLayout);b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
@@ -164,9 +164,10 @@ void closeResources(IDirect3DDevice9* d){
 }
 int main(int argc,char** argv){
  bool replay=argc>3&&!std::strcmp(argv[3],"replay");
- gpuRoute=argc>3&&!std::strcmp(argv[3],"gpu");
+ sdk54=argc>3&&!std::strcmp(argv[3],"sdk54");
+ gpuRoute=sdk54||argc>3&&!std::strcmp(argv[3],"gpu");
  workerTest=argc>2&&!std::strcmp(argv[2],"output");
- sdkMode=argc>2&&!std::strcmp(argv[2],"sdk");
+ sdkMode=sdk54||argc>2&&!std::strcmp(argv[2],"sdk");
  closePass=argc>2&&!workerTest&&!sdkMode;
  const char* mode=argc>1?argv[1]:"draw";
  const auto use=[&](const char* s){return !std::strcmp(mode,s);};
@@ -194,7 +195,7 @@ int main(int argc,char** argv){
  HWND window=CreateWindowW(L"STATIC",L"C51",WS_OVERLAPPEDWINDOW,0,0,320,240,nullptr,nullptr,nullptr,nullptr);
  assert(window);ShowWindow(window,SW_SHOW);
  D3DPRESENT_PARAMETERS pp{};pp.Windowed=TRUE;pp.SwapEffect=D3DSWAPEFFECT_DISCARD;
- pp.hDeviceWindow=window;pp.BackBufferWidth=replay?320:128;pp.BackBufferHeight=replay?192:96;
+ pp.hDeviceWindow=window;pp.BackBufferWidth=(sdk54||replay)?320:128;pp.BackBufferHeight=(sdk54||replay)?192:96;
  pp.BackBufferFormat=D3DFMT_A8R8G8B8;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
  IDirect3DDevice9* d=nullptr;
  OK(factory->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_SOFTWARE_VERTEXPROCESSING|(workerTest?D3DCREATE_MULTITHREADED:0),&pp,&d));
@@ -206,7 +207,7 @@ int main(int argc,char** argv){
  if(sdkMode)sdk53.init(context);
  auto pass=displayProbe.finalPass();
  if(workerTest){
-  if(gpuRoute)for(auto& image:privateImages)image.init(context);
+  if(gpuRoute)for(auto& image:privateImages)image.init(context,sdk54?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_UNDEFINED);
   for(auto& p:captures)p.init(&context,pp.BackBufferWidth,pp.BackBufferHeight);
   pass.base.record=[](void*,const LdbPassFrameV2* f)->VkCommandBuffer{
    auto& linked=*reinterpret_cast<const LdbLinkedFrameV2*>(f);
@@ -359,7 +360,8 @@ int main(int argc,char** argv){
     assert(image.lease.completed()&&image.lease.recycleAfterDrain());
     image.close(context);
    }
-   std::puts("C53_GPU_PASS private_images=2 worker_writes=2 retired=2 cpu_upload=0 fsr=0");
+   if(sdk54){assert(captures[0].signature!=captures[1].signature);std::puts("C54_JOIN_PASS distinct_sdk_outputs=2 gpu_retired=2 cpu_upload=0 synthetic_motion_depth=1 scanout=0");}
+   else std::puts("C53_GPU_PASS private_images=2 worker_writes=2 retired=2 cpu_upload=0 fsr=0");
   }
   std::puts("C52_BLIT_PASS source_pixels_match=2 gpu_retired=2 scanout=0");
  }
@@ -369,11 +371,11 @@ int main(int argc,char** argv){
  closeResources(d);back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
  drain([&]{return detachW(publisher);});
- std::printf("C52_WSI mode=%s links=%u calls=%u success=%u miss=%u mask=%x unmatchedOrigins=%u generated=0\n",
-   mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unmatchedOrigins.load());
+ std::printf("C52_WSI mode=%s links=%u calls=%u success=%u miss=%u mask=%x unmatchedOrigins=%u sdk_route=%u\n",
+   mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unmatchedOrigins.load(),unsigned(sdk54));
  assert(displayProbe.links==16+extra&&displayProbe.calls==16+extra&&displayProbe.ok==16+extra&&!displayProbe.miss&&seen==0x1fffe&&!unmatchedOrigins);
  std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
  if(wrong)return 4;
 
- std::puts("C51_DXVK_PASS real_texture=1 exchanged=16 reads=16 pixel_match=16 original_present=16 generated=0 game=0");
+ std::puts("C51_DXVK_PASS real_texture=1 exchanged=16 reads=16 pixel_match=16 original_present=16 game=0");
 }

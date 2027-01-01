@@ -1,4 +1,4 @@
-name: C53 same-device Windows SDK
+name: C54 same-device Windows SDK
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -30,11 +30,11 @@ jobs:
         run: python3 scripts/prepare_research.py --only fidelityfx vulkan_headers
       - name: Build pinned SDK components and shader blobs
         run: python3 scripts/build_fsr_vulkan.py
-      - run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
+      - run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial --window-test
       - uses: actions/upload-artifact@v4
         with:
           name: c53-sdk
-          path: .research/fsr-backend/windows-ldgf-trial/LDGFFsrTrial64.dll
+          path: .research/fsr-backend/window-test/LDGFFsrTrial64.dll
           retention-days: 5
           if-no-files-found: error
   dxvk-device:
