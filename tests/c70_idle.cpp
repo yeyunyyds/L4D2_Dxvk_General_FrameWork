@@ -1,11 +1,26 @@
 // SPDX-License-Identifier: MIT
-#include "../tools/core/idle_pair.h"
+#include "../tools/core/held_pair.h"
 #include <cassert>
 #include <cstdio>
 using namespace ldgf::core;
 int main(){
  Source a{4,8,13,320,192},b{4,8,14,320,192},c{4,8,15,320,192};
  IdlePlan p{a,b,a,c,7,912,15,100,110};
+ HeldPair held;IdlePlan observed{};
+ auto first=[&]{assert(held.copy(0,7,900,a,true)&&held.receipt(7,900,true));};
+ assert(!held.copy(0,7,900,a,false));
+ first();assert(!held.copy(1,8,901,b,true));
+ first();assert(!held.copy(1,7,900,b,true));
+ first();assert(!held.copy(1,7,901,c,true));
+ first();assert(held.copy(1,7,901,b,true));
+ assert(!held.plan(b,7,902,15,0,110,observed));
+ assert(held.plan(b,7,901,15,0,110,observed));
+ assert(!held.receipt(7,901,false)&&!held.plan(c,7,902,16,100,110,observed));
+ first();assert(held.copy(1,7,901,b,true)&&held.receipt(7,901,true));
+ assert(!held.plan(c,7,902,16,0,110,observed));
+ assert(held.plan(c,7,902,16,100,110,observed)&&observed.native.serial==a.serial);
+ held.cut();assert(!held.plan(c,7,902,16,100,110,observed));
+ std::puts("C90_HELD_PASS copy_failure=1 gap=1 wrong_device=1 failed_present=1 reset=1");
  IdlePair gate;
  auto bad=p;bad.native=b;assert(!gate.arm(bad,101));
  bad=p;bad.b.epoch++;assert(!gate.arm(bad,101));

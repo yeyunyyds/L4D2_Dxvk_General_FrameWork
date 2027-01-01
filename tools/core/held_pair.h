@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "idle_pair.h"
+namespace ldgf::core {
+// Two externally owned RTs. This tracks ordered copies only. An accepted
+// D3D command is not a GPU completion and cannot release either allocation.
+class HeldPair {
+ Source images[2]{};
+ U64 renders[2]{},device{};
+ unsigned count{};
+ bool staged{};
+public:
+ void cut()noexcept{count=0;staged=false;device=0;}
+ bool copy(unsigned index,U64 id,U64 render,Source s,bool queued)noexcept{
+  if(!queued||!s.valid()||!id||!render||staged||index!=count||index>=2||
+     (index&&(id!=device||render<=renders[0]||!s.follows(images[0])))){
+   cut();return false;
+  }
+  images[index]=s;renders[index]=render;device=id;staged=true;return true;
+ }
+ bool receipt(U64 id,U64 render,bool ok)noexcept{
+  if(!staged||!ok||device!=id||renders[count]!=render){cut();return false;}
+  ++count;staged=false;return true;
+ }
+ // Delayed: both originals succeeded. Same-source: B's receipt is
+ // still pending, and IdleRoute requires it before invoking the probe.
+ bool plan(Source current,U64 id,U64 render,U64 present,U64 ready,U64 deadline,IdlePlan& out)const noexcept{
+  out={};
+  if(id!=device||!id||!present||!deadline||ready>=deadline)return false;
+  if(staged){
+   if(count!=1||ready||renders[1]!=render||!current.follows(images[0]))return false;
+  }else if(count!=2||!ready||render<=renders[1]||!current.follows(images[1]))return false;
+  out={images[0],images[1],images[0],current,id,render,present,ready,deadline};return true;
+ }
+};
+}

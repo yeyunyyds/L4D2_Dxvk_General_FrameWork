@@ -1,4 +1,4 @@
-name: C88 pinned HEV2 FSR3 input to final blit with negative controls
+name: C90 source-bound held frames and matching native receipts
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -12,4 +12,4 @@ jobs:
     with:
       sdk: true
       timing_only: true
-      sdk_run: '53111296763'
+      sdk_run: '53146147655'

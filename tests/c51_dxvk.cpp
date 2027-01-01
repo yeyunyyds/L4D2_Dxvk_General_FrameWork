@@ -10,7 +10,7 @@
 #include "../tools/hev2/output_read.h"
 #include <cassert>
 #include <algorithm>
-#include "../tools/core/idle_pair.h"
+#include "../tools/core/held_pair.h"
 #include "../tools/core/submit_budget.h"
 #include "../tools/hev2/idle_clock.h"
 #include "../tools/core/deferred.h"
@@ -226,7 +226,7 @@ void edges62(const uint32_t* prev,const uint32_t* curr,const uint32_t* out,unsig
  std::printf("C62_EDGE serial=%u lead=%d trail=%d half=425 scale=170\n",serial,lead,trail);
 }
 ldgf::core::Deferred deferred60;
-ldgf::core::Source prior60{};
+ldgf::core::Source prior60{},bound90{};
 bool reading60=false,join69=false;
 unsigned serial69[2]{},workerMid69{};
 uint32_t inputs69[2][2][320]{};
@@ -500,6 +500,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
                   IDirect3DSurface9* rt,IDirect3DSurface9* ds){
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
  if(sourceTick==1&&!paced56&&!sdkMode&&!control79)verifyBinding64(e,svc);
+ bound90=key;
  rendered=e.renderFrameId;api=&svc;
  if(control79==1){++skipped56;return;}
  if(late72&&sourceTick==16){++skipped56;return;}
@@ -734,6 +735,7 @@ int main(int argc,char** argv){
  IDirect3DSurface9* back=nullptr;
  OK(d->GetRenderTarget(0,&back));
  IDirect3DSurface9 *alternative=nullptr,*initial=nullptr;
+ ldgf::core::HeldPair pair90;
  IDirect3DSurface9* held70[2]{};
  auto arm70=reinterpret_cast<BOOL(WINAPI*)(const ldgf::core::IdlePlan*,void*,Probe72)>(GetProcAddress(plugin,"Prepare70"));
  if(idleTest70)for(auto& rt:held70)OK(d->CreateRenderTarget(320,192,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&rt,nullptr));
@@ -776,7 +778,7 @@ int main(int argc,char** argv){
    last77=arrival77;
    sdk53.fixtureMs=1000.f/fps73;
   }
-  sourceTick=i;
+  sourceTick=i;bound90={};
   DWORD color=0xff0055aeu+0x00090000u*(stable65?1u:i);
   float z=sdk54?0.875f:i/32.0f;
   if(depthTarget){
@@ -855,7 +857,11 @@ int main(int argc,char** argv){
   assert(consumed+skipped56==i&&(bound55||!ex->read(publisher,9)));
   if(measured)trace78.copies=idleNs();
   if(idleTest70&&i>=sdk53.firstOutput){
-   if(i<=sdk53.firstOutput+1)OK(d->StretchRect(s,nullptr,held70[i-sdk53.firstOutput],nullptr,D3DTEXF_POINT));
+   if(i<=sdk53.firstOutput+1){
+    unsigned index=i-sdk53.firstOutput;
+    auto copy=d->StretchRect(s,nullptr,held70[index],nullptr,D3DTEXF_POINT);
+    assert(pair90.copy(index,7,rendered,bound90,copy==S_OK));
+   }
    if(i>=15)OK(d->StretchRect(held70[i-15],nullptr,back,nullptr,D3DTEXF_NONE));
   }
   if(measured)trace78.copied=idleNs();
@@ -864,8 +870,8 @@ int main(int argc,char** argv){
    else submitted72=rendered;
    auto now=idleNs();
    stop73=fps73?start73+1000000000ull/fps73:now+1000000000ull;
-   ldgf::core::Source a{gen,1,sdk53.firstOutput,64,64},b{gen,1,sdk53.firstOutput+1,64,64},current{gen,1,i,64,64};
-   ldgf::core::IdlePlan plan{a,b,a,current,7,rendered,i,late72?0:now,stop73};
+   ldgf::core::IdlePlan plan{};
+   assert(pair90.plan(bound90,7,rendered,i,late72?0:now,stop73,plan));
    eligible75=!control79&&(!burst75||(serial75==15&&sdk53.contiguous));
    if(eligible75)assert(arm70&&arm70(&plan,held70[0],late72?proof72:nullptr));
   }else if(gpuRoute&&i==15){
@@ -881,7 +887,10 @@ int main(int argc,char** argv){
    if(measured)trace78.returned=idleNs();
    return result;
   },disablePresent);
-  dispatch(AfterPresent,7,d,i,hr);OK(hr);
+  dispatch(AfterPresent,7,d,i,hr);
+  if(idleTest70&&i>=sdk53.firstOutput&&i<=sdk53.firstOutput+1)
+   assert(pair90.receipt(7,rendered,hr==S_OK));
+  OK(hr);
   if(rate77)host79[i-1]=idleNs()-arrival77;
   if(idleTest70&&i==15){
    native73=idleNs();
