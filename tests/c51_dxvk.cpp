@@ -326,9 +326,34 @@ bool collect58(IDirect3DDevice9* d){
  }
  return true;
 }
+// Reject crossed metadata before touching the actual HEV2 consumer.
+// The positive control must still return exactly the two current surfaces.
+void verifyBinding64(const Event& e,const LDBGpuApi& svc){
+ Inputs in{};
+ auto& a=in.camera;auto& b=in.stage;
+ a.status=ldgf_bridge::F7EngineCameraReady;
+ a.width=b.width=a.height=b.height=64;a.thread=b.thread=7;
+ a.epoch=b.epoch=1;a.serial=b.serial=1;
+ a.worldToView[0]=a.worldToScreen[0]=1.f;
+ static unsigned hits=0;
+ auto check=[](const Event&,const LDBGpuApi&,const ldgf::core::Source& k,
+               IDirect3DSurface9* rt,IDirect3DSurface9* ds){
+  assert(rt==activeRT&&ds==drawDepth&&k.serial==1);++hits;
+ };
+ assert(readBound(e,svc,in,check));
+ ++a.serial;assert(!readBound(e,svc,in,check));--a.serial;
+ ++a.thread;assert(!readBound(e,svc,in,check));--a.thread;
+ ++a.epoch;assert(!readBound(e,svc,in,check));--a.epoch;
+ ++a.width;assert(!readBound(e,svc,in,check));++b.width;
+ assert(!readBound(e,svc,in,check));--a.width;--b.width;
+ in.bad=true;assert(!readBound(e,svc,in,check));in.bad=false;
+ assert(readBound(e,svc,in,check)&&hits==2);
+ std::puts("C64_BIND_PASS rejected=6 valid=2 real_surfaces=1 fixture_metadata=1");
+}
 void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
                   IDirect3DSurface9* rt,IDirect3DSurface9* ds){
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
+ if(sourceTick==1&&!paced56&&!sdkMode)verifyBinding64(e,svc);
  rendered=e.renderFrameId;api=&svc;
  if(dual58){
   if(sourceTick!=2)collect58(e.device);

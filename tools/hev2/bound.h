@@ -12,7 +12,8 @@ inline bool readBound(const LDBEventV2& e,const LDBGpuApi& api,const Inputs& inp
                       BoundRead sink)noexcept{
  const auto key=inputs.source(e.deviceGeneration);
  if(!sink||e.kind!=LDB_BEFORE_PRESENT||!e.device||!e.deviceId||!e.renderFrameId||
-    e.swapchain||!key.valid()||inputs.camera.status!=ldgf_bridge::F7EngineCameraReady)return false;
+    e.swapchain||!key.valid()||!Inputs::same(inputs.stage,inputs.camera)||
+    inputs.camera.status!=ldgf_bridge::F7EngineCameraReady)return false;
  struct Guard {
   IDirect3DSurface9* p{};
   ~Guard(){if(p)p->Release();}
