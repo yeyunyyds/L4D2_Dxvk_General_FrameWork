@@ -1,0 +1,44 @@
+name: C53 same-device Windows SDK
+on:
+  push:
+    branches: [research/ldgf-c51-core]
+    paths: ['.github/workflows/c53-native.yml','tests/c53_sdk.h']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools from runner's signed Ubuntu repositories
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libvulkan-dev git python3 glslang-tools spirv-tools mesa-vulkan-drivers vulkan-validationlayers vulkan-tools gdb g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64
+      - name: Map system shader and Windows cross-tools into isolated build paths
+        run: |
+          set -euo pipefail
+          mkdir -p .research/tools/root/usr/bin .research/windows-tools/root/usr/bin
+          for exe in glslangValidator spirv-val; do
+            ln -s "$(command -v "$exe")" ".research/tools/root/usr/bin/$exe"
+          done
+          for exe in x86_64-w64-mingw32-g++-posix x86_64-w64-mingw32-dlltool x86_64-w64-mingw32-as x86_64-w64-mingw32-objdump; do
+            ln -s "$(command -v "$exe")" ".research/windows-tools/root/usr/bin/$exe"
+          done
+      - name: Fetch exact FidelityFX and Vulkan header revisions
+        run: python3 scripts/prepare_research.py --only fidelityfx vulkan_headers
+      - name: Build pinned SDK components and shader blobs
+        run: python3 scripts/build_fsr_vulkan.py
+      - run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c53-sdk
+          path: .research/fsr-backend/windows-ldgf-trial/LDGFFsrTrial64.dll
+          retention-days: 5
+          if-no-files-found: error
+  dxvk-device:
+    needs: build
+    uses: ./.github/workflows/c51-hev2.yml
+    with:
+      sdk: true

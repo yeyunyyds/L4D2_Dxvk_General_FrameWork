@@ -92,6 +92,7 @@ uint32_t* pixel{};
 #include "../tools/hev2/worker_blit.h"
 #include "../tools/hev2/output_read.h"
 #include "c53_private.h"
+#include "c53_sdk.h"
 #include "c52_final_probe.h"
 void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
  auto instance=(VkInstance)ctx->instance;auto device=(VkDevice)ctx->device;
@@ -135,6 +136,7 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
  b.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
  VkBufferImageCopy region{};region.imageSubresource={VkImageAspectFlags(depthTarget?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT),0,0,1};
+ if(sdkMode)sdk53.run(cmd,b.image);
  if(gpuRoute&&sourceTick>=13&&sourceTick<=14)privateImages[sourceTick-13].produce(cmd,b.image);
  region.imageOffset={32,32,0};region.imageExtent={1,1,1};
  vkCmdCopyImageToBuffer(cmd,b.image,b.newLayout,dst,1,&region);
@@ -164,7 +166,8 @@ int main(int argc,char** argv){
  bool replay=argc>3&&!std::strcmp(argv[3],"replay");
  gpuRoute=argc>3&&!std::strcmp(argv[3],"gpu");
  workerTest=argc>2&&!std::strcmp(argv[2],"output");
- closePass=argc>2&&!workerTest;
+ sdkMode=argc>2&&!std::strcmp(argv[2],"sdk");
+ closePass=argc>2&&!workerTest&&!sdkMode;
  const char* mode=argc>1?argv[1]:"draw";
  const auto use=[&](const char* s){return !std::strcmp(mode,s);};
  setvbuf(stdout,nullptr,_IONBF,0);
@@ -200,6 +203,7 @@ int main(int argc,char** argv){
  assert(stats.gpu&&stats.requested&&!stats.nativeWSI&&gen);
  LDBGpuContext context{};OK(ldb_gpu::context(d,&context));
  auto device=VkDevice(context.device);
+ if(sdkMode)sdk53.init(context);
  auto pass=displayProbe.finalPass();
  if(workerTest){
   if(gpuRoute)for(auto& image:privateImages)image.init(context);
@@ -361,6 +365,7 @@ int main(int argc,char** argv){
  }
  if(initial)initial->Release();
  if(alternative)alternative->Release();
+ if(sdkMode)sdk53.close(context);
  closeResources(d);back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
  drain([&]{return detachW(publisher);});

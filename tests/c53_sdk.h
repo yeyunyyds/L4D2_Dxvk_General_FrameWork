@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "../tools/fsr_backend_api.h"
+#include "../tools/ldgf_fsr_stream_api.h"
+// Same DXVK device, real ordered BGRA color, controlled depth and motion.
+// The private ABI forbids presentation. This harness never exports its output.
+struct Sdk53 {
+ HMODULE module{};
+ const LdbFsrApi* legacy{};
+ const ldgf_fsr_stream::Api* stream{};
+ void* handle{};
+ PrivateImage53 color,depth,motion,result;
+ PFN_vkCmdClearColorImage clear{};
+ unsigned recorded=0;
+ void init(const LDBGpuContext& c){
+  module=LoadLibraryW(L".\\LDGFFsrTrial64.dll");check(module!=nullptr,"load trial");
+  auto a=reinterpret_cast<LdbFsrGetApi>(GetProcAddress(module,"LdbFsrGetInterface"));
+  auto b=reinterpret_cast<ldgf_fsr_stream::GetApi>(GetProcAddress(module,"LdgfFsrGetSceneStreamInterface"));
+  assert(a&&b);legacy=a(LDB_FSR_API_VERSION);stream=b(ldgf_fsr_stream::Version);
+  assert(legacy&&stream&&stream->size==sizeof(*stream)&&stream->record);
+  auto instance=(VkInstance)c.instance;
+  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
+  VK(vkCmdClearColorImage);clear=vkCmdClearColorImage;
+  char error[512]{};
+  int rc=legacy->create((VkDevice)c.device,(VkPhysicalDevice)c.physicalDevice,320,192,&handle,error,sizeof(error));
+  std::printf("C53_SDK_INIT rc=%d info=%s\n",rc,error);assert(!rc&&handle);
+  color.init(c,VK_FORMAT_R8G8B8A8_UNORM);depth.init(c,VK_FORMAT_R32_SFLOAT);
+  motion.init(c,VK_FORMAT_R32G32_SFLOAT);result.init(c,VK_FORMAT_R8G8B8A8_UNORM);
+ }
+ void run(VkCommandBuffer command,VkImage source){
+  constexpr auto general=VK_IMAGE_LAYOUT_GENERAL;
+  constexpr auto write=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+  constexpr auto read=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+  auto transition=[&](VkImage image,VkImageLayout from,VkImageLayout to){
+   VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+   b.image=image;b.oldLayout=from;b.newLayout=to;b.subresourceRange=range;
+   b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+   b.srcAccessMask=from?VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_MEMORY_READ_BIT:0;
+   b.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+   color.barrier(command,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&b);
+  };
+  if(!recorded){
+   VkClearColorValue z{};z.float32[0]=0.5f;
+   VkClearColorValue mv{};mv.float32[0]=1.f;
+   for(auto* x:{&depth,&motion}){
+    transition(x->image,VK_IMAGE_LAYOUT_UNDEFINED,write);
+    clear(command,x->image,write,x==&depth?&z:&mv,1,&range);
+    transition(x->image,write,general);
+   }
+  }
+  transition(result.image,recorded?general:VK_IMAGE_LAYOUT_UNDEFINED,general);
+  transition(color.image,recorded?read:VK_IMAGE_LAYOUT_UNDEFINED,write);
+  VkImageBlit r{};r.srcSubresource=r.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+  r.srcOffsets[1]={64,64,1};r.dstOffsets[1]={320,192,1};
+  color.blit(command,source,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,color.image,write,1,&r,VK_FILTER_NEAREST);
+  transition(color.image,write,read);
+  ldgf_fsr_stream::Frame f{};f.flags=ldgf_fsr_stream::Required;
+  f.width=320;f.height=192;f.generation=1;f.frame=2+recorded;
+  f.color=color.image;f.depth=depth.image;f.motion=motion.image;f.output=result.image;
+  f.frameTimeMs=16.66f; // controlled input interval
+  f.viewProjection[0]=1.09829f;f.viewProjection[5]=1.83049f;
+  f.viewProjection[10]=100.f/99.9f;f.viewProjection[11]=-10.f/99.9f;f.viewProjection[14]=1.f;
+  char error[512]{};
+  int rc=stream->record(handle,command,&f,error,sizeof(error));
+  if(rc<=0)std::printf("C53_RECORD_FAILURE rc=%d reason=%s\n",rc,error);
+  assert(rc>0);++recorded;
+ }
+ void close(const LDBGpuContext& c){
+  assert(recorded==16);
+  legacy->destroy(handle);
+  for(auto* x:{&color,&depth,&motion,&result})x->close(c);
+  FreeLibrary(module);
+  std::puts("C53_WINDOWS_SDK_PASS same_device=1 records=16 completed=16 synthetic_depth_motion=1 generated_present=0");
+ }
+};
+Sdk53 sdk53;
+bool sdkMode=false;

@@ -12,7 +12,7 @@ struct PrivateImage53 {
  PFN_vkCmdPipelineBarrier barrier{};
  bool recorded=false;
  std::atomic<bool> ready{};
- void init(const LDBGpuContext& ctx){
+ void init(const LDBGpuContext& ctx,VkFormat sdkFormat=VK_FORMAT_UNDEFINED){
   auto instance=(VkInstance)ctx.instance;device=(VkDevice)ctx.device;
   auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(ctx.getInstanceProcAddr);
   VK(vkCreateImage);VK(vkGetImageMemoryRequirements);VK(vkGetPhysicalDeviceMemoryProperties);
@@ -23,9 +23,13 @@ struct PrivateImage53 {
   i.imageType=VK_IMAGE_TYPE_2D;i.format=VK_FORMAT_B8G8R8A8_UNORM;
   i.extent={64,64,1};i.mipLevels=i.arrayLayers=1;i.samples=VK_SAMPLE_COUNT_1_BIT;
   i.usage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+  if(sdkFormat){
+   i.format=sdkFormat;i.extent={320,192,1};
+   i.usage|=VK_IMAGE_USAGE_STORAGE_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+  }
   VkFormatProperties fp{};vkGetPhysicalDeviceFormatProperties((VkPhysicalDevice)ctx.physicalDevice,i.format,&fp);
   constexpr auto flags=VK_FORMAT_FEATURE_BLIT_SRC_BIT|VK_FORMAT_FEATURE_BLIT_DST_BIT;
-  assert((fp.optimalTilingFeatures&flags)==flags);
+  if(!sdkFormat||sdkFormat==VK_FORMAT_R8G8B8A8_UNORM)assert((fp.optimalTilingFeatures&flags)==flags);
   OK(vkCreateImage(device,&i,nullptr,&image));
   VkMemoryRequirements req{};vkGetImageMemoryRequirements(device,image,&req);
   VkPhysicalDeviceMemoryProperties props{};

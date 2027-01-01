@@ -2,6 +2,9 @@ name: C52 HEV2 adapter
 on:
   workflow_call:
     inputs:
+      sdk:
+        type: boolean
+        default: false
       fixture_run:
         type: string
         default: ''
@@ -16,7 +19,7 @@ permissions:
   actions: read
 jobs:
   manager:
-    if: ${{ !inputs.replay }}
+    if: ${{ !inputs.replay && !inputs.sdk }}
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
@@ -38,7 +41,7 @@ jobs:
           > HostPlugins\plugins.txt echo LDGF51.dll 1179075660 @present
           manager.exe || exit /b 1
   read:
-    if: ${{ !inputs.replay }}
+    if: ${{ !inputs.replay && !inputs.sdk }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -111,6 +114,11 @@ jobs:
         run: |
           if ((Get-FileHash previous.rgba).Hash -ne '0cf1c012d6f47a004908095c5d5ae854ff4955bc62a31e579d5e3a4ab9a2ca34') {throw 'prior image mismatch'}
           if ((Get-FileHash verified.rgba).Hash -ne 'c1e4f049dbc1cf92732635c60e91eaad1f31f0bdf83cf209697e0918aa6b5cb1') {throw 'current image mismatch'}
+      - uses: actions/download-artifact@v4
+        if: inputs.sdk
+        with:
+          name: c53-sdk
+          path: .
       - name: Private test window on software Vulkan, scoped ICD setup and removal
         shell: pwsh
         run: |
@@ -144,7 +152,10 @@ jobs:
           reg.exe add $key /v $env:VK_DRIVER_FILES /t REG_DWORD /d 0 /reg:$view /f
           if ($LASTEXITCODE) { throw 'Vulkan ICD registration failed' }
           try {
-              if ('${{ inputs.replay }}' -eq 'true') {
+              if ('${{ inputs.sdk }}' -eq 'true') {
+                & ./c51.exe draw sdk
+                $status=$LASTEXITCODE
+              } elseif ('${{ inputs.replay }}' -eq 'true') {
                 & ./c51.exe draw output replay
                 $status=$LASTEXITCODE
               } else {
