@@ -48,7 +48,7 @@ ldgf::hev2::Display displayProbe;
 std::atomic<uint64_t> expectedRenderIds[17]{};
 std::atomic<unsigned> seen{},unmatchedOrigins{},extra{};
 std::atomic<unsigned> switched{};
-bool burst75=false,eligible75=false;
+bool burst75=false,eligible75=false,current107=false;
 bool compose104{};
 IDirect3DSurface9* ui104{};
 bool overlay93{},occlusion95{},visible106{};
@@ -1141,9 +1141,9 @@ int main(int argc,char** argv){
     auto copy=d->StretchRect(s,nullptr,held70[index],nullptr,D3DTEXF_POINT);
     assert(pair90.copy(index,7,rendered,bound90,copy==S_OK));
    }
-   if(i>=15)OK(d->StretchRect(held70[i-15],nullptr,back,nullptr,D3DTEXF_NONE));
+   if(i>=15&&!measured94)OK(d->StretchRect(held70[i-15],nullptr,back,nullptr,D3DTEXF_NONE));
   }
-  if(measured)trace78.copied=idleNs();
+  if(measured&&!measured94)trace78.copied=idleNs();
   if(rolling91){
    if(i==14||i==15){
     unsigned j=i-14;
@@ -1192,6 +1192,14 @@ int main(int argc,char** argv){
     auto& src=privateImages[j];
     assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,2u*j}));
    }
+  }
+  // A preflight miss must not replay stale originals. Once A has
+  // entered Present, retain B even if the idle proof subsequently fails.
+  if(measured94&&i>=15){
+   if(i==15)current107=!eligible75;
+   auto* original=current107?s:held70[i-15];
+   OK(d->StretchRect(original,nullptr,back,nullptr,current107?D3DTEXF_POINT:D3DTEXF_NONE));
+   if(i==15)trace78.copied=idleNs();
   }
   if(workerTest&&!idleTest70&&i==15)prepare(initial,i);
   expectedRenderIds[i]=rendered;auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){
@@ -1418,6 +1426,11 @@ int main(int argc,char** argv){
   bool missed=noIdle71||(late72&&!sent72.load());
   assert(order70==(missed?2u:3u)&&extra==(missed?0u:1u)&&!unmatchedOrigins);
   for(unsigned j=0;j<2;++j){native70[j].verify(context,j,false);held70[j]->Release();}
+  if(measured94){
+   assert(current107==!eligible75&&(!current107||(missed&&!polls72)));
+   std::printf("C107_NATIVE hz=%u current=%u first=%u second=%u idle=%u verified_rows=2\n",
+    fps73,unsigned(current107),current107?15u:sdk53.firstOutput,current107?16u:sdk53.firstOutput+1,unsigned(!missed));
+  }
   if(missed){
    if(late72)captures[1].close(context);
    assert(!captures[1].token.load()&&!privateImages[1].lease.completed());

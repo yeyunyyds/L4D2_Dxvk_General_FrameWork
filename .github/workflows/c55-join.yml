@@ -1,4 +1,4 @@
-name: C106 paced visibility and budgeted snapshot comparison
+name: C107 verify native pixels on preflight misses
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -11,5 +11,5 @@ jobs:
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      timing_only: true
+      timing_only: false
       sdk_run: '53181385915'

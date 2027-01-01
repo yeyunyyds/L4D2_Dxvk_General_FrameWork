@@ -87,7 +87,7 @@ struct FinalProbe {
   assert(status==1&&token);
   if(endpoint70){
    for(unsigned x=0;x<320;++x){
-    unsigned left=5*(sdk53.firstOutput+index-unsigned(rolling91));
+    unsigned left=5*((current107?15u:sdk53.firstOutput)+index-unsigned(rolling91));
     unsigned expected=x>=left&&x<left+50?255:85;
     if(!burst75||eligible75)assert(((workerRows68[index+1-unsigned(rolling91)][x]>>8)&255)==expected);
     assert(((pixel[36*320+x]>>8)&255)==expected);
