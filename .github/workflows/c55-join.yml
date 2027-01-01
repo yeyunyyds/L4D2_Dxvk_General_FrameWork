@@ -1,4 +1,4 @@
-name: C110 continuous source freshness versus reserved gaps
+name: C112 current B and one-period-old A versus saved input
 on:
   push:
     branches: [research/ldgf-c51-core]

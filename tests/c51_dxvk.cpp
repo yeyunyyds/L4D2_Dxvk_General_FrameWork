@@ -543,7 +543,7 @@ using Probe72=bool (*)(void*,uint64_t,uint64_t,uint64_t);
 unsigned polls72{};
 uint64_t submitted72{},inflight75{};
 unsigned serial75{},finished75{};
-bool fast108{},direct108{},fresh110{};
+bool fast108{},direct108{},fresh110{},near112{};
 uint64_t captured110{};
 unsigned dropped110{};
 uint64_t source108{},reader108{};
@@ -596,6 +596,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  bound90=key;
  rendered=e.renderFrameId;api=&svc;
  if(control79==1){++skipped56;return;}
+ if(near112&&sourceTick==14)source108=arrival77;
  if(fast108&&sourceTick==13)source108=arrival77;
  if(direct108&&sourceTick==15){++skipped56;return;}
  if(delayed96&&sourceTick==15){
@@ -628,7 +629,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   if(fast108&&captureB&&free&&allow&&key.follows(prior60)&&sdk53.lastSerial==target-1){
    direct108=true;reader108=rendered;
   }
-  if(overlap100&&!free&&(sourceTick<=target-4||(fresh110&&sourceTick<target)||(saved103&&sourceTick==target)||(!saved103&&sourceTick<=12))&&serial75&&serial75+1==sourceTick&&
+  if(overlap100&&!free&&(sourceTick<=target-4||(fresh110&&sourceTick<target-unsigned(near112))||(saved103&&sourceTick==target)||(!saved103&&sourceTick<=12))&&serial75&&serial75+1==sourceTick&&
      key.follows(prior60)&&snap100.lease.empty()){
    if(!allow||(guard83&&!finished75)){
     if(!finished75)++cold106;
@@ -801,6 +802,8 @@ int main(int argc,char** argv){
   for(unsigned hz:{60u,160u,220u}){
    char name[24];std::snprintf(name,sizeof(name),"saved%u",hz);
    if(!std::strcmp(argv[2],name)){saved103=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
+   std::snprintf(name,sizeof(name),"near%u",hz);
+   if(!std::strcmp(argv[2],name)){near112=fresh110=visible106=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"fresh%u",hz);
    if(!std::strcmp(argv[2],name)){fresh110=fast108=saved103=visible106=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"fast%u",hz);
@@ -1188,7 +1191,13 @@ int main(int argc,char** argv){
    auto now=idleNs();
    stop73=fps73?start73+1000000000ull/fps73:now+1000000000ull;
    ldgf::core::IdlePlan plan{};
-   if(fast108){
+   if(near112){
+    auto limit=source108+2*period77;
+    if(stop73>limit)stop73=limit;
+    eligible75=source108&&now+1000000ull<stop73&&serial75==15&&!reading60&&
+      inflight75==rendered&&sdk53.contiguous&&pair90.plan(bound90,7,rendered,i,0,stop73,plan);
+    if(eligible75)assert(arm70&&arm70(&plan,held70[0],proof72));
+   }else if(fast108){
     auto limit=source108+3*period77;
     if(stop73>limit)stop73=limit;
     eligible75=source108&&now+1000000ull<stop73&&serial75==14&&sdk53.contiguous&&
@@ -1617,7 +1626,10 @@ int main(int argc,char** argv){
     polls72&&!ready76?"pending_after_native":"missed_idle";
   if(fresh110)std::printf("C110_FRESH hz=%u drops=%u adjacent=%u replayed=%u hit=%u native=16 reserved_gaps=0\n",
     fps73,dropped110,finished75-1-sdk53.resets,snap100.replayed,unsigned(sent72.load()));
-  if(fast108)std::printf("C108_FAST hz=%u direct=%u age_ns=%llu eligible=%u hit=%u reason=%s native=16\n",
+  if(near112)std::printf("C112_NEAR hz=%u age_ns=%llu pair=%u eligible=%u hit=%u reason=%s native=16\n",
+    fps73,source108?start73-source108:0,unsigned(sdk53.lastSerial==15&&sdk53.contiguous),unsigned(eligible75),unsigned(sent72.load()),
+    stop73<=start73?"expired":(!eligible75&&sdk53.lastSerial==15&&sdk53.contiguous)?"budget":reason);
+  else if(fast108)std::printf("C108_FAST hz=%u direct=%u age_ns=%llu eligible=%u hit=%u reason=%s native=16\n",
     fps73,unsigned(direct108),source108?start73-source108:0,unsigned(eligible75),unsigned(sent72.load()),stop73<=start73?"expired":reason);
   else if(early105)std::printf("C105_EARLY hz=%u eligible=%u polls=%u hit=%u reason=%s age_at_start_ns=%llu native=16\n",
     fps73,unsigned(eligible75),polls72,unsigned(sent72.load()),stop73<=start73?"expired":reason,stamp105?start73-stamp105:0);
