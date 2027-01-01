@@ -8,6 +8,7 @@ on:
       - 'tools/hev2/stream_read.h'
       - 'tools/hev2/read.h'
       - 'tools/hev2/color.h'
+      - 'tools/hev2/worker_blit.h'
       - 'tests/c51_d3d_fixture.h'
       - 'tests/c51_stream.cpp'
       - 'tools/core/stream.h'
@@ -72,6 +73,8 @@ jobs:
             grep -q C51_SERVICE_STREAM_PASS /tmp/c51.txt
             LDGF_TEST_BGRA=1 timeout 120 /tmp/c51 "$(realpath build/c51/libLDGFFsrTrial64.so)" /tmp/mv.spv /tmp/composite.spv | tee /tmp/bgra.txt
             grep -q C51_SERVICE_STREAM_PASS /tmp/bgra.txt
+            grep -q C53_SDK_BLIT_PASS /tmp/c51.txt
+            grep -q C53_SDK_BLIT_PASS /tmp/bgra.txt
             grep -q '^C51_OUTPUT ' /tmp/c51.txt
             diff <(grep '^C51_OUTPUT ' /tmp/c51.txt) <(grep '^C51_OUTPUT ' /tmp/bgra.txt)
           fi

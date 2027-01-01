@@ -14,6 +14,7 @@
 #include <thread>
 #ifdef LDGF_C51_SERVICE
 #include "c51_d3d_fixture.h"
+#include "../tools/hev2/worker_blit.h"
 #include "../tools/hev2/stream_read.h"
 #endif
 namespace {
@@ -68,6 +69,12 @@ void run(const char* path,const char* motionPath,const char* uiPath){
   const bool canBlit=(srcProps.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_SRC_BIT)&&
                      (dstProps.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_DST_BIT);
   Image color(d,VkFormat(sourceFormat),srcUsage);
+  VkFormatProperties workerProps{};
+  vkGetPhysicalDeviceFormatProperties(d.physical,VK_FORMAT_B8G8R8A8_UNORM,&workerProps);
+  assert((dstProps.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_SRC_BIT)&&
+         (workerProps.optimalTilingFeatures&VK_FORMAT_FEATURE_BLIT_DST_BIT));
+  Image workerImage(d,VK_FORMAT_B8G8R8A8_UNORM,outUsage);
+  Buffer workerPixels(d,W*H*4);
   Image scratch(d,VK_FORMAT_R8G8B8A8_UNORM,srcUsage);
 #else
   Image color(d,VK_FORMAT_R8G8B8A8_UNORM,srcUsage);
@@ -213,6 +220,25 @@ void run(const char* path,const char* motionPath,const char* uiPath){
    assert(record()==Result::Busy&&!session.release(token));
    output.transition(general,general,rw,VK_ACCESS_SHADER_READ_BIT,compute,compute);
    blend.dispatch(true);
+#ifdef LDGF_C51_SERVICE
+   // Stand-in output descriptor only. The SDK, composite and blit are real Vulkan.
+   LdbPassFrameV2 target{};
+   target.token=i+1;target.device=d.device;target.image=workerImage.image;
+   target.extent={W,H,1};target.format=VK_FORMAT_B8G8R8A8_UNORM;
+   target.layout=general;target.usage=outUsage;target.samples=VK_SAMPLE_COUNT_1_BIT;
+   if(!i)workerImage.transition(VK_IMAGE_LAYOUT_UNDEFINED,general,0,rw,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,compute);
+   composite.transition(general,general,rw,read,compute,transfer);
+   auto send=[&](VkImage srcImage){
+    return ldgf::hev2::writeWorker(d.cmd,target,d.device,srcImage,{W,H},vkCmdPipelineBarrier,vkCmdBlitImage);
+   };
+   assert(!send(target.image));
+   target.usage=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;assert(!send(composite.image));
+   target.usage=outUsage;assert(send(composite.image));
+   workerImage.transition(general,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,VK_ACCESS_TRANSFER_WRITE_BIT,read,transfer,transfer);
+   workerImage.read(workerPixels);
+   workerImage.transition(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,general,read,VK_ACCESS_TRANSFER_WRITE_BIT,transfer,transfer);
+   composite.transition(general,general,read,rw,transfer,compute);
+#endif
    auto readback=[&](Image& img,Buffer& buf){
     img.transition(general,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,rw,read,compute,transfer);
     img.read(buf);
@@ -274,6 +300,10 @@ void run(const char* path,const char* motionPath,const char* uiPath){
      assert(std::abs(int(dest[4*k+c])-expected)<=1);
      signature=signature*131+source[4*k+c];
     }
+#ifdef LDGF_C51_SERVICE
+    auto* q=static_cast<const unsigned char*>(workerPixels.mapped)+4*k;
+    assert(q[0]==dest[4*k+2]&&q[1]==dest[4*k+1]&&q[2]==dest[4*k]&&q[3]==dest[4*k+3]);
+#endif
     assert(dest[4*k+3]==255);++checked;
     varied+=source[4*k]!=source[4*k+1];
    }
@@ -289,6 +319,7 @@ void run(const char* path,const char* motionPath,const char* uiPath){
   session.deviceLost();assert(session.poll()==Result::Lost);
 #ifdef LDGF_C51_SERVICE
   assert(flushes==64&&locks==64&&dev.refs==1&&tex.refs==1);
+  std::puts("C53_SDK_BLIT_PASS real_sdk=1 bgra_target_pixels=3932160 synthetic_target=1 wsi=0");
   std::puts("C51_SERVICE_STREAM_PASS host_tokens=64 real_vulkan=1 d3d_mock=1 no_repeats=1");
 #else
   vkDestroyFence(d.device,fence,nullptr);
