@@ -64,6 +64,9 @@ jobs:
           timeout 120 /tmp/c51 "$(realpath build/c51/libLDGFFsrTrial64.so)" /tmp/mv.spv /tmp/composite.spv | tee /tmp/c51.txt
           grep -q 'C51_PRIVATE_PASS frames=64 reset_gap=1 dynamic_pixels=.* ui_pixels=3932160 synthetic_sources=1 final_fences=64 generated_present=0' /tmp/c51.txt
           test "$(stat -c %s c52.rgba)" = 245760
+          test "$(stat -c %s prior.rgba)" = 245760
+          if cmp -s prior.rgba c52.rgba; then echo 'Repeated composite'; exit 1; fi
+          cp prior.rgba previous.rgba
           cp c52.rgba verified.rgba
           if [[ "${{ matrix.mode }}" == service ]]; then
             grep -q C51_SERVICE_STREAM_PASS /tmp/c51.txt
@@ -72,11 +75,14 @@ jobs:
             grep -q '^C51_OUTPUT ' /tmp/c51.txt
             diff <(grep '^C51_OUTPUT ' /tmp/c51.txt) <(grep '^C51_OUTPUT ' /tmp/bgra.txt)
           fi
+          cmp previous.rgba prior.rgba
           cmp verified.rgba c52.rgba
       - uses: actions/upload-artifact@v4
         with:
           name: c52-${{ matrix.mode }}-rgba
-          path: verified.rgba
+          path: |
+            verified.rgba
+            previous.rgba
           if-no-files-found: error
           retention-days: 5
   compare:
@@ -88,7 +94,8 @@ jobs:
           pattern: c52-*-rgba
       - run: |
           cmp c52-direct-rgba/verified.rgba c52-service-rgba/verified.rgba
-          sha256sum c52-*-rgba/verified.rgba
+          cmp c52-direct-rgba/previous.rgba c52-service-rgba/previous.rgba
+          sha256sum c52-*-rgba/*.rgba
   windows-output:
     needs: compare
     uses: ./.github/workflows/c51-hev2.yml

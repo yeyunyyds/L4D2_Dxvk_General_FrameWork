@@ -4,10 +4,10 @@
 #include <vector>
 namespace fixture52 {
 // Only the offline driver uses CPU staging and readback. Never on a Host callback.
-inline bool upload(IDirect3DDevice9* device,IDirect3DSurface9* rt){
+inline bool upload(IDirect3DDevice9* device,IDirect3DSurface9* rt,const char* path){
  constexpr UINT width=320,height=192,row=width*4;
  std::vector<unsigned char> pixels(row*height);
- std::ifstream file("verified.rgba",std::ios::binary);
+ std::ifstream file(path,std::ios::binary);
  if(!file.read(reinterpret_cast<char*>(pixels.data()),pixels.size())||file.peek()!=EOF)return false;
  for(size_t n=0;n<pixels.size();n+=4){
   if(pixels[n+3]!=255)return false;

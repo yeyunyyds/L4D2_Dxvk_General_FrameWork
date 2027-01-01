@@ -214,8 +214,8 @@ int main(int argc,char** argv){
   OK(d->ColorFill(initial,nullptr,0xff753322));
   OK(d->CreateRenderTarget(pp.BackBufferWidth,pp.BackBufferHeight,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&alternative,nullptr));
   if(replay){
-   check(fixture52::upload(d,alternative),"output staging mismatch");
-   std::puts("C52_OUTPUT_RT verified_pixels=61440 cpu_fixture=1 live_generation=0");
+   check(fixture52::upload(d,initial,"previous.rgba")&&fixture52::upload(d,alternative,"verified.rgba"),"output staging mismatch");
+   std::puts("C52_OUTPUT_RT verified_pixels=122880 distinct_surfaces=2 cpu_fixture=1 live_generation=0");
   }else OK(d->ColorFill(alternative,nullptr,0xff34cd87));
  }
  if(use("depth")){
