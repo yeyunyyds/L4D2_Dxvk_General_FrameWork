@@ -14,7 +14,7 @@ struct Depth54 {
  PFN_vkCmdBindDescriptorSets vkCmdBindDescriptorSets{};
  PFN_vkCmdPushConstants vkCmdPushConstants{};
  PFN_vkCmdDispatch vkCmdDispatch{};
- void init(const LDBGpuContext& c,VkImage image,VkImage mv){
+ void init(const LDBGpuContext& c,VkImage image,VkImage mv,bool compose=false){
   auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
   auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
   VK(vkCreateImageView);VK(vkCreateShaderModule);VK(vkCreateDescriptorSetLayout);
@@ -26,12 +26,12 @@ struct Depth54 {
   vkCmdDispatch=(PFN_vkCmdDispatch)lookup(instance,"vkCmdDispatch");
   assert(vkCmdDispatch&&vkCmdPushConstants&&vkCmdBindDescriptorSets&&vkCmdBindPipeline);
   VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-  vi.image=image;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=VK_FORMAT_R32_SFLOAT;
+  vi.image=image;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=compose?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_R32_SFLOAT;
   vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
   OK(vkCreateImageView(device,&vi,nullptr,&view));
   vi.image=mv;vi.format=VK_FORMAT_R32G32_SFLOAT;
   OK(vkCreateImageView(device,&vi,nullptr,&motionView));
-  std::ifstream file(occlusion95?"depth95.spv":"depth54.spv",std::ios::binary|std::ios::ate);
+  std::ifstream file(compose?"compose104.spv":occlusion95?"depth95.spv":"depth54.spv",std::ios::binary|std::ios::ate);
   auto len=static_cast<std::streamoff>(file.tellg());
   assert(len>0&&len<1048576&&len%4==0);
   std::vector<uint32_t> words(size_t(len/4));
@@ -64,7 +64,7 @@ struct Depth54 {
  }
 
  bool bound=false;
- void bind(const LDBGpuContext& c,VkBuffer input){
+ void bind(const LDBGpuContext& c,VkBuffer input,VkDeviceSize offset=0){
   auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
   auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
   VK(vkUpdateDescriptorSets);
@@ -73,7 +73,7 @@ struct Depth54 {
    VkDescriptorBufferInfo bi{};VkDescriptorImageInfo ii{};
    VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
    w.dstSet=set;w.dstBinding=i;w.descriptorCount=1;w.descriptorType=i?VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-   if(i<nb){bi={input,0,depthBytes};w.pBufferInfo=&bi;}
+   if(i<nb){bi={input,offset,depthBytes};w.pBufferInfo=&bi;}
    else{ii={VK_NULL_HANDLE,i==1?view:motionView,VK_IMAGE_LAYOUT_GENERAL};w.pImageInfo=&ii;}
    vkUpdateDescriptorSets(device,1,&w,0,nullptr);
   }

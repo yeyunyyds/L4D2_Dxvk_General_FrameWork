@@ -2,7 +2,7 @@ name: C54 same-device Windows SDK
 on:
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['.github/workflows/c53-native.yml','tests/c53_sdk.h','tests/c54_depth.h','shaders/c54_depth.comp']
+    paths: ['.github/workflows/c53-native.yml','tests/c53_sdk.h','tests/c54_depth.h','shaders/c54_depth.comp','shaders/c104_overlay.comp']
 permissions:
   contents: read
   actions: read
@@ -32,6 +32,8 @@ jobs:
         run: python3 scripts/build_fsr_vulkan.py
       - run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial --window-test
       - run: |
+          glslangValidator -V shaders/c104_overlay.comp -o .research/fsr-backend/window-test/compose104.spv
+          spirv-val .research/fsr-backend/window-test/compose104.spv
           glslangValidator -V shaders/c54_depth.comp -o .research/fsr-backend/window-test/depth54.spv
           spirv-val .research/fsr-backend/window-test/depth54.spv
           cp .research/fsr-backend/window-test/depth{54,95}.spv
@@ -42,6 +44,7 @@ jobs:
             .research/fsr-backend/window-test/LDGFFsrTrial64.dll
             .research/fsr-backend/window-test/depth54.spv
             .research/fsr-backend/window-test/depth95.spv
+            .research/fsr-backend/window-test/compose104.spv
           retention-days: 5
           if-no-files-found: error
   dxvk-device:

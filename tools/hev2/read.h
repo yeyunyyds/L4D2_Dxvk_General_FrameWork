@@ -19,18 +19,20 @@ public:
  HRESULT issue(const LDBGpuApi& api,IDirect3DDevice9* device,uint32_t deviceId,
                uint64_t generation,uint64_t frame,IDirect3DResource9* resource,
                LDBGpuRecord record,void* scratch,IDirect3DResource9* second=nullptr,
-               const LDBGpuPinApi* pin=nullptr,LDBGpuIdentity* pair=nullptr)noexcept{
+               const LDBGpuPinApi* pin=nullptr,LDBGpuIdentity* pair=nullptr,
+               IDirect3DResource9* overlay=nullptr,LDBGpuIdentity* ui=nullptr)noexcept{
   if(state!=ReadState::Free)return D3DERR_WASSTILLDRAWING;
   if(!device||!deviceId||!generation||!frame||!resource||!record||!scratch||
      api.version!=LDB_GPU_REVISION||api.size<sizeof(api)||
      !api.submitRead||!api.completion||!api.release)return E_INVALIDARG;
   uint64_t t=0;
   if(second==resource)return E_INVALIDARG;
-  IDirect3DResource9* inputs[]={resource,second};
-  LDBGpuIdentity ids[2]{};
+  if(overlay?(!pin||!ui||overlay==resource||overlay==second):ui!=nullptr)return E_INVALIDARG;
+  IDirect3DResource9* inputs[]={resource,second,overlay};
+  LDBGpuIdentity ids[3]{};
   if(pin&&(!second||!pair||pin->size<sizeof(*pin)||pin->version!=1||!pin->submit))return E_INVALIDARG;
   if(pair&&!pin)return E_INVALIDARG;
-  auto hr=pin?pin->submit(device,inputs,2,record,scratch,&t,generation,ids):
+  auto hr=pin?pin->submit(device,inputs,overlay?3u:2u,record,scratch,&t,generation,ids):
               api.submitRead(device,inputs,second?2u:1u,record,scratch,&t);
   if(hr!=S_OK){
    if(t||hr==D3DERR_DEVICELOST||hr==E_FAIL)state=ReadState::Invalidated;
@@ -39,7 +41,7 @@ public:
   if(!t){state=ReadState::Invalidated;return E_FAIL;}
   // Once accepted, even an unusable identity must drain normally. Identities
   // name allocations, never certify their contents or an earlier frame.
-  if(pin){pair[0]=ids[0];pair[1]=ids[1];}
+  if(pin){pair[0]=ids[0];pair[1]=ids[1];if(ui)*ui=ids[2];}
   token=t;id=deviceId;gen=generation;render=frame;state=ReadState::Busy;return hr;
  }
  ReadState poll(const LDBGpuApi& api,IDirect3DDevice9* device,uint32_t deviceId,uint64_t generation)noexcept{

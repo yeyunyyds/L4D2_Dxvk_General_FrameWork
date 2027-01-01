@@ -49,6 +49,8 @@ std::atomic<uint64_t> expectedRenderIds[17]{};
 std::atomic<unsigned> seen{},unmatchedOrigins{},extra{};
 std::atomic<unsigned> switched{};
 bool burst75=false,eligible75=false;
+bool compose104{};
+IDirect3DSurface9* ui104{};
 bool overlay93{},occlusion95{};
 unsigned visible95{},occluded95{},distractor95{};
 uint64_t sealed93{};
@@ -219,10 +221,13 @@ unsigned retired59=0;
 constexpr unsigned row61=depthBytes+8+320*192*12;
 constexpr unsigned scd66=row61+320*8;
 constexpr unsigned capacity61=scd66+4;
+constexpr unsigned offset104=(capacity61+255)&~255u,before104=offset104+depthBytes;
+Depth54 layer104;
+uint32_t reference104[320*192]{};
 // The timed runs never inspect converted depth and motion on the CPU.
 // Keep the raw depth input and one color row. Full verification stays in controls.
 unsigned row81(){return burst75?depthBytes+8:row61;}
-unsigned capacity81(){return burst75?row81()+320*4:capacity61;}
+unsigned capacity81(){return compose104?before104+sizeof(reference104):burst75?row81()+320*4:capacity61;}
 unsigned cuts66{},clear66{},cutMid66{},clearMid66{};
 unsigned rows61{},different61{},newPixels61{},changed61{},mixed61{};
 uint32_t previous61[320]{},priorInput61[320]{};
@@ -266,13 +271,15 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(ctx->getInstanceProcAddr);
  if(!pool)std::printf("borrow format=%u layout=%u usage=%u samples=%u\n",a->format,a->layout,a->usage,a->samples);
  if(depthTarget)depthFormat=a->format;
+ const bool blend=compose104&&sourceTick==13;
  if(drawDepth){
-  if(count!=2||a[1].samples!=1||a[1].width!=64||a[1].height!=64||a[1].image==a->image||
+  if(count!=(blend?3u:2u)||a[1].samples!=1||a[1].width!=64||a[1].height!=64||a[1].image==a->image||
     !(a[1].usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||a[1].layers!=1||a[1].mipLevels!=1||
     (a[1].format!=VK_FORMAT_D24_UNORM_S8_UINT&&a[1].format!=VK_FORMAT_D32_SFLOAT_S8_UINT))return nullptr;
   depthFormat=a[1].format;
  }
- if(count!=(drawDepth?2u:1u)||a->samples!=1||a->width!=64||a->height!=64||a->layers!=1||a->mipLevels!=1||
+ if(blend&&(a[2].format!=VK_FORMAT_B8G8R8A8_UNORM||a[2].width!=64||a[2].height!=64||a[2].samples!=1||a[2].layers!=1||a[2].mipLevels!=1||!a[2].layout||!(a[2].usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||!a[2].image||a[2].image==a[0].image||a[2].image==a[1].image))return nullptr;
+ if(count!=(blend?3u:drawDepth?2u:1u)||a->samples!=1||a->width!=64||a->height!=64||a->layers!=1||a->mipLevels!=1||
     !(a->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||
     (depthTarget?(a->format!=VK_FORMAT_D24_UNORM_S8_UINT&&a->format!=VK_FORMAT_D32_SFLOAT_S8_UINT):a->format!=VK_FORMAT_B8G8R8A8_UNORM))return nullptr;
  if(!pool){
@@ -341,6 +348,26 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
   if(drawDepth&&!unpack54.bound)unpack54.bind(*ctx,dst);
   auto* retain69=join69&&useSaved59&&retired59<2?&privateImages[retired59]:nullptr;
   sdk53.run(cmd,source59,useSaved59?second58.serial:sourceTick,retain69);
+  if(blend){
+   assert(privateImages[0].recorded&&sealed93==rendered);
+   if(!layer104.bound)layer104.bind(*ctx,dst,offset104);
+   VkImageMemoryBarrier u=b;u.image=(VkImage)a[2].image;u.oldLayout=VkImageLayout(a[2].layout);
+   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&u);
+   VkBufferImageCopy ui{};ui.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+   ui.imageExtent={64,64,1};ui.bufferOffset=offset104;
+   vkCmdCopyImageToBuffer(cmd,u.image,u.newLayout,dst,1,&ui);
+   std::swap(u.oldLayout,u.newLayout);u.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;u.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&u);
+   VkMemoryBarrier sync{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+   sync.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;sync.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&sync,0,nullptr,0,nullptr);
+   ui.imageExtent={320,192,1};ui.bufferOffset=before104;
+   vkCmdCopyImageToBuffer(cmd,privateImages[0].image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&ui);
+   sync.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT|VK_ACCESS_MEMORY_READ_BIT;
+   sync.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
+   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&sync,0,nullptr,0,nullptr);
+   layer104.dispatch(cmd,64,0.f);
+  }
   if(drawDepth){
    VkMemoryBarrier readDepth{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
    readDepth.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;readDepth.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
@@ -663,7 +690,11 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
    assert(slot.issue(svc,e.device,7,gen+1,rendered,rt,record,&slot,ds,pin87,current)==E_INVALIDARG);
    assert(slot.phase()==ReadState::Free&&!current[0].imageId&&!current[1].imageId);
   }
-  OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds,pin87,current));
+  if(compose104&&sourceTick==13){
+   LDBGpuIdentity ui{};
+   OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds,pin87,current,ui104,&ui));
+   assert(ui.deviceGeneration==gen&&ui.imageId&&ui.imageId!=current[0].imageId&&ui.imageId!=current[1].imageId);
+  }else OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds,pin87,current));
   assert(current[0].imageId!=current[1].imageId);
   for(unsigned j=0;j<2;++j){
    auto& x=current[j];
@@ -740,7 +771,8 @@ int main(int argc,char** argv){
  if(late72&&!delayed96&&!saved103)sdk53.firstOutput=14;
  reject74=sdk54&&argc==4&&!std::strcmp(argv[2],"reject");
  skip91=sdk54&&!std::strcmp(argv[2],"rolling-miss");
- overlay93=sdk54&&!std::strcmp(argv[2],"overlay");
+ compose104=sdk54&&!std::strcmp(argv[2],"compose");
+ overlay93=compose104||sdk54&&!std::strcmp(argv[2],"overlay");
  occlusion95=sdk54&&!std::strcmp(argv[2],"occlusion");
  rolling91=occlusion95||overlay93||skip91||(sdk54&&!std::strcmp(argv[2],"rolling"));
  idleTest70=rolling91||reject74||late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
@@ -915,6 +947,10 @@ int main(int argc,char** argv){
   }
  }
  if(bound55||use("pair"))OK(d->CreateDepthStencilSurface(64,64,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&drawDepth,nullptr));
+ if(compose104){
+  OK(d->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&ui104,nullptr));
+  layer104.init(context,privateImages[0].image,sdk53.motion.image,true);
+ }
  if(drawDepth&&sdkMode)unpack54.init(context,sdk53.depth.image,sdk53.motion.image);
  if(use("depth")){
   assert(!closePass);
@@ -1029,6 +1065,13 @@ int main(int argc,char** argv){
     OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,ui,sizeof(UI)));
     dispatchMessage(7,d,i,ldgf_bridge::Channel,c50::postType,&m,sizeof(m));
     OK(d->EndScene());
+    if(compose104){
+     OK(d->SetRenderTarget(0,ui104));
+     OK(d->ColorFill(ui104,nullptr,0));
+     OK(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));
+     OK(d->SetScissorRect(&clip));
+     OK(d->BeginScene());OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,ui,sizeof(UI)));OK(d->EndScene());
+    }
     OK(d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE));
     OK(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));
     OK(d->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE));
@@ -1158,6 +1201,7 @@ int main(int argc,char** argv){
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
   assert(slot.consume(7,gen,rendered));assert(pixel);
+  if(compose104&&i==13)std::memcpy(reference104,pixel+before104/4,sizeof(reference104));
   if(workerTest&&sdk54&&i>=sdk53.firstOutput-1&&i<=sdk53.firstOutput+1)
    std::memcpy(workerRows68[i+1-sdk53.firstOutput],pixel+row61/4+320,sizeof(workerRows68[0]));
   if(steady63){
@@ -1300,8 +1344,24 @@ int main(int argc,char** argv){
    else{
     assert(lease.completed()&&captures[j].status==1);
     edges62(workerRows68[j],workerRows68[j+1],captures[j].pixel+36*320,13+j);
+    if(compose104&&!j){
+     unsigned covered=0;
+     for(unsigned n=0;n<320*192;++n){
+      unsigned x=(n%320)/5,y=(n/320)/3;
+      bool on=x>=4&&x<20&&y>=28&&y<36;covered+=on;
+      auto scene=reference104[n],actual=captures[j].pixel[n];
+      for(unsigned ch=0;ch<3;++ch){
+       int input=(scene>>(8*ch))&255,value=(actual>>(8*(2-ch)))&255;
+       assert(on?std::abs(value-(128+(input*127+127)/255))<=1:value==input);
+      }
+      assert((actual>>24)==(scene>>24));
+     }
+     assert(covered==1920);
+     std::puts("C104_UI_PASS pins=3 blended=1920 preserved=59520 final_blit=1 fixture=1");
+    }
     captures[j].verify(context,j,false);assert(lease.recycleCompleted());
    }
+   if(compose104&&!j){layer104.close(context);ui104->Release();}
    privateImages[j].close(context);
   }
   assert(interior62==extra);

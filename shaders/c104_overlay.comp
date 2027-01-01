@@ -1,0 +1,17 @@
+#version 450
+// SPDX-License-Identifier: MIT
+// Independent straight alpha BGRA8. No mask inference from the final color.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,std430) readonly buffer Overlay { uint bgra[]; };
+layout(binding=1,rgba8) uniform image2D midpoint;
+layout(push_constant) uniform Params {uvec2 extent;uint width;float unused;uvec2 origin;uvec2 span;} p;
+void main(){
+ uvec2 xy=gl_GlobalInvocationID.xy;
+ if(any(greaterThanEqual(xy,p.extent)))return;
+ uvec2 src=((2u*xy+1u)*p.width)/(2u*p.extent);
+ vec4 ui=unpackUnorm4x8(bgra[src.y*p.width+src.x]).bgra;
+ if(ui.a==0.0)return;
+ ivec2 pos=ivec2(xy);
+ vec4 scene=imageLoad(midpoint,pos);
+ imageStore(midpoint,pos,vec4(mix(scene.rgb,ui.rgb,ui.a),scene.a));
+}
