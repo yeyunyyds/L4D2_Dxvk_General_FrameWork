@@ -14,7 +14,22 @@ BOOL WINAPI start(const LDBHostV2* host){
 }
 void WINAPI receive(const LDBMessageV2* m){session.message(m);}
 void WINAPI observe(const LDBEventV2* e){session.event(e);}
-void beforeNative(const LDBPresentCallV2* c){session.present(c);}
+#ifdef LDGF_HEV2_TEST
+void* readySurface{};
+uint64_t readyPresent{};
+#endif
+void beforeNative(const LDBPresentCallV2* c){
+#ifdef LDGF_HEV2_TEST
+ auto invalid=session.stats.invalid;
+#endif
+ session.present(c);
+#ifdef LDGF_HEV2_TEST
+ auto item=readySurface;readySurface=nullptr;
+ if(item&&invalid==session.stats.invalid&&session.routed&&c&&c->size>=sizeof(*c)&&
+    c->presentId==readyPresent&&c->scheduleWorker&&c->scheduleContext&&!c->swapchain)
+  c->scheduleWorker(c->scheduleContext,10,&item,1);
+#endif
+}
 }
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v,LDBPluginV2* out){
  if(!out||v!=LDB_ABI_V2||out->version!=v||out->size<sizeof(*out))return FALSE;
