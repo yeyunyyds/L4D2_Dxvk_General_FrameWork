@@ -1,7 +1,10 @@
-name: C51 HEV2 adapter
+name: C52 HEV2 adapter
 on:
   workflow_call:
     inputs:
+      fixture_run:
+        type: string
+        default: ''
       replay:
         type: boolean
         default: false
@@ -92,10 +95,22 @@ jobs:
           if ($files.Count -ne 1) { throw "Expected one x64 backend" }
           Copy-Item $files[0].FullName .
       - uses: actions/download-artifact@v4
-        if: inputs.replay
+        if: inputs.replay && !inputs.fixture_run
         with:
           name: c52-service-rgba
           path: .
+      - uses: actions/download-artifact@v4
+        if: inputs.replay && inputs.fixture_run
+        with:
+          run-id: ${{ inputs.fixture_run }}
+          github-token: ${{ github.token }}
+          name: c52-service-rgba
+          path: .
+      - if: inputs.replay && inputs.fixture_run
+        shell: pwsh
+        run: |
+          if ((Get-FileHash previous.rgba).Hash -ne '0cf1c012d6f47a004908095c5d5ae854ff4955bc62a31e579d5e3a4ab9a2ca34') {throw 'prior image mismatch'}
+          if ((Get-FileHash verified.rgba).Hash -ne 'c1e4f049dbc1cf92732635c60e91eaad1f31f0bdf83cf209697e0918aa6b5cb1') {throw 'current image mismatch'}
       - name: Private test window on software Vulkan, scoped ICD setup and removal
         shell: pwsh
         run: |

@@ -1,0 +1,15 @@
+name: C52 pinned two-output replay
+on:
+  push:
+    branches: [research/ldgf-c51-core]
+    paths: ['.github/workflows/c52-replay.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    uses: ./.github/workflows/c51-hev2.yml
+    with:
+      replay: true
+      # Short-lived CI fixture. c51-stream.yml rebuilds both fixtures from source.
+      fixture_run: '53067436467'
