@@ -238,7 +238,7 @@ int main(int argc,char** argv){
    mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unexpected.load());
  assert(displayProbe.links==16&&displayProbe.calls==16&&displayProbe.ok==16&&!displayProbe.miss&&seen==0x1fffe&&!unexpected);
  std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
- if(wrong)return (closePass||use("partial")||use("draw"))?4:0; // other modes characterize alternate producers
+ if(wrong)return 4;
 
  std::puts("C51_DXVK_PASS real_texture=1 exchanged=16 reads=16 pixel_match=16 original_present=16 generated=0 game=0");
 }
