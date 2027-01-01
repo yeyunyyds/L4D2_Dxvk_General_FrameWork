@@ -25,6 +25,8 @@ const LDBGpuApi* api;
 IDirect3DTexture9* texture;
 IDirect3DSurface9* depthTarget;
 unsigned depthFormat;
+IDirect3DSurface9* drawDepth{};
+constexpr unsigned depthBytes=64*64*4;
 IDirect3DResource9* published(){
  if(depthTarget)return depthTarget;
  return texture;
@@ -72,6 +74,7 @@ BOOL WINAPI producerStart(const LDBHostV2* h){
 }
 void WINAPI produce(const Event* e){
  if(e->kind==BeforePresent){
+  if(drawDepth)assert(ex->publish(10,drawDepth));
   if(closePass)materialize(e->device);
   assert(ex->publish(9,published())&&!ex->publish(9,published()));
   assert(!ex->read(publisher,9));
@@ -99,7 +102,13 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(ctx->getInstanceProcAddr);
  if(!pool)std::printf("borrow format=%u layout=%u usage=%u samples=%u\n",a->format,a->layout,a->usage,a->samples);
  if(depthTarget)depthFormat=a->format;
- if(count!=1||a->samples!=1||a->width!=64||a->height!=64||a->layers!=1||a->mipLevels!=1||
+ if(drawDepth){
+  if(count!=2||a[1].samples!=1||a[1].width!=64||a[1].height!=64||a[1].image==a->image||
+    !(a[1].usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||a[1].layers!=1||a[1].mipLevels!=1||
+    (a[1].format!=VK_FORMAT_D24_UNORM_S8_UINT&&a[1].format!=VK_FORMAT_D32_SFLOAT_S8_UINT))return nullptr;
+  depthFormat=a[1].format;
+ }
+ if(count!=(drawDepth?2u:1u)||a->samples!=1||a->width!=64||a->height!=64||a->layers!=1||a->mipLevels!=1||
     !(a->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||
     (depthTarget?(a->format!=VK_FORMAT_D24_UNORM_S8_UINT&&a->format!=VK_FORMAT_D32_SFLOAT_S8_UINT):a->format!=VK_FORMAT_B8G8R8A8_UNORM))return nullptr;
  if(!pool){
@@ -111,7 +120,7 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
   ai.commandPool=pool;ai.commandBufferCount=1;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   OK(vkAllocateCommandBuffers(device,&ai,&cmd));
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=4;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
+  bi.size=depthBytes+4;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
   VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,dst,&req);
   VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties((VkPhysicalDevice)ctx->physicalDevice,&props);
   VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -122,7 +131,7 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
       (props.memoryTypes[ma.memoryTypeIndex].propertyFlags&flags)==flags)break;
   assert(ma.memoryTypeIndex<props.memoryTypeCount);
   OK(vkAllocateMemory(device,&ma,nullptr,&memory));OK(vkBindBufferMemory(device,dst,memory,0));
-  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,4,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
+  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,depthBytes+4,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
  }
  VK(vkResetCommandPool);VK(vkBeginCommandBuffer);VK(vkEndCommandBuffer);
  VK(vkCmdPipelineBarrier);VK(vkCmdCopyImageToBuffer);
@@ -136,6 +145,19 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
  b.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
  VkBufferImageCopy region{};region.imageSubresource={VkImageAspectFlags(depthTarget?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT),0,0,1};
+ if(drawDepth){
+  VkImageMemoryBarrier z=b;
+  z.image=(VkImage)a[1].image;z.oldLayout=VkImageLayout(a[1].layout);
+  z.subresourceRange.aspectMask=VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT;
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&z);
+  VkBufferImageCopy depthCopy{};depthCopy.imageSubresource={VK_IMAGE_ASPECT_DEPTH_BIT,0,0,1};
+  depthCopy.imageExtent={64,64,1};
+  vkCmdCopyImageToBuffer(cmd,z.image,z.newLayout,dst,1,&depthCopy);
+  std::swap(z.oldLayout,z.newLayout);z.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+  z.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&z);
+  region.bufferOffset=depthBytes;
+ }
  if(sdkMode)sdk53.run(cmd,b.image);
  if(!sdk54&&gpuRoute&&sourceTick>=13&&sourceTick<=14)privateImages[sourceTick-13].produce(cmd,b.image);
  region.imageOffset={32,32,0};region.imageExtent={1,1,1};
@@ -151,7 +173,9 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
 void consume(const Event& e,const LDBGpuApi& service,IDirect3DResource9* input){
  assert(input==published()&&gen==e.deviceGeneration);
  rendered=e.renderFrameId;api=&service;
- OK(slot.issue(service,e.device,7,gen,rendered,input,record,&slot));++consumed;
+ auto* other=drawDepth?ex->read(publisher,10):nullptr;
+ assert(other==drawDepth);
+ OK(slot.issue(service,e.device,7,gen,rendered,input,record,&slot,other));++consumed;
 }
 void closeResources(IDirect3DDevice9* d){
  LDBGpuContext c{};OK(api->context(d,&c));
@@ -250,6 +274,7 @@ int main(int argc,char** argv){
    std::puts("C52_OUTPUT_RT verified_pixels=122880 distinct_surfaces=2 cpu_fixture=1 live_generation=0");
   }else OK(d->ColorFill(alternative,nullptr,0xff34cd87));
  }
+ if(use("pair"))OK(d->CreateDepthStencilSurface(64,64,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&drawDepth,nullptr));
  if(use("depth")){
   assert(!closePass);
   OK(d->CreateDepthStencilSurface(64,64,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&depthTarget,nullptr));
@@ -277,15 +302,22 @@ int main(int argc,char** argv){
    if(use("clear")){
     OK(d->Clear(0,nullptr,D3DCLEAR_TARGET,color,1,0));
    }else{
-    assert(use("draw"));
+    assert(use("draw")||drawDepth);
+    if(drawDepth){
+     OK(d->SetDepthStencilSurface(drawDepth));
+     OK(d->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE));
+     OK(d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE));
+     OK(d->Clear(0,nullptr,D3DCLEAR_ZBUFFER,0,1.f,0));
+    }
     struct V {float x,y,z,w;DWORD diffuse;};
-    V quad[]={{0,0,.5f,1,color},{64,0,.5f,1,color},{0,64,.5f,1,color},{64,64,.5f,1,color}};
+    V quad[]={{0,0,z,1,color},{64,0,z,1,color},{0,64,z,1,color},{64,64,z,1,color}};
     OK(d->BeginScene());
     OK(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE));
     OK(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE));
     OK(d->SetRenderState(D3DRS_LIGHTING,FALSE));
     OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(V)));
     OK(d->EndScene());
+    if(drawDepth)OK(d->SetDepthStencilSurface(nullptr));
    }
    OK(d->SetRenderTarget(0,back));
   }
@@ -333,6 +365,14 @@ int main(int argc,char** argv){
    if(!(actual>=z-0.00000013f&&actual<=z+0.00000013f)){
     std::printf("C52_DEPTH_FAIL i=%u raw=%x decoded=%f expected=%f\n",i,*pixel,actual,z);++wrong;
    }
+  }else if(drawDepth){
+   assert(pixel[4096]==color);
+   for(unsigned j=0;j<4096;++j){
+    float value{};
+    if(depthFormat==VK_FORMAT_D24_UNORM_S8_UINT)value=float(pixel[j]&0xffffffu)/16777215.f;
+    else std::memcpy(&value,pixel+j,4);
+    if(!(value>=z-0.00000013f&&value<=z+0.00000013f))++wrong;
+   }
   }else if(*pixel!=color){
    previous+=i>1&&*pixel==color-0x00090000u;zero+=*pixel==0;
    ++wrong;if(wrong<=2)std::printf("C51_COMPARE sample=%u expected=%08x actual=%08x\n",i,unsigned(color),*pixel);
@@ -364,6 +404,10 @@ int main(int argc,char** argv){
    else std::puts("C53_GPU_PASS private_images=2 worker_writes=2 retired=2 cpu_upload=0 fsr=0");
   }
   std::puts("C52_BLIT_PASS source_pixels_match=2 gpu_retired=2 scanout=0");
+ }
+ if(drawDepth){
+  std::printf("C54_PAIR depth_format=%u paired=16 pixels=65536 wrong=%u\n",depthFormat,wrong);
+  drawDepth->Release();
  }
  if(initial)initial->Release();
  if(alternative)alternative->Release();

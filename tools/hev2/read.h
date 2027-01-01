@@ -18,13 +18,15 @@ public:
  ReadState phase()const noexcept{return state;}
  HRESULT issue(const LDBGpuApi& api,IDirect3DDevice9* device,uint32_t deviceId,
                uint64_t generation,uint64_t frame,IDirect3DResource9* resource,
-               LDBGpuRecord record,void* scratch)noexcept{
+               LDBGpuRecord record,void* scratch,IDirect3DResource9* second=nullptr)noexcept{
   if(state!=ReadState::Free)return D3DERR_WASSTILLDRAWING;
   if(!device||!deviceId||!generation||!frame||!resource||!record||!scratch||
      api.version!=LDB_GPU_REVISION||api.size<sizeof(api)||
      !api.submitRead||!api.completion||!api.release)return E_INVALIDARG;
   uint64_t t=0;
-  auto hr=api.submitRead(device,&resource,1,record,scratch,&t);
+  if(second==resource)return E_INVALIDARG;
+  IDirect3DResource9* inputs[]={resource,second};
+  auto hr=api.submitRead(device,inputs,second?2u:1u,record,scratch,&t);
   if(hr!=S_OK){
    if(t||hr==D3DERR_DEVICELOST||hr==E_FAIL)state=ReadState::Invalidated;
    return hr;
