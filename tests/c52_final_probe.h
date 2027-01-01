@@ -70,6 +70,10 @@ struct FinalProbe {
  region.imageExtent=a->extent;
  if(endpoint70){region.imageOffset={0,36,0};region.imageExtent={320,1,1};region.bufferOffset=36*320*4;}
  copyFn(cmd,b.image,b.newLayout,dst,1,&region);
+ if(endpoint70&&compose104){
+  region.imageOffset.y=90;region.bufferOffset=90*320*4;
+  copyFn(cmd,b.image,b.newLayout,dst,1,&region);
+ }
  if(sdk54&&!endpoint70&&!draw92){
   region.bufferOffset=bytes;
   copyFn(cmd,privateImages[index].image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&region);

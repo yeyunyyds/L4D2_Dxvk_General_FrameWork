@@ -1,4 +1,4 @@
-name: C113 moving UI on original and generated outputs
+name: C113 read both scene and moving UI on original and generated outputs
 on:
   push:
     branches: [research/ldgf-c51-core]
