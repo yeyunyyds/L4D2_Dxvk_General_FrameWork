@@ -6,6 +6,8 @@
 #include "hev2_route.h"
 #include "../tools/hev2/session.h"
 #include "../tools/hev2/read.h"
+#include "../tools/hev2/worker_blit.h"
+#include "../tools/hev2/output_read.h"
 #include <cassert>
 #include "../tools/hev2/display.h"
 #include <cstdio>
@@ -93,8 +95,6 @@ VkDeviceMemory memory{};
 VkBuffer dst{};
 uint32_t* pixel{};
 #define VK(name) auto name=reinterpret_cast<PFN_##name>(lookup(instance,#name));assert(name)
-#include "../tools/hev2/worker_blit.h"
-#include "../tools/hev2/output_read.h"
 #include "c53_private.h"
 #include "c54_depth.h"
 #include "c53_sdk.h"
