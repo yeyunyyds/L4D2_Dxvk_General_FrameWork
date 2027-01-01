@@ -185,10 +185,32 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
    0,1,&cpu,0,nullptr,1,&b);
  OK(vkEndCommandBuffer(cmd));return cmd;
 }
+// C56: single-slot backpressure. Only the harness drain may wait.
+bool paced56=false;
+uint64_t heldRender56{};
+unsigned heldSerial56{},skipped56{},finished56{},busy56{};
+bool finish56(IDirect3DDevice9* d){
+ auto state=slot.poll(*api,d,7,gen);
+ if(state==ReadState::Busy)return false;
+ assert(slot.consume(7,gen,heldRender56)&&pixel&&heldSerial56);
+ assert(pixel[4096]==0xff0055aeu+0x00090000u*heldSerial56);
+ float z=0;
+ if(depthFormat==VK_FORMAT_D24_UNORM_S8_UINT)z=float(pixel[0]&0xffffffu)/16777215.f;
+ else std::memcpy(&z,pixel,4);
+ assert(std::abs(z-heldSerial56/32.f)<.00000015f);
+ ++finished56;heldSerial56=0;return true;
+}
 void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
                   IDirect3DSurface9* rt,IDirect3DSurface9* ds){
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
  rendered=e.renderFrameId;api=&svc;
+ if(paced56){
+  // Deliberately withhold one poll to exercise native fallback deterministically.
+  if(heldSerial56&&(sourceTick==2||!finish56(e.device))){
+   ++skipped56;if(sourceTick!=2)++busy56;return;
+  }
+  heldRender56=rendered;heldSerial56=sourceTick;
+ }
  OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds));++consumed;
 }
 void consume(const Event& e,const LDBGpuApi& service,IDirect3DResource9* input){
@@ -220,6 +242,7 @@ int main(int argc,char** argv){
  auto backend=LoadLibraryW(L".\\d3d9vk_x64.dll");check(backend!=nullptr,"backend");
  auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(backend,"Direct3DCreate9"));assert(create);
  bound55=use("bound");
+ paced56=bound55&&argc==3&&!std::strcmp(argv[2],"paced");
  Entry entry;if(!bound55)assert(parse("Producer.dll",entry)&&ldb_host::bind(entry,nullptr,describe));
  initialize(true,[](const char* s){std::puts(s);});
  auto plugin=GetModuleHandleW(L"LDGF51.dll");assert(plugin&&live==(bound55?1:2));
@@ -365,7 +388,7 @@ int main(int argc,char** argv){
   if(bound55){
    OK(d->SetDepthStencilSurface(nullptr));OK(d->SetRenderTarget(0,back));
   }
-  assert(consumed==i&&(bound55||!ex->read(publisher,9)));
+  assert(consumed+skipped56==i&&(bound55||!ex->read(publisher,9)));
   if(gpuRoute&&i==15){
    for(unsigned j=0;j<2;++j){
     auto& src=privateImages[j];
@@ -394,6 +417,7 @@ int main(int argc,char** argv){
    assert(switched>=3&&!unmatchedOrigins);
   }
   if(workerTest&&i==16)assert(!workerArmed&&!publishRT(15,3,initial));
+  if(paced56)continue;
   // Test driver waits outside callbacks. The adapter only polls once per call.
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
@@ -430,6 +454,11 @@ int main(int argc,char** argv){
    previous+=i>1&&*pixel==color-0x00090000u;zero+=*pixel==0;
    ++wrong;if(wrong<=2)std::printf("C51_COMPARE sample=%u expected=%08x actual=%08x\n",i,unsigned(color),*pixel);
   }
+ }
+ if(paced56){
+  auto until=GetTickCount64()+3000;
+  while(heldSerial56&&!finish56(d)){assert(GetTickCount64()<until);Sleep(1);}
+  assert(finished56==consumed&&finished56>1&&skipped56&&finished56+skipped56==16);
  }
  inspect(&stats);assert(calls==16&&stats.ok==16&&!stats.invalid);
  auto end=GetTickCount64()+4000;
@@ -476,7 +505,11 @@ int main(int argc,char** argv){
  if(wrong)return 4;
  if(bound55){
   assert(stats.stages==16&&stats.cameraPairs==16&&stats.badInputs==0);
-  std::puts("C55_BOUND_PASS rt0_ds=16 injected_resources=0 simulated_metadata=1");
+  if(paced56){
+   std::printf("C56_PACED_PASS reads=%u skips=%u forced=1 busy=%u native=16 frame_loop_waits=0 sdk=0\n",finished56,skipped56,busy56);
+   return 0;
+  }
+  std::puts("C55_BOUND_PASS rt0_ds=16 injected_resources=0 simulated_metadata=1");return 0;
  }
 
  std::puts("C51_DXVK_PASS real_texture=1 exchanged=16 reads=16 pixel_match=16 original_present=16 game=0");
