@@ -80,7 +80,8 @@ struct Submit80{
 } phases80;
 bool overlap100{};
 struct Snapshot100 {
- float ms{},dx{};
+ ldgf::core::Snapshot lease;
+ ldgf::core::SavedInput active{};
  LDBGpuIdentity ids[2]{};
  unsigned copied{},replayed{},discarded{},busy{};
 } snap100;
@@ -519,7 +520,7 @@ bool collect75(IDirect3DDevice9* d){
  assert(slot.consume(7,gen,inflight75)&&(control79||serial75==sdk53.lastSerial));
  if(!control79&&serial75>=sdk53.firstOutput&&serial75<=sdk53.firstOutput+1)std::memcpy(workerRows68[serial75-sdk53.firstOutput+1],pixel+row81()/4,sizeof(workerRows68[0]));
  if(overlap100&&reading60){
-  assert(sdk53.contiguous&&deferred60.retireAfterRead(7,gen,inflight75,serial75));
+  assert(sdk53.contiguous&&snap100.lease.retire(7,gen,inflight75,serial75));
   for(unsigned x=0;x<64;++x){
    auto raw=pixel[12*64+x];
    float z{};
@@ -529,7 +530,8 @@ bool collect75(IDirect3DDevice9* d){
    assert(std::abs(z-(fg?.75f:.875f))<.00000015f);
    for(unsigned j=0;j<5;++j)assert(((pixel[row81()/4+5*x+j]>>8)&255)==(fg?255u:85u));
   }
-  assert(sdk53.dx==snap100.dx);
+  assert(sdk53.dx==snap100.active.dx*320.f/snap100.active.source.width);
+  snap100.active={};
   ++snap100.replayed;reading60=false;saved59.recorded=false;
  }
  ++finished75;serial75=0;return true;
@@ -559,14 +561,14 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   bool allow=!guard83||budget83.admit(sourceTick==1?now83:arrival77,now83,period77);
   const bool free=collect75(e.device);
   if(overlap100&&!free&&sourceTick<=12&&serial75&&serial75+1==sourceTick&&
-     key.follows(prior60)&&deferred60.empty()){
+     key.follows(prior60)&&snap100.lease.empty()){
    // Snapshot B while A owns the only FFX context. Preserve B's own
    // pose and clock. The spare bank never records an FFX dispatch.
    PoseHistory::Anchor anchor{};
    assert(preview89(rendered,4097,1,&anchor)&&anchor.dy==0);
-   assert(deferred60.begin(prior60,key,e.deviceId,rendered));
+
    auto& b=second58;
-   snap100.ms=sdk53.elapsed94;snap100.dx=anchor.dx*320.f/key.width;
+
    phases80.enter=idleNs();
    OK(b.token.issue(svc,e.device,7,gen,rendered,rt,record,&b,ds,pin87,snap100.ids));
    phases80.finish();
@@ -574,6 +576,9 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
     snap100.ids[0].imageId!=snap100.ids[1].imageId&&
     snap100.ids[0].deviceGeneration==gen&&snap100.ids[1].deviceGeneration==gen);
    b.serial=sourceTick;b.render=rendered;b.format=depthFormat;
+   auto& c=snap100.ids[0];auto& z=snap100.ids[1];
+   assert(snap100.lease.bind(prior60,{key,7,rendered,c.imageId,c.storageGeneration,z.imageId,z.storageGeneration,
+     anchor.entity,anchor.bone,anchor.x,anchor.y,anchor.dx,anchor.dy,sdk53.elapsed94}));
    ++snap100.copied;++skipped56;return;
   }
   if(!free||!allow){++skipped56;if(overlap100)++snap100.busy;return;}
@@ -581,11 +586,11 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
    auto& b=second58;
    if(b.token.poll(svc,e.device,7,gen)==ReadState::Busy){++skipped56;++snap100.busy;return;}
    assert(b.token.consume(7,gen,b.render));
-   ldgf::core::Source saved{};
-   assert(deferred60.borrowAfterCopy(7,b.render,rendered,key,saved)&&saved.serial==b.serial&&
-          saved.serial==sdk53.lastSerial+1);
+   assert(snap100.lease.completeCopy(7,gen,b.render));
+   assert(snap100.lease.borrow(7,rendered,key,sdk53.lastSerial,snap100.active));
+   assert(snap100.active.source.serial==b.serial&&snap100.active.render==b.render);
    useSaved59=reading60=true;
-   sdk53.elapsed94=snap100.ms;
+   sdk53.elapsed94=snap100.active.ms;
   }
   if(overlap100&&!useSaved59)prior60=key;
   if(!first94)first94=sourceTick;
@@ -628,8 +633,8 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  if(late72&&sourceTick==15)trace78.issue=phases80.enter;
  if(pinned87){
   if(useSaved59){
-   assert(overlap100&&snap100.dx==-5.f);
-   sdk53.dx=snap100.dx;++projected89;
+   assert(overlap100&&snap100.active.entity==4097&&snap100.active.bone==1);
+   sdk53.dx=snap100.active.dx*320.f/snap100.active.source.width;assert(sdk53.dx==-5.f);++projected89;
   }else if(sdk54){
    PoseHistory::Anchor anchor{};
    assert(!preview89(rendered+1,4097,1,&anchor));
@@ -1094,6 +1099,8 @@ int main(int argc,char** argv){
    return result;
   },disablePresent);
   dispatch(AfterPresent,7,d,i,hr);
+  if(overlap100&&second58.serial==i)
+   assert(snap100.lease.present(7,gen,rendered,hr==S_OK));
   if(rolling91?(i>=12&&i<=14):(idleTest70&&i>=sdk53.firstOutput&&i<=sdk53.firstOutput+1))
    assert(pair90.receipt(7,rendered,hr==S_OK));
   OK(hr);
@@ -1202,7 +1209,7 @@ int main(int argc,char** argv){
   if(overlap100&&second58.serial){
    auto& b=second58;
    while(b.token.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<until);Sleep(1);}
-   assert(b.token.consume(7,gen,b.render));deferred60.quarantine();b.serial=0;++snap100.discarded;
+   assert(b.token.consume(7,gen,b.render));snap100.lease.quarantine();b.serial=0;++snap100.discarded;
   }
   assert((control79||finished75==sdk53.recorded)&&finished75==consumed&&consumed+skipped56==16);
   assert(rate77?polls72<=unsigned(eligible75):polls72==unsigned(eligible75));

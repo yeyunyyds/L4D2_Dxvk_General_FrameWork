@@ -1,4 +1,4 @@
-name: C100 decoupled pinned input capture during FSR3 work
+name: C102 native-qualified FSR3 snapshot integration
 on:
   push:
     branches: [research/ldgf-c51-core]
