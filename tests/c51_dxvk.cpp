@@ -43,7 +43,8 @@ ldgf::hev2::Display displayProbe;
 std::atomic<uint64_t> expectedRenderIds[17]{};
 std::atomic<unsigned> seen{},unmatchedOrigins{},extra{};
 std::atomic<unsigned> switched{};
-bool idleTest70=false,noIdle71=false;
+bool idleTest70=false,noIdle71=false,late72=false;
+std::atomic<bool> sent72{};
 std::atomic<unsigned> order70{};
 bool workerTest=false,bound55=false;
 IDirect3DSurface9* activeRT{};
@@ -51,7 +52,7 @@ void observe(const ldb::DisplayIdentity& id){
  const auto& o=id.origin;
  if(idleTest70&&o.presentId>=15){
   unsigned order=order70.fetch_add(1);
-  if(noIdle71&&order)++order; // A -> B without an idle output
+  if((noIdle71||(late72&&o.presentId==16&&order==1))&&order)++order; // A -> B without an idle output
   if(o.deviceId!=7||o.deviceGeneration!=gen||order>2||o.presentId!=(order==2?16:15)||
      o.commandUid!=o.presentId||o.mode!=(order==1?2:1)||o.revision||
      o.renderFrameId!=expectedRenderIds[o.presentId].load()||!id.acquireId||!id.source.outputFrameId)
@@ -253,7 +254,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
    vkCmdCopyImageToBuffer(cmd,sdk53.depth.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    r.bufferOffset+=320*192*4+4; // RG32F requires an 8-byte texel offset
    vkCmdCopyImageToBuffer(cmd,sdk53.motion.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
-   if(pair59||steady63||(sdk54&&workerTest&&sourceTick>=12&&sourceTick<=14)){
+   if(pair59||steady63||(sdk54&&workerTest&&sourceTick>=sdk53.firstOutput-1&&sourceTick<=sdk53.firstOutput+1)){
     // The legacy worker control starts SDK numbering at 2. Only
     // source-numbered modes participate in the scene-change comparison.
     if((steady63||pair59)&&sdk53.copyScd)
@@ -399,11 +400,22 @@ void verifyBinding64(const Event& e,const LDBGpuApi& svc){
  assert(readBound(e,svc,in,check)&&hits==2);
  std::puts("C64_BIND_PASS rejected=6 valid=2 real_surfaces=1 fixture_metadata=1");
 }
+using Probe72=bool (*)(void*,uint64_t,uint64_t,uint64_t);
+unsigned polls72{};
+uint64_t submitted72{};
+bool proof72(void* device,uint64_t generation,uint64_t serial,uint64_t render){
+ assert(!polls72++&&serial==15&&serial==sdk53.lastSerial&&generation==gen&&render==submitted72);
+ if(slot.poll(*api,static_cast<IDirect3DDevice9*>(device),7,gen)!=ReadState::Complete)return false;
+ auto& src=privateImages[1];
+ assert(src.recorded&&src.lease.publish({7,gen,render,15,0}));
+ src.ready=true;return true;
+}
 void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
                   IDirect3DSurface9* rt,IDirect3DSurface9* ds){
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
  if(sourceTick==1&&!paced56&&!sdkMode)verifyBinding64(e,svc);
  rendered=e.renderFrameId;api=&svc;
+ if(late72&&sourceTick==16){++skipped56;return;}
  if(split65&&!take65(sourceTick)){++skipped56;return;}
  if(dual58){
   if(sourceTick!=2)collect58(e.device);
@@ -470,7 +482,9 @@ int main(int argc,char** argv){
  pacedSdk57=steady63||pair59||sdk54&&argc==4&&!std::strcmp(argv[2],"paced");
  gpuRoute=join69||(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
  noIdle71=sdk54&&argc==4&&!std::strcmp(argv[2],"no-idle");
- idleTest70=noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
+ late72=sdk54&&argc==4&&!std::strcmp(argv[2],"probe");
+ if(late72)sdk53.firstOutput=14;
+ idleTest70=late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
  workerTest=idleTest70||join69||argc>2&&!std::strcmp(argv[2],"output");
  if(workerTest&&sdk54)stable65=true;
  sdkMode=sdk54||argc>2&&!std::strcmp(argv[2],"sdk");
@@ -533,6 +547,7 @@ int main(int argc,char** argv){
        o.commandUid!=o.presentId||o.revision||o.renderFrameId!=expectedRenderIds[o.presentId].load())return nullptr;
     if(o.mode==1)return native70[o.presentId-15].capture(f,0);
     if(noIdle71||o.mode!=2||o.presentId!=15)return nullptr;
+    sent72=true;
     auto& lease=privateImages[1].lease;
     if(!lease.claim({o.deviceId,o.deviceGeneration,o.renderFrameId,o.presentId,0},f->token))return nullptr;
     auto cmd=captures[1].capture(f,1);
@@ -562,7 +577,7 @@ int main(int argc,char** argv){
  OK(d->GetRenderTarget(0,&back));
  IDirect3DSurface9 *alternative=nullptr,*initial=nullptr;
  IDirect3DSurface9* held70[2]{};
- auto arm70=reinterpret_cast<BOOL(WINAPI*)(const ldgf::core::IdlePlan*,void*)>(GetProcAddress(plugin,"Prepare70"));
+ auto arm70=reinterpret_cast<BOOL(WINAPI*)(const ldgf::core::IdlePlan*,void*,Probe72)>(GetProcAddress(plugin,"Prepare70"));
  if(idleTest70)for(auto& rt:held70)OK(d->CreateRenderTarget(320,192,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&rt,nullptr));
  auto publishRT=reinterpret_cast<BOOL(WINAPI*)(uint64_t,uint64_t,void*)>(GetProcAddress(plugin,"Update52"));
  auto prepare=reinterpret_cast<void(WINAPI*)(IDirect3DSurface9*,uint64_t)>(GetProcAddress(plugin,"Prepare52"));
@@ -647,16 +662,17 @@ int main(int argc,char** argv){
    OK(d->SetDepthStencilSurface(nullptr));OK(d->SetRenderTarget(0,back));
   }
   assert(consumed+skipped56==i&&(bound55||!ex->read(publisher,9)));
-  if(idleTest70&&i>=13){
-   if(i<=14)OK(d->StretchRect(s,nullptr,held70[i-13],nullptr,D3DTEXF_POINT));
-   else OK(d->StretchRect(held70[i-15],nullptr,back,nullptr,D3DTEXF_NONE));
+  if(idleTest70&&i>=sdk53.firstOutput){
+   if(i<=sdk53.firstOutput+1)OK(d->StretchRect(s,nullptr,held70[i-sdk53.firstOutput],nullptr,D3DTEXF_POINT));
+   if(i>=15)OK(d->StretchRect(held70[i-15],nullptr,back,nullptr,D3DTEXF_NONE));
   }
   if(idleTest70&&i==15){
-   auto& src=privateImages[1];assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,0}));
+   if(!late72){auto& src=privateImages[1];assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,0}));}
+   else submitted72=rendered;
    auto now=GetTickCount64();
-   ldgf::core::Source a{gen,1,13,64,64},b{gen,1,14,64,64},current{gen,1,i,64,64};
-   ldgf::core::IdlePlan plan{a,b,a,current,7,rendered,i,now,now+1000};
-   assert(arm70&&arm70(&plan,initial));
+   ldgf::core::Source a{gen,1,sdk53.firstOutput,64,64},b{gen,1,sdk53.firstOutput+1,64,64},current{gen,1,i,64,64};
+   ldgf::core::IdlePlan plan{a,b,a,current,7,rendered,i,late72?0:now,now+(late72?32:1000)};
+   assert(arm70&&arm70(&plan,initial,late72?proof72:nullptr));
   }else if(gpuRoute&&i==15){
    for(unsigned j=0;j<2;++j){
     auto& src=privateImages[j];
@@ -692,20 +708,21 @@ int main(int argc,char** argv){
   }
   if(noIdle71&&i==16)assert(!ldb_host::idle.callback);
   if(workerTest&&i==16)assert(!workerArmed&&!publishRT(15,3,initial));
+  if(late72&&i>=15)continue;
   if(paced56||(split65&&!take65(i)))continue;
   // Test driver waits outside callbacks. The adapter only polls once per call.
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
   assert(slot.consume(7,gen,rendered));assert(pixel);
-  if(workerTest&&sdk54&&i>=12&&i<=14)
-   std::memcpy(workerRows68[i-12],pixel+row61/4+320,sizeof(workerRows68[0]));
+  if(workerTest&&sdk54&&i>=sdk53.firstOutput-1&&i<=sdk53.firstOutput+1)
+   std::memcpy(workerRows68[i+1-sdk53.firstOutput],pixel+row61/4+320,sizeof(workerRows68[0]));
   if(steady63){
    if(sdk53.contiguous)compare63(i);
    std::memcpy(priorInput61,pixel+row61/4+320,sizeof(priorInput61));
    inputSerial61=i;
   }
-  if(gpuRoute&&i>=13&&i<=14){
-   auto& image=privateImages[i-13];assert(image.recorded);image.ready=true;
+  if(gpuRoute&&i>=sdk53.firstOutput&&i<=sdk53.firstOutput+1){
+   auto& image=privateImages[i-sdk53.firstOutput];assert(image.recorded);image.ready=true;
   }
   if(depthTarget){
    float actual{};
@@ -747,9 +764,16 @@ int main(int argc,char** argv){
   while(heldSerial56&&!finish56(d)){assert(GetTickCount64()<until);Sleep(1);}
   assert(finished56==consumed&&finished56>1&&skipped56&&finished56+skipped56==16);
  }
+ if(late72){
+  // Only teardown may drain. No second opportunity to publish an old image.
+  auto limit=GetTickCount64()+3000;
+  while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<limit);Sleep(1);}
+  assert(slot.consume(7,gen,submitted72)&&polls72==1);
+  std::memcpy(workerRows68[2],pixel+row61/4+320,sizeof(workerRows68[2]));
+ }
  inspect(&stats);assert(calls==16&&stats.ok==16&&!stats.invalid);
  auto end=GetTickCount64()+4000;
- while(displayProbe.ok<(idleTest70&&!noIdle71?17u:16u)&&GetTickCount64()<end)Sleep(1);
+ while(displayProbe.ok<(idleTest70&&!noIdle71&&!late72?17u:16u)&&GetTickCount64()<end)Sleep(1);
  auto drain=[](auto release){
   auto until=GetTickCount64()+4000;
   for(;;){auto r=release();if(r==1)return;assert(r==2&&GetTickCount64()<until);Sleep(1);}
@@ -760,20 +784,23 @@ int main(int argc,char** argv){
   depthTarget->Release();
  }
  if(idleTest70){
-  assert(order70==(noIdle71?2u:3u)&&extra==(noIdle71?0u:1u)&&!unmatchedOrigins);
+  bool missed=noIdle71||(late72&&!sent72.load());
+  assert(order70==(missed?2u:3u)&&extra==(missed?0u:1u)&&!unmatchedOrigins);
   for(unsigned j=0;j<2;++j){native70[j].verify(context,j,false);held70[j]->Release();}
-  if(noIdle71){
+  if(missed){
+   if(late72)captures[1].close(context);
    assert(!captures[1].token.load()&&!privateImages[1].lease.completed());
-   assert(privateImages[1].lease.recycleAfterDrain());
-   std::puts("C71_NO_IDLE_PASS order=A,B native=16 idle=0 missed=1 unused_after_drain=1");
+   if(privateImages[1].ready.load())assert(privateImages[1].lease.recycleAfterDrain());
+   if(noIdle71)std::puts("C71_NO_IDLE_PASS order=A,B native=16 idle=0 missed=1 unused_after_drain=1");
   }else{
   assert(captures[1].status==1);
-  edges62(workerRows68[1],workerRows68[2],captures[1].pixel+36*320,14);
+  edges62(workerRows68[1],workerRows68[2],captures[1].pixel+36*320,sdk53.firstOutput+1);
   captures[1].verify(context,1,false);
   assert(interior62==1&&privateImages[1].lease.completed()&&privateImages[1].lease.recycleAfterDrain());
   }
   for(auto& image:privateImages)image.close(context);
-  if(!noIdle71)std::puts("C70_IDLE_GPU_PASS order=A,mid,B native=16 idle=1 held=2 forced_idle=1 driver_waits=1 scanout=0");
+  if(late72)std::printf("C72_PROBE_PASS hit=%u held=1 native=16 polls=%u warmup_waits=14 forced_idle_ms=1 target_gpu_waits=0 scanout=0\n",unsigned(!missed),polls72);
+  else if(!noIdle71)std::puts("C70_IDLE_GPU_PASS order=A,mid,B native=16 idle=1 held=2 forced_idle=1 driver_waits=1 scanout=0");
  }else if(workerTest){
   for(unsigned j=0;j<2;++j){
    std::printf("C52_BLIT index=%u state=%u token=%llu replay=%u\n",j,captures[j].status.load(),captures[j].token.load(),unsigned(replay));
@@ -808,8 +835,8 @@ int main(int argc,char** argv){
   std::puts("C52_BLIT_PASS source_pixels_match=2 gpu_retired=2 scanout=0");
  }
  if(drawDepth){
-  if(!paced56&&!split65)std::printf("C54_PAIR depth_format=%u paired=16 pixels=65536 wrong=%u\n",depthFormat,wrong);
-  if(sdkMode){unpack54.close(context);if(!paced56&&!split65)std::printf("C55_DEPTH_MOTION pixels=983040 moving=36000 control_geometry=1 errors=%u\n",wrong);}
+  if(!paced56&&!split65&&!late72)std::printf("C54_PAIR depth_format=%u paired=16 pixels=65536 wrong=%u\n",depthFormat,wrong);
+  if(sdkMode){unpack54.close(context);if(!paced56&&!split65&&!late72)std::printf("C55_DEPTH_MOTION pixels=983040 moving=36000 control_geometry=1 errors=%u\n",wrong);}
   drawDepth->Release();
  }
  if(initial)initial->Release();
@@ -869,6 +896,7 @@ int main(int argc,char** argv){
    std::printf("C56_PACED_PASS reads=%u skips=%u forced=1 busy=%u native=16 frame_loop_waits=0 sdk=0\n",finished56,skipped56,busy56);
    return 0;
   }
+  if(late72)return 0;
   std::puts("C55_BOUND_PASS rt0_ds=16 injected_resources=0 simulated_metadata=1");return 0;
  }
 

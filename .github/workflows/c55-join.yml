@@ -1,4 +1,4 @@
-name: C71 one-shot output vs lost idle window with matching SDK build
+name: C72 one-frame hold and nonwaiting completion probe with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]

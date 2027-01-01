@@ -15,7 +15,7 @@ struct Sdk53 {
  void* handle{};
  PrivateImage53 color,depth,motion,result;
  PFN_vkCmdClearColorImage clear{};
- unsigned recorded=0,resets=0;
+ unsigned recorded=0,resets=0,firstOutput=13;
  uint64_t lastSerial=0;
  bool contiguous=false;
  void init(const LDBGpuContext& c){
@@ -69,7 +69,7 @@ struct Sdk53 {
    transition(motion.image,general,general);
    transition(depth.image,general,general);
   }
-  auto* retained=sdk54&&!pacedSdk57&&serial>=13&&serial<=14?&privateImages[serial-13]:nullptr;
+  auto* retained=sdk54&&!pacedSdk57&&serial>=firstOutput&&serial<=firstOutput+1?&privateImages[serial-firstOutput]:nullptr;
   if(deferred){
    assert(!retained&&pacedSdk57&&contiguous&&!deferred->recorded&&deferred->image);
    retained=deferred;
@@ -85,7 +85,7 @@ struct Sdk53 {
   f.width=320;f.height=192;f.generation=1;f.frame=2+recorded;
   f.color=color.image;f.depth=depth.image;f.motion=motion.image;f.output=out;
   f.frameTimeMs=16.66f;
-  if(pacedSdk57){
+  if(pacedSdk57||firstOutput==14){
    f.frame=serial;
    f.resetHistory=recorded&&!contiguous;
    f.frameTimeMs=16.f*(recorded?float(serial-lastSerial):1.f);
@@ -101,11 +101,11 @@ struct Sdk53 {
   if(retained){transition(out,general,general);retained->recorded=true;}
  }
  void close(const LDBGpuContext& c){
-  assert(pacedSdk57?recorded>1:recorded==16);
+  assert(pacedSdk57?recorded>1:recorded==(firstOutput==14?15u:16u));
   legacy->destroy(handle);
   for(auto* x:{&color,&depth,&motion,&result})x->close(c);
   FreeLibrary(module);
-  if(!pacedSdk57)std::puts("C53_WINDOWS_SDK_PASS same_device=1 records=16 completed=16 motion_control=1");
+  if(!pacedSdk57&&firstOutput==13)std::puts("C53_WINDOWS_SDK_PASS same_device=1 records=16 completed=16 motion_control=1");
  }
 };
 Sdk53 sdk53;

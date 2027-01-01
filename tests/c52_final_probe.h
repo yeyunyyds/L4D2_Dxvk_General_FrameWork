@@ -100,6 +100,9 @@ struct FinalProbe {
    for(unsigned j=0;j<bytes;j+=4)std::swap(ref[j],ref[j+2]);
    assert(!std::memcmp(pixel,ref.data(),bytes));
   }else for(unsigned j=0;j<bytes/4;++j)assert(pixel[j]==(gpuRoute?0xff0055aeu+0x00090000u*(13+index):(index?0xff34cd87u:0xff753322u)));
+ close(c);
+ }
+ void close(const LDBGpuContext& c){
  auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
  VK(vkDestroyCommandPool);VK(vkUnmapMemory);VK(vkDestroyBuffer);VK(vkFreeMemory);
