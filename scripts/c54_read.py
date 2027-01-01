@@ -12,6 +12,7 @@ def assess(text):
     if sum(line.startswith('LDGF_C54_BOOT ') for line in lines)!=1:
         return {'state':'multiple_sessions'}
     previous={}
+    cadence='host_edges host_turns host_run host_peak_us host_breaks'.split()
     count=0
     last_timed={}
     monotone='attempts stages messages probes matching camera alpha_windows pose_pairs adjacent resets bad'.split()
@@ -23,7 +24,13 @@ def assess(text):
             return {'state':'malformed'}
         try:
             r={k:int(v) for k,v in pairs if k not in ('size','color','depth')}
-            if r['generated_present'] or r['hud_certified']:
+            if any(k in r or k in previous for k in cadence):
+                if any(r[k]<previous.get(k,0) for k in cadence):
+                    return {'state':'counter_regression'}
+                if (r['host_turns']>max(0,r['host_edges']-1) or r['host_run']>r['host_edges']
+                    or r['host_run']>r['host_turns']+1 or r['host_peak_us']>250000):
+                    return {'state':'inconsistent'}
+            if r.get('mv_certified',0) or r['generated_present'] or r['hud_certified']:
                 return {'state':'profile_mismatch'}
             if any(r[k]<previous.get(k,0) for k in monotone):
                 return {'state':'counter_regression'}
@@ -41,6 +48,7 @@ def assess(text):
         return {'state':'boot_only'}
     return {'state':'observed','records':count,
             'counters':{k:previous[k] for k in monotone},
+            'host_cadence':{k:previous[k] for k in cadence} if cadence[0] in previous else None,
             'host_timing':last_timed or None,
             'scope':'metadata_only','game_pixels_verified':False,'generated_display_verified':False}
 

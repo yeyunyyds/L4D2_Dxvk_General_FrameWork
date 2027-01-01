@@ -2,11 +2,13 @@
 #pragma once
 #include <hev2.h>
 #include <algorithm>
+#include "../core/cadence.h"
 namespace ldgf::hev2 {
 // FIFO thread only. No file I/O, heap allocations or sorting on the live path.
 // The previous attempt is published only after all AfterPresent callbacks.
 struct HostTiming {
  struct Sample {uint64_t interval,callback,native;};
+ core::Cadence cadence{};
  Sample rows[4096]{};
  unsigned next{},count{},total{},failed{},invalid{},breaks{};
  uint64_t previous{},lastFrame{};
@@ -17,22 +19,24 @@ struct HostTiming {
    if(p&&p->version==1&&p->size>=sizeof(*p)&&p->latest)api=p;
   }
  }
- void cut(){previous=lastFrame=0;}
+ void cut(){cadence.gap();previous=lastFrame=0;}
  void take(uint32_t id,uint64_t gen,uint64_t expected){
   if(!api||!expected||expected==lastFrame)return;
   LDBFrameTimingV2 t{};t.size=sizeof(t);
   if(!api->latest(id,&t)||t.size<sizeof(t)||t.deviceId!=id||t.deviceGeneration!=gen||
      t.renderFrameId!=expected||!t.presentBeginNs||t.presentEndNs<t.presentBeginNs){
-   previous=0;++invalid;return;
+   cadence.gap();previous=0;++invalid;return;
   }
   lastFrame=expected;
-  if(t.result!=S_OK){previous=0;++failed;return;}
-  if(previous&&t.presentBeginNs>previous){
+  if(t.result!=S_OK){cadence.gap();previous=0;++failed;return;}
+  if(previous&&t.presentBeginNs<=previous){cadence.gap();++invalid;previous=0;return;}
+  if(previous){
    auto delta=t.presentBeginNs-previous;
    if(delta<=250000000){
+    cadence.add(unsigned(delta/1000));
     rows[next]={delta,t.callbackNs,t.presentEndNs-t.presentBeginNs};
     next=(next+1)%4096;if(count<4096)++count;++total;
-   }else ++breaks;
+   }else {cadence.gap();++breaks;}
   }
   previous=t.presentBeginNs;
  }

@@ -36,13 +36,14 @@ void CALLBACK save(PTP_CALLBACK_INSTANCE instance,void*){
  using Row=HostTiming::Sample;
  FILE* f=nullptr;
  if(!_wfopen_s(&f,path,L"ab")&&f){
-  std::fprintf(f,"LDGF_C54 event=%u gen=%llu render=%llu epoch=%llu serial=%llu size=%ux%u color=%ux%u/%u/%u depth=%ux%u/%u/%u probes=%u matching=%u messages=%llu stages=%llu camera=%llu alpha_windows=%llu pose_pairs=%llu adjacent=%llu overflow=%u gaps=%llu bad=%llu invalid=%llu attempts=%llu ok=%llu failed=%llu resets=%llu timing_n=%u timing_bad=%u interval50_ns=%llu interval99_ns=%llu native99_ns=%llu callback99_ns=%llu dropped=%u generated_present=0 hud_certified=0 anchors=%llu moving_anchors=%llu mv_certified=0\n",
+  std::fprintf(f,"LDGF_C54 event=%u gen=%llu render=%llu epoch=%llu serial=%llu size=%ux%u color=%ux%u/%u/%u depth=%ux%u/%u/%u probes=%u matching=%u messages=%llu stages=%llu camera=%llu alpha_windows=%llu pose_pairs=%llu adjacent=%llu overflow=%u gaps=%llu bad=%llu invalid=%llu attempts=%llu ok=%llu failed=%llu resets=%llu timing_n=%u timing_bad=%u interval50_ns=%llu interval99_ns=%llu native99_ns=%llu callback99_ns=%llu dropped=%u generated_present=0 hud_certified=0 anchors=%llu moving_anchors=%llu mv_certified=0 host_edges=%u host_turns=%u host_run=%u host_peak_us=%u host_breaks=%u\n",
    r.event,s.generation,r.render,r.epoch,r.serial,r.width,r.height,
    r.color.w,r.color.h,r.color.fmt,r.color.ms,r.z.w,r.z.h,r.z.fmt,r.z.ms,
    r.probes,r.matching,s.messages,s.stages,s.cameraPairs,s.alphaWindows,s.posePairs,s.adjacentPoses,
    r.overflow,s.gaps,s.badInputs,s.invalid,s.attempts,s.ok,s.failed,s.resets,
    t.count,t.invalid,t.percentile(50,&Row::interval),t.percentile(99,&Row::interval),
-   t.percentile(99,&Row::native),t.percentile(99,&Row::callback),r.drops,r.projected,r.moving);
+   t.percentile(99,&Row::native),t.percentile(99,&Row::callback),r.drops,r.projected,r.moving,
+   t.cadence.edges,t.cadence.turns,t.cadence.longest,t.cadence.peak,t.breaks);
   std::fclose(f);
  }
  writing.store(false);

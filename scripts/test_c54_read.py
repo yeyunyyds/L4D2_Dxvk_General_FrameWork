@@ -14,3 +14,11 @@ assert assess(boot+line+line.replace('messages=7','messages=6'))['state']=='coun
 assert assess(boot+line.replace('hud_certified=0','hud_certified=1'))['state']=='profile_mismatch'
 assert assess(boot+line.replace('timing_n=1','timing_n=125'))['host_timing']['interval99_ns']==6000000
 print("C54_READER_PASS")
+
+assert r['host_cadence'] is None
+extra=line.rstrip()+' host_edges=2 host_turns=1 host_run=2 host_peak_us=2200 host_breaks=0\n'
+assert assess(boot+extra)['host_cadence']['host_turns']==1
+assert assess(boot+extra.replace('host_turns=1','host_turns=2'))['state']=='inconsistent'
+assert assess(boot+extra+line)['state']=='incomplete'
+assert assess(boot+extra+extra.replace('2200','1100'))['state']=='counter_regression'
+print("C57_HOST_CADENCE_PASS")
