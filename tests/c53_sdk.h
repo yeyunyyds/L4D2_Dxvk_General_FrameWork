@@ -55,7 +55,9 @@ struct Sdk53 {
    sync.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;sync.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
    color.barrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&sync,0,nullptr,0,nullptr);
    transition(depth.image,general,general);
-   unpack54.dispatch(command,depthFormat);
+   transition(motion.image,general,general);
+   unpack54.dispatch(command,depthFormat,recorded?-5.f:0.f);
+   transition(motion.image,general,general);
    transition(depth.image,general,general);
   }
   auto* retained=sdk54&&sourceTick>=13&&sourceTick<=14?&privateImages[sourceTick-13]:nullptr;

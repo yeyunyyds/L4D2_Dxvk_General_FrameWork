@@ -8,12 +8,12 @@ struct Depth54 {
  VkDescriptorSet set{};
  VkPipelineLayout pl{};
  VkPipeline pipeline{};
- VkImageView view{};
+ VkImageView view{},motionView{};
  PFN_vkCmdBindPipeline vkCmdBindPipeline{};
  PFN_vkCmdBindDescriptorSets vkCmdBindDescriptorSets{};
  PFN_vkCmdPushConstants vkCmdPushConstants{};
  PFN_vkCmdDispatch vkCmdDispatch{};
- void init(const LDBGpuContext& c,VkImage image){
+ void init(const LDBGpuContext& c,VkImage image,VkImage mv){
   auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
   auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
   VK(vkCreateImageView);VK(vkCreateShaderModule);VK(vkCreateDescriptorSetLayout);
@@ -28,6 +28,8 @@ struct Depth54 {
   vi.image=image;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=VK_FORMAT_R32_SFLOAT;
   vi.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
   OK(vkCreateImageView(device,&vi,nullptr,&view));
+  vi.image=mv;vi.format=VK_FORMAT_R32G32_SFLOAT;
+  OK(vkCreateImageView(device,&vi,nullptr,&motionView));
   std::ifstream file("depth54.spv",std::ios::binary|std::ios::ate);
   auto len=static_cast<std::streamoff>(file.tellg());
   assert(len>0&&len<1048576&&len%4==0);
@@ -36,7 +38,7 @@ struct Depth54 {
   VkShaderModuleCreateInfo si{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
   si.pCode=words.data();si.codeSize=size_t(len);VkShaderModule module{};
   OK(vkCreateShaderModule(device,&si,nullptr,&module));
-  constexpr unsigned nb=1,ni=1,n=2;
+  constexpr unsigned nb=1,ni=2,n=3;
   std::vector<VkDescriptorSetLayoutBinding> b(n);
   for(unsigned i=0;i<n;++i)b[i]={i,i<nb?VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,1,VK_SHADER_STAGE_COMPUTE_BIT,nullptr};
   VkDescriptorSetLayoutCreateInfo di{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
@@ -49,7 +51,7 @@ struct Depth54 {
   VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   ai.descriptorPool=pool;ai.pSetLayouts=&layout;ai.descriptorSetCount=1;
   OK(vkAllocateDescriptorSets(device,&ai,&set));
-  VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,12};
+  VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,16};
   VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   li.setLayoutCount=1;li.pSetLayouts=&layout;li.pushConstantRangeCount=1;li.pPushConstantRanges=&range;
   OK(vkCreatePipelineLayout(device,&li,nullptr,&pl));
@@ -65,24 +67,24 @@ struct Depth54 {
   auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
   auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
   VK(vkUpdateDescriptorSets);
-  constexpr unsigned nb=1,n=2;
+  constexpr unsigned nb=1,n=3;
   for(unsigned i=0;i<n;++i){
    VkDescriptorBufferInfo bi{};VkDescriptorImageInfo ii{};
    VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
    w.dstSet=set;w.dstBinding=i;w.descriptorCount=1;w.descriptorType=i?VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
    if(i<nb){bi={input,0,depthBytes};w.pBufferInfo=&bi;}
-   else{ii={VK_NULL_HANDLE,view,VK_IMAGE_LAYOUT_GENERAL};w.pImageInfo=&ii;}
+   else{ii={VK_NULL_HANDLE,i==1?view:motionView,VK_IMAGE_LAYOUT_GENERAL};w.pImageInfo=&ii;}
    vkUpdateDescriptorSets(device,1,&w,0,nullptr);
   }
 
   bound=true;
  }
- void dispatch(VkCommandBuffer cmd,unsigned format){
+ void dispatch(VkCommandBuffer cmd,unsigned format,float displacement){
   constexpr unsigned W=320,H=192;
-  unsigned push[]={W,H,format};
+  struct {unsigned w,h,fmt;float dx;} push{W,H,format,displacement};
   vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
   vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pl,0,1,&set,0,nullptr);
-  vkCmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,12,push);
+  vkCmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,16,&push);
   vkCmdDispatch(cmd,(W+7)/8,(H+7)/8,1);
  }
 
@@ -93,7 +95,7 @@ struct Depth54 {
   VK(vkDestroyDescriptorSetLayout);VK(vkDestroyImageView);
   vkDestroyPipeline(device,pipeline,nullptr);vkDestroyPipelineLayout(device,pl,nullptr);
   vkDestroyDescriptorPool(device,pool,nullptr);vkDestroyDescriptorSetLayout(device,layout,nullptr);
-  vkDestroyImageView(device,view,nullptr);
+  vkDestroyImageView(device,view,nullptr);vkDestroyImageView(device,motionView,nullptr);
  }
 };
 Depth54 unpack54;
