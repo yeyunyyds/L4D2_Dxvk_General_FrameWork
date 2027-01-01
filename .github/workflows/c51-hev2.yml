@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
-          ref: 0b0408c2ffde4e93cd631877ddc030d6c6e814f4
+          ref: 17fcd68de71435a9f506f2d3fe0bfe16a99e2bf2
           path: ldb
           persist-credentials: false
       - shell: cmd
@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
-          ref: 0b0408c2ffde4e93cd631877ddc030d6c6e814f4
+          ref: 17fcd68de71435a9f506f2d3fe0bfe16a99e2bf2
           path: ldb
           persist-credentials: false
       - run: |
@@ -54,7 +54,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
-          ref: 0b0408c2ffde4e93cd631877ddc030d6c6e814f4
+          ref: 17fcd68de71435a9f506f2d3fe0bfe16a99e2bf2
           path: ldb
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -72,27 +72,18 @@ jobs:
           cl %FLAGS% /DLDGF_HEV2_TEST /DLDGF_HEV2_TEST_DRAW /LD tools\hev2\adapter.cpp /Fe:HostPlugins\LDGF51.dll || exit /b 1
           cl %FLAGS% /Ivulkan\include tests\c51_dxvk.cpp /Fe:c51.exe user32.lib || exit /b 1
           > HostPlugins\plugins.txt echo LDGF51.dll 1179075660 @present
-      - name: Require completed external DXVK build at the same HEV2 commit
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ErrorActionPreference='Stop'
-          $url="repos/yeyunyyds/L4D2_Dxvk_32to64_Bridge/actions/runs/52658815991"
-          for($i=0;$i -lt 32;$i++){
-            $run=gh api $url | ConvertFrom-Json
-            if(!$run -or $run.head_sha -ne '0b0408c2ffde4e93cd631877ddc030d6c6e814f4'){throw 'Wrong DXVK commit'}
-            if($run.status -eq 'completed'){break}
-            Start-Sleep 15
-          }
-          if($run.conclusion -ne 'success'){throw 'Upstream DXVK artifact unavailable'}
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
         with:
           repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
-          run-id: 52658815991
-          github-token: ${{ github.token }}
-          name: HEV2-offline-v2.6.1-x64
-          path: .
+          ref: db77abbb10cab7eed15133252f9d5e00fd4435f7
+          path: kit
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          Expand-Archive kit/LDB-HEV2-x64-exit-r1.zip unpack
+          $files=@(Get-ChildItem unpack -Recurse -Filter d3d9vk_x64.dll)
+          if ($files.Count -ne 1) { throw "Expected one x64 backend" }
+          Copy-Item $files[0].FullName .
       - name: Private test window on software Vulkan, scoped ICD setup and removal
         shell: pwsh
         run: |
