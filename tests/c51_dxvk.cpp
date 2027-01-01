@@ -265,6 +265,7 @@ uint32_t inputs69[2][2][320]{};
 #include "c52_final_probe.h"
 DrawWindow window92;
 FinalProbe taps92[2];
+#include "c114_mesh.h"
 void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
  if(late72)phases80.record=idleNs();
  if(late72&&sourceTick==15)trace78.record=phases80.record;
@@ -596,6 +597,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
  if(sourceTick==1&&!paced56&&!sdkMode&&!control79)verifyBinding64(e,svc);
  bound90=key;
+ if(mesh114&&sourceTick>=12&&sourceTick<=14)submit114(e.device,gen);
  rendered=e.renderFrameId;api=&svc;
  if(control79==1){++skipped56;return;}
  if(near112&&sourceTick==14)source108=arrival77;
@@ -843,7 +845,8 @@ int main(int argc,char** argv){
  skip91=sdk54&&!std::strcmp(argv[2],"rolling-miss");
  compose104=sdk54&&!std::strcmp(argv[2],"compose");
  overlay93=compose104||sdk54&&!std::strcmp(argv[2],"overlay");
- occlusion95=sdk54&&!std::strcmp(argv[2],"occlusion");
+ mesh114=sdk54&&!std::strcmp(argv[2],"mesh");
+ occlusion95=mesh114||sdk54&&!std::strcmp(argv[2],"occlusion");
  rolling91=occlusion95||overlay93||skip91||(sdk54&&!std::strcmp(argv[2],"rolling"));
  idleTest70=rolling91||reject74||late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
  workerTest=idleTest70||join69||argc>2&&!std::strcmp(argv[2],"output");
@@ -869,6 +872,10 @@ int main(int argc,char** argv){
   if(pinned87){
    auto pins=reinterpret_cast<const LDBGpuPinApi*(WINAPI*)()>(GetProcAddress(plugin,"Pins87"));
    assert(pins);pin87=pins();
+   if(mesh114){
+    auto svc=reinterpret_cast<const LDBGpuBufferApi*(WINAPI*)()>(GetProcAddress(plugin,"Mesh114"));
+    assert(svc);slices114=svc();assert(slices114);
+   }
    if(overlay93){
     using Hook=void (*)(uint64_t,uint64_t,uint64_t,bool);
     auto install=reinterpret_cast<void(WINAPI*)(Hook)>(GetProcAddress(plugin,"MarkerHook93"));
@@ -1088,7 +1095,8 @@ int main(int argc,char** argv){
       OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,unrelated,sizeof(V)));
      }
      if(rolling91&&!overlay93&&i==13)assert(window92.arm(gen,i));
-     OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,moving,sizeof(V)));
+     if(mesh114&&i>=12&&i<=14){static_assert(sizeof(V)==20);draw114(d,moving);}
+     else OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,moving,sizeof(V)));
      if(rolling91&&!overlay93&&i==13)assert(window92.seal(gen,i));
     }
     OK(d->EndScene());
@@ -1303,6 +1311,11 @@ int main(int argc,char** argv){
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
   assert(slot.consume(7,gen,rendered));assert(pixel);
+  if(ticket114){
+   // Offline verification only, after the later same-queue color token.
+   OK(api->completion(d,ticket114));OK(api->release(d,ticket114));ticket114=0;
+   assert(!std::memcmp(staging114.pixel,expected114,92));++verified114;
+  }
   if(compose104&&(i==13||i==14))std::memcpy(reference104[i-13],pixel+before104/4,sizeof(reference104[0]));
   if(workerTest&&sdk54&&i>=sdk53.firstOutput-1&&i<=sdk53.firstOutput+1)
    std::memcpy(workerRows68[i+1-sdk53.firstOutput],pixel+row61/4+320,sizeof(workerRows68[0]));
@@ -1621,6 +1634,11 @@ int main(int argc,char** argv){
    unsigned(stable65),unsigned(split65),unsigned(pair59),cuts66,clear66,cutMid66,clearMid66);
  }
  if(sdkMode)sdk53.close(context);
+ if(mesh114){
+  assert(!ticket114&&verified114==3);closeResources(d,staging114);
+  vb114->Release();ib114->Release();
+  std::puts("C114_MESH_PASS pairs=3 indexed_draw=1 verified_bytes=276 controlled=1 game_owner=0");
+ }
  if(control79!=1)closeResources(d);
  back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);

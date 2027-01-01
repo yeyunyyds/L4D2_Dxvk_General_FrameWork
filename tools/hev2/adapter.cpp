@@ -6,8 +6,16 @@
 #include "idle_clock.h"
 namespace {
 ldgf::hev2::Session session;
+#ifdef LDGF_HEV2_TEST
+const LDBGpuBufferApi* buffer114{};
+bool requested114{};
+#endif
 BOOL WINAPI start(const LDBHostV2* host){
  if(!session.start(host))return FALSE;
+#ifdef LDGF_HEV2_TEST
+ if(session.gpu&&host->queryInterface)
+  buffer114=static_cast<const LDBGpuBufferApi*>(host->queryInterface(LDB_GPU_BUFFER_V2,2));
+#endif
  auto module=GetModuleHandleW(L"d3d9vk_x64.dll");
  if(module&&session.gpu)session.stats.requested=session.negotiation.begin(
   reinterpret_cast<LdbHev2RequestDeviceFn>(GetProcAddress(module,"LdbHev2RequestDeviceV2")),
@@ -42,6 +50,9 @@ void WINAPI observe(const LDBEventV2* e){
  if(e&&(e->kind==LDB_BEFORE_PRESENT||e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY))
   idleRoute.cancel();
  session.event(e);
+#ifdef LDGF_HEV2_TEST
+ if(requested114&&e&&e->kind==LDB_DEVICE_CREATED&&buffer114->enable(e->device)!=S_OK)buffer114=nullptr;
+#endif
 }
 void beforeNative(const LDBPresentCallV2* c){
 #ifdef LDGF_HEV2_TEST
@@ -93,6 +104,10 @@ extern "C" __declspec(dllexport) void WINAPI MarkerHook93(Marker93 hook){marker9
 extern "C" __declspec(dllexport) BOOL WINAPI Motion89(uint64_t frame,unsigned id,unsigned bone,ldgf::hev2::PoseHistory::Anchor* out){
  return out&&session.pending&&session.stats.frame==frame&&!session.inputs.bad&&
   session.motion.preview(session.attempt,session.inputs.camera,id,bone,*out);
+}
+extern "C" __declspec(dllexport) const LDBGpuBufferApi* WINAPI Mesh114(){
+ if(!buffer114||buffer114->size<sizeof(*buffer114)||buffer114->version!=2||!buffer114->enable||!buffer114->submit)return nullptr;
+ requested114=true;return buffer114;
 }
 extern "C" __declspec(dllexport) const LDBGpuPinApi* WINAPI Pins87(){return session.pins;}
 extern "C" __declspec(dllexport) void WINAPI Bound55(ldgf::hev2::BoundRead read){
