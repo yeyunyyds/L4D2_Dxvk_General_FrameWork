@@ -49,7 +49,8 @@ std::atomic<uint64_t> expectedRenderIds[17]{};
 std::atomic<unsigned> seen{},unmatchedOrigins{},extra{};
 std::atomic<unsigned> switched{};
 bool burst75=false,eligible75=false;
-bool overlay93{};
+bool overlay93{},occlusion95{};
+unsigned visible95{},occluded95{},distractor95{};
 uint64_t sealed93{};
 bool rolling91{},skip91{};
 bool reject74=false,idleTest70=false,noIdle71=false,late72=false;
@@ -576,6 +577,12 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
    assert(valid==(sourceTick>1));
    sdk53.dx=valid?anchor.dx*320.f/key.width:0.f;
    assert(!valid||(anchor.dy==0&&sdk53.dx==-5.f));
+   if(occlusion95&&valid){
+    // Only this fixture supplies a known rigid mesh and an orthographic
+    // camera. A lone bone position does not identify game triangles.
+    assert(anchor.x>=5&&anchor.x<60&&anchor.y>=8&&anchor.y<=56);
+    unpack54.x95=unsigned(anchor.x)-5;unpack54.y95=unsigned(anchor.y)-8;
+   }
    projected89+=valid;
   }
   LDBGpuIdentity current[2]{};
@@ -655,7 +662,8 @@ int main(int argc,char** argv){
  reject74=sdk54&&argc==4&&!std::strcmp(argv[2],"reject");
  skip91=sdk54&&!std::strcmp(argv[2],"rolling-miss");
  overlay93=sdk54&&!std::strcmp(argv[2],"overlay");
- rolling91=overlay93||skip91||(sdk54&&!std::strcmp(argv[2],"rolling"));
+ occlusion95=sdk54&&!std::strcmp(argv[2],"occlusion");
+ rolling91=occlusion95||overlay93||skip91||(sdk54&&!std::strcmp(argv[2],"rolling"));
  idleTest70=rolling91||reject74||late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
  workerTest=idleTest70||join69||argc>2&&!std::strcmp(argv[2],"output");
  if(workerTest&&sdk54)stable65=true;
@@ -888,6 +896,12 @@ int main(int argc,char** argv){
      const float left=float(i),right=left+10;
      V moving[]={{left,8,.75f,1,0xff00ff00},{right,8,.75f,1,0xff00ff00},
                  {left,24,.75f,1,0xff00ff00},{right,24,.75f,1,0xff00ff00}};
+     if(occlusion95){
+      V nearer[]={{0,18,.5f,1,color},{32,18,.5f,1,color},{0,22,.5f,1,color},{32,22,.5f,1,color}};
+      V unrelated[]={{40,40,.75f,1,color},{48,40,.75f,1,color},{40,48,.75f,1,color},{48,48,.75f,1,color}};
+      OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,nearer,sizeof(V)));
+      OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,unrelated,sizeof(V)));
+     }
      if(rolling91&&!overlay93&&i==13)assert(window92.arm(gen,i));
      OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,moving,sizeof(V)));
      if(rolling91&&!overlay93&&i==13)assert(window92.seal(gen,i));
@@ -1064,10 +1078,19 @@ int main(int argc,char** argv){
   }else if(drawDepth){
    assert(pixel[4096]==color);
    auto movingPixel=[&](unsigned x,unsigned y){return sdk54&&x>=i&&x<i+10&&y>=8&&y<24;};
+   auto nearer95=[&](unsigned x,unsigned y){return occlusion95&&x<32&&y>=18&&y<22;};
+   auto other95=[&](unsigned x,unsigned y){return occlusion95&&x>=40&&x<48&&y>=40&&y<48;};
+   auto expected95=[&](unsigned x,unsigned y){
+    return nearer95(x,y)?.5f:(other95(x,y)||movingPixel(x,y))?.75f:z;
+   };
    if(sdkMode)for(unsigned j=0;j<320*192;++j){
     float v;std::memcpy(&v,pixel+4097+j,4);
-    bool foreground=movingPixel((j%320)/5,(j/320)/3);
-    float expected=foreground?.75f:z;
+    unsigned x=(j%320)/5,y=(j/320)/3;
+    bool foreground=movingPixel(x,y)&&!nearer95(x,y);
+    float expected=expected95(x,y);
+    if(occlusion95&&sdk53.contiguous){
+     visible95+=foreground;occluded95+=nearer95(x,y)&&movingPixel(x,y);distractor95+=other95(x,y);
+    }
     if(!(v>=expected-0.00000015f&&v<=expected+0.00000015f))++wrong;
     float mv[2];std::memcpy(mv,pixel+4098+320*192+2*j,8);
     if(mv[0]!=(foreground&&sdk53.contiguous?-5.f:0.f)||mv[1]!=0)++wrong;
@@ -1076,7 +1099,7 @@ int main(int argc,char** argv){
     float value{};
     if(depthFormat==VK_FORMAT_D24_UNORM_S8_UINT)value=float(pixel[j]&0xffffffu)/16777215.f;
     else std::memcpy(&value,pixel+j,4);
-    float expected=movingPixel(j%64,j/64)?.75f:z;
+    float expected=expected95(j%64,j/64);
     if(!(value>=expected-0.00000013f&&value<=expected+0.00000013f))++wrong;
    }
   }else if(*pixel!=color){
@@ -1134,12 +1157,16 @@ int main(int argc,char** argv){
     }
     continue;
    }
-   assert(delta==(x>=13&&x<23&&y>=8&&y<24));
+   assert(delta==(x>=13&&x<23&&y>=8&&y<24&&!(occlusion95&&y>=18&&y<22)));
    if(delta){++changed;assert(taps92[1].pixel[j]==0xff00ff00u);}
   }
-  assert(changed==(overlay93?128u:160u));
+  assert(changed==(overlay93?128u:occlusion95?120u:160u));
   for(auto& t:taps92)t.close(context);
   if(overlay93)std::puts("C93_ALPHA_PASS paired=1 changed=128 untouched=3968 controlled=1 game_hud=0");
+  else if(occlusion95){
+   assert(!wrong&&visible95==27000&&occluded95==9000&&distractor95==14400);
+   std::puts("C95_VISIBLE_PASS rt_delta=120 active=27000 hidden=9000 unrelated_equal_depth=14400 controlled=1");
+  }
   else std::puts("C92_DRAW_PASS filtered=1 retired=2 changed=160 hud_certified=0 controlled=1");
  }
  if(depthTarget){
@@ -1261,7 +1288,7 @@ int main(int argc,char** argv){
  }
  if(drawDepth){
   if(!paced56&&!split65&&!late72)std::printf("C54_PAIR depth_format=%u paired=16 pixels=65536 wrong=%u\n",depthFormat,wrong);
-  if(sdkMode){unpack54.close(context);if(!paced56&&!split65&&!late72)std::printf("C55_DEPTH_MOTION pixels=983040 moving=36000 control_geometry=1 errors=%u\n",wrong);}
+  if(sdkMode){unpack54.close(context);if(!occlusion95&&!paced56&&!split65&&!late72)std::printf("C55_DEPTH_MOTION pixels=983040 moving=36000 control_geometry=1 errors=%u\n",wrong);}
   drawDepth->Release();
  }
  if(initial)initial->Release();

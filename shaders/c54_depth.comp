@@ -4,7 +4,7 @@ layout(local_size_x=8,local_size_y=8) in;
 layout(binding=0,std430) readonly buffer Raw {uint z[];};
 layout(binding=1,r32f) uniform writeonly image2D depth;
 layout(binding=2,rg32f) uniform writeonly image2D motion;
-layout(push_constant) uniform Params {uvec2 extent;uint format;float dx;} p;
+layout(push_constant) uniform Params {uvec2 extent;uint format;float dx;uvec2 origin;uvec2 span;} p;
 void main(){
  uvec2 xy=gl_GlobalInvocationID.xy;
  if(any(greaterThanEqual(xy,p.extent)))return;
@@ -12,7 +12,8 @@ void main(){
  uint bits=z[src.y*64u+src.x];
  float v=p.format==129u?float(bits&0xffffffu)/16777215.0:uintBitsToFloat(bits);
  // Controlled moving quad is drawn at 0.75 over a stationary plane at 0.875.
- // Depth tests, not a hard-coded screen rectangle, determine visible coverage.
- imageStore(motion,ivec2(xy),vec4(abs(v-0.75)<0.000001?p.dx:0.0,0.0,0.0,0.0));
+ // Filter visible samples by projected fixture coverage when supplied.
+ bool owned=p.origin.x==0xffffffffu||all(lessThan(src-p.origin,p.span));
+ imageStore(motion,ivec2(xy),vec4(owned&&abs(v-0.75)<0.000001?p.dx:0.0,0.0,0.0,0.0));
  imageStore(depth,ivec2(xy),vec4(v));
 }

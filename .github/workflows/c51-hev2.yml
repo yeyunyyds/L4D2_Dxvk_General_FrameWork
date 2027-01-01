@@ -191,6 +191,10 @@ jobs:
                 & ./c51.exe bound probe sdk54
                 if($LASTEXITCODE){throw "idle probe failed $LASTEXITCODE"}
                 }
+                if($env:LDGF_REQUIRE_SCD66 -or (Test-Path ./depth95.spv)){
+                  & ./c51.exe pin occlusion sdk54
+                  if($LASTEXITCODE){throw "visibility control failed $LASTEXITCODE"}
+                }
                 foreach($route in 'overlay','rolling','rolling-miss','idle','no-idle','reject'){
                   & ./c51.exe pin $route sdk54
                   if($LASTEXITCODE){throw "pinned SDK $route failed $LASTEXITCODE"}

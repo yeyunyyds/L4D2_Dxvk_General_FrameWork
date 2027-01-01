@@ -34,12 +34,14 @@ jobs:
       - run: |
           glslangValidator -V shaders/c54_depth.comp -o .research/fsr-backend/window-test/depth54.spv
           spirv-val .research/fsr-backend/window-test/depth54.spv
+          cp .research/fsr-backend/window-test/depth{54,95}.spv
       - uses: actions/upload-artifact@v4
         with:
           name: c53-sdk
           path: |
             .research/fsr-backend/window-test/LDGFFsrTrial64.dll
             .research/fsr-backend/window-test/depth54.spv
+            .research/fsr-backend/window-test/depth95.spv
           retention-days: 5
           if-no-files-found: error
   dxvk-device:

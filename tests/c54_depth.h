@@ -3,6 +3,7 @@
 // The C54 driver initializes the pipeline before the first draw.
 // No borrowed D3D9 depth handle is retained.
 struct Depth54 {
+ unsigned x95=~0u,y95=~0u;
  VkDescriptorSetLayout layout{};
  VkDescriptorPool pool{};
  VkDescriptorSet set{};
@@ -30,7 +31,7 @@ struct Depth54 {
   OK(vkCreateImageView(device,&vi,nullptr,&view));
   vi.image=mv;vi.format=VK_FORMAT_R32G32_SFLOAT;
   OK(vkCreateImageView(device,&vi,nullptr,&motionView));
-  std::ifstream file("depth54.spv",std::ios::binary|std::ios::ate);
+  std::ifstream file(occlusion95?"depth95.spv":"depth54.spv",std::ios::binary|std::ios::ate);
   auto len=static_cast<std::streamoff>(file.tellg());
   assert(len>0&&len<1048576&&len%4==0);
   std::vector<uint32_t> words(size_t(len/4));
@@ -51,7 +52,7 @@ struct Depth54 {
   VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   ai.descriptorPool=pool;ai.pSetLayouts=&layout;ai.descriptorSetCount=1;
   OK(vkAllocateDescriptorSets(device,&ai,&set));
-  VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,16};
+  VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT,0,32};
   VkPipelineLayoutCreateInfo li{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   li.setLayoutCount=1;li.pSetLayouts=&layout;li.pushConstantRangeCount=1;li.pPushConstantRanges=&range;
   OK(vkCreatePipelineLayout(device,&li,nullptr,&pl));
@@ -81,10 +82,10 @@ struct Depth54 {
  }
  void dispatch(VkCommandBuffer cmd,unsigned format,float displacement){
   constexpr unsigned W=320,H=192;
-  struct {unsigned w,h,fmt;float dx;} push{W,H,format,displacement};
+  struct {unsigned w,h,fmt;float dx;unsigned x,y,w95,h95;} push{W,H,format,displacement,x95,y95,10,16};
   vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pipeline);
   vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_COMPUTE,pl,0,1,&set,0,nullptr);
-  vkCmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,16,&push);
+  vkCmdPushConstants(cmd,pl,VK_SHADER_STAGE_COMPUTE_BIT,0,sizeof(push),&push);
   vkCmdDispatch(cmd,(W+7)/8,(H+7)/8,1);
  }
 
