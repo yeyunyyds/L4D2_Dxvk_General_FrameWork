@@ -1,4 +1,4 @@
-name: C59 deferred pair with matching SDK build
+name: C60 recurring pairs with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]

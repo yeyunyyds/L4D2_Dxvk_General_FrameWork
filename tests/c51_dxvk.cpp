@@ -9,6 +9,7 @@
 #include "../tools/hev2/worker_blit.h"
 #include "../tools/hev2/output_read.h"
 #include <cassert>
+#include "../tools/core/deferred.h"
 #include "../tools/hev2/display.h"
 #include <cstdio>
 #include <cstdlib>
@@ -106,10 +107,13 @@ unsigned verified58=0,pairs58=0,last58=0;
 #include "c53_private.h"
 #include "c54_depth.h"
 #include "c53_sdk.h"
-// C59 isolated one-pair handoff. Second capture is immutable until SDK retirement.
+// C60 repeated handoff. Second capture is immutable until SDK retirement.
 PrivateImage53 saved59;
 bool pair59=false,useSaved59=false;
 unsigned retired59=0;
+ldgf::core::Deferred deferred60;
+ldgf::core::Source prior60{};
+bool reading60=false;
 #include "c52_final_probe.h"
 void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
  auto& bank=scratch==&second58?second58:main58;
@@ -235,8 +239,9 @@ bool finish56(IDirect3DDevice9* d){
   std::memcpy(mv,pixel+4098+320*192+2*j,8);
   assert(v==.75f&&mv[0]==(sdk53.contiguous?-5.f:0.f)&&mv[1]==0);
  }
- if(pair59&&heldSerial56==2){
-  assert(sdk53.contiguous&&sdk53.recorded==2);
+ if(reading60){
+  assert(sdk53.contiguous&&deferred60.retireAfterRead(7,gen,heldRender56,heldSerial56));
+  reading60=false;saved59.recorded=false;
   ++retired59;
  }
  ++finished56;heldSerial56=0;return true;
@@ -274,9 +279,9 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   return;
  }
  if(paced56){
-  if(pair59&&sourceTick==2){
+  if(pair59&&sourceTick<=12&&heldSerial56&&key.follows(prior60)&&deferred60.empty()){
    auto& b=second58;
-   assert(heldSerial56==1);
+   assert(heldSerial56==prior60.serial&&deferred60.begin(prior60,key,e.deviceId,rendered));
    OK(b.token.issue(svc,e.device,7,gen,rendered,rt,record,&b,ds));
    b.serial=sourceTick;b.render=rendered;b.format=depthFormat;
    ++skipped56;return;
@@ -288,9 +293,13 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   if(second58.serial){
    auto& b=second58;
    if(b.token.poll(svc,e.device,7,gen)==ReadState::Busy){++skipped56;++busy56;return;}
-   assert(b.token.consume(7,gen,b.render)&&b.serial==2&&sourceTick>b.serial);
+   assert(b.token.consume(7,gen,b.render)&&sourceTick>b.serial);
+   ldgf::core::Source original{};
+   assert(deferred60.borrowAfterCopy(e.deviceId,b.render,rendered,key,original)&&original.serial==b.serial);
+   reading60=true;
    useSaved59=true;
   }
+  if(pair59&&!useSaved59)prior60=key;
   heldRender56=rendered;heldSerial56=useSaved59?second58.serial:sourceTick;
  }
  OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds));++consumed;
@@ -589,7 +598,7 @@ int main(int argc,char** argv){
  if(initial)initial->Release();
  if(alternative)alternative->Release();
  if(pair59){
-  assert(retired59==1);
+  assert(retired59>=2&&deferred60.empty()&&!reading60);
   saved59.close(context);closeResources(d,second58);
  }
  if(sdkMode)sdk53.close(context);
@@ -610,7 +619,7 @@ int main(int argc,char** argv){
   if(paced56){
    if(pair59){
     assert(finished56==sdk53.recorded);
-    std::printf("C59_PAIR_PASS completed=%u resets=%u adjacent=%u deferred=1 native=16 frame_loop_waits=0 worker=0\n",finished56,sdk53.resets,finished56-1-sdk53.resets);
+    std::printf("C60_PAIR_PASS completed=%u resets=%u adjacent=%u deferred=%u native=16 frame_loop_waits=0 worker=0\n",finished56,sdk53.resets,finished56-1-sdk53.resets,retired59);
     return 0;
    }
    if(pacedSdk57){
