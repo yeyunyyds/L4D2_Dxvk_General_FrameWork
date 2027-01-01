@@ -89,6 +89,8 @@ VkDeviceMemory memory{};
 VkBuffer dst{};
 uint32_t* pixel{};
 #define VK(name) auto name=reinterpret_cast<PFN_##name>(lookup(instance,#name));assert(name)
+#include "../tools/hev2/worker_blit.h"
+#include "c53_private.h"
 #include "c52_final_probe.h"
 void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
  auto instance=(VkInstance)ctx->instance;auto device=(VkDevice)ctx->device;
@@ -132,6 +134,7 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
  b.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
  VkBufferImageCopy region{};region.imageSubresource={VkImageAspectFlags(depthTarget?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT),0,0,1};
+ if(gpuRoute&&sourceTick>=13&&sourceTick<=14)privateImages[sourceTick-13].produce(cmd,b.image);
  region.imageOffset={32,32,0};region.imageExtent={1,1,1};
  vkCmdCopyImageToBuffer(cmd,b.image,b.newLayout,dst,1,&region);
  std::swap(b.oldLayout,b.newLayout);b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
@@ -158,6 +161,7 @@ void closeResources(IDirect3DDevice9* d){
 }
 int main(int argc,char** argv){
  bool replay=argc>3&&!std::strcmp(argv[3],"replay");
+ gpuRoute=argc>3&&!std::strcmp(argv[3],"gpu");
  workerTest=argc>2&&!std::strcmp(argv[2],"output");
  closePass=argc>2&&!workerTest;
  const char* mode=argc>1?argv[1]:"draw";
@@ -197,6 +201,7 @@ int main(int argc,char** argv){
  auto device=VkDevice(context.device);
  auto pass=displayProbe.finalPass();
  if(workerTest){
+  if(gpuRoute)for(auto& image:privateImages)image.init(context);
   for(auto& p:captures)p.init(&context,pp.BackBufferWidth,pp.BackBufferHeight);
   pass.base.record=[](void*,const LdbPassFrameV2* f)->VkCommandBuffer{
    auto& linked=*reinterpret_cast<const LdbLinkedFrameV2*>(f);
@@ -204,7 +209,8 @@ int main(int argc,char** argv){
    ++displayProbe.links;
    auto& o=linked.output.origin;
    if(o.mode!=3||o.presentId!=15||(o.revision!=0&&o.revision!=2))return nullptr;
-   return captures[o.revision==2].capture(f);
+   if(o.deviceId!=7||o.commandUid!=15||o.deviceGeneration!=gen||o.renderFrameId!=expectedRenderIds[15].load())return nullptr;
+   return captures[o.revision==2].capture(f,o.revision==2);
   };
   pass.base.retired=[](void*,uint64_t token,uint32_t done){
    for(auto& p:captures)if(token&&token==p.token.load())p.status=done==1?1:2;
@@ -239,6 +245,7 @@ int main(int argc,char** argv){
  }
  unsigned calls=0,wrong=0,previous=0,zero=0;
  for(unsigned i=1;i<=16;++i){
+  sourceTick=i;
   DWORD color=0xff0055aeu+0x00090000u*i;
   float z=i/32.0f;
   if(depthTarget){
@@ -299,6 +306,9 @@ int main(int argc,char** argv){
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
   assert(slot.consume(7,gen,rendered));assert(pixel);
+  if(gpuRoute&&i>=13&&i<=14){
+   auto& image=privateImages[i-13];assert(image.recorded);image.ready=true;
+  }
   if(depthTarget){
    float actual{};
    if(depthFormat==VK_FORMAT_D24_UNORM_S8_UINT)actual=float(*pixel&0xffffffu)/16777215.f;
@@ -327,6 +337,10 @@ int main(int argc,char** argv){
   for(unsigned j=0;j<2;++j){
    std::printf("C52_BLIT index=%u state=%u token=%llu replay=%u\n",j,captures[j].status.load(),captures[j].token.load(),unsigned(replay));
    captures[j].verify(context,j,replay);
+  }
+  if(gpuRoute){
+   for(auto& image:privateImages)image.close(context);
+   std::puts("C53_GPU_PASS private_images=2 worker_writes=2 retired=2 cpu_upload=0 fsr=0");
   }
   std::puts("C52_BLIT_PASS source_pixels_match=2 gpu_retired=2 scanout=0");
  }

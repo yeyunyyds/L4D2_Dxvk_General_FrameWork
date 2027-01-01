@@ -42,7 +42,7 @@ struct FinalProbe {
   void* ptr=nullptr;OK(vkMapMemory(device,memory,0,bytes,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
 
  }
- VkCommandBuffer capture(const LdbPassFrameV2* a){
+ VkCommandBuffer capture(const LdbPassFrameV2* a,unsigned index){
   if(token.load())return nullptr;
   if(!a->token||a->extent.width!=width||a->extent.height!=height||a->extent.depth!=1||
      a->samples!=VK_SAMPLE_COUNT_1_BIT||a->format!=VK_FORMAT_B8G8R8A8_UNORM||
@@ -52,6 +52,12 @@ struct FinalProbe {
  VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
  begin.pInheritanceInfo=&inherit;
  OK(beginFn(cmd,&begin));
+ if(gpuRoute){
+  auto& src=privateImages[index];
+  if(!src.ready.load()||!ldgf::hev2::writeWorker(cmd,*a,src.device,src.image,{64,64},src.barrier,src.blit)){
+   status=4;return nullptr;
+  }
+ }
  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
  b.image=(VkImage)a->image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
  b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
@@ -78,7 +84,7 @@ struct FinalProbe {
    assert(input.read(reinterpret_cast<char*>(ref.data()),bytes));
    for(unsigned j=0;j<bytes;j+=4)std::swap(ref[j],ref[j+2]);
    assert(!std::memcmp(pixel,ref.data(),bytes));
-  }else for(unsigned j=0;j<bytes/4;++j)assert(pixel[j]==(index?0xff34cd87u:0xff753322u));
+  }else for(unsigned j=0;j<bytes/4;++j)assert(pixel[j]==(gpuRoute?0xff0055aeu+0x00090000u*(13+index):(index?0xff34cd87u:0xff753322u)));
  auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
  VK(vkDestroyCommandPool);VK(vkUnmapMemory);VK(vkDestroyBuffer);VK(vkFreeMemory);
