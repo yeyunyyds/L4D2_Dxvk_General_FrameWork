@@ -11,6 +11,11 @@ class HeldPair {
  bool staged{};
 public:
  void cut()noexcept{count=0;staged=false;device=0;}
+ // Shift metadata only. The caller must keep the old RT pinned separately.
+ bool advance()noexcept{
+  if(staged||count!=2)return false;
+  images[0]=images[1];renders[0]=renders[1];count=1;return true;
+ }
  bool copy(unsigned index,U64 id,U64 render,Source s,bool queued)noexcept{
   if(!queued||!s.valid()||!id||!render||staged||index!=count||index>=2||
      (index&&(id!=device||render<=renders[0]||!s.follows(images[0])))){

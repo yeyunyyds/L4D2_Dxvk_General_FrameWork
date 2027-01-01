@@ -1,4 +1,4 @@
-name: C90 source-bound held frames and matching native receipts
+name: C91 consecutive pinned FSR3 pairs and missed-first recovery
 on:
   push:
     branches: [research/ldgf-c51-core]

@@ -191,7 +191,7 @@ jobs:
                 & ./c51.exe bound probe sdk54
                 if($LASTEXITCODE){throw "idle probe failed $LASTEXITCODE"}
                 }
-                foreach($route in 'idle','no-idle','reject'){
+                foreach($route in 'rolling','rolling-miss','idle','no-idle','reject'){
                   & ./c51.exe pin $route sdk54
                   if($LASTEXITCODE){throw "pinned SDK $route failed $LASTEXITCODE"}
                 }

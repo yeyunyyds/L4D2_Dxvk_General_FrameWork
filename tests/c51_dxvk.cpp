@@ -47,6 +47,7 @@ std::atomic<uint64_t> expectedRenderIds[17]{};
 std::atomic<unsigned> seen{},unmatchedOrigins{},extra{};
 std::atomic<unsigned> switched{};
 bool burst75=false,eligible75=false;
+bool rolling91{},skip91{};
 bool reject74=false,idleTest70=false,noIdle71=false,late72=false;
 std::atomic<bool> sent72{};
 std::atomic<unsigned> order70{};
@@ -107,7 +108,14 @@ bool workerTest=false,bound55=false;
 IDirect3DSurface9* activeRT{};
 void observe(const ldb::DisplayIdentity& id){
  const auto& o=id.origin;
- if(idleTest70&&o.presentId>=15){
+ if(rolling91&&o.presentId>=14){
+  unsigned n=order70.fetch_add(1);
+  if(skip91&&n)++n;
+  if(n>4||o.presentId!=14+n/2||o.mode!=1+n%2||o.revision||o.deviceId!=7||
+     o.deviceGeneration!=gen||o.commandUid!=o.presentId||!id.acquireId||!id.source.outputFrameId||
+     o.renderFrameId!=expectedRenderIds[o.presentId].load())++unmatchedOrigins;
+  if(o.mode==2){++extra;return;}
+ }else if(idleTest70&&o.presentId>=15){
   unsigned order=order70.fetch_add(1);
   if((noIdle71||(late72&&o.presentId==16&&order==1))&&order)++order; // A -> B without an idle output
   if(order<3)queue73[order]=idleNs();
@@ -628,7 +636,9 @@ int main(int argc,char** argv){
  late72=burst75||fps73||sdk54&&argc==4&&!std::strcmp(argv[2],"probe");
  if(late72)sdk53.firstOutput=14;
  reject74=sdk54&&argc==4&&!std::strcmp(argv[2],"reject");
- idleTest70=reject74||late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
+ skip91=sdk54&&!std::strcmp(argv[2],"rolling-miss");
+ rolling91=skip91||(sdk54&&!std::strcmp(argv[2],"rolling"));
+ idleTest70=rolling91||reject74||late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
  workerTest=idleTest70||join69||argc>2&&!std::strcmp(argv[2],"output");
  if(workerTest&&sdk54)stable65=true;
  sdkMode=(sdk54&&!control79)||argc>2&&!std::strcmp(argv[2],"sdk");
@@ -684,13 +694,27 @@ int main(int argc,char** argv){
  auto pass=displayProbe.finalPass();
  if(workerTest){
   if(gpuRoute)for(auto& image:privateImages)image.init(context,sdk54?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_UNDEFINED);
-  if(idleTest70)for(auto& p:native70){p.endpoint70=true;p.init(&context,320,192);}
-  for(auto& p:captures)if(!idleTest70||(!noIdle71&& &p==&captures[1]))p.init(&context,pp.BackBufferWidth,pp.BackBufferHeight);
+  if(idleTest70)for(unsigned j=0;j<(rolling91?3u:2u);++j){
+   auto& p=native70[j];p.endpoint70=true;p.init(&context,320,192);
+  }
+  for(auto& p:captures)if((rolling91&&!skip91)||!idleTest70||(!noIdle71&& &p==&captures[1]))p.init(&context,pp.BackBufferWidth,pp.BackBufferHeight);
   pass.base.record=[](void*,const LdbPassFrameV2* f)->VkCommandBuffer{
    auto& linked=*reinterpret_cast<const LdbLinkedFrameV2*>(f);
    if(!displayProbe.tracker.link(linked))return nullptr;
    ++displayProbe.links;
    auto& o=linked.output.origin;
+   if(rolling91){
+    if(o.deviceId!=7||o.deviceGeneration!=gen||o.presentId<14||o.presentId>16||
+       o.commandUid!=o.presentId||o.revision||o.renderFrameId!=expectedRenderIds[o.presentId].load())return nullptr;
+    unsigned j=unsigned(o.presentId-14);
+    if(o.mode==1)return native70[j].capture(f,0);
+    if(o.mode!=2||j>=2||(skip91&&!j))return nullptr;
+    auto& lease=privateImages[j].lease;
+    if(!lease.claim({o.deviceId,o.deviceGeneration,o.renderFrameId,o.presentId,0},f->token))return nullptr;
+    auto cmd=captures[j].capture(f,j);
+    if(!cmd)lease.retire(f->token,false);
+    return cmd;
+   }
    if(idleTest70){
     if(o.deviceId!=7||o.deviceGeneration!=gen||o.presentId<15||o.presentId>16||
        o.commandUid!=o.presentId||o.revision||o.renderFrameId!=expectedRenderIds[o.presentId].load())return nullptr;
@@ -736,9 +760,9 @@ int main(int argc,char** argv){
  OK(d->GetRenderTarget(0,&back));
  IDirect3DSurface9 *alternative=nullptr,*initial=nullptr;
  ldgf::core::HeldPair pair90;
- IDirect3DSurface9* held70[2]{};
+ IDirect3DSurface9* held70[3]{};
  auto arm70=reinterpret_cast<BOOL(WINAPI*)(const ldgf::core::IdlePlan*,void*,Probe72)>(GetProcAddress(plugin,"Prepare70"));
- if(idleTest70)for(auto& rt:held70)OK(d->CreateRenderTarget(320,192,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&rt,nullptr));
+ if(idleTest70)for(unsigned n=0;n<(rolling91?3u:2u);++n)OK(d->CreateRenderTarget(320,192,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&held70[n],nullptr));
  auto publishRT=reinterpret_cast<BOOL(WINAPI*)(uint64_t,uint64_t,void*)>(GetProcAddress(plugin,"Update52"));
  auto prepare=reinterpret_cast<void(WINAPI*)(IDirect3DSurface9*,uint64_t)>(GetProcAddress(plugin,"Prepare52"));
  if(workerTest){
@@ -856,7 +880,9 @@ int main(int argc,char** argv){
   }
   assert(consumed+skipped56==i&&(bound55||!ex->read(publisher,9)));
   if(measured)trace78.copies=idleNs();
-  if(idleTest70&&i>=sdk53.firstOutput){
+  if(rolling91){
+   if(i>=14)OK(d->StretchRect(held70[i-14],nullptr,back,nullptr,D3DTEXF_NONE));
+  }else if(idleTest70&&i>=sdk53.firstOutput){
    if(i<=sdk53.firstOutput+1){
     unsigned index=i-sdk53.firstOutput;
     auto copy=d->StretchRect(s,nullptr,held70[index],nullptr,D3DTEXF_POINT);
@@ -865,7 +891,20 @@ int main(int argc,char** argv){
    if(i>=15)OK(d->StretchRect(held70[i-15],nullptr,back,nullptr,D3DTEXF_NONE));
   }
   if(measured)trace78.copied=idleNs();
-  if(idleTest70&&i==15){
+  if(rolling91){
+   if(i==14||i==15){
+    unsigned j=i-14;
+    auto& src=privateImages[j];assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,0}));
+    auto now=idleNs();ldgf::core::IdlePlan plan{};
+    assert(pair90.plan(bound90,7,rendered,i,now,now+1000000000ull,plan));
+    assert(arm70&&arm70(&plan,held70[j],nullptr));
+   }
+   if(i>=12&&i<=14){
+    if(i==14)assert(pair90.advance());
+    auto hr=d->StretchRect(s,nullptr,held70[i-12],nullptr,D3DTEXF_POINT);
+    assert(pair90.copy(i==12?0:1,7,rendered,bound90,hr==S_OK));
+   }
+  }else if(idleTest70&&i==15){
    if(!late72){auto& src=privateImages[1];assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,0}));}
    else submitted72=rendered;
    auto now=idleNs();
@@ -888,11 +927,17 @@ int main(int argc,char** argv){
    return result;
   },disablePresent);
   dispatch(AfterPresent,7,d,i,hr);
-  if(idleTest70&&i>=sdk53.firstOutput&&i<=sdk53.firstOutput+1)
+  if(rolling91?(i>=12&&i<=14):(idleTest70&&i>=sdk53.firstOutput&&i<=sdk53.firstOutput+1))
    assert(pair90.receipt(7,rendered,hr==S_OK));
   OK(hr);
   if(rate77)host79[i-1]=idleNs()-arrival77;
-  if(idleTest70&&i==15){
+  if(rolling91&&(i==14||i==15)){
+   assert(ldb_host::idle.callback);
+   if(i==15||!skip91){
+    ldb_host::idlePeek(1,peek76,[]{return GetTickCount64();},[]{return true;});
+    ldb_host::tickIdle();assert(!ldb_host::idle.callback);
+   }
+  }else if(idleTest70&&i==15){
    native73=idleNs();
    assert(!workerArmed&&(!eligible75||ldb_host::idle.callback||(fps73&&native73>=stop73)));
    if(!noIdle71&&ldb_host::idle.callback&&(!rate77||native73+1000000ull<stop73)){
@@ -989,19 +1034,34 @@ int main(int argc,char** argv){
  }
  inspect(&stats);assert(calls==16&&stats.ok==16&&!stats.invalid);
  auto end=GetTickCount64()+4000;
- while(displayProbe.ok<(idleTest70&&!noIdle71&&!late72?17u:16u)&&GetTickCount64()<end)Sleep(1);
+ while(displayProbe.ok<(rolling91?(skip91?17u:18u):idleTest70&&!noIdle71&&!late72?17u:16u)&&GetTickCount64()<end)Sleep(1);
  auto drain=[](auto release){
   auto until=GetTickCount64()+4000;
   for(;;){auto r=release();if(r==1)return;assert(r==2&&GetTickCount64()<until);Sleep(1);}
  };
- bool live86=idleTest70&&!reject74&&privateImages[1].lease.recycleCompleted();
+ bool live86=!rolling91&&idleTest70&&!reject74&&privateImages[1].lease.recycleCompleted();
  if(live86)std::puts("C86_LIVE_RETIRE_PASS proof=pass_retired before_detach=1");
  drain([&]{return detachP(publisher,device);});
  if(depthTarget){
   std::printf("C52_DEPTH format=%u mismatches=%u samples=16\n",depthFormat,wrong);
   depthTarget->Release();
  }
- if(idleTest70){
+ if(rolling91){
+  assert(order70==(skip91?4u:5u)&&extra==(skip91?1u:2u)&&!unmatchedOrigins);
+  for(unsigned j=0;j<3;++j){native70[j].verify(context,j,false);held70[j]->Release();}
+  for(unsigned j=0;j<2;++j){
+   auto& lease=privateImages[j].lease;
+   if(!j&&skip91)assert(!lease.completed()&&lease.recycleAfterDrain());
+   else{
+    assert(lease.completed()&&captures[j].status==1);
+    edges62(workerRows68[j],workerRows68[j+1],captures[j].pixel+36*320,13+j);
+    captures[j].verify(context,j,false);assert(lease.recycleCompleted());
+   }
+   privateImages[j].close(context);
+  }
+  assert(interior62==extra);
+  std::printf("C91_ROLL_PASS order=%s native=16 mids=%u forced_idle=1 driver_waits=1 scanout=0\n",skip91?"A,B,BC,C":"A,AB,B,BC,C",interior62);
+ }else if(idleTest70){
   bool missed=noIdle71||(late72&&!sent72.load());
   assert(order70==(missed?2u:3u)&&extra==(missed?0u:1u)&&!unmatchedOrigins);
   for(unsigned j=0;j<2;++j){native70[j].verify(context,j,false);held70[j]->Release();}
