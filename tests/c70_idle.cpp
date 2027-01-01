@@ -3,9 +3,24 @@
 #include <cassert>
 #include "../tools/core/source_clock.h"
 #include <cstdio>
+#include "../tools/core/deferred.h"
 using namespace ldgf::core;
 int main(){
  Source a{4,8,13,320,192},b{4,8,14,320,192},c{4,8,15,320,192};
+ Snapshot slot;
+ SavedInput input{b,7,901,21,1,22,1,1,0,10,20,1,0,6.25f},out{};
+ for(unsigned n=0;n<4096;++n){
+  input.render=901+2*n;
+  assert(slot.bind(a,input)&&slot.present(7,4,input.render,true));
+  assert(!slot.discard(7,4,input.render)&&slot.completeCopy(7,4,input.render));
+  assert(!slot.discard(7,5,input.render)&&!slot.discard(7,4,input.render-2));
+  if(n%2){
+   assert(slot.borrow(7,input.render+1,c,a.serial,out));
+   assert(!slot.discard(7,4,input.render)&&slot.retire(7,4,input.render+1,b.serial));
+  }else assert(slot.discard(7,4,input.render));
+  assert(slot.empty()&&!slot.discard(7,4,input.render));
+ }
+ std::puts("C109_DROP_PASS cycles=4096 busy=reject read_in_flight=reject stale=reject");
  IdlePlan p{a,b,a,c,7,912,15,100,110};
  SourceClock timing;
  assert(!timing.sample(a,1)&&timing.sample(b,6250001)==6.25f);

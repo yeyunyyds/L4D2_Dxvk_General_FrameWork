@@ -31,6 +31,10 @@ public:
      reader!=submit||serial!=saved.serial)return false;
   phase=Phase::Empty;saved={};return true;
  }
+ bool discardCopy(U64 id,U64 generation,U64 frame)noexcept{
+  if(phase!=Phase::Copy||device!=id||saved.generation!=generation||origin!=frame)return false;
+  phase=Phase::Empty;saved={};return true;
+ }
  void quarantine()noexcept{if(!empty())phase=Phase::Lost;}
 };
 
@@ -68,6 +72,13 @@ public:
  bool completeCopy(U64 device,U64 generation,U64 render)noexcept{
   if(copied||!matches(device,generation,render))return false;
   return copied=true;
+ }
+ // Only discard a completed private copy before a reader has borrowed it.
+ // A stale deadline is never evidence that GPU work has retired.
+ bool discard(U64 device,U64 generation,U64 frame)noexcept{
+  if(!native||!copied||!matches(device,generation,frame)||
+     !lease.discardCopy(device,generation,frame))return false;
+  input={};native=copied=false;return true;
  }
  bool borrow(U64 device,U64 render,Source current,U64 lastProcessed,SavedInput& out)noexcept{
   out={};Source saved{};
