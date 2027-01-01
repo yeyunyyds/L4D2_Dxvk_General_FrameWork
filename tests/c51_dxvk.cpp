@@ -143,7 +143,12 @@ void materialize(IDirect3DDevice9* d){
  VkImageSubresourceRange only{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
  dev.p->transition(tex.p,&only,layout,layout);
 }
+bool pinned87{};
+const LDBGpuPinApi* pin87{};
+LDBGpuIdentity ids87[2]{};
+unsigned count87{};
 BOOL WINAPI producerStart(const LDBHostV2* h){
+ pin87=static_cast<const LDBGpuPinApi*>(h->queryInterface(LDB_GPU_PIN_V2,1));
  ex=static_cast<const LDBExchangeV2*>(h->queryInterface(LDB_EXCHANGE_V2,1));
  return ex!=nullptr;
 }
@@ -156,7 +161,7 @@ void WINAPI produce(const Event* e){
  }
 }
 BOOL WINAPI describe(uint32_t,Api* a){
- *a={sizeof(Api),2,publisher,LDB_CAP_EXCHANGE,0,LDB_EVENT_BIT(LDB_BEFORE_PRESENT),
+ *a={sizeof(Api),2,publisher,LDB_CAP_EXCHANGE,LDB_CAP_GPU_QUERY,LDB_EVENT_BIT(LDB_BEFORE_PRESENT),
      producerStart,produce,nullptr,nullptr};return TRUE;
 }
 // All Vulkan calls are obtained from the actual borrowed context. Resources
@@ -537,7 +542,19 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  }
  if(late72)phases80.enter=idleNs();
  if(late72&&sourceTick==15)trace78.issue=phases80.enter;
- OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds));++consumed;
+ if(pinned87){
+  LDBGpuIdentity current[2]{};
+  OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds,pin87,current));
+  assert(current[0].imageId!=current[1].imageId);
+  for(unsigned j=0;j<2;++j){
+   auto& x=current[j];
+   assert(x.deviceGeneration==gen&&x.imageId);
+   if(count87)assert(ids87[j].imageId==x.imageId);
+   ids87[j]=x;
+  }
+  ++count87;
+ }else OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds));
+ ++consumed;
  if(guard83)budget83.submitted(idleNs());
  if(late72)phases80.finish();
  if(late72&&sourceTick==15)trace78.issued=idleNs();
@@ -605,7 +622,7 @@ int main(int argc,char** argv){
  setvbuf(stdout,nullptr,_IONBF,0);
  auto backend=LoadLibraryW(L".\\d3d9vk_x64.dll");check(backend!=nullptr,"backend");
  auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(backend,"Direct3DCreate9"));assert(create);
- bound55=use("bound");
+ pinned87=use("pin");bound55=use("bound")||pinned87;
  dual58=bound55&&argc==3&&!std::strcmp(argv[2],"dual");
  paced56=pair59||dual58||bound55&&(argc==3||pacedSdk57)&&!std::strcmp(argv[2],"paced");
  Entry entry;if(!bound55)assert(parse("Producer.dll",entry)&&ldb_host::bind(entry,nullptr,describe));
@@ -687,7 +704,11 @@ int main(int argc,char** argv){
  }
  assert(attachP(publisher,device,&pass.base)==1);
  OK(d->CreateTexture(64,64,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&texture,nullptr));
- IDirect3DSurface9* s=nullptr;OK(texture->GetSurfaceLevel(0,&s));
+ IDirect3DSurface9* s=nullptr;
+ if(pinned87){
+  assert(pin87);
+  OK(d->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&s,nullptr));
+ }else OK(texture->GetSurfaceLevel(0,&s));
  IDirect3DSurface9* src=nullptr;
  OK(d->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&src,nullptr));
  IDirect3DSurface9* back=nullptr;
@@ -1048,6 +1069,10 @@ int main(int argc,char** argv){
  assert(displayProbe.links==16+extra&&displayProbe.calls==16+extra&&displayProbe.ok==16+extra&&!displayProbe.miss&&seen==0x1fffe&&!unmatchedOrigins);
  if(!paced56&&!late72&&!split65)std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
  if(wrong)return 4;
+ if(pinned87){
+  assert(count87==16);
+  std::puts("C87_PIN_PASS color_depth=16 distinct=1 completed=16 standalone=1");
+ }
  if(bound55){
   assert(stats.stages==16&&stats.cameraPairs==16&&stats.badInputs==0);
   if(split65){

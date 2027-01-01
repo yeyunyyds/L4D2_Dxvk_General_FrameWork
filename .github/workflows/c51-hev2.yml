@@ -224,6 +224,8 @@ jobs:
               }
               & ./c51.exe bound
               if($LASTEXITCODE){throw "bound read failed $LASTEXITCODE"}
+              & ./c51.exe pin
+              if($LASTEXITCODE){throw "pinned color/depth failed $LASTEXITCODE"}
               & ./c51.exe bound dual
               if($LASTEXITCODE){throw "dual capture failed $LASTEXITCODE"}
               & ./c51.exe bound paced

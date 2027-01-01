@@ -18,7 +18,8 @@ public:
  ReadState phase()const noexcept{return state;}
  HRESULT issue(const LDBGpuApi& api,IDirect3DDevice9* device,uint32_t deviceId,
                uint64_t generation,uint64_t frame,IDirect3DResource9* resource,
-               LDBGpuRecord record,void* scratch,IDirect3DResource9* second=nullptr)noexcept{
+               LDBGpuRecord record,void* scratch,IDirect3DResource9* second=nullptr,
+               const LDBGpuPinApi* pin=nullptr,LDBGpuIdentity* pair=nullptr)noexcept{
   if(state!=ReadState::Free)return D3DERR_WASSTILLDRAWING;
   if(!device||!deviceId||!generation||!frame||!resource||!record||!scratch||
      api.version!=LDB_GPU_REVISION||api.size<sizeof(api)||
@@ -26,12 +27,19 @@ public:
   uint64_t t=0;
   if(second==resource)return E_INVALIDARG;
   IDirect3DResource9* inputs[]={resource,second};
-  auto hr=api.submitRead(device,inputs,second?2u:1u,record,scratch,&t);
+  LDBGpuIdentity ids[2]{};
+  if(pin&&(!second||!pair||pin->size<sizeof(*pin)||pin->version!=1||!pin->submit))return E_INVALIDARG;
+  if(pair&&!pin)return E_INVALIDARG;
+  auto hr=pin?pin->submit(device,inputs,2,record,scratch,&t,generation,ids):
+              api.submitRead(device,inputs,second?2u:1u,record,scratch,&t);
   if(hr!=S_OK){
    if(t||hr==D3DERR_DEVICELOST||hr==E_FAIL)state=ReadState::Invalidated;
    return hr;
   }
   if(!t){state=ReadState::Invalidated;return E_FAIL;}
+  // Once accepted, even an unusable identity must drain normally. Identities
+  // name allocations, never certify their contents or an earlier frame.
+  if(pin){pair[0]=ids[0];pair[1]=ids[1];}
   token=t;id=deviceId;gen=generation;render=frame;state=ReadState::Busy;return hr;
  }
  ReadState poll(const LDBGpuApi& api,IDirect3DDevice9* device,uint32_t deviceId,uint64_t generation)noexcept{
