@@ -12,7 +12,7 @@ namespace ldgf::hev2 {
 // Host thread only. Keep scalar identity only: callback COM and message pointers expire.
 // renderFrameId shares a counter with drawId and generation. Never use frame+1.
 struct Stats {
- uint64_t adjacentPoses{},stages{},cameraPairs{},alphaWindows{},posePairs{},badInputs{},gaps{};
+ uint64_t bracketCandidates{},adjacentPoses{},stages{},cameraPairs{},alphaWindows{},posePairs{},badInputs{},gaps{};
  uint64_t generation{},frame{},lastPresent{},messages{},pairs{},attempts{},ok{},failed{},invalid{},resets{};
  unsigned gpu{},once{},nativeWSI{},requested{},granted{};
 };
@@ -34,6 +34,7 @@ struct Session {
   if(prior.valid()&&!attempt.follows(prior))++stats.gaps;
   stats.cameraPairs+=inputs.camera.status==ldgf_bridge::F7EngineCameraReady;
   stats.alphaWindows+=inputs.post;
+  stats.bracketCandidates+=inputs.bracket();
  }
  Negotiation negotiation{};
  void inspectDevice(IDirect3DDevice9* d)noexcept{
@@ -116,9 +117,11 @@ struct Session {
   if(!adopt(e->deviceId,e->deviceGeneration,e->renderFrameId)){++stats.invalid;return;}
   switch(e->kind){
    case LDB_BEFORE_FIFO_DRAW:
+    inputs.observeDraw(e->drawId,true,!draw&&!pending);
     if(!e->drawId||draw||pending){++stats.invalid;draw=0;return;}
     draw=e->drawId;drawUid=e->uid;break;
    case LDB_AFTER_FIFO_DRAW:
+    inputs.observeDraw(e->drawId,false,draw&&draw==e->drawId&&drawUid==e->uid&&e->result==S_OK);
     if(draw&&draw==e->drawId&&drawUid==e->uid&&e->result==S_OK)++stats.pairs;
     else ++stats.invalid;
     draw=0;break;

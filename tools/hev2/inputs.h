@@ -17,6 +17,21 @@ struct Inputs {
  ldgf_bridge::F7PreHudWitness candidate{};
  ldgf_bridge::StudioDraw draw{};
  bool haveDraw=false,post=false,bad=false;
+ // Only observed FIFO draws count. DirectSpan may be invisible, so even
+ // one match is a bracket candidate, never proof of UI composition.
+ uint64_t bracketDraw{};
+ bool bracketClosed{},bracketAmbiguous{};
+ void observeDraw(uint64_t id,bool before,bool valid)noexcept{
+  if(post||proposals!=1)return;
+  if(!id||!valid||bracketClosed||(before?bracketDraw!=0:bracketDraw!=id)){
+   bracketAmbiguous=true;return;
+  }
+  if(before)bracketDraw=id;
+  else bracketClosed=true;
+ }
+ bool bracket()const noexcept{
+  return post&&!bad&&proposals==1&&bracketClosed&&!bracketAmbiguous&&bracketDraw;
+ }
  unsigned paired=0,proposals=0,proposalFormat=0;
  template<class A,class B>
  static bool same(const A& a,const B& b)noexcept{

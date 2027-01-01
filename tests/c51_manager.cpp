@@ -36,6 +36,9 @@ int main(int argc,char**){
   if(i==4)cam.status=F7EngineCameraUnavailable; // invalid nonempty matrix
   send(F7EngineCameraType,cam);send(F7StageType,stage);send(F7PreHudType,ui);
   if(i==5)++ui.epoch;
+  if(i==12||i==13){dispatch(BeforeDraw,7,d,uid);dispatch(AfterDraw,7,d,uid);}
+  if(i==13){dispatch(BeforeDraw,7,d,uid);dispatch(AfterDraw,7,d,uid);}
+  if(i==14){dispatch(BeforeDraw,7,d,uid);dispatch(AfterDraw,7,d,uid,E_FAIL);}
   if(i==127){
    for(unsigned n=0;n<3;++n)send(F7PreHudType,ui);
    ldgf::hev2::Inputs test;
@@ -59,7 +62,7 @@ int main(int argc,char**){
   if(i==6)draw.checksum++;
   send(StudioDrawType,draw);
   dispatchMessage(7,d,uid,Channel,VerifiedPoseType,&pose,sizeof(pose.h)+48);
-  dispatch(BeforeDraw,7,d,uid);dispatch(AfterDraw,7,d,uid);
+  if(i!=12&&i!=13&&i!=14){dispatch(BeforeDraw,7,d,uid);dispatch(AfterDraw,7,d,uid);}
   dispatch(BeforePresent,7,d,uid);
   int32_t expected=i==87?E_FAIL:S_OK;
   auto hr=routePresent(presentHandler(7),7,uid,d,nullptr,0,[&](){++native;return expected;},disablePresent,[](uint32_t,void*,int32_t(*)(void*))->int32_t{assert(false);return -1;});
@@ -69,12 +72,13 @@ int main(int argc,char**){
  }
  inspect(&s);
  assert(native==128&&s.messages==770&&s.pairs==128&&s.attempts==128&&s.ok==127&&s.failed==1&&
-        s.generation!=gen&&s.resets==1&&!s.invalid&&s.lastPresent==128);
+        s.generation!=gen&&s.resets==1&&s.invalid==1&&s.lastPresent==128);
  assert(s.stages==124&&s.cameraPairs==124&&s.badInputs==4&&s.alphaWindows==123&&s.posePairs==123);
- assert(s.adjacentPoses==118);
+ assert(s.adjacentPoses==118&&s.bracketCandidates==1);
+ std::puts("C85_BRACKET_PASS single=1 multiple_rejected=1 failed_rejected=1 outside_rejected=1 hud_certified=0");
  std::puts("C52_POSE_CANDIDATES adjacent=118 simulated=1 gpu_binding=0");
  dispatch(BeforeReset,7,d,6);dispatch(AfterReset,7,d,6,E_FAIL);
- dispatchMessage(7,d,8,ldgf_bridge::Channel,4,"x",1);inspect(&s);assert(s.invalid==2&&s.messages==770);
+ dispatchMessage(7,d,8,ldgf_bridge::Channel,4,"x",1);inspect(&s);assert(s.invalid==3&&s.messages==770);
  auto timing=reinterpret_cast<void(WINAPI*)(uint64_t*)>(GetProcAddress(module,"Timing54"));
  assert(timing);uint64_t samples[7]{};timing(samples);
  std::printf("C54_HOST_TIMING intervals=%llu invalid=%llu failed=%llu p50=%llu p99=%llu callback99=%llu native99=%llu simulated=1\n",
