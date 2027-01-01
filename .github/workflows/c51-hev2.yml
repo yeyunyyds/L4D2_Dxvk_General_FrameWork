@@ -125,6 +125,7 @@ jobs:
                 & ./c51.exe $mode marker
                 if($LASTEXITCODE){throw "DXVK $mode materialization exited $LASTEXITCODE"}
               }
+              & ./c51.exe draw output
               $status=$LASTEXITCODE
           } finally {
               reg.exe delete $key /v $env:VK_DRIVER_FILES /reg:$view /f

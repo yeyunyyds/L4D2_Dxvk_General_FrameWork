@@ -27,9 +27,11 @@ unsigned consumed;
 bool closePass=false;
 ldgf::hev2::Display displayProbe;
 std::atomic<uint64_t> expectedRenderIds[17]{};
-std::atomic<unsigned> seen{},unmatchedOrigins{};
+std::atomic<unsigned> seen{},unmatchedOrigins{},extra{};
+bool workerTest=false;
 void observe(const ldb::DisplayIdentity& id){
  const auto& o=id.origin;
+ if(workerTest&&o.mode==3&&o.deviceId==7&&o.deviceGeneration==gen&&o.presentId==15&&o.commandUid==15&&o.renderFrameId==expectedRenderIds[15].load()&&id.acquireId&&id.source.outputFrameId){++extra;return;}
  if(!o.presentId||o.presentId>16||o.commandUid!=o.presentId||o.deviceId!=7||o.mode!=1||
     !o.deviceGeneration||o.deviceGeneration!=gen||!o.renderFrameId||
     expectedRenderIds[o.presentId].load()!=o.renderFrameId||!id.acquireId||!id.source.outputFrameId){
@@ -139,7 +141,8 @@ void closeResources(IDirect3DDevice9* d){
 }
 }
 int main(int argc,char** argv){
- closePass=argc>2;
+ workerTest=argc>2&&!std::strcmp(argv[2],"output");
+ closePass=argc>2&&!workerTest;
  const char* mode=argc>1?argv[1]:"draw";
  const auto use=[&](const char* s){return !std::strcmp(mode,s);};
  setvbuf(stdout,nullptr,_IONBF,0);
@@ -169,7 +172,7 @@ int main(int argc,char** argv){
  pp.hDeviceWindow=window;pp.BackBufferWidth=128;pp.BackBufferHeight=96;
  pp.BackBufferFormat=D3DFMT_A8R8G8B8;pp.PresentationInterval=D3DPRESENT_INTERVAL_IMMEDIATE;
  IDirect3DDevice9* d=nullptr;
- OK(factory->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&d));
+ OK(factory->CreateDevice(0,D3DDEVTYPE_HAL,window,D3DCREATE_SOFTWARE_VERTEXPROCESSING|(workerTest?D3DCREATE_MULTITHREADED:0),&pp,&d));
  dispatch(DeviceCreated,7,d,1);Stats stats{};inspect(&stats);gen=stats.generation;
  std::printf("capabilities gpu=%u request=%u grant=%u\n",stats.gpu,stats.requested,stats.granted);
  assert(stats.gpu&&stats.requested&&!stats.nativeWSI&&gen);
@@ -183,6 +186,16 @@ int main(int argc,char** argv){
  OK(d->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&src,nullptr));
  IDirect3DSurface9* back=nullptr;
  OK(d->GetRenderTarget(0,&back));
+ IDirect3DSurface9* alternative=nullptr;
+ auto prepare=reinterpret_cast<void(WINAPI*)(IDirect3DSurface9*,uint64_t)>(GetProcAddress(plugin,"Prepare52"));
+ if(workerTest){
+  pinOutput=reinterpret_cast<PinOutput>(GetProcAddress(backend,"LdbHev2PinOutputV2"));
+  dropOutput=[](void* image){static_cast<IDirect3DSurface9*>(image)->Release();};
+  outputSurface=reinterpret_cast<LDBOutputSurfaceV2>(GetProcAddress(backend,"LdbHev2OutputSurfaceV2"));
+  assert(prepare&&pinOutput&&outputSurface);
+  OK(d->CreateRenderTarget(128,96,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&alternative,nullptr));
+  OK(d->ColorFill(alternative,nullptr,0xff34cd87));
+ }
  unsigned calls=0,wrong=0,previous=0,zero=0;
  for(unsigned i=1;i<=16;++i){
   DWORD color=0xff0055aeu+0x00090000u*i;
@@ -212,8 +225,17 @@ int main(int argc,char** argv){
   }
   dispatch(BeforePresent,7,d,i);
   assert(consumed==i&&!ex->read(publisher,9));
+  if(workerTest&&i==15)prepare(alternative,i);
   expectedRenderIds[i]=rendered;auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
   dispatch(AfterPresent,7,d,i,hr);OK(hr);
+  if(workerTest&&i==15){
+   assert(workerArmed);
+   auto limit=GetTickCount64()+5000;
+   while(extra<3&&!unmatchedOrigins&&GetTickCount64()<limit)Sleep(1);
+   std::printf("C52_WORKER observed=%u rejected=%u\\n",extra.load(),unmatchedOrigins.load());
+   assert(extra>=3);
+  }
+  if(workerTest&&i==16)assert(!workerArmed);
   // Test driver waits outside callbacks. The adapter only polls once per call.
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
@@ -231,12 +253,13 @@ int main(int argc,char** argv){
   for(;;){auto r=release();if(r==1)return;assert(r==2&&GetTickCount64()<until);Sleep(1);}
  };
  drain([&]{return detachP(publisher,device);});
+ if(alternative)alternative->Release();
  closeResources(d);back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
  drain([&]{return detachW(publisher);});
  std::printf("C52_WSI mode=%s links=%u calls=%u success=%u miss=%u mask=%x unmatchedOrigins=%u generated=0\\n",
    mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unmatchedOrigins.load());
- assert(displayProbe.links==16&&displayProbe.calls==16&&displayProbe.ok==16&&!displayProbe.miss&&seen==0x1fffe&&!unmatchedOrigins);
+ assert(displayProbe.links==16+extra&&displayProbe.calls==16+extra&&displayProbe.ok==16+extra&&!displayProbe.miss&&seen==0x1fffe&&!unmatchedOrigins);
  std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
  if(wrong)return 4;
 

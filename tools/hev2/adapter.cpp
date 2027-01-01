@@ -28,6 +28,10 @@ extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v
  return TRUE;
 }
 #ifdef LDGF_HEV2_TEST
+// Test driver retains the immutable RT through disarm. No borrowed Host pointer retained.
+extern "C" __declspec(dllexport) void WINAPI Prepare52(IDirect3DSurface9* surface,uint64_t present){
+ readySurface=surface;readyPresent=present;
+}
 extern "C" __declspec(dllexport) void WINAPI Subscribe51(uint64_t publisher,unsigned topic,ldgf::hev2::Session::Borrow reader){
  session.producer=publisher;session.topic=topic;session.consume=reader;
 }
