@@ -51,6 +51,9 @@ std::atomic<unsigned> order70{};
 std::atomic<uint64_t> queue73[3]{};
 uint64_t start73{},native73{},proof73{},stop73{};
 unsigned fps73{};
+struct Budget78 {
+ uint64_t begin{},issue{},record{},recordEnd{},issued{},beforeEnd{},copies{},copied{},native{},returned{};
+} trace78;
 bool rate77{};
 uint64_t period77{},arrival77{},first77{},last77{};
 unsigned overruns77{};
@@ -185,6 +188,7 @@ unsigned serial69[2]{},workerMid69{};
 uint32_t inputs69[2][2][320]{};
 #include "c52_final_probe.h"
 void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
+ if(late72&&sourceTick==15)trace78.record=idleNs();
  auto& bank=scratch==&second58?second58:main58;
  auto& pool=bank.pool;auto& cmd=bank.cmd;auto& memory=bank.memory;
  auto& dst=bank.dst;auto& pixel=bank.pixel;
@@ -305,7 +309,9 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
  cpu.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;cpu.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,
    0,1,&cpu,0,nullptr,1,&b);
- OK(vkEndCommandBuffer(cmd));return cmd;
+ OK(vkEndCommandBuffer(cmd));
+ if(late72&&sourceTick==15)trace78.recordEnd=idleNs();
+ return cmd;
 }
 // C56: single-slot backpressure. Only the harness drain may wait.
 bool paced56=false;
@@ -485,7 +491,9 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   if(pair59&&!useSaved59)prior60=key;
   heldRender56=rendered;heldSerial56=useSaved59?second58.serial:sourceTick;
  }
+ if(late72&&sourceTick==15)trace78.issue=idleNs();
  OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds));++consumed;
+ if(late72&&sourceTick==15)trace78.issued=idleNs();
  if(useSaved59){useSaved59=false;second58.serial=0;}
 }
 void consume(const Event& e,const LDBGpuApi& service,IDirect3DResource9* input){
@@ -730,16 +738,21 @@ int main(int argc,char** argv){
    dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7StageType,&stage,sizeof(stage));
   }
   if(late72&&i==15)start73=rate77?arrival77:idleNs();
+  const bool measured=late72&&i==15;
+  if(measured)trace78.begin=idleNs();
   dispatch(BeforePresent,7,d,i);
+  if(measured)trace78.beforeEnd=idleNs();
   if(noIdle71&&i==16)assert(!ldb_host::idle.callback&&!captures[1].token.load());
   if(bound55){
    OK(d->SetDepthStencilSurface(nullptr));OK(d->SetRenderTarget(0,back));
   }
   assert(consumed+skipped56==i&&(bound55||!ex->read(publisher,9)));
+  if(measured)trace78.copies=idleNs();
   if(idleTest70&&i>=sdk53.firstOutput){
    if(i<=sdk53.firstOutput+1)OK(d->StretchRect(s,nullptr,held70[i-sdk53.firstOutput],nullptr,D3DTEXF_POINT));
    if(i>=15)OK(d->StretchRect(held70[i-15],nullptr,back,nullptr,D3DTEXF_NONE));
   }
+  if(measured)trace78.copied=idleNs();
   if(idleTest70&&i==15){
    if(!late72){auto& src=privateImages[1];assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,0}));}
    else submitted72=rendered;
@@ -756,7 +769,12 @@ int main(int argc,char** argv){
    }
   }
   if(workerTest&&!idleTest70&&i==15)prepare(initial,i);
-  expectedRenderIds[i]=rendered;auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
+  expectedRenderIds[i]=rendered;auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){
+   ++calls;if(measured)trace78.native=idleNs();
+   auto result=d->Present(nullptr,nullptr,nullptr,nullptr);
+   if(measured)trace78.returned=idleNs();
+   return result;
+  },disablePresent);
   dispatch(AfterPresent,7,d,i,hr);OK(hr);
   if(idleTest70&&i==15){
    native73=idleNs();
@@ -888,6 +906,14 @@ int main(int argc,char** argv){
   for(auto& image:privateImages)image.close(context);
   if(late72){
    auto q=queue73[1].load();
+   auto& t=trace78;
+   assert(start73<=t.begin&&t.begin<=t.beforeEnd&&t.beforeEnd<=t.copies&&t.copies<=t.copied&&
+          t.copied<=t.native&&t.native<=t.returned&&t.returned<=native73);
+   if(t.issue)assert(t.issue>=t.begin&&t.record>=t.issue&&t.recordEnd>=t.record&&t.issued>=t.recordEnd&&t.beforeEnd>=t.issued);
+   std::printf("C78_NS fps=%u rate=%u hi=%u draw=%llu callback=%llu submit_api=%llu record_inside=%llu copy_calls=%llu native_call=%llu glue=%llu\n",
+    fps73,unsigned(rate77),unsigned(timer76!=nullptr),t.begin-start73,t.beforeEnd-t.begin,
+    t.issued-t.issue,t.recordEnd-t.record,t.copied-t.copies,t.returned-t.native,
+    (t.copies-t.beforeEnd)+(t.native-t.copied)+(native73-t.returned));
    std::printf("C76_TIMER fps=%u high_res=%u peek_ns=%llu wake_from_start_ns=%llu polled=%u ready=%u submitted=%u\n",
     fps73,unsigned(timer76!=nullptr),wake76-begin76,wake76?wake76-start73:0,polls72,unsigned(ready76),unsigned(!missed));
    if(timer76){CloseHandle(timer76);timer76=nullptr;}

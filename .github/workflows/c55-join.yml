@@ -1,4 +1,4 @@
-name: C77 paced producer without GPU waits with matching SDK build
+name: C78 measure SDK, copies and native cost with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]
