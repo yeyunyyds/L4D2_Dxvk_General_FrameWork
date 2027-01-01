@@ -11,6 +11,7 @@
 #include <cassert>
 #include <algorithm>
 #include "../tools/core/idle_pair.h"
+#include "../tools/core/submit_budget.h"
 #include "../tools/hev2/idle_clock.h"
 #include "../tools/core/deferred.h"
 #include "../tools/hev2/display.h"
@@ -71,7 +72,20 @@ struct Submit80{
     n,before[mid],inside[mid],after[mid],before[n-1],inside[n-1],after[n-1]);
  }
 } phases80;
-bool rate77{};
+bool rate77{},guard83{};
+ldgf::core::SubmitBudget budget83;
+void verify83(){
+ ldgf::core::SubmitBudget b;
+ assert(!b.admit(0,1,4000000)&&!b.admit(1,2000001,4000000));
+ for(unsigned n:{2u,4u,8u,8u}){
+  assert(b.admit(1,2,4000000));b.submitted(1000002);
+  for(unsigned i=0;i<n;++i)assert(!b.admit(1,2,4000000));
+ }
+ for(unsigned i=0;i<9;++i){assert(b.admit(1,2,4000000));b.submitted(22);}
+ assert(b.admit(1,2,4000000));b.submitted(1000002);
+ assert(!b.admit(1,2,4000000)&&!b.admit(1,2,4000000)&&b.admit(1,2,4000000));
+ assert(b.blocked==24&&b.over==5&&b.late==2);
+}
 unsigned control79{}; // 0 FFX, 1 native endpoints only, 2 capture only
 uint64_t periods79[15]{},host79[16]{};
 uint64_t period77{},arrival77{},first77{},last77{};
@@ -483,7 +497,9 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  if(control79==1){++skipped56;return;}
  if(late72&&sourceTick==16){++skipped56;return;}
  if(burst75){
-  if(!collect75(e.device)){++skipped56;return;}
+  auto now83=guard83?idleNs():0;
+  bool allow=!guard83||budget83.admit(sourceTick==1?now83:arrival77,now83,period77);
+  if(!collect75(e.device)||!allow){++skipped56;return;}
   inflight75=rendered;serial75=sourceTick;
  }
  if(split65&&!take65(sourceTick)){++skipped56;return;}
@@ -522,6 +538,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  if(late72)phases80.enter=idleNs();
  if(late72&&sourceTick==15)trace78.issue=phases80.enter;
  OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds));++consumed;
+ if(guard83)budget83.submitted(idleNs());
  if(late72)phases80.finish();
  if(late72&&sourceTick==15)trace78.issued=idleNs();
  if(useSaved59){useSaved59=false;second58.serial=0;}
@@ -561,7 +578,9 @@ int main(int argc,char** argv){
   control79=!std::strcmp(argv[2],"native160")?1:!std::strcmp(argv[2],"capture160")?2:0;
   if(control79){fps73=160;rate77=true;period77=6250000;}
   for(unsigned hz:{60u,160u,220u}){
-   char name[24];std::snprintf(name,sizeof(name),"rate%u",hz);
+   char name[24];std::snprintf(name,sizeof(name),"guard%u",hz);
+   if(!std::strcmp(argv[2],name)){guard83=true;verify83();fps73=hz;rate77=true;period77=1000000000ull/hz;}
+   std::snprintf(name,sizeof(name),"rate%u",hz);
    if(!std::strcmp(argv[2],name)){fps73=hz;rate77=true;period77=1000000000ull/hz;}
   }
  }
@@ -963,6 +982,7 @@ int main(int argc,char** argv){
    std::printf("C79_NS control=%u hz=%u median_interval=%llu max_interval=%llu median_host=%llu max_host=%llu reads=%u\n",
       control79,fps73,periods79[7],periods79[14],host79[7],host79[15],finished75);
   }
+  if(guard83)std::printf("C83_BUDGET hz=%u cooldown=%u late=%u costly=%u completed=%u native=%u first_submit_measured=1\n",fps73,budget83.blocked,budget83.late,budget83.over,finished75,calls);
   if(rate77)std::printf("C77_RATE hz=%u mean_interval_ns=%llu overruns=%u completed=%u skipped=%u resets=%u eligible=%u hit=%u gpu_waits=0 timed_producer=1\n",fps73,(last77-first77)/15,overruns77,finished75,skipped56,sdk53.resets,unsigned(eligible75),unsigned(!missed));
   else if(burst75)std::printf("C75_BURST_PASS completed=%u skipped=%u resets=%u eligible=%u polls=%u hit=%u warmup_waits=0 native=16 forced_idle=%u scanout=0\n",finished75,skipped56,sdk53.resets,unsigned(eligible75),polls72,unsigned(!missed),unsigned(eligible75));
   else if(late72)std::printf("C72_PROBE_PASS hit=%u held=1 native=16 polls=%u warmup_waits=14 idle_request_ms=1 target_gpu_waits=0 scanout=0\n",unsigned(!missed),polls72);
