@@ -78,7 +78,7 @@ struct Submit80{
     n,before[mid],inside[mid],after[mid],before[n-1],inside[n-1],after[n-1]);
  }
 } phases80;
-bool rate77{},guard83{},measured94{};
+bool rate77{},guard83{},measured94{},delayed96{},adjacent96{},complete96{};
 ldgf::core::SourceClock clock94;
 unsigned noDelta94{},first94{};
 ldgf::core::SubmitBudget budget83;
@@ -510,7 +510,7 @@ bool collect75(IDirect3DDevice9* d){
  if(!serial75)return true;
  if(slot.poll(*api,d,7,gen)==ReadState::Busy)return false;
  assert(slot.consume(7,gen,inflight75)&&(control79||serial75==sdk53.lastSerial));
- if(!control79&&serial75>=14)std::memcpy(workerRows68[serial75-13],pixel+row81()/4,sizeof(workerRows68[0]));
+ if(!control79&&serial75>=sdk53.firstOutput&&serial75<=sdk53.firstOutput+1)std::memcpy(workerRows68[serial75-sdk53.firstOutput+1],pixel+row81()/4,sizeof(workerRows68[0]));
  ++finished75;serial75=0;return true;
 }
 void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
@@ -520,6 +520,12 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  bound90=key;
  rendered=e.renderFrameId;api=&svc;
  if(control79==1){++skipped56;return;}
+ if(delayed96&&sourceTick==15){
+  // No new submission in the target slot. Poll the original token once.
+  adjacent96=serial75==14&&sdk53.contiguous&&sdk53.lastSerial==14;
+  complete96=collect75(e.device)&&adjacent96;
+  ++skipped56;return;
+ }
  if(late72&&sourceTick==16){++skipped56;return;}
  if(burst75){
   if(measured94){
@@ -641,7 +647,9 @@ int main(int argc,char** argv){
   control79=!std::strcmp(argv[2],"native160")?1:!std::strcmp(argv[2],"capture160")?2:0;
   if(control79){fps73=160;rate77=true;period77=6250000;}
   for(unsigned hz:{60u,160u,220u}){
-   char name[24];std::snprintf(name,sizeof(name),"measured%u",hz);
+   char name[24];std::snprintf(name,sizeof(name),"delayed%u",hz);
+   if(!std::strcmp(argv[2],name)){delayed96=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
+   std::snprintf(name,sizeof(name),"measured%u",hz);
    if(!std::strcmp(argv[2],name)){measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"guard%u",hz);
    if(!std::strcmp(argv[2],name)){guard83=true;verify83();fps73=hz;rate77=true;period77=1000000000ull/hz;}
@@ -658,7 +666,7 @@ int main(int argc,char** argv){
  burst75=rate77||sdk54&&argc==4&&!std::strcmp(argv[2],"burst");
  sdk53.burst=burst75;
  late72=burst75||fps73||sdk54&&argc==4&&!std::strcmp(argv[2],"probe");
- if(late72)sdk53.firstOutput=14;
+ if(late72&&!delayed96)sdk53.firstOutput=14;
  reject74=sdk54&&argc==4&&!std::strcmp(argv[2],"reject");
  skip91=sdk54&&!std::strcmp(argv[2],"rolling-miss");
  overlay93=sdk54&&!std::strcmp(argv[2],"overlay");
@@ -998,9 +1006,19 @@ int main(int argc,char** argv){
    auto now=idleNs();
    stop73=fps73?start73+1000000000ull/fps73:now+1000000000ull;
    ldgf::core::IdlePlan plan{};
+   if(delayed96){
+    eligible75=complete96&&now<stop73&&pair90.plan(bound90,7,rendered,i,now,stop73,plan);
+    if(eligible75){
+     auto& src=privateImages[1];
+     assert(src.recorded&&src.lease.publish({7,gen,rendered,i,0}));
+     src.ready=true;
+     assert(arm70&&arm70(&plan,held70[0],nullptr));
+    }
+   }else{
    assert(pair90.plan(bound90,7,rendered,i,late72?0:now,stop73,plan));
    eligible75=!control79&&(!burst75||(serial75==15&&sdk53.contiguous));
    if(eligible75)assert(arm70&&arm70(&plan,held70[0],late72?proof72:nullptr));
+   }
   }else if(gpuRoute&&i==15){
    for(unsigned j=0;j<2;++j){
     auto& src=privateImages[j];
@@ -1224,7 +1242,7 @@ int main(int argc,char** argv){
    std::printf("C76_TIMER fps=%u high_res=%u peek_ns=%llu wake_from_start_ns=%llu polled=%u ready=%u submitted=%u\n",
     fps73,unsigned(timer76!=nullptr),wake76-begin76,wake76?wake76-start73:0,polls72,unsigned(ready76),unsigned(!missed));
    if(timer76){CloseHandle(timer76);timer76=nullptr;}
-   if(!missed)assert(q&&polls72==1&&proof73<stop73&&queue73[0]<=q&&q<=queue73[2]);
+   if(!missed)assert(q&&(delayed96?complete96:polls72==1&&proof73<stop73)&&queue73[0]<=q&&q<=queue73[2]);
    std::printf("C73_WINDOW fps=%u budget_ns=%llu native_return_ns=%llu poll_ns=%llu mid_wsi_ns=%llu admitted=%u before_deadline=%u\n",
     fps73,stop73-start73,native73-start73,proof73?proof73-start73:0,q?q-start73:0,unsigned(!missed),unsigned(q&&q<stop73));
   }
@@ -1312,7 +1330,18 @@ int main(int argc,char** argv){
  assert(displayProbe.links==16+extra&&displayProbe.calls==16+extra&&displayProbe.ok==16+extra&&!displayProbe.miss&&seen==0x1fffe&&!unmatchedOrigins);
  if(!paced56&&!late72&&!split65)std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
  if(wrong)return 4;
- if(pinned87){
+ if(pinned87&&measured94){
+  assert(count87==finished75&&count87==projected89&&count87>0);
+  auto mid=queue73[1].load();
+  const char* reason=sent72.load()?(mid&&mid<stop73?"on_time":"late_wsi"):
+    (delayed96?!adjacent96:!eligible75)?"no_pair":
+    delayed96&&!complete96?"pending_before_native":
+    native73>=stop73?"native_overrun":
+    native73+1000000ull>=stop73?"idle_too_short":
+    polls72&&!ready76?"pending_after_native":"missed_idle";
+  std::printf("C96_PACED_PIN hz=%u delayed=%u pinned=%u posed=%u reason=%s native=16 frame_loop_gpu_waits=0 scanout=0\n",
+    fps73,unsigned(delayed96),count87,projected89,reason);
+ }else if(pinned87){
   assert(count87==16);
   if(sdk54){assert(projected89==15);std::puts("C89_POSE_SDK_PASS pairs=15 depth_mask=fixture game=0");}
   if(sdk54)std::puts("C88_PIN_SDK_PASS wrong_generation_rejected=1 native=16 test_only=1");

@@ -88,7 +88,7 @@ struct Sdk53 {
   f.width=320;f.height=192;f.generation=1;f.frame=2+recorded;
   f.color=color.image;f.depth=depth.image;f.motion=motion.image;f.output=out;
   f.frameTimeMs=16.66f;
-  if(pacedSdk57||firstOutput==14){
+  if(pacedSdk57||firstOutput==14||burst){
    f.frame=serial;
    f.resetHistory=recorded&&!contiguous;
    // On a reset there is no usable history. Use the last observed native
@@ -111,7 +111,7 @@ struct Sdk53 {
   legacy->destroy(handle);
   for(auto* x:{&color,&depth,&motion,&result})x->close(c);
   FreeLibrary(module);
-  if(!pacedSdk57&&firstOutput==13)std::puts("C53_WINDOWS_SDK_PASS same_device=1 records=16 completed=16 motion_control=1");
+  if(!burst&&!pacedSdk57&&firstOutput==13)std::puts("C53_WINDOWS_SDK_PASS same_device=1 records=16 completed=16 motion_control=1");
  }
 };
 Sdk53 sdk53;
