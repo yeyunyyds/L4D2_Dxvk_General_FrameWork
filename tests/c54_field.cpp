@@ -23,6 +23,19 @@ int main(){
  dispatch(DeviceCreated,7,d,1);
  unsigned calls=0;
  for(unsigned i=1;i<=4;++i){
+  using namespace ldgf_bridge;
+  StudioDraw model{};model.view=100+i;model.refEHandle=4097;model.bones=1;
+  model.checksum=7;model.clientClass=8;model.handleStatus=6;model.callerRva=0x6a35d;
+  VerifiedPose packet{};packet.h.view=model.view;packet.h.refEHandle=model.refEHandle;
+  packet.h.checksum=7;packet.h.bones=1;
+  packet.matrices[0]=packet.matrices[5]=packet.matrices[10]=1;
+  packet.matrices[3]=.125f*i;
+  dispatchMessage(7,d,i,ldgf_bridge::Channel,StudioDrawType,&model,sizeof(model));
+  dispatchMessage(7,d,i,ldgf_bridge::Channel,VerifiedPoseType,&packet,sizeof(packet.h)+48);
+  F7EngineCameraWitness cam{};cam.width=320;cam.height=192;cam.epoch=1;cam.thread=8;cam.serial=i;
+  cam.status=F7EngineCameraReady;cam.worldToView[0]=1;
+  cam.worldToScreen[0]=cam.worldToScreen[5]=cam.worldToScreen[15]=1;
+  dispatchMessage(7,d,i,ldgf_bridge::Channel,F7EngineCameraType,&cam,sizeof(cam));
   ldgf_bridge::F7StageWitness stage{};
   stage.width=320;stage.height=192;stage.thread=8;stage.epoch=1;stage.serial=i;
   dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7StageType,&stage,sizeof(stage));
@@ -33,7 +46,12 @@ int main(){
   for(;;){
    std::ifstream f("HostPlugins/LDGFHost.log");
    std::string log((std::istreambuf_iterator<char>(f)),{});
-   if(log.find("matching="+std::to_string(i)+" ")!=std::string::npos)break;
+   if(log.find("matching="+std::to_string(i)+" ")!=std::string::npos){
+    // Report is sampled before current Present. Only prior successes count.
+    const auto n=std::to_string(i>1?i-2:0);
+    assert(log.find(" anchors="+n+" moving_anchors="+n+" mv_certified=0")!=std::string::npos);
+    break;
+   }
    assert(GetTickCount64()<limit);Sleep(10);
   }
  }
