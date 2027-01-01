@@ -177,6 +177,8 @@ jobs:
                 & ./c51.exe bound recover sdk54
                 if($LASTEXITCODE){throw "deferred SDK failed $LASTEXITCODE"}
                 & ./c51.exe bound recover-fixed sdk54
+                if($LASTEXITCODE){throw "stable deferred SDK failed $LASTEXITCODE"}
+                & ./c51.exe bound handoff sdk54
                 $status=$LASTEXITCODE
               } elseif ('${{ inputs.replay }}' -eq 'true') {
                 & ./c51.exe draw output replay

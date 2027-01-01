@@ -1,4 +1,4 @@
-name: C68 source-scoped stable FFX worker edge comparison with matching SDK build
+name: C69 retained FFX pairs to worker with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]

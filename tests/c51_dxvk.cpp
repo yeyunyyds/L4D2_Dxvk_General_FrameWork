@@ -145,7 +145,9 @@ void edges62(const uint32_t* prev,const uint32_t* curr,const uint32_t* out,unsig
 }
 ldgf::core::Deferred deferred60;
 ldgf::core::Source prior60{};
-bool reading60=false;
+bool reading60=false,join69=false;
+unsigned serial69[2]{},workerMid69{};
+uint32_t inputs69[2][2][320]{};
 #include "c52_final_probe.h"
 void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
  auto& bank=scratch==&second58?second58:main58;
@@ -228,7 +230,8 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
  }
  if(sdkMode&&scratch!=&second58){
   if(drawDepth&&!unpack54.bound)unpack54.bind(*ctx,dst);
-  sdk53.run(cmd,source59,useSaved59?second58.serial:sourceTick);
+  auto* retain69=join69&&useSaved59&&retired59<2?&privateImages[retired59]:nullptr;
+  sdk53.run(cmd,source59,useSaved59?second58.serial:sourceTick,retain69);
   if(drawDepth){
    VkMemoryBarrier readDepth{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
    readDepth.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;readDepth.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
@@ -254,7 +257,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
    }
    if(useSaved59||steady63){
     r.bufferOffset=row61;r.imageOffset={0,36,0};r.imageExtent={320,1,1};
-    vkCmdCopyImageToBuffer(cmd,sdk53.result.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
+    vkCmdCopyImageToBuffer(cmd,retain69?retain69->image:sdk53.result.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    }
   }
  }
@@ -324,6 +327,13 @@ bool finish56(IDirect3DDevice9* d){
  if(reading60){
   assert(sdk53.contiguous&&deferred60.retireAfterRead(7,gen,heldRender56,heldSerial56));
   compare63(heldSerial56);
+  if(join69&&retired59<2){
+   auto& source=privateImages[retired59];assert(source.recorded&&!source.ready.load());
+   serial69[retired59]=heldSerial56;
+   std::memcpy(inputs69[retired59][0],priorInput61,sizeof(priorInput61));
+   std::memcpy(inputs69[retired59][1],pixel+row61/4+320,sizeof(priorInput61));
+   source.ready=true;
+  }
   reading60=false;saved59.recorded=false;
   ++retired59;
  }
@@ -439,14 +449,15 @@ void closeResources(IDirect3DDevice9* d,Scratch58& b=main58){
 int main(int argc,char** argv){
  bool replay=argc>3&&!std::strcmp(argv[3],"replay");
  sdk54=argc>3&&!std::strcmp(argv[3],"sdk54");
- const bool fixed67=sdk54&&argc==4&&!std::strcmp(argv[2],"recover-fixed");
+ join69=sdk54&&argc==4&&!std::strcmp(argv[2],"handoff");
+ const bool fixed67=join69||sdk54&&argc==4&&!std::strcmp(argv[2],"recover-fixed");
  pair59=fixed67||sdk54&&argc==4&&!std::strcmp(argv[2],"recover");
  split65=sdk54&&argc==4&&!std::strcmp(argv[2],"split");
  stable65=fixed67||sdk54&&argc==4&&!std::strcmp(argv[2],"stable");
  steady63=(stable65&&!fixed67)||split65||sdk54&&argc==4&&!std::strcmp(argv[2],"steady");
  pacedSdk57=steady63||pair59||sdk54&&argc==4&&!std::strcmp(argv[2],"paced");
- gpuRoute=(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
- workerTest=argc>2&&!std::strcmp(argv[2],"output");
+ gpuRoute=join69||(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
+ workerTest=join69||argc>2&&!std::strcmp(argv[2],"output");
  if(workerTest&&sdk54)stable65=true;
  sdkMode=sdk54||argc>2&&!std::strcmp(argv[2],"sdk");
  closePass=argc>2&&!workerTest&&!sdkMode;
@@ -706,7 +717,13 @@ int main(int argc,char** argv){
    if(sdk54){
     // Read the retired BGRA worker target. G occupies byte 1 in both layouts.
     assert(captures[j].status==1&&captures[j].token&&captures[j].bytes==320*192*4);
-    edges62(workerRows68[j],workerRows68[j+1],captures[j].pixel+36*320,13+j);
+    if(join69){
+     assert(serial69[j]&&serial69[j]<15);
+     auto was=interior62;
+     edges62(inputs69[j][0],inputs69[j][1],captures[j].pixel+36*320,serial69[j]);
+     assert(interior62==was+1);
+     ++workerMid69;interior62=was; // separate worker and SDK samples
+    }else edges62(workerRows68[j],workerRows68[j+1],captures[j].pixel+36*320,13+j);
    }
    captures[j].verify(context,j,replay);
   }
@@ -715,7 +732,10 @@ int main(int argc,char** argv){
     assert(image.lease.completed()&&image.lease.recycleAfterDrain());
     image.close(context);
    }
-   if(sdk54){
+   if(join69){
+    assert(workerMid69==2&&serial69[1]>serial69[0]);
+    std::printf("C69_HANDOFF_PASS sources=%u,%u worker_midpoints=2 retired=2 test_target=15 revisions=0,2 scanout=0 worker_waits=1\n",serial69[0],serial69[1]);
+   }else if(sdk54){
     assert(interior62==2);
     std::puts("C68_WORKER_EDGE_PASS midpoint_targets=2 sdk_source_serials=13,14 target_present=15 revisions=0,2 controlled=1 scanout=0");
    }
@@ -771,11 +791,11 @@ int main(int argc,char** argv){
     assert(rows61==retired59&&changed61);
     if(stable65){
      assert(interior62==retired59&&different61==retired59);
-     std::printf("C67_FIXED_DEFERRED consecutive_pairs=%u midpoint=%u worker=0 scanout=0\n",retired59,interior62);
+     std::printf("C67_FIXED_DEFERRED consecutive_pairs=%u midpoint=%u worker=%u scanout=0\n",retired59,interior62,unsigned(join69));
     }
     std::printf("C62_EDGE_COUNTS near_half=%u endpoint=%u other=%u\n",interior62,endpoint62,outside62);
     std::printf("C61_ROW rows=%u changes=%u differs_both=%u novel_rows=%u novel_rgb=%u sampled_y=36 scanout=0\n",rows61,changed61,different61,mixed61,newPixels61);
-    std::printf("C60_PAIR_PASS completed=%u resets=%u adjacent=%u deferred=%u native=16 frame_loop_waits=0 worker=0\n",finished56,sdk53.resets,finished56-1-sdk53.resets,retired59);
+    std::printf("C60_PAIR_PASS completed=%u resets=%u adjacent=%u deferred=%u native=16 sdk_poll_waits=0 worker=%u\n",finished56,sdk53.resets,finished56-1-sdk53.resets,retired59,unsigned(join69));
     return 0;
    }
    if(pacedSdk57){
