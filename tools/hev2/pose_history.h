@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include "../../integration/host_extension/studio_draw_wire.h"
+#include "../core/frame.h"
+namespace ldgf::hev2 {
+// CPU motion candidates only. View IDs are local to Studio, not F7 serials.
+// Keep two fixed banks. Never select one of several draws for the same entity.
+struct PoseHistory {
+ using Draw=ldgf_bridge::StudioDraw;
+ using Pose=ldgf_bridge::Pose;
+ struct Entry { Draw draw{};Pose pose{};bool ambiguous=false; };
+ struct Bank {
+  Entry items[8]{};
+  unsigned count=0;
+  bool overflow=false;
+  Entry* find(uint32_t id){
+   for(unsigned i=0;i<count;++i)if(items[i].draw.refEHandle==id)return &items[i];
+   return nullptr;
+  }
+ };
+ Bank banks[2]{};
+ unsigned current=0;
+ core::Source previous{};
+ void reset(){previous={};for(auto& b:banks){b.count=0;b.overflow=false;}}
+ void add(const Draw& d,const Pose& p){
+  auto& b=banks[current];
+  if(auto* e=b.find(d.refEHandle)){e->ambiguous=true;return;}
+  if(b.count==8){b.overflow=true;return;}
+  if(!ldgf_bridge::drawMatchesPose(d,p)||!d.bones||d.bones>ldgf_bridge::MaxBones)return;
+  auto& e=b.items[b.count++];
+  e.draw=d;e.pose.h=p.h;e.ambiguous=false;
+  std::memcpy(e.pose.matrices,p.matrices,d.bones*48u);
+ }
+ // Call synchronously only after a successful original Present. Borrowed
+ // arrays are valid only during visit. No stale reuse after skipped frames.
+ template<class Visit>
+ void commit(core::Source source,Visit visit){
+  auto& b=banks[current];auto& old=banks[current^1];
+  if(!source.valid()||b.overflow){reset();return;}
+  if(source.follows(previous))for(unsigned i=0;i<b.count;++i){
+   auto& e=b.items[i];auto* a=old.find(e.draw.refEHandle);
+   if(!a||a->ambiguous||e.ambiguous||a->draw.clientClass!=e.draw.clientClass)continue;
+   const auto& x=a->draw;const auto& y=e.draw;
+   if(x.kind==y.kind&&x.checksum==y.checksum&&x.lod==y.lod&&x.body==y.body&&
+      x.skin==y.skin&&x.bones==y.bones&&x.studioFlags==y.studioFlags&&
+      !std::memcmp(x.modelName,y.modelName,64))visit(a->pose,e.pose);
+  }
+  previous=source;current^=1;old.count=0;old.overflow=false;
+ }
+};
+}

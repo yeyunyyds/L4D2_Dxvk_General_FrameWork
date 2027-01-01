@@ -6,6 +6,7 @@
 #include "../../integration/host_extension/studio_draw_wire.h"
 #include "../../integration/host_extension/c50_private.h"
 #include "../core/frame.h"
+#include "pose_history.h"
 namespace ldgf::hev2 {
 // Bounded by one Host render interval. No owning COM, pixel or mesh references.
 // A validated camera packet is not evidence of hardware depth alignment.
@@ -22,7 +23,7 @@ struct Inputs {
   return a.epoch&&a.epoch==b.epoch&&a.thread==b.thread&&a.serial==b.serial&&
          a.width==b.width&&a.height==b.height;
  }
- bool accept(uint32_t type,const void* bytes,uint32_t size)noexcept{
+ bool accept(uint32_t type,const void* bytes,uint32_t size,PoseHistory* history=nullptr)noexcept{
   using namespace ldgf_bridge;
   if(bad)return false;
   bool ok=true;
@@ -48,7 +49,7 @@ struct Inputs {
    case VerifiedPoseType:{
     Pose pose{};
     ok=verifiedPose(bytes,size,pose);
-    if(ok&&haveDraw&&drawMatchesPose(draw,pose))++paired;
+    if(ok&&haveDraw&&drawMatchesPose(draw,pose)){++paired;if(history)history->add(draw,pose);}
     haveDraw=false;break;
    }
    default:break;

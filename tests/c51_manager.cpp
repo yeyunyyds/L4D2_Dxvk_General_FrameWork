@@ -56,6 +56,8 @@ int main(int argc,char**){
  assert(native==128&&s.messages==768&&s.pairs==128&&s.attempts==128&&s.ok==127&&s.failed==1&&
         s.generation!=gen&&s.resets==1&&!s.invalid&&s.lastPresent==128);
  assert(s.stages==124&&s.cameraPairs==124&&s.badInputs==4&&s.alphaWindows==124&&s.posePairs==123);
+ assert(s.adjacentPoses==118);
+ std::puts("C52_POSE_CANDIDATES adjacent=118 simulated=1 gpu_binding=0");
  dispatch(BeforeReset,7,d,6);dispatch(AfterReset,7,d,6,E_FAIL);
  dispatchMessage(7,d,8,ldgf_bridge::Channel,4,"x",1);inspect(&s);assert(s.invalid==2&&s.messages==768);
  dispatch(DeviceDestroy,7,d,9);inspect(&s);assert(!s.generation);

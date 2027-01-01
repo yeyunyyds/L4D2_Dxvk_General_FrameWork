@@ -10,12 +10,15 @@ namespace ldgf::hev2 {
 // Host thread only. Keep scalar identity only: callback COM and message pointers expire.
 // renderFrameId shares a counter with drawId and generation. Never use frame+1.
 struct Stats {
- uint64_t stages{},cameraPairs{},alphaWindows{},posePairs{},badInputs{},gaps{};
+ uint64_t adjacentPoses{},stages{},cameraPairs{},alphaWindows{},posePairs{},badInputs{},gaps{};
  uint64_t generation{},frame{},lastPresent{},messages{},pairs{},attempts{},ok{},failed{},invalid{},resets{};
  unsigned gpu{},once{},nativeWSI{},requested{},granted{};
 };
 struct Session {
  Stats stats{};
+#ifdef LDGF_HEV2_TEST
+ PoseHistory motion{};
+#endif
  Inputs inputs{};
  core::Source prior{},attempt{};
  void inspectInputs()noexcept{
@@ -76,7 +79,11 @@ struct Session {
   }
   if(pending){++stats.invalid;inputs.bad=true;return;}
   ++stats.messages;
-  if(m->channel==ldgf_bridge::Channel)inputs.accept(m->type,m->data,m->bytes);
+  if(m->channel==ldgf_bridge::Channel)inputs.accept(m->type,m->data,m->bytes
+#ifdef LDGF_HEV2_TEST
+   ,&motion
+#endif
+  );
  }
  void event(const LDBEventV2* e)noexcept{
   if(!e||e->size<sizeof(*e)||e->version!=2||e->reserved||!e->deviceId||!e->device||
@@ -87,6 +94,9 @@ struct Session {
   }
   if(!id||id!=e->deviceId){++stats.invalid;return;}
   if(e->kind==LDB_DEVICE_DESTROY||e->kind==LDB_BEFORE_RESET){
+#ifdef LDGF_HEV2_TEST
+   motion.reset();
+#endif
    inputs={};prior=attempt={};stats.granted=0;pending=routed=false;draw=0;reset=e->kind==LDB_BEFORE_RESET;
    if(!reset){id=0;stats.frame=stats.generation=0;}
    return;
@@ -117,7 +127,10 @@ struct Session {
     if(!pending||uid!=e->uid||(stats.once&&!routed))++stats.invalid;
     else if(e->result==S_OK){++stats.ok;if(!inputs.bad)prior=attempt;}
     else ++stats.failed;
-    inputs={};attempt={};pending=routed=false;lastFrame=stats.frame;stats.frame=0;break;
+ #ifdef LDGF_HEV2_TEST
+   motion.commit(prior,[&](const auto&,const auto&){++stats.adjacentPoses;});
+#endif
+   inputs={};attempt={};pending=routed=false;lastFrame=stats.frame;stats.frame=0;break;
    default:++stats.invalid;
   }
  }
