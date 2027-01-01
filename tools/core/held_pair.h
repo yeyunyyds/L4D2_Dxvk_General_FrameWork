@@ -36,6 +36,14 @@ public:
   out={images[0],images[1],images[0],current,id,render,present,0,deadline,renders[1]};
   return true;
  }
+ // A single intervening source requires a successful native receipt.
+ bool probeEarly(Source current,U64 id,U64 render,U64 present,U64 deadline,Source bridge,
+                 U64 middle,bool success,IdlePlan& out)const noexcept{
+  out={};
+  if(!success||render<=middle||!current.follows(bridge)||
+     !probeSaved(bridge,id,middle,present,deadline,out))return false;
+  out.bridge=bridge;out.bridgeRender=middle;out.current=current;out.render=render;return true;
+ }
  // Delayed: both originals succeeded. Same-source: B's receipt is
  // still pending, and IdleRoute requires it before invoking the probe.
  bool plan(Source current,U64 id,U64 render,U64 present,U64 ready,U64 deadline,IdlePlan& out)const noexcept{

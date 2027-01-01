@@ -1,4 +1,4 @@
-name: C103 saved input to qualified idle probe
+name: C105 bounded early snapshot with intervening receipt
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -12,4 +12,4 @@ jobs:
     with:
       sdk: true
       timing_only: true
-      sdk_run: '53153280922'
+      sdk_run: '53181385915'

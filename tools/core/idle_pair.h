@@ -7,6 +7,7 @@ namespace ldgf::core {
 struct IdlePlan {
  Source a{},b{},native{},current{};
  U64 device{},render{},present{},readyAt{},expires{},savedRender{};
+ Source bridge{}; U64 bridgeRender{};
 };
 class IdlePair {
  IdlePlan key{};
@@ -21,8 +22,13 @@ public:
  // prove completion at the idle callback, after the native receipt.
  bool reserve(const IdlePlan& p,U64 now,bool checkLater)noexcept{
   bool same=p.current.serial==p.b.serial&&p.current.follows(p.a);
+  if(p.bridgeRender&&!p.savedRender)return false;
   if(p.savedRender){
-   if(!checkLater||p.savedRender>=p.render||!p.current.follows(p.b))return false;
+   if(!checkLater||p.savedRender>=p.render)return false;
+   if(p.bridgeRender){
+    if(p.savedRender>=p.bridgeRender||p.bridgeRender>=p.render||
+       !p.bridge.follows(p.b)||!p.current.follows(p.bridge))return false;
+   }else if(!p.current.follows(p.b))return false;
    same=true;
   }
   if(!now||pending||open||!p.b.follows(p.a)||(checkLater?!same:!p.current.follows(p.b))||

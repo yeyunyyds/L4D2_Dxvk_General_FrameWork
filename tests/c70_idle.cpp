@@ -38,6 +38,17 @@ int main(){
  assert(saved.reserve(observed,100,true)&&saved.afterNative(7,4,902,17,true));
  assert(saved.prove(4,14,105)&&saved.take(7,17,1,106)&&!saved.take(7,17,1,107));
  std::puts("C103_PENDING_PASS separate_source=1 one_use=1 missing_completion=reject");
+ Source d=c;++d.serial;
+ assert(!held.probeEarly(d,7,903,18,110,c,902,false,observed));
+ assert(!held.probeEarly(d,7,903,18,110,c,901,true,observed));
+ assert(held.probeEarly(d,7,903,18,110,c,902,true,observed));
+ auto stale=observed;stale.bridge.epoch++;
+ assert(!saved.reserve(stale,100,true));
+ stale=observed;stale.bridgeRender=901;
+ assert(!saved.reserve(stale,100,true));
+ assert(!saved.reserve(observed,110,true)&&saved.reserve(observed,100,true));
+ assert(saved.afterNative(7,4,903,18,true)&&saved.prove(4,14,105)&&saved.take(7,18,1,106));
+ std::puts("C105_EARLY_PASS intervening_receipt=1 expiry=1 stale=reject");
  held.cut();assert(!held.plan(c,7,902,16,100,110,observed));
  std::puts("C90_HELD_PASS copy_failure=1 gap=1 wrong_device=1 failed_present=1 reset=1");
  IdlePair gate;
