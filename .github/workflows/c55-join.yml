@@ -1,4 +1,4 @@
-name: C72 one-frame hold and nonwaiting completion probe with matching SDK build
+name: C73 idle admission and WSI timing budgets with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]

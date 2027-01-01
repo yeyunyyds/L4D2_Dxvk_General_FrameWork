@@ -3,6 +3,7 @@
 #define LDB_BUILD_PLUGIN
 #include "session.h"
 #include "../core/idle_pair.h"
+#include "idle_clock.h"
 namespace {
 ldgf::hev2::Session session;
 BOOL WINAPI start(const LDBHostV2* host){
@@ -22,16 +23,17 @@ void* surface70{};
 using Check72=bool (*)(void*,uint64_t,uint64_t,uint64_t);
 Check72 check72{};
 void* idle70(void*,void* device,uint64_t present,uint32_t ordinal){
+ if(ldgf::hev2::idleNs()>=plan70.expires){once70.cancel();check72=nullptr;return nullptr;}
  if(check72){
   auto callback=check72;check72=nullptr;
   if(!device||ordinal!=1||session.stats.lastPresent!=present||
      !callback(device,plan70.b.generation,plan70.b.serial,plan70.render)||
-     !once70.prove(plan70.b.generation,plan70.b.serial,GetTickCount64())){
+     !once70.prove(plan70.b.generation,plan70.b.serial,ldgf::hev2::idleNs())){
    once70.cancel();return nullptr;
   }
  }
  if(!device||!once70.take(session.stats.generation==plan70.b.generation?session.id:0,
-                            present,ordinal,GetTickCount64()))return nullptr;
+                            present,ordinal,ldgf::hev2::idleNs()))return nullptr;
  return surface70;
 }
 void* readySurface{};
@@ -58,7 +60,7 @@ void beforeNative(const LDBPresentCallV2* c){
      c->swapchain||!c->scheduleContext||!c->scheduleIdle||!c->presentOnce||
      c->deviceId!=p.device||c->presentId!=p.present||p.render!=session.stats.frame||
      (check72?!session.attempt.follows(p.a):!session.attempt.follows(p.b))||
-     !once70.reserve(p,GetTickCount64(),check72!=nullptr))return;
+     !once70.reserve(p,ldgf::hev2::idleNs(),check72!=nullptr))return;
   auto result=c->presentOnce(c->context);
   if(once70.afterNative(c->deviceId,session.stats.generation,session.stats.frame,c->presentId,result==S_OK)&&
      !c->scheduleIdle(c->scheduleContext,1,idle70,nullptr))once70.cancel();

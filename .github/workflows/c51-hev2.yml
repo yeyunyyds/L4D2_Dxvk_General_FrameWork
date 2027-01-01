@@ -185,6 +185,10 @@ jobs:
                 & ./c51.exe bound no-idle sdk54
                 if($LASTEXITCODE){throw "missed idle failed $LASTEXITCODE"}
                 & ./c51.exe bound probe sdk54
+                if($LASTEXITCODE){throw "idle probe failed $LASTEXITCODE"}
+                & ./c51.exe bound budget220 sdk54
+                if($LASTEXITCODE){throw "220 budget failed $LASTEXITCODE"}
+                & ./c51.exe bound budget160 sdk54
                 $status=$LASTEXITCODE
               } elseif ('${{ inputs.replay }}' -eq 'true') {
                 & ./c51.exe draw output replay
