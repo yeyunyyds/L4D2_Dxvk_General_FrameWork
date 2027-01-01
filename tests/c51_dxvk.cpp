@@ -175,6 +175,10 @@ unsigned retired59=0;
 constexpr unsigned row61=depthBytes+8+320*192*12;
 constexpr unsigned scd66=row61+320*8;
 constexpr unsigned capacity61=scd66+4;
+// The timed runs never inspect converted depth and motion on the CPU.
+// Keep the raw depth input and one color row. Full verification stays in controls.
+unsigned row81(){return burst75?depthBytes+8:row61;}
+unsigned capacity81(){return burst75?row81()+320*4:capacity61;}
 unsigned cuts66{},clear66{},cutMid66{},clearMid66{};
 unsigned rows61{},different61{},newPixels61{},changed61{},mixed61{};
 uint32_t previous61[320]{},priorInput61[320]{};
@@ -234,7 +238,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
   ai.commandPool=pool;ai.commandBufferCount=1;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   OK(vkAllocateCommandBuffers(device,&ai,&cmd));
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=capacity61;bi.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
+  bi.size=capacity81();bi.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
   VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,dst,&req);
   VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties((VkPhysicalDevice)ctx->physicalDevice,&props);
   VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -245,7 +249,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
       (props.memoryTypes[ma.memoryTypeIndex].propertyFlags&flags)==flags)break;
   assert(ma.memoryTypeIndex<props.memoryTypeCount);
   OK(vkAllocateMemory(device,&ma,nullptr,&memory));OK(vkBindBufferMemory(device,dst,memory,0));
-  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,capacity61,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
+  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,capacity81(),0,&ptr));pixel=static_cast<uint32_t*>(ptr);
  }
  VK(vkResetCommandPool);VK(vkBeginCommandBuffer);VK(vkEndCommandBuffer);
  VK(vkCmdPipelineBarrier);VK(vkCmdCopyImageToBuffer);
@@ -297,9 +301,11 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
    vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&readDepth,0,nullptr,0,nullptr);
    VkBufferImageCopy r{};r.bufferOffset=depthBytes+4;
    r.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};r.imageExtent={320,192,1};
+   if(!burst75){
    vkCmdCopyImageToBuffer(cmd,sdk53.depth.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    r.bufferOffset+=320*192*4+4; // RG32F requires an 8-byte texel offset
    vkCmdCopyImageToBuffer(cmd,sdk53.motion.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
+   }
    if(pair59||steady63||(sdk54&&workerTest&&sourceTick>=sdk53.firstOutput-1&&sourceTick<=sdk53.firstOutput+1)){
     // The legacy worker control starts SDK numbering at 2. Only
     // source-numbered modes participate in the scene-change comparison.
@@ -309,7 +315,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
     src.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     src.srcAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&src);
-    r.bufferOffset=row61+320*4;r.imageOffset={0,36,0};r.imageExtent={320,1,1};
+    r.bufferOffset=burst75?row81():row61+320*4;r.imageOffset={0,36,0};r.imageExtent={320,1,1};
     vkCmdCopyImageToBuffer(cmd,src.image,src.newLayout,dst,1,&r);
     std::swap(src.oldLayout,src.newLayout);std::swap(src.srcAccessMask,src.dstAccessMask);
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&src);
@@ -466,7 +472,7 @@ bool collect75(IDirect3DDevice9* d){
  if(!serial75)return true;
  if(slot.poll(*api,d,7,gen)==ReadState::Busy)return false;
  assert(slot.consume(7,gen,inflight75)&&(control79||serial75==sdk53.lastSerial));
- if(!control79&&serial75>=14)std::memcpy(workerRows68[serial75-13],pixel+row61/4+320,sizeof(workerRows68[0]));
+ if(!control79&&serial75>=14)std::memcpy(workerRows68[serial75-13],pixel+row81()/4,sizeof(workerRows68[0]));
  ++finished75;serial75=0;return true;
 }
 void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
@@ -951,6 +957,7 @@ int main(int argc,char** argv){
    std::printf("C73_WINDOW fps=%u budget_ns=%llu native_return_ns=%llu poll_ns=%llu mid_wsi_ns=%llu admitted=%u before_deadline=%u\n",
     fps73,stop73-start73,native73-start73,proof73?proof73-start73:0,q?q-start73:0,unsigned(!missed),unsigned(q&&q<stop73));
   }
+  if(burst75&&sdkMode)std::printf("C81_TRIM full_depth_mv_readback=0 raw_depth_input=1 scratch_bytes=%u sdk=%u\n",capacity81(),unsigned(sdkMode));
   if(rate77){
    std::sort(periods79,periods79+15);std::sort(host79,host79+16);
    std::printf("C79_NS control=%u hz=%u median_interval=%llu max_interval=%llu median_host=%llu max_host=%llu reads=%u\n",

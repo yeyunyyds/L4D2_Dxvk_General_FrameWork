@@ -68,6 +68,7 @@ struct FinalProbe {
  barrierFn(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
  VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
  region.imageExtent=a->extent;
+ if(endpoint70){region.imageOffset={0,36,0};region.imageExtent={320,1,1};region.bufferOffset=36*320*4;}
  copyFn(cmd,b.image,b.newLayout,dst,1,&region);
  if(sdk54&&!endpoint70){
   region.bufferOffset=bytes;
