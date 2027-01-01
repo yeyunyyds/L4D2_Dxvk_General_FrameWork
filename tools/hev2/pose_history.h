@@ -2,6 +2,7 @@
 #pragma once
 #include "../../integration/host_extension/studio_draw_wire.h"
 #include "../core/frame.h"
+#include "../../integration/host_extension/f7_camera_witness.h"
 namespace ldgf::hev2 {
 // CPU motion candidates only. View IDs are local to Studio, not F7 serials.
 // Keep two fixed banks. Never select one of several draws for the same entity.
@@ -21,7 +22,37 @@ struct PoseHistory {
  Bank banks[2]{};
  unsigned current=0;
  core::Source previous{};
- void reset(){previous={};for(auto& b:banks){b.count=0;b.overflow=false;}}
+ using Camera=ldgf_bridge::F7EngineCameraWitness;
+ Camera lastCamera{};
+ struct Anchor {float dx{},dy{};};
+ // Bone 0 only. Full viewport, previous minus current, in source pixels.
+ // A projected point has no visibility, surface or shader ownership.
+ static bool matches(core::Source s,const Camera& c)noexcept{
+  return s.valid()&&c.status==ldgf_bridge::F7EngineCameraReady&&c.thread&&
+         c.epoch==s.epoch&&c.serial==s.serial&&c.width==s.width&&c.height==s.height;
+ }
+ static bool project(const Camera& c,const Pose& p,float& x,float& y)noexcept{
+  auto row=[&](int i){
+   auto m=c.worldToScreen+i*4;
+   return m[0]*p.matrices[3]+m[1]*p.matrices[7]+m[2]*p.matrices[11]+m[3];
+  };
+  float w=row(3);
+  if(!(w>1e-5f)||!std::isfinite(w))return false;
+  x=(1.f+row(0)/w)*(.5f*c.width);y=(1.f-row(1)/w)*(.5f*c.height);
+  return x>=0&&x<c.width&&y>=0&&y<c.height;
+ }
+ template<class Visit>
+ void projected(core::Source s,const Camera& c,Visit visit){
+  bool valid=matches(s,c)&&matches(previous,lastCamera)&&lastCamera.thread==c.thread;
+  commit(s,[&](const Pose& a,const Pose& b){
+   float x,y,u,v;
+   if(valid&&project(lastCamera,a,x,y)&&project(c,b,u,v)){
+    Anchor result{x-u,y-v};visit(&result);
+   }else visit(static_cast<const Anchor*>(nullptr));
+  });
+  lastCamera=matches(previous,c)?c:Camera{};
+ }
+ void reset(){previous={};lastCamera={};for(auto& b:banks){b.count=0;b.overflow=false;}}
  void add(const Draw& d,const Pose& p){
   auto& b=banks[current];
   if(auto* e=b.find(d.refEHandle)){e->ambiguous=true;return;}

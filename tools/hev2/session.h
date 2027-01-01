@@ -21,6 +21,7 @@ struct Session {
  HostTiming timing{};
 #if defined(LDGF_HEV2_TEST) || defined(LDGF_HEV2_FIELD)
  PoseHistory motion{};
+ uint64_t projectedAnchors{},movingAnchors{};
 #endif
  Inputs inputs{};
  core::Source prior{},attempt{};
@@ -136,7 +137,10 @@ struct Session {
     else if(e->result==S_OK){++stats.ok;if(!inputs.bad)prior=attempt;}
     else ++stats.failed;
  #if defined(LDGF_HEV2_TEST) || defined(LDGF_HEV2_FIELD)
-   motion.commit(prior,[&](const auto&,const auto&){++stats.adjacentPoses;});
+   motion.projected(prior,inputs.camera,[&](const PoseHistory::Anchor* a){
+    ++stats.adjacentPoses;
+    if(a){++projectedAnchors;movingAnchors+=a->dx!=0||a->dy!=0;}
+   });
 #endif
    inputs={};attempt={};pending=routed=false;lastFrame=stats.frame;stats.frame=0;break;
    default:++stats.invalid;

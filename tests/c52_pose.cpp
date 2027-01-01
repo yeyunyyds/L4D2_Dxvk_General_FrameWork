@@ -40,5 +40,31 @@ int main(){
  add(11,1,42);commit(11,1,2);
  h.reset();add(12,1,42);commit(12,0,2);
  assert(hits==4);
+ History projected{};
+ auto sample=[&](unsigned n,float tx,float cam,int result,float dx=0,float dy=0,int fault=0){
+  History::Camera c{};c.thread=9;c.width=320;c.height=192;c.serial=n;c.epoch=3;
+  c.status=ldgf_bridge::F7EngineCameraReady;
+  c.worldToView[0]=c.worldToScreen[0]=c.worldToScreen[5]=c.worldToScreen[15]=1;
+  c.worldToScreen[3]=cam;c.worldToScreen[7]=cam;
+  if(fault==1)++c.serial;
+  if(fault==2)c.worldToScreen[15]=-1;
+  if(fault==3)c.thread++;
+  History::Draw d{};d.refEHandle=4097;d.checksum=7;d.view=400+n;d.clientClass=8;d.bones=1;
+  History::Pose p{};p.h.version=ldgf_bridge::VerifiedPoseVersion;p.h.view=d.view;
+  p.h.bones=1;p.h.checksum=7;p.h.identity=4097;
+  p.matrices[0]=p.matrices[5]=p.matrices[10]=1;p.matrices[3]=tx;
+  projected.add(d,p);
+  int got=-1;
+  projected.projected({1,3,n,320,192},c,[&](const History::Anchor* a){
+   got=a?1:0;if(a)assert(a->dx==dx&&a->dy==dy);
+  });
+  assert(got==result);
+ };
+ sample(1,0,0,-1);sample(2,.25f,0,1,-40,0);sample(3,.25f,.125f,1,-20,12);
+ sample(4,0,0,0,0,0,1);sample(5,0,0,0);sample(6,0,0,0,0,0,2);
+ sample(7,0,0,0);sample(8,0,0,0,0,0,3);sample(9,0,0,0);
+ sample(10,NAN,0,0);sample(11,0,0,0);sample(13,0,0,-1);sample(14,0,0,1);
+ sample(15,2,0,0);
+ std::puts("C55_ANCHOR_PASS camera=1 model=1 paired=1 synthetic=1 visibility=0");
  std::puts("C52_POSE_PASS reordered=1 duplicate=1 revision=1 gap=1 generation=1 overflow=1 recovery=1 reset=1 synthetic=1");
 }
