@@ -48,6 +48,8 @@ std::atomic<uint64_t> expectedRenderIds[17]{};
 std::atomic<unsigned> seen{},unmatchedOrigins{},extra{};
 std::atomic<unsigned> switched{};
 bool burst75=false,eligible75=false;
+bool overlay93{};
+uint64_t sealed93{};
 bool rolling91{},skip91{};
 bool reject74=false,idleTest70=false,noIdle71=false,late72=false;
 std::atomic<bool> sent72{};
@@ -640,7 +642,8 @@ int main(int argc,char** argv){
  if(late72)sdk53.firstOutput=14;
  reject74=sdk54&&argc==4&&!std::strcmp(argv[2],"reject");
  skip91=sdk54&&!std::strcmp(argv[2],"rolling-miss");
- rolling91=skip91||(sdk54&&!std::strcmp(argv[2],"rolling"));
+ overlay93=sdk54&&!std::strcmp(argv[2],"overlay");
+ rolling91=overlay93||skip91||(sdk54&&!std::strcmp(argv[2],"rolling"));
  idleTest70=rolling91||reject74||late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
  workerTest=idleTest70||join69||argc>2&&!std::strcmp(argv[2],"output");
  if(workerTest&&sdk54)stable65=true;
@@ -665,6 +668,16 @@ int main(int argc,char** argv){
   if(pinned87){
    auto pins=reinterpret_cast<const LDBGpuPinApi*(WINAPI*)()>(GetProcAddress(plugin,"Pins87"));
    assert(pins);pin87=pins();
+   if(overlay93){
+    using Hook=void (*)(uint64_t,uint64_t,uint64_t,bool);
+    auto install=reinterpret_cast<void(WINAPI*)(Hook)>(GetProcAddress(plugin,"MarkerHook93"));
+    assert(install);
+    install([](uint64_t generation,uint64_t frame,uint64_t serial,bool post){
+     assert(serial==13);
+     if(!post)assert(window92.arm(generation,frame));
+     else{assert(window92.seal(generation,frame));sealed93=frame;}
+    });
+   }
    preview89=reinterpret_cast<Motion89>(GetProcAddress(plugin,"Motion89"));assert(preview89);
   }
  }else subscribe(publisher,9,consume);
@@ -863,9 +876,9 @@ int main(int argc,char** argv){
      const float left=float(i),right=left+10;
      V moving[]={{left,8,.75f,1,0xff00ff00},{right,8,.75f,1,0xff00ff00},
                  {left,24,.75f,1,0xff00ff00},{right,24,.75f,1,0xff00ff00}};
-     if(rolling91&&i==13)assert(window92.arm(gen,i));
+     if(rolling91&&!overlay93&&i==13)assert(window92.arm(gen,i));
      OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,moving,sizeof(V)));
-     if(rolling91&&i==13)assert(window92.seal(gen,i));
+     if(rolling91&&!overlay93&&i==13)assert(window92.seal(gen,i));
     }
     OK(d->EndScene());
     if(drawDepth&&!bound55)OK(d->SetDepthStencilSurface(nullptr));
@@ -892,12 +905,37 @@ int main(int argc,char** argv){
    }
    dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7EngineCameraType,&camera,sizeof(camera));
    dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7StageType,&stage,sizeof(stage));
+   if(overlay93&&i==13){
+    // Independent controlled UI layer on a separate composited RT. Keep
+    // the original scene RT untouched for pinned FSR input.
+    OK(d->SetDepthStencilSurface(nullptr));OK(d->SetRenderTarget(0,back));
+    OK(d->StretchRect(s,nullptr,src,nullptr,D3DTEXF_NONE));OK(d->SetRenderTarget(0,src));
+    OK(d->SetRenderState(D3DRS_ZENABLE,D3DZB_FALSE));
+    OK(d->SetRenderState(D3DRS_ALPHABLENDENABLE,TRUE));
+    OK(d->SetRenderState(D3DRS_SRCBLEND,D3DBLEND_SRCALPHA));
+    OK(d->SetRenderState(D3DRS_DESTBLEND,D3DBLEND_INVSRCALPHA));
+    OK(d->SetRenderState(D3DRS_SCISSORTESTENABLE,TRUE));
+    RECT clip{4,28,20,36};OK(d->SetScissorRect(&clip));
+    struct UI {float x,y,z,w;DWORD rgba;};
+    UI ui[]={{0,0,0,1,0x80ffffff},{64,0,0,1,0x80ffffff},{0,64,0,1,0x80ffffff},{64,64,0,1,0x80ffffff}};
+    ldgf_bridge::F7PreHudWitness m{};m.epoch=1;m.thread=7;m.serial=i;m.width=m.height=64;m.format=21;m.drawKind=3;
+    OK(d->BeginScene());
+    dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7PreHudType,&m,sizeof(m));
+    OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,ui,sizeof(UI)));
+    dispatchMessage(7,d,i,ldgf_bridge::Channel,c50::postType,&m,sizeof(m));
+    OK(d->EndScene());
+    OK(d->SetRenderState(D3DRS_SCISSORTESTENABLE,FALSE));
+    OK(d->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE));
+    OK(d->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE));
+    OK(d->SetRenderTarget(0,s));OK(d->SetDepthStencilSurface(drawDepth));
+   }
   }
   if(late72&&i==15)start73=rate77?arrival77:idleNs();
   const bool measured=late72&&i==15;
   if(measured)trace78.begin=idleNs();
   dispatch(BeforePresent,7,d,i);
   if(measured)trace78.beforeEnd=idleNs();
+  if(overlay93&&i==13)assert(sealed93&&sealed93==rendered);
   if(noIdle71&&i==16)assert(!ldb_host::idle.callback&&!captures[1].token.load());
   if(bound55){
    OK(d->SetDepthStencilSurface(nullptr));OK(d->SetRenderTarget(0,back));
@@ -1073,12 +1111,24 @@ int main(int argc,char** argv){
   for(unsigned y=0;y<64;++y)for(unsigned x=0;x<64;++x){
    unsigned j=y*64+x;
    bool delta=taps92[0].pixel[j]!=taps92[1].pixel[j];
+   if(overlay93){
+    assert(delta==(x>=4&&x<20&&y>=28&&y<36));
+    if(delta){
+     ++changed;
+     for(unsigned shift:{0u,8u,16u}){
+      int before=(taps92[0].pixel[j]>>shift)&255,after=(taps92[1].pixel[j]>>shift)&255;
+      assert(std::abs(after-(128+(before*127+127)/255))<=1);
+     }
+    }
+    continue;
+   }
    assert(delta==(x>=13&&x<23&&y>=8&&y<24));
    if(delta){++changed;assert(taps92[1].pixel[j]==0xff00ff00u);}
   }
-  assert(changed==160);
+  assert(changed==(overlay93?128u:160u));
   for(auto& t:taps92)t.close(context);
-  std::puts("C92_DRAW_PASS filtered=1 retired=2 changed=160 hud_certified=0 controlled=1");
+  if(overlay93)std::puts("C93_ALPHA_PASS paired=1 changed=128 untouched=3968 controlled=1 game_hud=0");
+  else std::puts("C92_DRAW_PASS filtered=1 retired=2 changed=160 hud_certified=0 controlled=1");
  }
  if(depthTarget){
   std::printf("C52_DEPTH format=%u mismatches=%u samples=16\n",depthFormat,wrong);

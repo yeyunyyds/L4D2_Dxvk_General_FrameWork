@@ -14,7 +14,23 @@ BOOL WINAPI start(const LDBHostV2* host){
   reinterpret_cast<LdbHev2QueryDeviceFn>(GetProcAddress(module,"LdbHev2QueryDeviceV2")));
  return TRUE;
 }
-void WINAPI receive(const LDBMessageV2* m){session.message(m);}
+#ifdef LDGF_HEV2_TEST
+using Marker93=void (*)(uint64_t,uint64_t,uint64_t,bool);
+Marker93 marker93{};
+#endif
+void WINAPI receive(const LDBMessageV2* m){
+#ifdef LDGF_HEV2_TEST
+ auto before=session.stats.messages;
+#endif
+ session.message(m);
+#ifdef LDGF_HEV2_TEST
+ if(!marker93||session.stats.messages==before||session.inputs.bad||
+    m->channel!=ldgf_bridge::Channel||session.inputs.proposals!=1||
+    session.inputs.candidate.drawKind!=3)return;
+ if(m->type==ldgf_bridge::F7PreHudType||m->type==c50::postType)
+  marker93(m->deviceGeneration,m->renderFrameId,session.inputs.candidate.serial,session.inputs.post);
+#endif
+}
 ldgf::hev2::IdleRoute idleRoute;
 #ifdef LDGF_HEV2_TEST
 using Check72=ldgf::hev2::IdleRoute::Probe;
@@ -73,6 +89,7 @@ extern "C" __declspec(dllexport) void WINAPI Timing54(uint64_t* values){
 extern "C" __declspec(dllexport) void WINAPI Prepare52(IDirect3DSurface9* surface,uint64_t present){
  readySurface=surface;readyPresent=present;
 }
+extern "C" __declspec(dllexport) void WINAPI MarkerHook93(Marker93 hook){marker93=hook;}
 extern "C" __declspec(dllexport) BOOL WINAPI Motion89(uint64_t frame,unsigned id,unsigned bone,ldgf::hev2::PoseHistory::Anchor* out){
  return out&&session.pending&&session.stats.frame==frame&&!session.inputs.bad&&
   session.motion.preview(session.attempt,session.inputs.camera,id,bone,*out);

@@ -1,4 +1,4 @@
-name: C92 HEV2 filtered draw visibility and pinned FSR3 integration
+name: C93 correlate F7 alpha markers with filtered HEV2 pixel evidence
 on:
   push:
     branches: [research/ldgf-c51-core]
