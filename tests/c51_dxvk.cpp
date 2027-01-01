@@ -7,6 +7,7 @@
 #include "../tools/hev2/session.h"
 #include "../tools/hev2/read.h"
 #include <cassert>
+#include "../tools/hev2/display.h"
 #include <cstdio>
 #include <cstdlib>
 using namespace ldb_host;
@@ -24,6 +25,19 @@ ReadSlot slot;
 uint64_t rendered,gen;
 unsigned consumed;
 bool closePass=false;
+ldgf::hev2::Display displayProbe;
+std::atomic<uint64_t> frames[17]{};
+std::atomic<unsigned> seen{},unexpected{};
+void observe(const ldb::DisplayIdentity& id){
+ const auto& o=id.origin;
+ if(!o.presentId||o.presentId>16||o.commandUid!=o.presentId||o.deviceId!=7||o.mode!=1||
+    !o.deviceGeneration||o.deviceGeneration!=gen||!o.renderFrameId||
+    frames[o.presentId].load()!=o.renderFrameId||!id.acquireId||!id.source.outputFrameId){
+  ++unexpected;return;
+ }
+ unsigned bit=1u<<o.presentId;
+ if(seen.fetch_or(bit)&bit)++unexpected;
+}
 // Test-only control for DXVK 2.6.1 at 2b1a284. In that version transformImage
 // calls spillRenderPass(false) before testing layout equality. An equal-layout
 // marker is NOT a portable or guaranteed synchronization contract.
@@ -137,6 +151,17 @@ int main(int argc,char** argv){
  auto inspect=reinterpret_cast<void(WINAPI*)(Stats*)>(GetProcAddress(plugin,"Inspect51"));
  auto subscribe=reinterpret_cast<void(WINAPI*)(uint64_t,unsigned,Session::Borrow)>(GetProcAddress(plugin,"Subscribe51"));
  assert(inspect&&subscribe);subscribe(publisher,9,consume);
+ #define RESOLVE(sym) reinterpret_cast<sym##Fn>(GetProcAddress(backend,#sym "V2"))
+ auto attachW=RESOLVE(LdbHev2RegisterWsi);
+ auto detachW=RESOLVE(LdbHev2ReleaseWsi);
+ auto attachP=RESOLVE(LdbHev2RegisterPass);
+ auto detachP=RESOLVE(LdbHev2ReleasePass);
+ assert(attachW&&detachW&&attachP&&detachP);
+ ldb_host::setOrigin=reinterpret_cast<ldb_host::SetOrigin>(GetProcAddress(backend,"LdbHev2SetOriginV2"));
+ assert(ldb_host::setOrigin);
+ displayProbe.observe=observe;
+ auto wsi=displayProbe.provider();
+ assert(attachW(publisher,&wsi)==1);
  auto factory=create(D3D_SDK_VERSION);assert(factory);
  HWND window=CreateWindowW(L"STATIC",L"C51",WS_OVERLAPPEDWINDOW,0,0,320,240,nullptr,nullptr,nullptr,nullptr);
  assert(window);ShowWindow(window,SW_SHOW);
@@ -148,6 +173,10 @@ int main(int argc,char** argv){
  dispatch(DeviceCreated,7,d,1);Stats stats{};inspect(&stats);gen=stats.generation;
  std::printf("capabilities gpu=%u request=%u grant=%u\n",stats.gpu,stats.requested,stats.granted);
  assert(stats.gpu&&stats.requested&&!stats.nativeWSI&&gen);
+ LDBGpuContext context{};OK(ldb_gpu::context(d,&context));
+ auto device=VkDevice(context.device);
+ auto pass=displayProbe.finalPass();
+ assert(attachP(publisher,device,&pass.base)==1);
  OK(d->CreateTexture(64,64,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&texture,nullptr));
  IDirect3DSurface9* s=nullptr;OK(texture->GetSurfaceLevel(0,&s));
  IDirect3DSurface9* src=nullptr;
@@ -183,7 +212,7 @@ int main(int argc,char** argv){
   }
   dispatch(BeforePresent,7,d,i);
   assert(consumed==i&&!ex->read(publisher,9));
-  auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
+  frames[i]=rendered;auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
   dispatch(AfterPresent,7,d,i,hr);OK(hr);
   // Test driver waits outside callbacks. The adapter only polls once per call.
   auto deadline=GetTickCount64()+3000;
@@ -195,8 +224,19 @@ int main(int argc,char** argv){
   }
  }
  inspect(&stats);assert(calls==16&&stats.ok==16&&!stats.invalid);
+ auto end=GetTickCount64()+4000;
+ while(displayProbe.ok<16&&GetTickCount64()<end)Sleep(1);
+ auto drain=[](auto release){
+  auto until=GetTickCount64()+4000;
+  for(;;){auto r=release();if(r==1)return;assert(r==2&&GetTickCount64()<until);Sleep(1);}
+ };
+ drain([&]{return detachP(publisher,device);});
  closeResources(d);back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
+ drain([&]{return detachW(publisher);});
+ std::printf("C52_WSI mode=%s links=%u calls=%u success=%u miss=%u mask=%x unexpected=%u generated=0\\n",
+   mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unexpected.load());
+ assert(displayProbe.links==16&&displayProbe.calls==16&&displayProbe.ok==16&&!displayProbe.miss&&seen==0x1fffe&&!unexpected);
  std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
  if(wrong)return (closePass||use("partial")||use("draw"))?4:0; // other modes characterize alternate producers
 
