@@ -1,0 +1,16 @@
+# C52 HEV2 offline integration
+
+The branch targets the LDB exit-r1 source at `17fcd68de71435a9f506f2d3fe0bfe16a99e2bf2` and its packaged x64 backend from `db77abbb10cab7eed15133252f9d5e00fd4435f7`. No rebuild or modification of the bridge is required. The Windows driver runs in a private process with software Vulkan. Keep all test exports behind `LDGF_HEV2_TEST`.
+
+## Evidence and reproduction
+
+* `c51-hev2.yml` exercises the Host manager, service reads and real D3D9 on DXVK. All color paths must match without a producer marker. A second marker run preserves the historical control. The D24S8 test changes the clear depth on every iteration and reads one depth sample. It does not establish the identity of a game depth attachment.
+* `c51-stream.yml` builds the SDK once. The two independent jobs share that build. Both export the last two post-composite images after checking the final fences, motion and HUD. The service route additionally verifies BGRA normalization. Equal adjacent images and any disagreement across routes fail the comparison. [Paired comparison and Windows staging](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53067436467).
+* `c52-replay.yml` uses the short-lived pair from that run for a faster check. Once expired, use the full stream workflow to regenerate the inputs. The standalone replay checks the two SHA-256 values before running. CPU staging, synchronous readback and waits are confined to the test driver.
+* The test DLL offers an immutable RT for native call 15. A producer publishes revision 2 through the Host worker. Wrong owner, backbuffer, duplicate, regressing and disarmed updates must fail. Native call 16 must disarm the worker. WSI may repeat a revision multiple times. Count distinct inputs separately from queue calls.
+* The final probe records a secondary copy from each revision's **source** once, restores layout and waits outside callbacks for both positive retirement tokens before comparing mapped bytes. It never reads the swapchain target. [Known-color control](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53067545147). [Two-image replay with final probe](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53067716282/job/164327675750) matched both images with positive retirements on tokens 16 and 20. This proves only those probe reads completed.
+* The bounded pose experiment pairs verified Studio records across adjacent successful F7 intervals. Duplicate entities are ambiguous. Capacity exhaustion, source gaps, reset and failed native calls invalidate continuity. [Pose controls](https://github.com/yeyunyyds/L4D2_Dxvk_General_FrameWork/actions/runs/53067779909) exercise reordering and recovery. GPU mesh binding and visibility need independent evidence.
+
+## Production boundary
+
+The Linux SDK and Windows backend are separate processes in separate jobs. A replay file cannot provide a live source lease. Production still needs a same-device path from completed FSR output to an immutable private RT, with consumer retirement before reuse. Keep native fallback on incomplete input, loss or missed deadlines. No physical scan-out, hardware frame timing, in-game HUD isolation or real dynamic object motion is certified here.
