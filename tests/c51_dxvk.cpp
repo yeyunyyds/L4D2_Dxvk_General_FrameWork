@@ -122,7 +122,7 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
   ai.commandPool=pool;ai.commandBufferCount=1;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   OK(vkAllocateCommandBuffers(device,&ai,&cmd));
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=depthBytes+4+320*192*12;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
+  bi.size=depthBytes+8+320*192*12;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
   VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,dst,&req);
   VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties((VkPhysicalDevice)ctx->physicalDevice,&props);
   VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -133,7 +133,7 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
       (props.memoryTypes[ma.memoryTypeIndex].propertyFlags&flags)==flags)break;
   assert(ma.memoryTypeIndex<props.memoryTypeCount);
   OK(vkAllocateMemory(device,&ma,nullptr,&memory));OK(vkBindBufferMemory(device,dst,memory,0));
-  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,depthBytes+4+320*192*12,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
+  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,depthBytes+8+320*192*12,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
  }
  VK(vkResetCommandPool);VK(vkBeginCommandBuffer);VK(vkEndCommandBuffer);
  VK(vkCmdPipelineBarrier);VK(vkCmdCopyImageToBuffer);
@@ -170,7 +170,7 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
    VkBufferImageCopy r{};r.bufferOffset=depthBytes+4;
    r.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};r.imageExtent={320,192,1};
    vkCmdCopyImageToBuffer(cmd,sdk53.depth.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
-   r.bufferOffset+=320*192*4;
+   r.bufferOffset+=320*192*4+4; // RG32F requires an 8-byte texel offset
    vkCmdCopyImageToBuffer(cmd,sdk53.motion.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
   }
  }
@@ -416,7 +416,7 @@ int main(int argc,char** argv){
     bool foreground=movingPixel((j%320)/5,(j/320)/3);
     float expected=foreground?.75f:z;
     if(!(v>=expected-0.00000015f&&v<=expected+0.00000015f))++wrong;
-    float mv[2];std::memcpy(mv,pixel+4097+320*192+2*j,8);
+    float mv[2];std::memcpy(mv,pixel+4098+320*192+2*j,8);
     if(mv[0]!=(foreground&&i>1?-5.f:0.f)||mv[1]!=0)++wrong;
    }
    for(unsigned j=0;j<4096;++j){

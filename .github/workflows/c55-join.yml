@@ -1,0 +1,14 @@
+name: C55 bound scene with matching SDK build
+on:
+  push:
+    branches: [research/ldgf-c51-core]
+    paths: ['.github/workflows/c55-join.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    uses: ./.github/workflows/c51-hev2.yml
+    with:
+      sdk: true
+      sdk_run: '53074664609'
