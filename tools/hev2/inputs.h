@@ -17,7 +17,7 @@ struct Inputs {
  ldgf_bridge::F7PreHudWitness candidate{};
  ldgf_bridge::StudioDraw draw{};
  bool haveDraw=false,post=false,bad=false;
- unsigned paired=0;
+ unsigned paired=0,proposals=0,proposalFormat=0;
  template<class A,class B>
  static bool same(const A& a,const B& b)noexcept{
   return a.epoch&&a.epoch==b.epoch&&a.thread==b.thread&&a.serial==b.serial&&
@@ -34,12 +34,22 @@ struct Inputs {
    case F7StageType:
     ok=!stage.epoch&&f7Stage(bytes,size,stage)&&(!camera.epoch||same(camera,stage));
     break;
-   case F7PreHudType:
-    ok=!candidate.epoch&&f7PreHud(bytes,size,candidate)&&same(stage,candidate);
+   case F7PreHudType:{
+    // C22 probes eligible draws 1, 8, 32, 128 on census intervals.
+    // Multiple valid proposals preserve the stage but cannot identify a HUD draw.
+    F7PreHudWitness next{};
+    const unsigned limit=stage.serial%128==0?4u:1u;
+    ok=!post&&proposals<limit&&f7PreHud(bytes,size,next)&&same(stage,next)&&
+       (!proposals||proposalFormat==next.format);
+    if(ok){
+     if(++proposals==1){candidate=next;proposalFormat=next.format;}
+     else candidate={};
+    }
     break;
+   }
    case c50::postType:{
     F7PreHudWitness after{};
-    ok=!post&&f7PreHud(bytes,size,after)&&same(candidate,after)&&
+    ok=proposals==1&&!post&&f7PreHud(bytes,size,after)&&same(candidate,after)&&
        candidate.format==after.format&&candidate.drawKind==after.drawKind;
     post=ok;break;
    }

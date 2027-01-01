@@ -36,7 +36,22 @@ int main(int argc,char**){
   if(i==4)cam.status=F7EngineCameraUnavailable; // invalid nonempty matrix
   send(F7EngineCameraType,cam);send(F7StageType,stage);send(F7PreHudType,ui);
   if(i==5)++ui.epoch;
-  send(c50::postType,ui);
+  if(i==127){
+   for(unsigned n=0;n<3;++n)send(F7PreHudType,ui);
+   ldgf::hev2::Inputs test;
+   auto submit=[&](unsigned type,auto& data){return test.accept(type,&data,sizeof(data));};
+   assert(submit(F7StageType,stage)&&submit(F7PreHudType,ui));
+   auto first=test;
+   ++ui.thread;assert(!submit(F7PreHudType,ui));--ui.thread;
+   test=first;
+   for(unsigned n=0;n<3;++n)assert(submit(F7PreHudType,ui));
+   assert(test.source(gen).valid()&&!test.candidate.epoch&&!test.post);
+   auto full=test;
+   assert(!submit(F7PreHudType,ui)&&!test.source(gen).valid());
+   test=full;assert(!submit(c50::postType,ui));
+   test={};stage.serial=ui.serial=127;
+   assert(submit(F7StageType,stage)&&submit(F7PreHudType,ui)&&!submit(F7PreHudType,ui));
+  }else send(c50::postType,ui);
   VerifiedPose pose{};pose.h.refEHandle=4097;pose.h.view=i+1;pose.h.checksum=123;pose.h.bones=1;
   pose.matrices[0]=pose.matrices[5]=pose.matrices[10]=1;
   StudioDraw draw{};draw.view=i+1;draw.refEHandle=4097;draw.checksum=123;draw.bones=1;
@@ -53,13 +68,13 @@ int main(int argc,char**){
   if(i==60){dispatch(BeforeReset,7,d,uid);dispatch(AfterReset,7,d,uid);}
  }
  inspect(&s);
- assert(native==128&&s.messages==768&&s.pairs==128&&s.attempts==128&&s.ok==127&&s.failed==1&&
+ assert(native==128&&s.messages==770&&s.pairs==128&&s.attempts==128&&s.ok==127&&s.failed==1&&
         s.generation!=gen&&s.resets==1&&!s.invalid&&s.lastPresent==128);
- assert(s.stages==124&&s.cameraPairs==124&&s.badInputs==4&&s.alphaWindows==124&&s.posePairs==123);
+ assert(s.stages==124&&s.cameraPairs==124&&s.badInputs==4&&s.alphaWindows==123&&s.posePairs==123);
  assert(s.adjacentPoses==118);
  std::puts("C52_POSE_CANDIDATES adjacent=118 simulated=1 gpu_binding=0");
  dispatch(BeforeReset,7,d,6);dispatch(AfterReset,7,d,6,E_FAIL);
- dispatchMessage(7,d,8,ldgf_bridge::Channel,4,"x",1);inspect(&s);assert(s.invalid==2&&s.messages==768);
+ dispatchMessage(7,d,8,ldgf_bridge::Channel,4,"x",1);inspect(&s);assert(s.invalid==2&&s.messages==770);
  auto timing=reinterpret_cast<void(WINAPI*)(uint64_t*)>(GetProcAddress(module,"Timing54"));
  assert(timing);uint64_t samples[7]{};timing(samples);
  std::printf("C54_HOST_TIMING intervals=%llu invalid=%llu failed=%llu p50=%llu p99=%llu callback99=%llu native99=%llu simulated=1\n",
