@@ -126,9 +126,10 @@ jobs:
                 if($LASTEXITCODE){throw "DXVK $mode materialization exited $LASTEXITCODE"}
               }
               & ./c51.exe depth
-              if($LASTEXITCODE){throw "DEPTH failed $LASTEXITCODE"}
+              $depthResult=$LASTEXITCODE
               & ./c51.exe draw output
               $status=$LASTEXITCODE
+              if($depthResult){throw "DEPTH failed $depthResult"}
           } finally {
               reg.exe delete $key /v $env:VK_DRIVER_FILES /reg:$view /f
           }
