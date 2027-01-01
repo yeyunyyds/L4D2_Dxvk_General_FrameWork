@@ -30,9 +30,9 @@ struct Sdk53 {
   color.init(c,VK_FORMAT_R8G8B8A8_UNORM);depth.init(c,VK_FORMAT_R32_SFLOAT);
   motion.init(c,VK_FORMAT_R32G32_SFLOAT);result.init(c,VK_FORMAT_R8G8B8A8_UNORM);
  }
- void run(VkCommandBuffer command,VkImage source){
-  assert(!pacedSdk57||sourceTick>lastSerial);
-  contiguous=recorded&&(!pacedSdk57||sourceTick==lastSerial+1);
+ void run(VkCommandBuffer command,VkImage source,unsigned serial){
+  assert(!pacedSdk57||serial>lastSerial);
+  contiguous=recorded&&(!pacedSdk57||serial==lastSerial+1);
   constexpr auto general=VK_IMAGE_LAYOUT_GENERAL;
   constexpr auto write=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   constexpr auto read=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -64,7 +64,7 @@ struct Sdk53 {
    transition(motion.image,general,general);
    transition(depth.image,general,general);
   }
-  auto* retained=sdk54&&!pacedSdk57&&sourceTick>=13&&sourceTick<=14?&privateImages[sourceTick-13]:nullptr;
+  auto* retained=sdk54&&!pacedSdk57&&serial>=13&&serial<=14?&privateImages[serial-13]:nullptr;
   auto out=retained?retained->image:result.image;
   transition(out,recorded&&!retained?general:VK_IMAGE_LAYOUT_UNDEFINED,general);
   transition(color.image,recorded?read:VK_IMAGE_LAYOUT_UNDEFINED,write);
@@ -77,11 +77,11 @@ struct Sdk53 {
   f.color=color.image;f.depth=depth.image;f.motion=motion.image;f.output=out;
   f.frameTimeMs=16.66f;
   if(pacedSdk57){
-   f.frame=sourceTick;
+   f.frame=serial;
    f.resetHistory=recorded&&!contiguous;
-   f.frameTimeMs=16.f*(recorded?float(sourceTick-lastSerial):1.f);
+   f.frameTimeMs=16.f*(recorded?float(serial-lastSerial):1.f);
    resets+=f.resetHistory;
-   lastSerial=sourceTick;
+   lastSerial=serial;
   }
   f.viewProjection[0]=1.09829f;f.viewProjection[5]=1.83049f;
   f.viewProjection[10]=100.f/99.9f;f.viewProjection[11]=-10.f/99.9f;f.viewProjection[14]=1.f;

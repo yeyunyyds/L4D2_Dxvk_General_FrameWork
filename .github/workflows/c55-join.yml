@@ -1,4 +1,4 @@
-name: C57 paced scene with matching SDK build
+name: C59 deferred pair with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -11,4 +11,4 @@ jobs:
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      sdk_run: '53074664609'
+      sdk_run: '53107194006'

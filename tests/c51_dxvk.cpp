@@ -106,6 +106,10 @@ unsigned verified58=0,pairs58=0,last58=0;
 #include "c53_private.h"
 #include "c54_depth.h"
 #include "c53_sdk.h"
+// C59 isolated one-pair handoff. Second capture is immutable until SDK retirement.
+PrivateImage53 saved59;
+bool pair59=false,useSaved59=false;
+unsigned retired59=0;
 #include "c52_final_probe.h"
 void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
  auto& bank=scratch==&second58?second58:main58;
@@ -133,7 +137,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
   ai.commandPool=pool;ai.commandBufferCount=1;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   OK(vkAllocateCommandBuffers(device,&ai,&cmd));
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=depthBytes+8+320*192*12;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
+  bi.size=depthBytes+8+320*192*12;bi.usage=VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
   VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,dst,&req);
   VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties((VkPhysicalDevice)ctx->physicalDevice,&props);
   VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -165,15 +169,30 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&z);
   VkBufferImageCopy depthCopy{};depthCopy.imageSubresource={VK_IMAGE_ASPECT_DEPTH_BIT,0,0,1};
   depthCopy.imageExtent={64,64,1};
-  vkCmdCopyImageToBuffer(cmd,z.image,z.newLayout,dst,1,&depthCopy);
+  if(useSaved59){
+   VK(vkCmdCopyBuffer);
+   VkMemoryBarrier sync59{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+   sync59.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;sync59.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&sync59,0,nullptr,0,nullptr);
+   VkBufferCopy copy{0,0,depthBytes};
+   vkCmdCopyBuffer(cmd,second58.dst,dst,1,&copy);
+  }else vkCmdCopyImageToBuffer(cmd,z.image,z.newLayout,dst,1,&depthCopy);
   std::swap(z.oldLayout,z.newLayout);z.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
   z.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&z);
   region.bufferOffset=depthBytes;
  }
- if(sdkMode){
+ VkImage source59=b.image;
+ if(pair59&&scratch==&second58)saved59.produce(cmd,b.image);
+ if(useSaved59){
+  assert(saved59.recorded&&scratch==&slot&&depthFormat==second58.format);
+  VkImageMemoryBarrier old=b;old.image=source59=saved59.image;
+  old.oldLayout=VK_IMAGE_LAYOUT_GENERAL;
+  vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&old);
+ }
+ if(sdkMode&&scratch!=&second58){
   if(drawDepth&&!unpack54.bound)unpack54.bind(*ctx,dst);
-  sdk53.run(cmd,b.image);
+  sdk53.run(cmd,source59,useSaved59?second58.serial:sourceTick);
   if(drawDepth){
    VkMemoryBarrier readDepth{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
    readDepth.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;readDepth.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
@@ -187,7 +206,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
  }
  if(!sdk54&&gpuRoute&&sourceTick>=13&&sourceTick<=14)privateImages[sourceTick-13].produce(cmd,b.image);
  region.imageOffset={32,32,0};region.imageExtent={1,1,1};
- vkCmdCopyImageToBuffer(cmd,b.image,b.newLayout,dst,1,&region);
+ vkCmdCopyImageToBuffer(cmd,source59,b.newLayout,dst,1,&region);
  std::swap(b.oldLayout,b.newLayout);b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
  b.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
  VkMemoryBarrier cpu{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -215,6 +234,10 @@ bool finish56(IDirect3DDevice9* d){
   float v,mv[2];std::memcpy(&v,pixel+4097+j,4);
   std::memcpy(mv,pixel+4098+320*192+2*j,8);
   assert(v==.75f&&mv[0]==(sdk53.contiguous?-5.f:0.f)&&mv[1]==0);
+ }
+ if(pair59&&heldSerial56==2){
+  assert(sdk53.contiguous&&sdk53.recorded==2);
+  ++retired59;
  }
  ++finished56;heldSerial56=0;return true;
 }
@@ -251,13 +274,27 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   return;
  }
  if(paced56){
+  if(pair59&&sourceTick==2){
+   auto& b=second58;
+   assert(heldSerial56==1);
+   OK(b.token.issue(svc,e.device,7,gen,rendered,rt,record,&b,ds));
+   b.serial=sourceTick;b.render=rendered;b.format=depthFormat;
+   ++skipped56;return;
+  }
   // Deliberately withhold one poll to exercise native fallback deterministically.
   if(heldSerial56&&(sourceTick==2||!finish56(e.device))){
    ++skipped56;if(sourceTick!=2)++busy56;return;
   }
-  heldRender56=rendered;heldSerial56=sourceTick;
+  if(second58.serial){
+   auto& b=second58;
+   if(b.token.poll(svc,e.device,7,gen)==ReadState::Busy){++skipped56;++busy56;return;}
+   assert(b.token.consume(7,gen,b.render)&&b.serial==2&&sourceTick>b.serial);
+   useSaved59=true;
+  }
+  heldRender56=rendered;heldSerial56=useSaved59?second58.serial:sourceTick;
  }
  OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds));++consumed;
+ if(useSaved59){useSaved59=false;second58.serial=0;}
 }
 void consume(const Event& e,const LDBGpuApi& service,IDirect3DResource9* input){
  assert(input==published()&&gen==e.deviceGeneration);
@@ -280,7 +317,8 @@ void closeResources(IDirect3DDevice9* d,Scratch58& b=main58){
 int main(int argc,char** argv){
  bool replay=argc>3&&!std::strcmp(argv[3],"replay");
  sdk54=argc>3&&!std::strcmp(argv[3],"sdk54");
- pacedSdk57=sdk54&&argc==4&&!std::strcmp(argv[2],"paced");
+ pair59=sdk54&&argc==4&&!std::strcmp(argv[2],"recover");
+ pacedSdk57=pair59||sdk54&&argc==4&&!std::strcmp(argv[2],"paced");
  gpuRoute=(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
  workerTest=argc>2&&!std::strcmp(argv[2],"output");
  sdkMode=sdk54||argc>2&&!std::strcmp(argv[2],"sdk");
@@ -292,7 +330,7 @@ int main(int argc,char** argv){
  auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(backend,"Direct3DCreate9"));assert(create);
  bound55=use("bound");
  dual58=bound55&&argc==3&&!std::strcmp(argv[2],"dual");
- paced56=dual58||bound55&&(argc==3||pacedSdk57)&&!std::strcmp(argv[2],"paced");
+ paced56=pair59||dual58||bound55&&(argc==3||pacedSdk57)&&!std::strcmp(argv[2],"paced");
  Entry entry;if(!bound55)assert(parse("Producer.dll",entry)&&ldb_host::bind(entry,nullptr,describe));
  initialize(true,[](const char* s){std::puts(s);});
  auto plugin=GetModuleHandleW(L"LDGF51.dll");assert(plugin&&live==(bound55?1:2));
@@ -327,6 +365,7 @@ int main(int argc,char** argv){
  LDBGpuContext context{};OK(ldb_gpu::context(d,&context));
  auto device=VkDevice(context.device);
  if(sdkMode)sdk53.init(context);
+ if(pair59)saved59.init(context);
  auto pass=displayProbe.finalPass();
  if(workerTest){
   if(gpuRoute)for(auto& image:privateImages)image.init(context,sdk54?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_UNDEFINED);
@@ -549,6 +588,10 @@ int main(int argc,char** argv){
  }
  if(initial)initial->Release();
  if(alternative)alternative->Release();
+ if(pair59){
+  assert(retired59==1);
+  saved59.close(context);closeResources(d,second58);
+ }
  if(sdkMode)sdk53.close(context);
  closeResources(d);back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
@@ -565,6 +608,11 @@ int main(int argc,char** argv){
    return 0;
   }
   if(paced56){
+   if(pair59){
+    assert(finished56==sdk53.recorded);
+    std::printf("C59_PAIR_PASS completed=%u resets=%u adjacent=%u deferred=1 native=16 frame_loop_waits=0 worker=0\n",finished56,sdk53.resets,finished56-1-sdk53.resets);
+    return 0;
+   }
    if(pacedSdk57){
     assert(finished56==sdk53.recorded&&sdk53.resets>0);
     std::printf("C57_SDK_PACED_PASS completed=%u resets=%u skips=%u busy=%u native=16 worker=0 frame_loop_waits=0\n",finished56,sdk53.resets,skipped56,busy56);
