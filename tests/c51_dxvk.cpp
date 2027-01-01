@@ -122,6 +122,7 @@ unsigned cuts66{},clear66{},cutMid66{},clearMid66{};
 unsigned rows61{},different61{},newPixels61{},changed61{},mixed61{};
 uint32_t previous61[320]{},priorInput61[320]{};
 unsigned inputSerial61{};
+uint32_t workerRows68[3][320]{};
 unsigned interior62{},endpoint62{},outside62{};
 // Fixture G is 85 behind the object and 255 inside. Integrate occupancy
 // on each edge separately, including partially mixed pixels.
@@ -237,7 +238,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
    vkCmdCopyImageToBuffer(cmd,sdk53.depth.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    r.bufferOffset+=320*192*4+4; // RG32F requires an 8-byte texel offset
    vkCmdCopyImageToBuffer(cmd,sdk53.motion.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
-   if(pair59||steady63){
+   if(pair59||steady63||(sdk54&&workerTest&&sourceTick>=12&&sourceTick<=14)){
     if(sdk53.copyScd)assert(sdk53.copyScd(sdk53.handle,cmd,sdk53.lastSerial,dst,scd66));
     VkImageMemoryBarrier src=b;src.image=sdk53.color.image;
     src.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -443,6 +444,7 @@ int main(int argc,char** argv){
  pacedSdk57=steady63||pair59||sdk54&&argc==4&&!std::strcmp(argv[2],"paced");
  gpuRoute=(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
  workerTest=argc>2&&!std::strcmp(argv[2],"output");
+ if(workerTest&&sdk54)stable65=true;
  sdkMode=sdk54||argc>2&&!std::strcmp(argv[2],"sdk");
  closePass=argc>2&&!workerTest&&!sdkMode;
  const char* mode=argc>1?argv[1]:"draw";
@@ -633,6 +635,8 @@ int main(int argc,char** argv){
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
   assert(slot.consume(7,gen,rendered));assert(pixel);
+  if(workerTest&&sdk54&&i>=12&&i<=14)
+   std::memcpy(workerRows68[i-12],pixel+row61/4+320,sizeof(workerRows68[0]));
   if(steady63){
    if(sdk53.contiguous)compare63(i);
    std::memcpy(priorInput61,pixel+row61/4+320,sizeof(priorInput61));
@@ -696,12 +700,21 @@ int main(int argc,char** argv){
  if(workerTest){
   for(unsigned j=0;j<2;++j){
    std::printf("C52_BLIT index=%u state=%u token=%llu replay=%u\n",j,captures[j].status.load(),captures[j].token.load(),unsigned(replay));
+   if(sdk54){
+    // Read the retired BGRA worker target. G occupies byte 1 in both layouts.
+    assert(captures[j].status==1&&captures[j].token&&captures[j].bytes==320*192*4);
+    edges62(workerRows68[j],workerRows68[j+1],captures[j].pixel+36*320,13+j);
+   }
    captures[j].verify(context,j,replay);
   }
   if(gpuRoute){
    for(auto& image:privateImages){
     assert(image.lease.completed()&&image.lease.recycleAfterDrain());
     image.close(context);
+   }
+   if(sdk54){
+    assert(interior62==2);
+    std::puts("C68_WORKER_EDGE_PASS midpoint_targets=2 sdk_source_serials=13,14 target_present=15 revisions=0,2 controlled=1 scanout=0");
    }
    if(sdk54){assert(captures[0].signature!=captures[1].signature);std::puts("C54_JOIN_PASS distinct_sdk_outputs=2 gpu_retired=2 cpu_upload=0 motion_control=1 scanout=0");}
    else std::puts("C53_GPU_PASS private_images=2 worker_writes=2 retired=2 cpu_upload=0 fsr=0");
