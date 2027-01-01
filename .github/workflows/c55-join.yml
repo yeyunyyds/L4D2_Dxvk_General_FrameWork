@@ -1,4 +1,4 @@
-name: C116 integrated HEV2 mesh, UI and paced regression
+name: C117 verify draw content across discarded locks
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -8,12 +8,8 @@ permissions:
   actions: read
 jobs:
   verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        section: [structural, paced]
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      section: ${{ matrix.section }}
+      mesh_only: true
       sdk_run: '53181385915'

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Controlled indexed draw with no intervening writes from draw to snapshot.
+// Controlled indexed draw. Two explicit post-draw rewrites are negative controls.
 // The binding proof is local to the fixture. No general Studio ownership claim.
 bool mesh114{};
 const LDBGpuBufferApi* slices114{};
@@ -8,7 +8,9 @@ IDirect3DIndexBuffer9* ib114{};
 Scratch58 staging114;
 uint64_t generation114{};
 unsigned char expected114[92]{};
-unsigned verified114{};
+unsigned verified114{},rejected117{};
+uint64_t uploads117[2]{},ids117[2]{};
+bool unchanged117=true;
 uint64_t drawSerial115{};
 IDirect3DVertexBuffer9* drawVB115{};
 IDirect3DIndexBuffer9* drawIB115{};
@@ -78,6 +80,13 @@ void* WINAPI record114(void*,const LDBGpuContext* ctx,const LDBGpuBuffer* a,uint
    k,b.length,b.bufferId,b.storageGeneration,b.uploadSerial,b.flags);
   assert(b.bufferId&&b.uploadSerial&&b.deviceGeneration==generation114&&b.length>=bytes&&
          b.buffer&&!(b.offset%4)&&(b.usage&VK_BUFFER_USAGE_TRANSFER_SRC_BIT));
+  // The fixture performs one known write of each buffer before each
+  // draw. Serial gaps are meaningful only with this known write history.
+  if(ids117[k]){
+   assert(ids117[k]==b.bufferId);
+   if(b.uploadSerial!=uploads117[k]+1)unchanged117=false;
+  }else if(b.uploadSerial!=1)unchanged117=false;
+  uploads117[k]=b.uploadSerial;ids117[k]=b.bufferId;
   VkBufferCopy region{b.offset,k?80ull:0ull,bytes};
   vkCmdCopyBuffer(cmd,(VkBuffer)b.buffer,dst,1,&region);
  }
@@ -89,13 +98,26 @@ void* WINAPI record114(void*,const LDBGpuContext* ctx,const LDBGpuBuffer* a,uint
 }
 void submit114(IDirect3DDevice9* d,uint64_t generation,uint64_t render){
  assert(drawSerial115==sourceTick&&drawVB115&&drawIB115);
- generation114=generation;
+ unchanged117=true;generation114=generation;
  auto issue=[&](uint64_t g){return staging114.token.issueMesh(*slices114,d,7,g,render,
      drawVB115,drawIB115,record114,&staging114);};
  assert(issue(generation+1)==E_INVALIDARG&&staging114.token.phase()==ReadState::Free);
  OK(issue(generation));assert(issue(generation)==D3DERR_WASSTILLDRAWING);
  drawVB115->Release();drawIB115->Release();
  drawVB115=nullptr;drawIB115=nullptr;
+}
+// Preserve the D3D resource identity but overwrite after the selected draw.
+void rewrite117(unsigned serial){
+ void* ptr{};
+ if(serial==10){
+  float different=41.f;
+  OK(vb114->Lock(0,80,&ptr,D3DLOCK_DISCARD));
+  std::memcpy(ptr,expected114,80);std::memcpy(ptr,&different,4);OK(vb114->Unlock());
+ }else if(serial==11){
+  unsigned short different[]={0,2,1,2,3,1};
+  OK(ib114->Lock(0,12,&ptr,D3DLOCK_DISCARD));
+  std::memcpy(ptr,different,12);OK(ib114->Unlock());
+ }
 }
 // Fixture-only XYZRHW mesh, with known immutable contents between
 // indexed draw and snapshot. Compare against actual SDK input images.

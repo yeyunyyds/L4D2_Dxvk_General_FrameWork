@@ -597,7 +597,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
  if(sourceTick==1&&!paced56&&!sdkMode&&!control79)verifyBinding64(e,svc);
  bound90=key;
- if(mesh114&&sourceTick>=12&&sourceTick<=14)submit114(e.device,gen,e.renderFrameId);
+ if(mesh114&&sourceTick>=10&&sourceTick<=14)submit114(e.device,gen,e.renderFrameId);
  rendered=e.renderFrameId;api=&svc;
  if(control79==1){++skipped56;return;}
  if(near112&&sourceTick==14)source108=arrival77;
@@ -1096,7 +1096,7 @@ int main(int argc,char** argv){
       OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,unrelated,sizeof(V)));
      }
      if(rolling91&&!overlay93&&i==13)assert(window92.arm(gen,i));
-     if(mesh114&&i>=12&&i<=14){static_assert(sizeof(V)==20);draw114(d,moving);}
+     if(mesh114&&i>=10&&i<=14){static_assert(sizeof(V)==20);draw114(d,moving);}
      else OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,moving,sizeof(V)));
      if(rolling91&&!overlay93&&i==13)assert(window92.seal(gen,i));
     }
@@ -1159,6 +1159,7 @@ int main(int argc,char** argv){
     OK(d->SetRenderTarget(0,s));OK(d->SetDepthStencilSurface(drawDepth));
    }
   }
+  if(mesh114&&(i==10||i==11))rewrite117(i);
   if(late72&&i==15)start73=rate77?arrival77:idleNs();
   const bool measured=late72&&i==15;
   auto& marks99=stages99[i-1];
@@ -1317,8 +1318,14 @@ int main(int argc,char** argv){
    auto& reader=staging114.token;
    assert(reader.poll(*api,d,7,gen+1)==ReadState::Busy&&reader.poll(*api,d,7,gen)==ReadState::Complete);
    assert(!reader.consume(7,gen,rendered+1)&&reader.consume(7,gen,rendered)&&!reader.consume(7,gen,rendered));
-   assert(!std::memcmp(staging114.pixel,expected114,92));++verified114;
-   verify115(i,pixel);
+   bool sameVB=!std::memcmp(staging114.pixel,expected114,80);
+   bool sameIB=!std::memcmp(staging114.pixel+20,expected114+80,12);
+   if(!unchanged117||!sameVB||!sameIB){
+    assert(!unchanged117&&((i==10&&!sameVB&&sameIB)||(i==11&&sameVB&&!sameIB)));
+    ++rejected117;
+   }else{
+    assert(i>=12);++verified114;verify115(i,pixel);
+   }
   }
   if(compose104&&(i==13||i==14))std::memcpy(reference104[i-13],pixel+before104/4,sizeof(reference104[0]));
   if(workerTest&&sdk54&&i>=sdk53.firstOutput-1&&i<=sdk53.firstOutput+1)
@@ -1639,7 +1646,9 @@ int main(int argc,char** argv){
  }
  if(sdkMode)sdk53.close(context);
  if(mesh114){
-  assert(closed115==3&&!op115&&moving115==240&&hidden115==80&&stationary115==7952);
+  assert(rejected117==2);
+  std::puts("C117_REWRITE_PASS vertex=reject index=reject recovered=3 controlled_uploads=1");
+  assert(closed115==5&&!op115&&moving115==240&&hidden115==80&&stationary115==7952);
   assert(!wrong);
   std::printf("C115_INDEX_PASS joint=%u operations=3 projected=240 occluded=80 stationary=7952 controlled=1\n",unsigned(joint115));
   assert(staging114.token.phase()==ReadState::Free&&verified114==3);closeResources(d,staging114);

@@ -8,6 +8,9 @@ on:
       section:
         type: string
         default: all
+      mesh_only:
+        type: boolean
+        default: false
       freshness_only:
         type: boolean
         default: false
@@ -172,7 +175,12 @@ jobs:
           if ($LASTEXITCODE) { throw 'Vulkan ICD registration failed' }
           try {
               if ('${{ inputs.sdk }}' -eq 'true') {
-                if ('${{ inputs.freshness_only }}' -eq 'true') {
+                if ('${{ inputs.mesh_only }}' -eq 'true') {
+                  foreach($profile in 'joint','mesh'){
+                    & ./c51.exe pin $profile sdk54
+                    if($LASTEXITCODE){throw "mesh lifetime $profile failed $LASTEXITCODE"}
+                  }
+                } elseif ('${{ inputs.freshness_only }}' -eq 'true') {
                   & ./c51.exe pin compose sdk54
                   if($LASTEXITCODE){throw "paired UI failed $LASTEXITCODE"}
                   & ./c51.exe pin joint sdk54
