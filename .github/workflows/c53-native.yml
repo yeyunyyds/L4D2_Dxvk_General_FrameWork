@@ -2,7 +2,7 @@ name: C54 same-device Windows SDK
 on:
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['.github/workflows/c53-native.yml','tests/c53_sdk.h']
+    paths: ['.github/workflows/c53-native.yml','tests/c53_sdk.h','tests/c54_depth.h','shaders/c54_depth.comp']
 permissions:
   contents: read
   actions: read
@@ -31,10 +31,15 @@ jobs:
       - name: Build pinned SDK components and shader blobs
         run: python3 scripts/build_fsr_vulkan.py
       - run: python3 scripts/build_fsr_backend.py --target windows --ldgf-trial --window-test
+      - run: |
+          glslangValidator -V shaders/c54_depth.comp -o .research/fsr-backend/window-test/depth54.spv
+          spirv-val .research/fsr-backend/window-test/depth54.spv
       - uses: actions/upload-artifact@v4
         with:
           name: c53-sdk
-          path: .research/fsr-backend/window-test/LDGFFsrTrial64.dll
+          path: |
+            .research/fsr-backend/window-test/LDGFFsrTrial64.dll
+            .research/fsr-backend/window-test/depth54.spv
           retention-days: 5
           if-no-files-found: error
   dxvk-device:

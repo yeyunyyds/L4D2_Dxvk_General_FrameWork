@@ -1,0 +1,14 @@
+#version 450
+// Native depth, matching the 64x64 color source's nearest resampling.
+layout(local_size_x=8,local_size_y=8) in;
+layout(binding=0,std430) readonly buffer Raw {uint z[];};
+layout(binding=1,r32f) uniform writeonly image2D depth;
+layout(push_constant) uniform Params {uvec2 extent;uint format;} p;
+void main(){
+ uvec2 xy=gl_GlobalInvocationID.xy;
+ if(any(greaterThanEqual(xy,p.extent)))return;
+ uvec2 src=((2u*xy+1u)*64u)/(2u*p.extent);
+ uint bits=z[src.y*64u+src.x];
+ float v=p.format==129u?float(bits&0xffffffu)/16777215.0:uintBitsToFloat(bits);
+ imageStore(depth,ivec2(xy),vec4(v));
+}

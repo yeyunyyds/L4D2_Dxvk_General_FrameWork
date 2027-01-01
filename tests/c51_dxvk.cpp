@@ -95,6 +95,7 @@ uint32_t* pixel{};
 #include "../tools/hev2/worker_blit.h"
 #include "../tools/hev2/output_read.h"
 #include "c53_private.h"
+#include "c54_depth.h"
 #include "c53_sdk.h"
 #include "c52_final_probe.h"
 void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
@@ -120,7 +121,7 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
   ai.commandPool=pool;ai.commandBufferCount=1;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   OK(vkAllocateCommandBuffers(device,&ai,&cmd));
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=depthBytes+4;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
+  bi.size=depthBytes+4+320*192*4;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
   VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,dst,&req);
   VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties((VkPhysicalDevice)ctx->physicalDevice,&props);
   VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
@@ -131,7 +132,7 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
       (props.memoryTypes[ma.memoryTypeIndex].propertyFlags&flags)==flags)break;
   assert(ma.memoryTypeIndex<props.memoryTypeCount);
   OK(vkAllocateMemory(device,&ma,nullptr,&memory));OK(vkBindBufferMemory(device,dst,memory,0));
-  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,depthBytes+4,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
+  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,depthBytes+4+320*192*4,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
  }
  VK(vkResetCommandPool);VK(vkBeginCommandBuffer);VK(vkEndCommandBuffer);
  VK(vkCmdPipelineBarrier);VK(vkCmdCopyImageToBuffer);
@@ -158,7 +159,18 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&z);
   region.bufferOffset=depthBytes;
  }
- if(sdkMode)sdk53.run(cmd,b.image);
+ if(sdkMode){
+  if(drawDepth&&!unpack54.bound)unpack54.bind(*ctx,dst);
+  sdk53.run(cmd,b.image);
+  if(drawDepth){
+   VkMemoryBarrier readDepth{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+   readDepth.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;readDepth.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+   vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&readDepth,0,nullptr,0,nullptr);
+   VkBufferImageCopy r{};r.bufferOffset=depthBytes+4;
+   r.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};r.imageExtent={320,192,1};
+   vkCmdCopyImageToBuffer(cmd,sdk53.depth.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
+  }
+ }
  if(!sdk54&&gpuRoute&&sourceTick>=13&&sourceTick<=14)privateImages[sourceTick-13].produce(cmd,b.image);
  region.imageOffset={32,32,0};region.imageExtent={1,1,1};
  vkCmdCopyImageToBuffer(cmd,b.image,b.newLayout,dst,1,&region);
@@ -275,6 +287,7 @@ int main(int argc,char** argv){
   }else OK(d->ColorFill(alternative,nullptr,0xff34cd87));
  }
  if(use("pair"))OK(d->CreateDepthStencilSurface(64,64,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&drawDepth,nullptr));
+ if(drawDepth&&sdkMode)unpack54.init(context,sdk53.depth.image);
  if(use("depth")){
   assert(!closePass);
   OK(d->CreateDepthStencilSurface(64,64,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&depthTarget,nullptr));
@@ -367,6 +380,10 @@ int main(int argc,char** argv){
    }
   }else if(drawDepth){
    assert(pixel[4096]==color);
+   if(sdkMode)for(unsigned j=0;j<320*192;++j){
+    float v;std::memcpy(&v,pixel+4097+j,4);
+    if(!(v>=z-0.00000015f&&v<=z+0.00000015f))++wrong;
+   }
    for(unsigned j=0;j<4096;++j){
     float value{};
     if(depthFormat==VK_FORMAT_D24_UNORM_S8_UINT)value=float(pixel[j]&0xffffffu)/16777215.f;
@@ -400,13 +417,14 @@ int main(int argc,char** argv){
     assert(image.lease.completed()&&image.lease.recycleAfterDrain());
     image.close(context);
    }
-   if(sdk54){assert(captures[0].signature!=captures[1].signature);std::puts("C54_JOIN_PASS distinct_sdk_outputs=2 gpu_retired=2 cpu_upload=0 synthetic_motion_depth=1 scanout=0");}
+   if(sdk54){assert(captures[0].signature!=captures[1].signature);std::puts("C54_JOIN_PASS distinct_sdk_outputs=2 gpu_retired=2 cpu_upload=0 motion_control=1 scanout=0");}
    else std::puts("C53_GPU_PASS private_images=2 worker_writes=2 retired=2 cpu_upload=0 fsr=0");
   }
   std::puts("C52_BLIT_PASS source_pixels_match=2 gpu_retired=2 scanout=0");
  }
  if(drawDepth){
   std::printf("C54_PAIR depth_format=%u paired=16 pixels=65536 wrong=%u\n",depthFormat,wrong);
+  if(sdkMode){unpack54.close(context);std::printf("C54_R32 checked=983040 errors=%u\n",wrong);}
   drawDepth->Release();
  }
  if(initial)initial->Release();

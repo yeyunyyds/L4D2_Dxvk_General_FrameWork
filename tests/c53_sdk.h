@@ -50,6 +50,14 @@ struct Sdk53 {
     transition(x->image,write,general);
    }
   }
+  if(drawDepth){
+   VkMemoryBarrier sync{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+   sync.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;sync.dstAccessMask=VK_ACCESS_SHADER_READ_BIT;
+   color.barrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&sync,0,nullptr,0,nullptr);
+   transition(depth.image,general,general);
+   unpack54.dispatch(command,depthFormat);
+   transition(depth.image,general,general);
+  }
   auto* retained=sdk54&&sourceTick>=13&&sourceTick<=14?&privateImages[sourceTick-13]:nullptr;
   auto out=retained?retained->image:result.image;
   transition(out,recorded&&!retained?general:VK_IMAGE_LAYOUT_UNDEFINED,general);
@@ -75,7 +83,7 @@ struct Sdk53 {
   legacy->destroy(handle);
   for(auto* x:{&color,&depth,&motion,&result})x->close(c);
   FreeLibrary(module);
-  std::puts("C53_WINDOWS_SDK_PASS same_device=1 records=16 completed=16 synthetic_depth_motion=1");
+  std::puts("C53_WINDOWS_SDK_PASS same_device=1 records=16 completed=16 motion_control=1");
  }
 };
 Sdk53 sdk53;
