@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+// Two bounded, one-use secondary buffers. Read the supplied pre-blit source,
+// never the WSI target. No allocation, queue operation or waiting in record.
+struct FinalProbe {
+ VkCommandPool pool{};
+ VkCommandBuffer cmd{};
+ VkDeviceMemory memory{};
+ VkBuffer dst{};
+ uint32_t* pixel{};
+ std::atomic<uint64_t> token{};
+ std::atomic<unsigned> status{};
+ uint32_t width{},height{},bytes{};
+ PFN_vkBeginCommandBuffer beginFn{};
+ PFN_vkEndCommandBuffer endFn{};
+ PFN_vkCmdPipelineBarrier barrierFn{};
+ PFN_vkCmdCopyImageToBuffer copyFn{};
+ void init(const LDBGpuContext* ctx,unsigned w,unsigned h){
+  width=w;height=h;bytes=w*h*4;
+  auto instance=(VkInstance)ctx->instance;auto device=(VkDevice)ctx->device;
+  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(ctx->getInstanceProcAddr);
+  VK(vkBeginCommandBuffer);VK(vkEndCommandBuffer);VK(vkCmdPipelineBarrier);VK(vkCmdCopyImageToBuffer);
+  beginFn=vkBeginCommandBuffer;endFn=vkEndCommandBuffer;barrierFn=vkCmdPipelineBarrier;copyFn=vkCmdCopyImageToBuffer;
+  VK(vkCreateCommandPool);VK(vkAllocateCommandBuffers);VK(vkCreateBuffer);VK(vkGetBufferMemoryRequirements);
+  VK(vkGetPhysicalDeviceMemoryProperties);VK(vkAllocateMemory);VK(vkBindBufferMemory);VK(vkMapMemory);
+  VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pi.queueFamilyIndex=ctx->queueFamily;OK(vkCreateCommandPool(device,&pi,nullptr,&pool));
+  VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  ai.commandPool=pool;ai.commandBufferCount=1;ai.level=VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+  OK(vkAllocateCommandBuffers(device,&ai,&cmd));
+  VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bi.size=bytes;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;OK(vkCreateBuffer(device,&bi,nullptr,&dst));
+  VkMemoryRequirements req{};vkGetBufferMemoryRequirements(device,dst,&req);
+  VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties((VkPhysicalDevice)ctx->physicalDevice,&props);
+  VkMemoryAllocateInfo ma{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ma.allocationSize=req.size;
+  constexpr auto flags=VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  for(;ma.memoryTypeIndex<props.memoryTypeCount;++ma.memoryTypeIndex)
+   if((req.memoryTypeBits&(1u<<ma.memoryTypeIndex))&&
+      (props.memoryTypes[ma.memoryTypeIndex].propertyFlags&flags)==flags)break;
+  assert(ma.memoryTypeIndex<props.memoryTypeCount);
+  OK(vkAllocateMemory(device,&ma,nullptr,&memory));OK(vkBindBufferMemory(device,dst,memory,0));
+  void* ptr=nullptr;OK(vkMapMemory(device,memory,0,bytes,0,&ptr));pixel=static_cast<uint32_t*>(ptr);
+
+ }
+ VkCommandBuffer capture(const LdbPassFrameV2* a){
+  if(token.load())return nullptr;
+  if(!a->token||a->extent.width!=width||a->extent.height!=height||a->extent.depth!=1||
+     a->samples!=VK_SAMPLE_COUNT_1_BIT||a->format!=VK_FORMAT_B8G8R8A8_UNORM||
+     !(a->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)||!a->layout){status=3;return nullptr;}
+  token.store(a->token);
+ VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+ VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+ begin.pInheritanceInfo=&inherit;
+ OK(beginFn(cmd,&begin));
+ VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+ b.image=(VkImage)a->image;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+ b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
+ b.oldLayout=VkImageLayout(a->layout);b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+ b.srcAccessMask=VK_ACCESS_MEMORY_WRITE_BIT;b.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+ barrierFn(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
+ VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+ region.imageExtent=a->extent;
+ copyFn(cmd,b.image,b.newLayout,dst,1,&region);
+ std::swap(b.oldLayout,b.newLayout);b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
+ b.dstAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
+ VkMemoryBarrier cpu{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+ cpu.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;cpu.dstAccessMask=VK_ACCESS_HOST_READ_BIT;
+ barrierFn(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT|VK_PIPELINE_STAGE_HOST_BIT,
+   0,1,&cpu,0,nullptr,1,&b);
+ OK(endFn(cmd));return cmd;
+}
+
+ void verify(const LDBGpuContext& c,unsigned index,bool replay){
+  assert(status==1&&token);
+  if(replay){
+   std::ifstream input(index?"verified.rgba":"previous.rgba",std::ios::binary);
+   std::vector<unsigned char> ref(bytes);
+   assert(input.read(reinterpret_cast<char*>(ref.data()),bytes));
+   for(unsigned j=0;j<bytes;j+=4)std::swap(ref[j],ref[j+2]);
+   assert(!std::memcmp(pixel,ref.data(),bytes));
+  }else for(unsigned j=0;j<bytes/4;++j)assert(pixel[j]==(index?0xff34cd87u:0xff753322u));
+ auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
+ auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
+ VK(vkDestroyCommandPool);VK(vkUnmapMemory);VK(vkDestroyBuffer);VK(vkFreeMemory);
+ vkDestroyCommandPool(device,pool,nullptr);vkUnmapMemory(device,memory);
+ vkDestroyBuffer(device,dst,nullptr);vkFreeMemory(device,memory,nullptr);
+ }
+};
+FinalProbe captures[2];

@@ -7,7 +7,7 @@ on:
         default: false
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['tests/c52_output.h', 'tools/hev2/**', 'tests/c51_dxvk.cpp', 'tests/c51_manager.cpp', 'tests/c51_gpu.cpp', 'tests/c51_d3d_fixture.h', '.github/workflows/c51-hev2.yml']
+    paths: ['tests/c52_final_probe.h', 'tests/c52_output.h', 'tools/hev2/**', 'tests/c51_dxvk.cpp', 'tests/c51_manager.cpp', 'tests/c51_gpu.cpp', 'tests/c51_d3d_fixture.h', '.github/workflows/c51-hev2.yml']
 permissions:
   contents: read
   actions: read

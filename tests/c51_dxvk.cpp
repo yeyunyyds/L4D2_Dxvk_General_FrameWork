@@ -89,6 +89,7 @@ VkDeviceMemory memory{};
 VkBuffer dst{};
 uint32_t* pixel{};
 #define VK(name) auto name=reinterpret_cast<PFN_##name>(lookup(instance,#name));assert(name)
+#include "c52_final_probe.h"
 void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
  auto instance=(VkInstance)ctx->instance;auto device=(VkDevice)ctx->device;
  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(ctx->getInstanceProcAddr);
@@ -195,6 +196,20 @@ int main(int argc,char** argv){
  LDBGpuContext context{};OK(ldb_gpu::context(d,&context));
  auto device=VkDevice(context.device);
  auto pass=displayProbe.finalPass();
+ if(workerTest){
+  for(auto& p:captures)p.init(&context,pp.BackBufferWidth,pp.BackBufferHeight);
+  pass.base.record=[](void*,const LdbPassFrameV2* f)->VkCommandBuffer{
+   auto& linked=*reinterpret_cast<const LdbLinkedFrameV2*>(f);
+   if(!displayProbe.tracker.link(linked))return nullptr;
+   ++displayProbe.links;
+   auto& o=linked.output.origin;
+   if(o.mode!=3||o.presentId!=15||(o.revision!=0&&o.revision!=2))return nullptr;
+   return captures[o.revision==2].capture(f);
+  };
+  pass.base.retired=[](void*,uint64_t token,uint32_t done){
+   for(auto& p:captures)if(token&&token==p.token.load())p.status=done==1?1:2;
+  };
+ }
  assert(attachP(publisher,device,&pass.base)==1);
  OK(d->CreateTexture(64,64,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&texture,nullptr));
  IDirect3DSurface9* s=nullptr;OK(texture->GetSurfaceLevel(0,&s));
@@ -307,6 +322,13 @@ int main(int argc,char** argv){
  if(depthTarget){
   std::printf("C52_DEPTH format=%u mismatches=%u samples=16\n",depthFormat,wrong);
   depthTarget->Release();
+ }
+ if(workerTest){
+  for(unsigned j=0;j<2;++j){
+   std::printf("C52_BLIT index=%u state=%u token=%llu replay=%u\n",j,captures[j].status.load(),captures[j].token.load(),unsigned(replay));
+   captures[j].verify(context,j,replay);
+  }
+  std::puts("C52_BLIT_PASS source_pixels_match=2 gpu_retired=2 scanout=0");
  }
  if(initial)initial->Release();
  if(alternative)alternative->Release();
