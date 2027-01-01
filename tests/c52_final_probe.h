@@ -2,7 +2,7 @@
 // Two bounded, one-use secondary buffers. Read the supplied pre-blit source,
 // never the WSI target. No allocation, queue operation or waiting in record.
 struct FinalProbe {
- bool endpoint70=false;
+ bool endpoint70=false,draw92=false;
  VkCommandPool pool{};
  VkCommandBuffer cmd{};
  VkDeviceMemory memory{};
@@ -54,7 +54,7 @@ struct FinalProbe {
  VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
  begin.pInheritanceInfo=&inherit;
  OK(beginFn(cmd,&begin));
- if(gpuRoute&&!endpoint70){
+ if(gpuRoute&&!endpoint70&&!draw92){
   auto& src=privateImages[index];
   if(!src.ready.load()||!ldgf::hev2::writeWorker(cmd,*a,src.device,src.image,sdk54?VkExtent2D{320,192}:VkExtent2D{64,64},src.barrier,src.blit)){
    status=4;return nullptr;
@@ -70,7 +70,7 @@ struct FinalProbe {
  region.imageExtent=a->extent;
  if(endpoint70){region.imageOffset={0,36,0};region.imageExtent={320,1,1};region.bufferOffset=36*320*4;}
  copyFn(cmd,b.image,b.newLayout,dst,1,&region);
- if(sdk54&&!endpoint70){
+ if(sdk54&&!endpoint70&&!draw92){
   region.bufferOffset=bytes;
   copyFn(cmd,privateImages[index].image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&region);
  }

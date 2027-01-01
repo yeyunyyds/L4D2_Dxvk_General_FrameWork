@@ -1,4 +1,4 @@
-name: C91 consecutive pinned FSR3 pairs and missed-first recovery
+name: C92 HEV2 filtered draw visibility and pinned FSR3 integration
 on:
   push:
     branches: [research/ldgf-c51-core]

@@ -15,6 +15,7 @@
 #include "../tools/hev2/idle_clock.h"
 #include "../tools/core/deferred.h"
 #include "../tools/hev2/display.h"
+#include "../tools/hev2/draw_window.h"
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
@@ -239,6 +240,8 @@ bool reading60=false,join69=false;
 unsigned serial69[2]{},workerMid69{};
 uint32_t inputs69[2][2][320]{};
 #include "c52_final_probe.h"
+DrawWindow window92;
+FinalProbe taps92[2];
 void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
  if(late72)phases80.record=idleNs();
  if(late72&&sourceTick==15)trace78.record=phases80.record;
@@ -700,6 +703,11 @@ int main(int argc,char** argv){
   for(auto& p:captures)if((rolling91&&!skip91)||!idleTest70||(!noIdle71&& &p==&captures[1]))p.init(&context,pp.BackBufferWidth,pp.BackBufferHeight);
   pass.base.record=[](void*,const LdbPassFrameV2* f)->VkCommandBuffer{
    auto& linked=*reinterpret_cast<const LdbLinkedFrameV2*>(f);
+   if(rolling91&&linked.output.pass.stage!=LDB_PASS_FINAL){
+    const auto& draw=linked.output.pass;
+    if(!window92.matches(draw.operation)||(draw.stage!=LDB_PASS_BEFORE_DRAW&&draw.stage!=LDB_PASS_AFTER_DRAW))return nullptr;
+    return taps92[draw.stage==LDB_PASS_AFTER_DRAW].capture(f,0);
+   }
    if(!displayProbe.tracker.link(linked))return nullptr;
    ++displayProbe.links;
    auto& o=linked.output.origin;
@@ -743,11 +751,25 @@ int main(int argc,char** argv){
   };
   pass.base.retired=[](void*,uint64_t token,uint32_t done){
    if(gpuRoute)for(auto& src:privateImages)src.lease.retire(token,done==1);
+   if(rolling91)for(auto& p:taps92)if(token&&token==p.token.load())p.status=done==1?1:2;
    for(auto& p:native70)if(token&&token==p.token.load())p.status=done==1?1:2;
    for(auto& p:captures)if(token&&token==p.token.load())p.status=done==1?1:2;
   };
  }
- assert(attachP(publisher,device,&pass.base)==1);
+ LdbFilteredPassV2 filter92{};
+ auto release92=reinterpret_cast<LdbReleaseRenderFn>(GetProcAddress(backend,"LdbHev2ReleaseRenderV2"));
+ if(rolling91){
+  for(auto& t:taps92){t.draw92=true;t.init(&context,64,64);}
+  auto subscribe92=reinterpret_cast<LdbRegisterRenderFn>(GetProcAddress(backend,"LdbHev2RegisterRenderV2"));
+  LdbRenderSink sink{sizeof(LdbRenderSink),2,LDB_RENDER_BIT(LDB_R_UP),0,gen,nullptr,
+   [](void*,const LdbRenderEvent* e){window92.observe(e);}};
+  assert(subscribe92&&release92&&subscribe92(publisher,d,&sink)==1);
+  filter92.stages=pass;
+  filter92.stages.base.size=sizeof(filter92);filter92.stages.base.version=6;
+  filter92.stages.stages|=LDB_PASS_BEFORE_DRAW|LDB_PASS_AFTER_DRAW;
+  filter92.select=[](void*,uint64_t op)->uint32_t{return window92.select(op);};
+ }
+ assert(attachP(publisher,device,rolling91?&filter92.stages.base:&pass.base)==1);
  OK(d->CreateTexture(64,64,1,D3DUSAGE_RENDERTARGET,D3DFMT_A8R8G8B8,D3DPOOL_DEFAULT,&texture,nullptr));
  IDirect3DSurface9* s=nullptr;
  if(pinned87){
@@ -841,7 +863,9 @@ int main(int argc,char** argv){
      const float left=float(i),right=left+10;
      V moving[]={{left,8,.75f,1,0xff00ff00},{right,8,.75f,1,0xff00ff00},
                  {left,24,.75f,1,0xff00ff00},{right,24,.75f,1,0xff00ff00}};
+     if(rolling91&&i==13)assert(window92.arm(gen,i));
      OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,moving,sizeof(V)));
+     if(rolling91&&i==13)assert(window92.seal(gen,i));
     }
     OK(d->EndScene());
     if(drawDepth&&!bound55)OK(d->SetDepthStencilSurface(nullptr));
@@ -1042,6 +1066,20 @@ int main(int argc,char** argv){
  bool live86=!rolling91&&idleTest70&&!reject74&&privateImages[1].lease.recycleCompleted();
  if(live86)std::puts("C86_LIVE_RETIRE_PASS proof=pass_retired before_detach=1");
  drain([&]{return detachP(publisher,device);});
+ if(rolling91){
+  drain([&]{return release92(publisher,d);});
+  assert(taps92[0].status==1&&taps92[1].status==1&&taps92[0].token.load()!=taps92[1].token.load());
+  unsigned changed=0;
+  for(unsigned y=0;y<64;++y)for(unsigned x=0;x<64;++x){
+   unsigned j=y*64+x;
+   bool delta=taps92[0].pixel[j]!=taps92[1].pixel[j];
+   assert(delta==(x>=13&&x<23&&y>=8&&y<24));
+   if(delta){++changed;assert(taps92[1].pixel[j]==0xff00ff00u);}
+  }
+  assert(changed==160);
+  for(auto& t:taps92)t.close(context);
+  std::puts("C92_DRAW_PASS filtered=1 retired=2 changed=160 hud_certified=0 controlled=1");
+ }
  if(depthTarget){
   std::printf("C52_DEPTH format=%u mismatches=%u samples=16\n",depthFormat,wrong);
   depthTarget->Release();
