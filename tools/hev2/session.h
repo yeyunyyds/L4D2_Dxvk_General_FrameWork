@@ -21,7 +21,7 @@ struct Session {
  HostTiming timing{};
 #if defined(LDGF_HEV2_TEST) || defined(LDGF_HEV2_FIELD)
  PoseHistory motion{};
- uint64_t projectedAnchors{},movingAnchors{};
+ uint64_t projectedAnchors{},movingAnchors{},boneSamples{},movingBones{};
 #endif
  Inputs inputs{};
  core::Source prior{},attempt{};
@@ -140,6 +140,8 @@ struct Session {
    motion.projected(prior,inputs.camera,[&](const PoseHistory::Anchor* a){
     ++stats.adjacentPoses;
     if(a){++projectedAnchors;movingAnchors+=a->dx!=0||a->dy!=0;}
+   },[&](const PoseHistory::Anchor& point){
+    ++boneSamples;movingBones+=point.dx!=0||point.dy!=0;
    });
 #endif
    inputs={};attempt={};pending=routed=false;lastFrame=stats.frame;stats.frame=0;break;

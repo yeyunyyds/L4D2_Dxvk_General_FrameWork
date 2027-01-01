@@ -24,33 +24,47 @@ struct PoseHistory {
  core::Source previous{};
  using Camera=ldgf_bridge::F7EngineCameraWitness;
  Camera lastCamera{};
- struct Anchor {float dx{},dy{};};
- // Bone 0 only. Full viewport, previous minus current, in source pixels.
+ struct Anchor {float dx{},dy{},x{},y{};unsigned entity{},bone{};};
+ // Bone origins. Full viewport, previous minus current, in source pixels.
  // A projected point has no visibility, surface or shader ownership.
  static bool matches(core::Source s,const Camera& c)noexcept{
   return s.valid()&&c.status==ldgf_bridge::F7EngineCameraReady&&c.thread&&
          c.epoch==s.epoch&&c.serial==s.serial&&c.width==s.width&&c.height==s.height;
  }
- static bool project(const Camera& c,const Pose& p,float& x,float& y)noexcept{
+ static bool project(const Camera& c,const Pose& p,float& x,float& y,unsigned bone=0)noexcept{
+  if(bone>=p.h.bones||bone>=ldgf_bridge::MaxBones)return false;
+  const auto* mtx=p.matrices+12*bone;
   auto row=[&](int i){
    auto m=c.worldToScreen+i*4;
-   return m[0]*p.matrices[3]+m[1]*p.matrices[7]+m[2]*p.matrices[11]+m[3];
+   return m[0]*mtx[3]+m[1]*mtx[7]+m[2]*mtx[11]+m[3];
   };
   float w=row(3);
   if(!(w>1e-5f)||!std::isfinite(w))return false;
   x=(1.f+row(0)/w)*(.5f*c.width);y=(1.f-row(1)/w)*(.5f*c.height);
   return x>=0&&x<c.width&&y>=0&&y<c.height;
  }
- template<class Visit>
- void projected(core::Source s,const Camera& c,Visit visit){
+ template<class Visit,class Bones>
+ void projected(core::Source s,const Camera& c,Visit visit,Bones bones){
+  unsigned remaining=128;
   bool valid=matches(s,c)&&matches(previous,lastCamera)&&lastCamera.thread==c.thread;
   commit(s,[&](const Pose& a,const Pose& b){
-   float x,y,u,v;
-   if(valid&&project(lastCamera,a,x,y)&&project(c,b,u,v)){
-    Anchor result{x-u,y-v};visit(&result);
-   }else visit(static_cast<const Anchor*>(nullptr));
+   if(!valid){visit(static_cast<const Anchor*>(nullptr));return;}
+   for(unsigned i=0;i<a.h.bones;++i){
+    if(i&&(!remaining||i>=16))break;
+    if(i)--remaining;
+    float x,y,u,v;
+    if(project(lastCamera,a,x,y,i)&&project(c,b,u,v,i)){
+     Anchor result{x-u,y-v,u,v,b.h.identity,i};
+     if(!i)visit(&result);
+     bones(result);
+    }else if(!i)visit(static_cast<const Anchor*>(nullptr));
+   }
   });
   lastCamera=matches(previous,c)?c:Camera{};
+ }
+ template<class Visit>
+ void projected(core::Source s,const Camera& c,Visit visit){
+  projected(s,c,visit,[](const Anchor&){});
  }
  void reset(){previous={};lastCamera={};for(auto& b:banks){b.count=0;b.overflow=false;}}
  void add(const Draw& d,const Pose& p){

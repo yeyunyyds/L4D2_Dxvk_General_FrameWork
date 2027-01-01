@@ -50,6 +50,7 @@ int main(){
     // Report is sampled before current Present. Only prior successes count.
     const auto n=std::to_string(i>1?i-2:0);
     assert(log.find(" anchors="+n+" moving_anchors="+n+" mv_certified=0")!=std::string::npos);
+    assert(log.find(" bone_points="+n+" moving_bones="+n+"\n")!=std::string::npos);
     break;
    }
    assert(GetTickCount64()<limit);Sleep(10);

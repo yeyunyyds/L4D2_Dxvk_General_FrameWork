@@ -65,6 +65,30 @@ int main(){
  sample(7,0,0,0);sample(8,0,0,0,0,0,3);sample(9,0,0,0);
  sample(10,NAN,0,0);sample(11,0,0,0);sample(13,0,0,-1);sample(14,0,0,1);
  sample(15,2,0,0);
+ History rig{};
+ for(unsigned frame=1;frame<=4;++frame){
+  History::Draw d{};d.refEHandle=4097;d.checksum=7;d.view=frame;d.clientClass=8;d.bones=18;
+  History::Pose pose{};pose.h.version=ldgf_bridge::VerifiedPoseVersion;pose.h.view=d.view;
+  pose.h.bones=d.bones;pose.h.checksum=7;pose.h.identity=4097;
+  for(unsigned i=0;i<18;++i){
+   auto m=pose.matrices+i*12;m[0]=m[5]=m[10]=1;
+   if(i==1)m[3]=frame==1?0:.25f;
+   if(i==2)m[7]=2;
+  }
+  rig.add(d,pose);if(frame==3)rig.add(d,pose);
+  History::Camera c{};c.thread=4;c.width=320;c.height=192;c.serial=frame;c.epoch=3;
+  c.status=ldgf_bridge::F7EngineCameraReady;
+  c.worldToScreen[0]=c.worldToScreen[5]=c.worldToScreen[15]=1;
+  unsigned roots=0,points=0;
+  rig.projected({1,3,frame,320,192},c,[&](const History::Anchor* v){
+   assert(v&&v->dx==0);++roots;
+  },[&](const History::Anchor& v){
+   assert(v.entity==4097&&v.bone<16&&v.bone!=2&&v.y==96);
+   assert(v.dx==(v.bone==1?-40:0)&&v.x==(v.bone==1?200:160));++points;
+  });
+  assert(roots==(frame==2?1u:0u)&&points==(frame==2?15u:0u));
+ }
+ std::puts("C84_BONES_PASS moving_child=1 stationary_root=1 clipped=1 duplicate=1 visibility=0");
  std::puts("C55_ANCHOR_PASS camera=1 model=1 paired=1 synthetic=1 visibility=0");
  std::puts("C52_POSE_PASS reordered=1 duplicate=1 revision=1 gap=1 generation=1 overflow=1 recovery=1 reset=1 synthetic=1");
 }
