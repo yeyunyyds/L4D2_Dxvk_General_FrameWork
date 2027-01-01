@@ -4,7 +4,7 @@
 #include "../tools/ldgf_fsr_stream_api.h"
 // Same DXVK device, real ordered BGRA color, controlled depth and motion.
 // Standard ABI stays offscreen. Only the separate test-window build accepts worker output.
-inline bool sdk54=false;
+inline bool sdk54=false,pacedSdk57=false;
 struct Sdk53 {
  HMODULE module{};
  const LdbFsrApi* legacy{};
@@ -12,7 +12,9 @@ struct Sdk53 {
  void* handle{};
  PrivateImage53 color,depth,motion,result;
  PFN_vkCmdClearColorImage clear{};
- unsigned recorded=0;
+ unsigned recorded=0,resets=0;
+ uint64_t lastSerial=0;
+ bool contiguous=false;
  void init(const LDBGpuContext& c){
   module=LoadLibraryW(L".\\LDGFFsrTrial64.dll");check(module!=nullptr,"load trial");
   auto a=reinterpret_cast<LdbFsrGetApi>(GetProcAddress(module,"LdbFsrGetInterface"));
@@ -29,6 +31,8 @@ struct Sdk53 {
   motion.init(c,VK_FORMAT_R32G32_SFLOAT);result.init(c,VK_FORMAT_R8G8B8A8_UNORM);
  }
  void run(VkCommandBuffer command,VkImage source){
+  assert(!pacedSdk57||sourceTick>lastSerial);
+  contiguous=recorded&&(!pacedSdk57||sourceTick==lastSerial+1);
   constexpr auto general=VK_IMAGE_LAYOUT_GENERAL;
   constexpr auto write=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   constexpr auto read=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -56,11 +60,11 @@ struct Sdk53 {
    color.barrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&sync,0,nullptr,0,nullptr);
    transition(depth.image,general,general);
    transition(motion.image,general,general);
-   unpack54.dispatch(command,depthFormat,recorded?-5.f:0.f);
+   unpack54.dispatch(command,depthFormat,contiguous?-5.f:0.f);
    transition(motion.image,general,general);
    transition(depth.image,general,general);
   }
-  auto* retained=sdk54&&sourceTick>=13&&sourceTick<=14?&privateImages[sourceTick-13]:nullptr;
+  auto* retained=sdk54&&!pacedSdk57&&sourceTick>=13&&sourceTick<=14?&privateImages[sourceTick-13]:nullptr;
   auto out=retained?retained->image:result.image;
   transition(out,recorded&&!retained?general:VK_IMAGE_LAYOUT_UNDEFINED,general);
   transition(color.image,recorded?read:VK_IMAGE_LAYOUT_UNDEFINED,write);
@@ -71,7 +75,14 @@ struct Sdk53 {
   ldgf_fsr_stream::Frame f{};f.flags=sdk54?(ldgf_fsr_stream::PrivateOffscreen|0x100u):ldgf_fsr_stream::Required;
   f.width=320;f.height=192;f.generation=1;f.frame=2+recorded;
   f.color=color.image;f.depth=depth.image;f.motion=motion.image;f.output=out;
-  f.frameTimeMs=16.66f; // controlled input interval
+  f.frameTimeMs=16.66f;
+  if(pacedSdk57){
+   f.frame=sourceTick;
+   f.resetHistory=recorded&&!contiguous;
+   f.frameTimeMs=16.f*(recorded?float(sourceTick-lastSerial):1.f);
+   resets+=f.resetHistory;
+   lastSerial=sourceTick;
+  }
   f.viewProjection[0]=1.09829f;f.viewProjection[5]=1.83049f;
   f.viewProjection[10]=100.f/99.9f;f.viewProjection[11]=-10.f/99.9f;f.viewProjection[14]=1.f;
   char error[512]{};
@@ -81,11 +92,11 @@ struct Sdk53 {
   if(retained){transition(out,general,general);retained->recorded=true;}
  }
  void close(const LDBGpuContext& c){
-  assert(recorded==16);
+  assert(pacedSdk57?recorded>1:recorded==16);
   legacy->destroy(handle);
   for(auto* x:{&color,&depth,&motion,&result})x->close(c);
   FreeLibrary(module);
-  std::puts("C53_WINDOWS_SDK_PASS same_device=1 records=16 completed=16 motion_control=1");
+  if(!pacedSdk57)std::puts("C53_WINDOWS_SDK_PASS same_device=1 records=16 completed=16 motion_control=1");
  }
 };
 Sdk53 sdk53;

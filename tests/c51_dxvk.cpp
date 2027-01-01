@@ -197,7 +197,14 @@ bool finish56(IDirect3DDevice9* d){
  float z=0;
  if(depthFormat==VK_FORMAT_D24_UNORM_S8_UINT)z=float(pixel[0]&0xffffffu)/16777215.f;
  else std::memcpy(&z,pixel,4);
- assert(std::abs(z-heldSerial56/32.f)<.00000015f);
+ assert(std::abs(z-(pacedSdk57?.875f:heldSerial56/32.f))<.00000015f);
+ if(pacedSdk57){
+  assert(sdk53.lastSerial==heldSerial56);
+  const unsigned j=8*3*320+5*heldSerial56;
+  float v,mv[2];std::memcpy(&v,pixel+4097+j,4);
+  std::memcpy(mv,pixel+4098+320*192+2*j,8);
+  assert(v==.75f&&mv[0]==(sdk53.contiguous?-5.f:0.f)&&mv[1]==0);
+ }
  ++finished56;heldSerial56=0;return true;
 }
 void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
@@ -232,7 +239,8 @@ void closeResources(IDirect3DDevice9* d){
 int main(int argc,char** argv){
  bool replay=argc>3&&!std::strcmp(argv[3],"replay");
  sdk54=argc>3&&!std::strcmp(argv[3],"sdk54");
- gpuRoute=sdk54||argc>3&&!std::strcmp(argv[3],"gpu");
+ pacedSdk57=sdk54&&argc==4&&!std::strcmp(argv[2],"paced");
+ gpuRoute=(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
  workerTest=argc>2&&!std::strcmp(argv[2],"output");
  sdkMode=sdk54||argc>2&&!std::strcmp(argv[2],"sdk");
  closePass=argc>2&&!workerTest&&!sdkMode;
@@ -242,7 +250,7 @@ int main(int argc,char** argv){
  auto backend=LoadLibraryW(L".\\d3d9vk_x64.dll");check(backend!=nullptr,"backend");
  auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(backend,"Direct3DCreate9"));assert(create);
  bound55=use("bound");
- paced56=bound55&&argc==3&&!std::strcmp(argv[2],"paced");
+ paced56=bound55&&(argc==3||pacedSdk57)&&!std::strcmp(argv[2],"paced");
  Entry entry;if(!bound55)assert(parse("Producer.dll",entry)&&ldb_host::bind(entry,nullptr,describe));
  initialize(true,[](const char* s){std::puts(s);});
  auto plugin=GetModuleHandleW(L"LDGF51.dll");assert(plugin&&live==(bound55?1:2));
@@ -488,8 +496,8 @@ int main(int argc,char** argv){
   std::puts("C52_BLIT_PASS source_pixels_match=2 gpu_retired=2 scanout=0");
  }
  if(drawDepth){
-  std::printf("C54_PAIR depth_format=%u paired=16 pixels=65536 wrong=%u\n",depthFormat,wrong);
-  if(sdkMode){unpack54.close(context);std::printf("C55_DEPTH_MOTION pixels=983040 moving=36000 control_geometry=1 errors=%u\n",wrong);}
+  if(!paced56)std::printf("C54_PAIR depth_format=%u paired=16 pixels=65536 wrong=%u\n",depthFormat,wrong);
+  if(sdkMode){unpack54.close(context);if(!paced56)std::printf("C55_DEPTH_MOTION pixels=983040 moving=36000 control_geometry=1 errors=%u\n",wrong);}
   drawDepth->Release();
  }
  if(initial)initial->Release();
@@ -501,11 +509,16 @@ int main(int argc,char** argv){
  std::printf("C52_WSI mode=%s links=%u calls=%u success=%u miss=%u mask=%x unmatchedOrigins=%u sdk_route=%u\n",
    mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unmatchedOrigins.load(),unsigned(sdk54));
  assert(displayProbe.links==16+extra&&displayProbe.calls==16+extra&&displayProbe.ok==16+extra&&!displayProbe.miss&&seen==0x1fffe&&!unmatchedOrigins);
- std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
+ if(!paced56)std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
  if(wrong)return 4;
  if(bound55){
   assert(stats.stages==16&&stats.cameraPairs==16&&stats.badInputs==0);
   if(paced56){
+   if(pacedSdk57){
+    assert(finished56==sdk53.recorded&&sdk53.resets>0);
+    std::printf("C57_SDK_PACED_PASS completed=%u resets=%u skips=%u busy=%u native=16 worker=0 frame_loop_waits=0\n",finished56,sdk53.resets,skipped56,busy56);
+    return 0;
+   }
    std::printf("C56_PACED_PASS reads=%u skips=%u forced=1 busy=%u native=16 frame_loop_waits=0 sdk=0\n",finished56,skipped56,busy56);
    return 0;
   }

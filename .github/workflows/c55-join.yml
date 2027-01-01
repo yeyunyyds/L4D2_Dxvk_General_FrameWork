@@ -1,4 +1,4 @@
-name: C55 bound scene with matching SDK build
+name: C57 paced scene with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]

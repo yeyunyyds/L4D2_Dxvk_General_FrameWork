@@ -164,6 +164,8 @@ jobs:
           try {
               if ('${{ inputs.sdk }}' -eq 'true') {
                 & ./c51.exe bound output sdk54
+                if($LASTEXITCODE){throw "worker SDK failed $LASTEXITCODE"}
+                & ./c51.exe bound paced sdk54
                 $status=$LASTEXITCODE
               } elseif ('${{ inputs.replay }}' -eq 'true') {
                 & ./c51.exe draw output replay
