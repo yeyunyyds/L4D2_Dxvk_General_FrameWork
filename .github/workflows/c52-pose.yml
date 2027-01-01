@@ -2,7 +2,7 @@ name: C52 pose ownership
 on:
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['tests/c60_deferred.cpp','tools/core/deferred.h','tests/c53_lease.cpp','tools/hev2/output_read.h','tests/c52_pose.cpp','tools/hev2/pose_history.h','.github/workflows/c52-pose.yml']
+    paths: ['tools/core/idle_pair.h','tests/c70_idle.cpp','tests/c60_deferred.cpp','tools/core/deferred.h','tests/c53_lease.cpp','tools/hev2/output_read.h','tests/c52_pose.cpp','tools/hev2/pose_history.h','.github/workflows/c52-pose.yml']
 permissions:
   contents: read
 jobs:
@@ -17,3 +17,6 @@ jobs:
           /tmp/lease
           g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/c60_deferred.cpp -o /tmp/deferred
           /tmp/deferred
+
+          g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/c70_idle.cpp -o /tmp/idle
+          /tmp/idle
