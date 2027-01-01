@@ -1,4 +1,4 @@
-name: C105 bounded early snapshot with intervening receipt
+name: C106 paced visibility and budgeted snapshot comparison
 on:
   push:
     branches: [research/ldgf-c51-core]

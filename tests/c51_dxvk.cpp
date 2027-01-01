@@ -51,7 +51,8 @@ std::atomic<unsigned> switched{};
 bool burst75=false,eligible75=false;
 bool compose104{};
 IDirect3DSurface9* ui104{};
-bool overlay93{},occlusion95{};
+bool overlay93{},occlusion95{},visible106{};
+unsigned rows106{},saved106{},cold106{};
 unsigned visible95{},occluded95{},distractor95{};
 uint64_t sealed93{};
 bool rolling91{},skip91{};
@@ -229,7 +230,7 @@ uint32_t reference104[320*192]{};
 // The timed runs never inspect converted depth and motion on the CPU.
 // Keep the raw depth input and one color row. Full verification stays in controls.
 unsigned row81(){return burst75?depthBytes+8:row61;}
-unsigned capacity81(){return compose104?before104+sizeof(reference104):burst75?row81()+320*4:capacity61;}
+unsigned capacity81(){return compose104?before104+sizeof(reference104):burst75?row81()+320*4+(visible106?3*320*8:0):capacity61;}
 unsigned cuts66{},clear66{},cutMid66{},clearMid66{};
 unsigned rows61{},different61{},newPixels61{},changed61{},mixed61{};
 uint32_t previous61[320]{},priorInput61[320]{};
@@ -380,6 +381,14 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
    vkCmdCopyImageToBuffer(cmd,sdk53.depth.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    r.bufferOffset+=320*192*4+4; // RG32F requires an 8-byte texel offset
    vkCmdCopyImageToBuffer(cmd,sdk53.motion.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
+   }
+   if(visible106){
+    for(unsigned k=0;k<3;++k){
+     VkBufferImageCopy sample=r;
+     sample.bufferOffset=row81()+320*4+k*320*8;
+     sample.imageOffset={0,k==0?36:k==1?60:132,0};sample.imageExtent={320,1,1};
+     vkCmdCopyImageToBuffer(cmd,sdk53.motion.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&sample);
+    }
    }
    if(overlap100||pair59||steady63||(sdk54&&workerTest&&sourceTick>=sdk53.firstOutput-1&&sourceTick<=sdk53.firstOutput+1)){
     // The legacy worker control starts SDK numbering at 2. Only
@@ -549,6 +558,15 @@ bool collect75(IDirect3DDevice9* d){
  if(slot.poll(*api,d,7,gen)==ReadState::Busy)return false;
  assert(slot.consume(7,gen,inflight75)&&(control79||serial75==sdk53.lastSerial));
  if(!control79&&serial75>=sdk53.firstOutput&&serial75<=sdk53.firstOutput+1)std::memcpy(workerRows68[serial75-sdk53.firstOutput+1],pixel+row81()/4,sizeof(workerRows68[0]));
+ if(visible106){
+  // Visible strip, nearer occluder, unrelated surface at matching depth.
+  for(unsigned k=0;k<3;++k)for(unsigned col=0;col<320;++col){
+   float v[2];std::memcpy(v,pixel+row81()/4+320+2*(320*k+col),8);
+   bool moving=sdk53.contiguous&&!k&&col/5>=serial75&&col/5<serial75+10;
+   assert(v[0]==(moving?-5.f:0.f)&&v[1]==0.f);
+  }
+  rows106+=3;saved106+=reading60;
+ }
  if(overlap100&&reading60){
   assert(sdk53.contiguous&&snap100.lease.retire(7,gen,inflight75,serial75));
   for(unsigned x=0;x<64;++x){
@@ -601,6 +619,10 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   const bool free=!captureB&&collect75(e.device);
   if(overlap100&&!free&&(sourceTick<=target-4||(saved103&&sourceTick==target)||(!saved103&&sourceTick<=12))&&serial75&&serial75+1==sourceTick&&
      key.follows(prior60)&&snap100.lease.empty()){
+   if(!allow||(guard83&&!finished75)){
+    if(!finished75)++cold106;
+    ++skipped56;return;
+   }
    // Snapshot B while A owns the only FFX context. Preserve B's own
    // pose and clock. The spare bank never records an FFX dispatch.
    PoseHistory::Anchor anchor{};
@@ -618,6 +640,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
    auto& c=snap100.ids[0];auto& z=snap100.ids[1];
    assert(snap100.lease.bind(prior60,{key,7,rendered,c.imageId,c.storageGeneration,z.imageId,z.storageGeneration,
      anchor.entity,anchor.bone,anchor.x,anchor.y,anchor.dx,anchor.dy,sdk53.elapsed94}));
+   if(guard83)budget83.submitted(idleNs());
    ++snap100.copied;++skipped56;return;
   }
   if(!free||!allow){++skipped56;if(overlap100)++snap100.busy;return;}
@@ -674,6 +697,11 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  if(pinned87){
   if(useSaved59){
    assert(overlap100&&snap100.active.entity==4097&&snap100.active.bone==1);
+   if(visible106){
+    auto& a=snap100.active;
+    assert(a.x>=5&&a.x<60&&a.y>=8&&a.y<=56);
+    unpack54.x95=unsigned(a.x)-5;unpack54.y95=unsigned(a.y)-8;
+   }
    sdk53.dx=snap100.active.dx*320.f/snap100.active.source.width;assert(sdk53.dx==-5.f);++projected89;
   }else if(sdk54){
    PoseHistory::Anchor anchor{};
@@ -682,7 +710,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
    assert(valid==(sourceTick>1));
    sdk53.dx=valid?anchor.dx*320.f/key.width:0.f;
    assert(!valid||(anchor.dy==0&&sdk53.dx==-5.f));
-   if(occlusion95&&valid){
+   if((occlusion95||visible106)&&valid){
     // Only this fixture supplies a known rigid mesh and an orthographic
     // camera. A lone bone position does not identify game triangles.
     assert(anchor.x>=5&&anchor.x<60&&anchor.y>=8&&anchor.y<=56);
@@ -752,6 +780,10 @@ int main(int argc,char** argv){
   for(unsigned hz:{60u,160u,220u}){
    char name[24];std::snprintf(name,sizeof(name),"saved%u",hz);
    if(!std::strcmp(argv[2],name)){saved103=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
+   std::snprintf(name,sizeof(name),"visible%u",hz);
+   if(!std::strcmp(argv[2],name)){visible106=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
+   std::snprintf(name,sizeof(name),"safe%u",hz);
+   if(!std::strcmp(argv[2],name)){guard83=visible106=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"early%u",hz);
    if(!std::strcmp(argv[2],name)){early105=saved103=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"overlap%u",hz);
@@ -1019,7 +1051,7 @@ int main(int argc,char** argv){
      const float left=float(i),right=left+10;
      V moving[]={{left,8,.75f,1,0xff00ff00},{right,8,.75f,1,0xff00ff00},
                  {left,24,.75f,1,0xff00ff00},{right,24,.75f,1,0xff00ff00}};
-     if(occlusion95){
+     if(occlusion95||visible106){
       V nearer[]={{0,18,.5f,1,color},{32,18,.5f,1,color},{0,22,.5f,1,color},{32,22,.5f,1,color}};
       V unrelated[]={{40,40,.75f,1,color},{48,40,.75f,1,color},{40,48,.75f,1,color},{48,48,.75f,1,color}};
       OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,nearer,sizeof(V)));
@@ -1498,6 +1530,11 @@ int main(int argc,char** argv){
  if(initial)initial->Release();
  if(alternative)alternative->Release();
  if(overlap100){
+  if(visible106){
+   assert(rows106==3*finished75&&saved106==snap100.replayed);
+   std::printf("C106_ROWS hz=%u guard=%u rows=%u saved=%u cold_skips=%u checks=%u fixture=1\n",
+    fps73,unsigned(guard83),rows106,saved106,cold106,rows106*320);
+  }
   assert(!reading60&&snap100.copied==snap100.replayed+snap100.discarded);
   assert(snap100.replayed<=finished75-1-sdk53.resets);
   std::printf("C100_OVERLAP hz=%u copied=%u replayed=%u discarded=%u busy=%u adjacent=%u native=%u loop_waits=0\n",
