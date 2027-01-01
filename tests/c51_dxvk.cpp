@@ -9,6 +9,7 @@
 #include "../tools/hev2/worker_blit.h"
 #include "../tools/hev2/output_read.h"
 #include <cassert>
+#include <algorithm>
 #include "../tools/core/idle_pair.h"
 #include "../tools/hev2/idle_clock.h"
 #include "../tools/core/deferred.h"
@@ -55,6 +56,8 @@ struct Budget78 {
  uint64_t begin{},issue{},record{},recordEnd{},issued{},beforeEnd{},copies{},copied{},native{},returned{};
 } trace78;
 bool rate77{};
+unsigned control79{}; // 0 FFX, 1 native endpoints only, 2 capture only
+uint64_t periods79[15]{},host79[16]{};
 uint64_t period77{},arrival77{},first77{},last77{};
 unsigned overruns77{};
 
@@ -444,15 +447,16 @@ bool proof72(void* device,uint64_t generation,uint64_t serial,uint64_t render){
 bool collect75(IDirect3DDevice9* d){
  if(!serial75)return true;
  if(slot.poll(*api,d,7,gen)==ReadState::Busy)return false;
- assert(slot.consume(7,gen,inflight75)&&serial75==sdk53.lastSerial);
- if(serial75>=14)std::memcpy(workerRows68[serial75-13],pixel+row61/4+320,sizeof(workerRows68[0]));
+ assert(slot.consume(7,gen,inflight75)&&(control79||serial75==sdk53.lastSerial));
+ if(!control79&&serial75>=14)std::memcpy(workerRows68[serial75-13],pixel+row61/4+320,sizeof(workerRows68[0]));
  ++finished75;serial75=0;return true;
 }
 void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
                   IDirect3DSurface9* rt,IDirect3DSurface9* ds){
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
- if(sourceTick==1&&!paced56&&!sdkMode)verifyBinding64(e,svc);
+ if(sourceTick==1&&!paced56&&!sdkMode&&!control79)verifyBinding64(e,svc);
  rendered=e.renderFrameId;api=&svc;
+ if(control79==1){++skipped56;return;}
  if(late72&&sourceTick==16){++skipped56;return;}
  if(burst75){
   if(!collect75(e.device)){++skipped56;return;}
@@ -528,6 +532,8 @@ int main(int argc,char** argv){
  noIdle71=sdk54&&argc==4&&!std::strcmp(argv[2],"no-idle");
  if(sdk54&&argc==4)fps73=!std::strcmp(argv[2],"budget220")?220:!std::strcmp(argv[2],"budget160")?160:0;
  if(sdk54&&argc==4){
+  control79=!std::strcmp(argv[2],"native160")?1:!std::strcmp(argv[2],"capture160")?2:0;
+  if(control79){fps73=160;rate77=true;period77=6250000;}
   for(unsigned hz:{60u,160u,220u}){
    char name[24];std::snprintf(name,sizeof(name),"rate%u",hz);
    if(!std::strcmp(argv[2],name)){fps73=hz;rate77=true;period77=1000000000ull/hz;}
@@ -547,7 +553,7 @@ int main(int argc,char** argv){
  idleTest70=reject74||late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
  workerTest=idleTest70||join69||argc>2&&!std::strcmp(argv[2],"output");
  if(workerTest&&sdk54)stable65=true;
- sdkMode=sdk54||argc>2&&!std::strcmp(argv[2],"sdk");
+ sdkMode=(sdk54&&!control79)||argc>2&&!std::strcmp(argv[2],"sdk");
  closePass=argc>2&&!workerTest&&!sdkMode;
  const char* mode=argc>1?argv[1]:"draw";
  const auto use=[&](const char* s){return !std::strcmp(mode,s);};
@@ -679,6 +685,7 @@ int main(int argc,char** argv){
     assert(WaitForSingleObject(timer76,1000)==WAIT_OBJECT_0);
    }else if(arrival77)++overruns77;
    arrival77=idleNs();
+   if(i>1)periods79[i-2]=arrival77-last77;
    if(!first77)first77=arrival77;
    last77=arrival77;
    sdk53.fixtureMs=1000.f/fps73;
@@ -760,7 +767,7 @@ int main(int argc,char** argv){
    stop73=fps73?start73+1000000000ull/fps73:now+1000000000ull;
    ldgf::core::Source a{gen,1,sdk53.firstOutput,64,64},b{gen,1,sdk53.firstOutput+1,64,64},current{gen,1,i,64,64};
    ldgf::core::IdlePlan plan{a,b,a,current,7,rendered,i,late72?0:now,stop73};
-   eligible75=!burst75||(serial75==15&&sdk53.contiguous);
+   eligible75=!control79&&(!burst75||(serial75==15&&sdk53.contiguous));
    if(eligible75)assert(arm70&&arm70(&plan,held70[0],late72?proof72:nullptr));
   }else if(gpuRoute&&i==15){
    for(unsigned j=0;j<2;++j){
@@ -776,6 +783,7 @@ int main(int argc,char** argv){
    return result;
   },disablePresent);
   dispatch(AfterPresent,7,d,i,hr);OK(hr);
+  if(rate77)host79[i-1]=idleNs()-arrival77;
   if(idleTest70&&i==15){
    native73=idleNs();
    assert(!workerArmed&&(!eligible75||ldb_host::idle.callback||(fps73&&native73>=stop73)));
@@ -862,7 +870,7 @@ int main(int argc,char** argv){
  if(burst75){
   auto until=GetTickCount64()+3000;
   while(!collect75(d)){assert(GetTickCount64()<until);Sleep(1);}
-  assert(finished75==sdk53.recorded&&finished75==consumed&&consumed+skipped56==16);
+  assert((control79||finished75==sdk53.recorded)&&finished75==consumed&&consumed+skipped56==16);
   assert(rate77?polls72<=unsigned(eligible75):polls72==unsigned(eligible75));
  }else if(late72){
   // Only teardown may drain. No second opportunity to publish an old image.
@@ -921,6 +929,11 @@ int main(int argc,char** argv){
    std::printf("C73_WINDOW fps=%u budget_ns=%llu native_return_ns=%llu poll_ns=%llu mid_wsi_ns=%llu admitted=%u before_deadline=%u\n",
     fps73,stop73-start73,native73-start73,proof73?proof73-start73:0,q?q-start73:0,unsigned(!missed),unsigned(q&&q<stop73));
   }
+  if(rate77){
+   std::sort(periods79,periods79+15);std::sort(host79,host79+16);
+   std::printf("C79_NS control=%u hz=%u median_interval=%llu max_interval=%llu median_host=%llu max_host=%llu reads=%u\n",
+      control79,fps73,periods79[7],periods79[14],host79[7],host79[15],finished75);
+  }
   if(rate77)std::printf("C77_RATE hz=%u mean_interval_ns=%llu overruns=%u completed=%u skipped=%u resets=%u eligible=%u hit=%u gpu_waits=0 timed_producer=1\n",fps73,(last77-first77)/15,overruns77,finished75,skipped56,sdk53.resets,unsigned(eligible75),unsigned(!missed));
   else if(burst75)std::printf("C75_BURST_PASS completed=%u skipped=%u resets=%u eligible=%u polls=%u hit=%u warmup_waits=0 native=16 forced_idle=%u scanout=0\n",finished75,skipped56,sdk53.resets,unsigned(eligible75),polls72,unsigned(!missed),unsigned(eligible75));
   else if(late72)std::printf("C72_PROBE_PASS hit=%u held=1 native=16 polls=%u warmup_waits=14 idle_request_ms=1 target_gpu_waits=0 scanout=0\n",unsigned(!missed),polls72);
@@ -975,11 +988,12 @@ int main(int argc,char** argv){
    unsigned(stable65),unsigned(split65),unsigned(pair59),cuts66,clear66,cutMid66,clearMid66);
  }
  if(sdkMode)sdk53.close(context);
- closeResources(d);back->Release();src->Release();s->Release();texture->Release();
+ if(control79!=1)closeResources(d);
+ back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);
  drain([&]{return detachW(publisher);});
  std::printf("C52_WSI mode=%s links=%u calls=%u success=%u miss=%u mask=%x unmatchedOrigins=%u sdk_route=%u\n",
-   mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unmatchedOrigins.load(),unsigned(sdk54));
+   mode,displayProbe.links.load(),displayProbe.calls.load(),displayProbe.ok.load(),displayProbe.miss.load(),seen.load(),unmatchedOrigins.load(),unsigned(sdk54&&sdkMode));
  assert(displayProbe.links==16+extra&&displayProbe.calls==16+extra&&displayProbe.ok==16+extra&&!displayProbe.miss&&seen==0x1fffe&&!unmatchedOrigins);
  if(!paced56)std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
  if(wrong)return 4;

@@ -1,4 +1,4 @@
-name: C78 measure SDK, copies and native cost with matching SDK build
+name: C79 compare native, capture and FFX intervals with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]
