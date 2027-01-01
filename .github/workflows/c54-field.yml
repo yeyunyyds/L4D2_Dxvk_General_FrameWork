@@ -1,0 +1,152 @@
+name: C54 passive bin
+on:
+  push:
+    branches: [research/ldgf-c51-core]
+    paths: ['tools/hev2/field.cpp','tests/c54_field.cpp','scripts/c54_bin.py','.github/workflows/c54-field.yml']
+permissions:
+  contents: read
+jobs:
+  producers:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [hev2]
+        producer: [f7_stage, studio_observer]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: matrix.abi == 'hev2'
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: 17fcd68de71435a9f506f2d3fe0bfe16a99e2bf2
+          path: ldb
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          $args51=@()
+          if('${{ matrix.abi }}' -eq 'hev2'){$args51+="-DLDGF_HEV2_INCLUDE=$env:GITHUB_WORKSPACE/ldb/plugins/host"}
+          if('${{ matrix.producer }}' -eq 'studio_observer'){$args51+='-DLDGF_C32_STREAM_ONLY=ON'}
+          cmake -S tools/${{ matrix.producer }} -B build -A Win32 @args51
+          if($LASTEXITCODE){throw 'configure'}
+          $targets=@("LDGFStudioObserver")
+          if('${{ matrix.producer }}' -eq 'f7_stage'){
+           $targets=@("LDGFF7Stage","C18ReceiptWakeTest","C20DrawTest","C21IdentityTest")
+          }
+          cmake --build build --config Release --parallel --target @targets
+          if($LASTEXITCODE){throw 'producer compile'}
+          if('${{ matrix.producer }}' -eq 'f7_stage'){
+           foreach($test in 'C18ReceiptWakeTest','C20DrawTest','C21IdentityTest'){
+            & "./build/Release/$test.exe"
+            if($LASTEXITCODE){throw "control $test"}
+           }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-${{ matrix.producer }}
+          path: build/Release/LDGF*.dll
+          if-no-files-found: error
+  dxvk:
+    timeout-minutes: 16
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: 17fcd68de71435a9f506f2d3fe0bfe16a99e2bf2
+          path: ldb
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 234c4b7370a8ea3239a214c9e871e4b17c89f4ab
+          path: vulkan
+          persist-credentials: false
+      - shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          set "FLAGS=/nologo /EHsc /std:c++17 /Ildb\plugins\host /Ildb\plugins\backend /Ildb\plugins\sdk\v2 /Ildb\scripts"
+          mkdir HostPlugins
+          cl %FLAGS% /MT /O2 /LD tools\hev2\field.cpp /Fe:HostPlugins\LDGF54.dll || exit /b 1
+          cl %FLAGS% /MT tests\c54_field.cpp /Fe:field.exe user32.lib || exit /b 1
+          > HostPlugins\plugins.txt echo LDGF54.dll 1179075660
+      - uses: actions/checkout@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: db77abbb10cab7eed15133252f9d5e00fd4435f7
+          path: kit
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          Expand-Archive kit/LDB-HEV2-x64-exit-r1.zip unpack
+          $files=@(Get-ChildItem unpack -Recurse -Filter d3d9vk_x64.dll)
+          if ($files.Count -ne 1) { throw "Expected one x64 backend" }
+          Copy-Item $files[0].FullName .
+      - name: Private test window on software Vulkan, scoped ICD setup and removal
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          Get-FileHash d3d9vk_x64.dll
+          $Arch='x64'
+          $view=if($Arch -eq 'x86'){32}else{64}
+          $icd=if($Arch -eq 'x86'){'lvp_icd.x86.json'}else{'lvp_icd.x86_64.json'}
+          $ErrorActionPreference='Stop'
+          function Get-CheckedArchive($url,$name,$hash) {
+              Invoke-WebRequest -MaximumRetryCount 4 -RetryIntervalSec 3 -Uri $url -OutFile $name
+              if ((Get-FileHash $name).Hash -ne $hash) { throw "Unexpected digest for $name" }
+          }
+          Get-CheckedArchive 'https://sdk.lunarg.com/sdk/download/1.4.328.1/windows/VulkanRT-X64-1.4.328.1-Components.zip' 'rt.zip' '293efbb2c11e60429df7770f40e3c5c811a7fa42af81de0cc41e8718ddb2b373'
+          Expand-Archive rt.zip rt
+          Copy-Item rt/*/$Arch/vulkan-1.dll .
+          Get-CheckedArchive 'https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z' 'mesa.7z' '13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c'
+          7z x mesa.7z "$Arch/*" -omesa | Out-Null
+          if ($LASTEXITCODE) { throw 'Mesa extraction failed' }
+          $env:VK_DRIVER_FILES=(Resolve-Path "mesa/$Arch/$icd").Path
+          $env:VK_ICD_FILENAMES=$env:VK_DRIVER_FILES
+          $env:PATH="$pwd\mesa\$Arch;$env:PATH"
+          $env:DXVK_LOG_PATH="$pwd"
+          $env:DXVK_LOG_LEVEL="debug"
+          $env:VK_LOADER_DEBUG="error,warn,driver"
+          $env:LP_NUM_THREADS="2"
+          Get-ChildItem vulkan-1.dll,mesa/$Arch/vulkan_lvp.dll
+          # Elevated Windows runners can ignore VK_DRIVER_FILES. Register only the
+          # pinned test ICD in the runner's matching view for this invocation.
+          $key='HKLM\SOFTWARE\Khronos\Vulkan\Drivers'
+          reg.exe add $key /v $env:VK_DRIVER_FILES /t REG_DWORD /d 0 /reg:$view /f
+          if ($LASTEXITCODE) { throw 'Vulkan ICD registration failed' }
+          try {
+              & ./field.exe
+              $status=$LASTEXITCODE
+          } finally {
+              reg.exe delete $key /v $env:VK_DRIVER_FILES /reg:$view /f
+          }
+          Get-ChildItem -Filter "*.log" | ForEach-Object { Get-Content $_.FullName -Tail 40 }
+          if ($status) { throw "$Arch HEV2 exchange failed $status" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-host
+          path: HostPlugins/LDGF54.dll
+          if-no-files-found: error
+  bin:
+    needs: [producers,dxvk]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: db77abbb10cab7eed15133252f9d5e00fd4435f7
+          path: kit
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: builds
+          merge-multiple: true
+      - run: python3 scripts/c54_bin.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LDGF-C54-bin
+          path: package/
+          if-no-files-found: error
+          include-hidden-files: true

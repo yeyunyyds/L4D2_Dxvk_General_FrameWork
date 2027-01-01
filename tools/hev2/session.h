@@ -18,7 +18,7 @@ struct Stats {
 struct Session {
  Stats stats{};
  HostTiming timing{};
-#ifdef LDGF_HEV2_TEST
+#if defined(LDGF_HEV2_TEST) || defined(LDGF_HEV2_FIELD)
  PoseHistory motion{};
 #endif
  Inputs inputs{};
@@ -83,7 +83,7 @@ struct Session {
   if(pending){++stats.invalid;inputs.bad=true;return;}
   ++stats.messages;
   if(m->channel==ldgf_bridge::Channel)inputs.accept(m->type,m->data,m->bytes
-#ifdef LDGF_HEV2_TEST
+#if defined(LDGF_HEV2_TEST) || defined(LDGF_HEV2_FIELD)
    ,&motion
 #endif
   );
@@ -97,7 +97,7 @@ struct Session {
   }
   if(!id||id!=e->deviceId){++stats.invalid;return;}
   if(e->kind==LDB_DEVICE_DESTROY||e->kind==LDB_BEFORE_RESET){
-#ifdef LDGF_HEV2_TEST
+#if defined(LDGF_HEV2_TEST) || defined(LDGF_HEV2_FIELD)
    motion.reset();
 #endif
    timing.take(id,stats.generation,lastFrame);timing.cut();lastFrame=0;
@@ -132,7 +132,7 @@ struct Session {
     if(!pending||uid!=e->uid||(stats.once&&!routed))++stats.invalid;
     else if(e->result==S_OK){++stats.ok;if(!inputs.bad)prior=attempt;}
     else ++stats.failed;
- #ifdef LDGF_HEV2_TEST
+ #if defined(LDGF_HEV2_TEST) || defined(LDGF_HEV2_FIELD)
    motion.commit(prior,[&](const auto&,const auto&){++stats.adjacentPoses;});
 #endif
    inputs={};attempt={};pending=routed=false;lastFrame=stats.frame;stats.frame=0;break;
