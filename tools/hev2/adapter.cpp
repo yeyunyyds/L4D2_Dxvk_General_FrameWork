@@ -2,6 +2,7 @@
 // Separate x64 ABI target. Never load the C50 bootstrap or claim a Vulkan Layer.
 #define LDB_BUILD_PLUGIN
 #include "session.h"
+#include "../core/idle_pair.h"
 namespace {
 ldgf::hev2::Session session;
 BOOL WINAPI start(const LDBHostV2* host){
@@ -15,6 +16,15 @@ BOOL WINAPI start(const LDBHostV2* host){
 void WINAPI receive(const LDBMessageV2* m){session.message(m);}
 void WINAPI observe(const LDBEventV2* e){session.event(e);}
 #ifdef LDGF_HEV2_TEST
+// Test owner keeps the dedicated RT alive through FIFO disarm.
+ldgf::core::IdlePair once70;
+ldgf::core::IdlePlan plan70{};
+void* surface70{};
+void* idle70(void*,void* device,uint64_t present,uint32_t ordinal){
+ if(!device||!once70.take(session.stats.generation==plan70.b.generation?plan70.device:0,
+                            present,ordinal,GetTickCount64()))return nullptr;
+ return surface70;
+}
 void* readySurface{};
 uint64_t readyPresent{};
 decltype(LDBPresentCallV2::updateWorker) publishReady{};
@@ -25,6 +35,17 @@ void beforeNative(const LDBPresentCallV2* c){
 #endif
  session.present(c);
 #ifdef LDGF_HEV2_TEST
+ if(plan70.present){
+  const auto p=plan70;plan70.present=0;
+  if(!c||c->size<sizeof(*c)||!session.routed||invalid!=session.stats.invalid||
+     c->swapchain||!c->scheduleContext||!c->scheduleIdle||!c->presentOnce||
+     c->deviceId!=p.device||c->presentId!=p.present||p.render!=session.stats.frame||
+     !session.attempt.follows(p.b)||!once70.arm(p,GetTickCount64()))return;
+  auto result=c->presentOnce(c->context);
+  if(once70.afterNative(c->deviceId,session.stats.generation,session.stats.frame,c->presentId,result==S_OK)&&
+     !c->scheduleIdle(c->scheduleContext,1,idle70,nullptr))once70.cancel();
+  return;
+ }
  auto item=readySurface;readySurface=nullptr;
  if(item&&invalid==session.stats.invalid&&session.routed&&c&&c->size>=sizeof(*c)&&
     c->presentId==readyPresent&&c->scheduleWorker&&c->scheduleContext&&!c->swapchain)
@@ -48,6 +69,10 @@ extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v
  return TRUE;
 }
 #ifdef LDGF_HEV2_TEST
+extern "C" __declspec(dllexport) BOOL WINAPI Prepare70(const ldgf::core::IdlePlan* p,void* rt){
+ if(!p||!rt||plan70.present||readySurface)return FALSE;
+ once70.cancel();plan70=*p;surface70=rt;return TRUE;
+}
 // Only used by the isolated producer after arming, before unloading the test DLL.
 extern "C" __declspec(dllexport) BOOL WINAPI Update52(uint64_t present,uint64_t revision,void* image){
  return publishReady&&image&&publishReady(present,revision,&image,1);

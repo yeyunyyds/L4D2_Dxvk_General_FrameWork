@@ -1,4 +1,4 @@
-name: C69 retained FFX pairs to worker with matching SDK build
+name: C70 single idle midpoint between held native endpoints with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]

@@ -2,6 +2,7 @@
 // Two bounded, one-use secondary buffers. Read the supplied pre-blit source,
 // never the WSI target. No allocation, queue operation or waiting in record.
 struct FinalProbe {
+ bool endpoint70=false;
  VkCommandPool pool{};
  VkCommandBuffer cmd{};
  VkDeviceMemory memory{};
@@ -53,7 +54,7 @@ struct FinalProbe {
  VkCommandBufferInheritanceInfo inherit{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
  begin.pInheritanceInfo=&inherit;
  OK(beginFn(cmd,&begin));
- if(gpuRoute){
+ if(gpuRoute&&!endpoint70){
   auto& src=privateImages[index];
   if(!src.ready.load()||!ldgf::hev2::writeWorker(cmd,*a,src.device,src.image,sdk54?VkExtent2D{320,192}:VkExtent2D{64,64},src.barrier,src.blit)){
    status=4;return nullptr;
@@ -68,7 +69,7 @@ struct FinalProbe {
  VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
  region.imageExtent=a->extent;
  copyFn(cmd,b.image,b.newLayout,dst,1,&region);
- if(sdk54){
+ if(sdk54&&!endpoint70){
   region.bufferOffset=bytes;
   copyFn(cmd,privateImages[index].image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&region);
  }
@@ -83,7 +84,9 @@ struct FinalProbe {
 
  void verify(const LDBGpuContext& c,unsigned index,bool replay){
   assert(status==1&&token);
-  if(sdk54){
+  if(endpoint70){
+   for(unsigned x=0;x<320;++x)assert(((pixel[36*320+x]>>8)&255)==((workerRows68[index+1][x]>>8)&255));
+  }else if(sdk54){
    auto* p=reinterpret_cast<unsigned char*>(pixel);
    for(unsigned j=0;j<bytes;j+=4){
     auto* ref=p+bytes+j;
@@ -104,4 +107,4 @@ struct FinalProbe {
  vkDestroyBuffer(device,dst,nullptr);vkFreeMemory(device,memory,nullptr);
  }
 };
-FinalProbe captures[2];
+FinalProbe captures[2],native70[2];
