@@ -1,4 +1,4 @@
-name: C75 continuous nonwaiting FFX submissions and idle admission with matching SDK build
+name: C76 idle wake versus GPU readiness with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -11,4 +11,5 @@ jobs:
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
+      timing_only: true
       sdk_run: '53111296763'

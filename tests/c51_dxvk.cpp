@@ -51,6 +51,18 @@ std::atomic<unsigned> order70{};
 std::atomic<uint64_t> queue73[3]{};
 uint64_t start73{},native73{},proof73{},stop73{};
 unsigned fps73{};
+HANDLE timer76{};
+uint64_t begin76{},wake76{};
+bool ready76{};
+int peek76(uint32_t ms){
+ begin76=idleNs();
+ if(timer76){
+  LARGE_INTEGER due{};due.QuadPart=-10000LL*ms;
+  assert(SetWaitableTimer(timer76,&due,0,nullptr,nullptr,FALSE));
+  assert(WaitForSingleObject(timer76,1000)==WAIT_OBJECT_0);
+ }else Sleep(ms);
+ wake76=idleNs();return 0;
+}
 bool workerTest=false,bound55=false;
 IDirect3DSurface9* activeRT{};
 void observe(const ldb::DisplayIdentity& id){
@@ -413,7 +425,7 @@ unsigned serial75{},finished75{};
 bool proof72(void* device,uint64_t generation,uint64_t serial,uint64_t render){
  assert(!polls72++&&serial==15&&serial==sdk53.lastSerial&&generation==gen&&render==submitted72);
  const bool done=slot.poll(*api,static_cast<IDirect3DDevice9*>(device),7,gen)==ReadState::Complete;
- proof73=idleNs();
+ proof73=idleNs();ready76=done;
  if(!done)return false;
  auto& src=privateImages[1];
  assert(src.recorded&&src.lease.publish({7,gen,render,15,0}));
@@ -503,6 +515,12 @@ int main(int argc,char** argv){
  gpuRoute=join69||(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
  noIdle71=sdk54&&argc==4&&!std::strcmp(argv[2],"no-idle");
  if(sdk54&&argc==4)fps73=!std::strcmp(argv[2],"budget220")?220:!std::strcmp(argv[2],"budget160")?160:0;
+ if(sdk54&&argc==4&&(!std::strcmp(argv[2],"timer220")||!std::strcmp(argv[2],"timer160"))){
+  fps73=!std::strcmp(argv[2],"timer220")?220:160;
+  // Test-only replacement for the synthetic empty FIFO wait. No global timer changes.
+  timer76=CreateWaitableTimerExW(nullptr,nullptr,0x2,TIMER_MODIFY_STATE|SYNCHRONIZE);
+  assert(timer76);
+ }
  burst75=sdk54&&argc==4&&!std::strcmp(argv[2],"burst");
  sdk53.burst=burst75;
  late72=burst75||fps73||sdk54&&argc==4&&!std::strcmp(argv[2],"probe");
@@ -721,7 +739,7 @@ int main(int argc,char** argv){
    native73=idleNs();
    assert(!workerArmed&&(!eligible75||ldb_host::idle.callback||(fps73&&native73>=stop73)));
    if(!noIdle71&&ldb_host::idle.callback){
-    ldb_host::idlePeek(1,[](uint32_t ms){Sleep(ms);return 0;},[]{return GetTickCount64();},[]{return true;});
+    ldb_host::idlePeek(1,peek76,[]{return GetTickCount64();},[]{return true;});
     ldb_host::tickIdle();assert(!ldb_host::idle.callback);
    }
   }else if(workerTest&&i==15){
@@ -847,6 +865,9 @@ int main(int argc,char** argv){
   for(auto& image:privateImages)image.close(context);
   if(late72){
    auto q=queue73[1].load();
+   std::printf("C76_TIMER fps=%u high_res=%u peek_ns=%llu wake_from_start_ns=%llu polled=%u ready=%u submitted=%u\n",
+    fps73,unsigned(timer76!=nullptr),wake76-begin76,wake76?wake76-start73:0,polls72,unsigned(ready76),unsigned(!missed));
+   if(timer76){CloseHandle(timer76);timer76=nullptr;}
    if(!missed)assert(q&&polls72==1&&proof73<stop73&&queue73[0]<=q&&q<=queue73[2]);
    std::printf("C73_WINDOW fps=%u budget_ns=%llu native_return_ns=%llu poll_ns=%llu mid_wsi_ns=%llu admitted=%u before_deadline=%u\n",
     fps73,stop73-start73,native73-start73,proof73?proof73-start73:0,q?q-start73:0,unsigned(!missed),unsigned(q&&q<stop73));

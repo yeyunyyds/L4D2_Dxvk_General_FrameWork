@@ -5,6 +5,9 @@ on:
       sdk:
         type: boolean
         default: false
+      timing_only:
+        type: boolean
+        default: false
       sdk_run:
         type: string
         default: ''
@@ -164,6 +167,7 @@ jobs:
           try {
               if ('${{ inputs.sdk }}' -eq 'true') {
                 if ('${{ inputs.sdk_run }}' -eq '') { $env:LDGF_REQUIRE_SCD66='1' }
+                if ('${{ inputs.timing_only }}' -ne 'true') {
                 & ./c51.exe bound output sdk54
                 if($LASTEXITCODE){throw "worker SDK failed $LASTEXITCODE"}
                 & ./c51.exe bound paced sdk54
@@ -186,13 +190,20 @@ jobs:
                 if($LASTEXITCODE){throw "missed idle failed $LASTEXITCODE"}
                 & ./c51.exe bound probe sdk54
                 if($LASTEXITCODE){throw "idle probe failed $LASTEXITCODE"}
+                }
                 & ./c51.exe bound budget220 sdk54
                 if($LASTEXITCODE){throw "220 budget failed $LASTEXITCODE"}
                 & ./c51.exe bound budget160 sdk54
                 if($LASTEXITCODE){throw "160 budget failed $LASTEXITCODE"}
+                & ./c51.exe bound timer220 sdk54
+                if($LASTEXITCODE){throw "high resolution 220 failed $LASTEXITCODE"}
+                & ./c51.exe bound timer160 sdk54
+                if($LASTEXITCODE){throw "high resolution 160 failed $LASTEXITCODE"}
+                if ('${{ inputs.timing_only }}' -ne 'true') {
                 & ./c51.exe bound reject sdk54
                 if($LASTEXITCODE){throw "rejected copy failed $LASTEXITCODE"}
                 & ./c51.exe bound burst sdk54
+                }
                 $status=$LASTEXITCODE
               } elseif ('${{ inputs.replay }}' -eq 'true') {
                 & ./c51.exe draw output replay
