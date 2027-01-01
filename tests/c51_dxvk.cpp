@@ -109,7 +109,7 @@ unsigned verified58=0,pairs58=0,last58=0;
 #include "c53_sdk.h"
 // C60 repeated handoff. Second capture is immutable until SDK retirement.
 PrivateImage53 saved59;
-bool pair59=false,useSaved59=false;
+bool steady63=false,pair59=false,useSaved59=false;
 unsigned retired59=0;
 // One horizontal row across both silhouette edges, test harness only.
 constexpr unsigned row61=depthBytes+8+320*192*12;
@@ -232,7 +232,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
    vkCmdCopyImageToBuffer(cmd,sdk53.depth.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    r.bufferOffset+=320*192*4+4; // RG32F requires an 8-byte texel offset
    vkCmdCopyImageToBuffer(cmd,sdk53.motion.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
-   if(pair59){
+   if(pair59||steady63){
     VkImageMemoryBarrier src=b;src.image=sdk53.color.image;
     src.oldLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     src.srcAccessMask=VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT;
@@ -242,7 +242,7 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
     std::swap(src.oldLayout,src.newLayout);std::swap(src.srcAccessMask,src.dstAccessMask);
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&src);
    }
-   if(useSaved59){
+   if(useSaved59||steady63){
     r.bufferOffset=row61;r.imageOffset={0,36,0};r.imageExtent={320,1,1};
     vkCmdCopyImageToBuffer(cmd,sdk53.result.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
    }
@@ -263,6 +263,21 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
 bool paced56=false;
 uint64_t heldRender56{};
 unsigned heldSerial56{},skipped56{},finished56{},busy56{};
+void compare63(unsigned serial){
+  auto* row=pixel+row61/4;
+  if(rows61&&std::memcmp(row,previous61,sizeof(previous61)))++changed61;
+  std::memcpy(previous61,row,sizeof(previous61));
+  assert(inputSerial61+1==serial);
+  edges62(priorInput61,row+320,row,serial);
+  unsigned a=0,b=0,novel=0;
+  for(unsigned x=0;x<320;++x){
+   auto actual=row[x]&0xffffffu;
+   bool da=actual!=(priorInput61[x]&0xffffffu),db=actual!=(row[320+x]&0xffffffu);
+   a+=da;b+=db;novel+=da&&db;
+  }
+  ++rows61;different61+=a&&b;newPixels61+=novel;
+  mixed61+=novel>0;
+}
 bool finish56(IDirect3DDevice9* d){
  auto state=slot.poll(*api,d,7,gen);
  if(state==ReadState::Busy)return false;
@@ -281,19 +296,7 @@ bool finish56(IDirect3DDevice9* d){
  }
  if(reading60){
   assert(sdk53.contiguous&&deferred60.retireAfterRead(7,gen,heldRender56,heldSerial56));
-  auto* row=pixel+row61/4;
-  if(rows61&&std::memcmp(row,previous61,sizeof(previous61)))++changed61;
-  std::memcpy(previous61,row,sizeof(previous61));
-  assert(inputSerial61+1==heldSerial56);
-  edges62(priorInput61,row+320,row,heldSerial56);
-  unsigned a=0,b=0,novel=0;
-  for(unsigned x=0;x<320;++x){
-   auto actual=row[x]&0xffffffu;
-   bool da=actual!=(priorInput61[x]&0xffffffu),db=actual!=(row[320+x]&0xffffffu);
-   a+=da;b+=db;novel+=da&&db;
-  }
-  ++rows61;different61+=a&&b;newPixels61+=novel;
-  mixed61+=novel>0;
+  compare63(heldSerial56);
   reading60=false;saved59.recorded=false;
   ++retired59;
  }
@@ -384,7 +387,8 @@ int main(int argc,char** argv){
  bool replay=argc>3&&!std::strcmp(argv[3],"replay");
  sdk54=argc>3&&!std::strcmp(argv[3],"sdk54");
  pair59=sdk54&&argc==4&&!std::strcmp(argv[2],"recover");
- pacedSdk57=pair59||sdk54&&argc==4&&!std::strcmp(argv[2],"paced");
+ steady63=sdk54&&argc==4&&!std::strcmp(argv[2],"steady");
+ pacedSdk57=steady63||pair59||sdk54&&argc==4&&!std::strcmp(argv[2],"paced");
  gpuRoute=(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
  workerTest=argc>2&&!std::strcmp(argv[2],"output");
  sdkMode=sdk54||argc>2&&!std::strcmp(argv[2],"sdk");
@@ -577,6 +581,11 @@ int main(int argc,char** argv){
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
   assert(slot.consume(7,gen,rendered));assert(pixel);
+  if(steady63){
+   if(i>1)compare63(i);
+   std::memcpy(priorInput61,pixel+row61/4+320,sizeof(priorInput61));
+   inputSerial61=i;
+  }
   if(gpuRoute&&i>=13&&i<=14){
    auto& image=privateImages[i-13];assert(image.recorded);image.ready=true;
   }
@@ -669,6 +678,11 @@ int main(int argc,char** argv){
  if(wrong)return 4;
  if(bound55){
   assert(stats.stages==16&&stats.cameraPairs==16&&stats.badInputs==0);
+  if(steady63){
+   assert(rows61==15&&!sdk53.resets&&sdk53.recorded==16);
+   std::printf("C63_STEADY rows=%u near_half=%u endpoint=%u other=%u differs_both=%u novel_rows=%u waits_outside_callback=1 worker=0\n",rows61,interior62,endpoint62,outside62,different61,mixed61);
+   return 0;
+  }
   if(dual58){
    std::printf("C58_DUAL_PASS completed=%u adjacent=%u skips=%u native=16 frame_loop_waits=0 sdk=0\n",verified58,pairs58,skipped56);
    return 0;

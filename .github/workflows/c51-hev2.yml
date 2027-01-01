@@ -167,6 +167,8 @@ jobs:
                 if($LASTEXITCODE){throw "worker SDK failed $LASTEXITCODE"}
                 & ./c51.exe bound paced sdk54
                 if($LASTEXITCODE){throw "paced SDK failed $LASTEXITCODE"}
+                & ./c51.exe bound steady sdk54
+                if($LASTEXITCODE){throw "steady SDK control failed $LASTEXITCODE"}
                 & ./c51.exe bound recover sdk54
                 $status=$LASTEXITCODE
               } elseif ('${{ inputs.replay }}' -eq 'true') {

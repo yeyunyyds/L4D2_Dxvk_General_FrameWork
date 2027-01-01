@@ -1,4 +1,4 @@
-name: C62 FFX leading and trailing edges with matching SDK build
+name: C63 continuous vs deferred FFX with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]
