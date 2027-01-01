@@ -1,4 +1,4 @@
-name: C70 single idle midpoint between held native endpoints with matching SDK build
+name: C71 one-shot output vs lost idle window with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]

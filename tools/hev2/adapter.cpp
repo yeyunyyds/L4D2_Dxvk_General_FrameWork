@@ -14,14 +14,13 @@ BOOL WINAPI start(const LDBHostV2* host){
  return TRUE;
 }
 void WINAPI receive(const LDBMessageV2* m){session.message(m);}
-void WINAPI observe(const LDBEventV2* e){session.event(e);}
 #ifdef LDGF_HEV2_TEST
 // Test owner keeps the dedicated RT alive through FIFO disarm.
 ldgf::core::IdlePair once70;
 ldgf::core::IdlePlan plan70{};
 void* surface70{};
 void* idle70(void*,void* device,uint64_t present,uint32_t ordinal){
- if(!device||!once70.take(session.stats.generation==plan70.b.generation?plan70.device:0,
+ if(!device||!once70.take(session.stats.generation==plan70.b.generation?session.id:0,
                             present,ordinal,GetTickCount64()))return nullptr;
  return surface70;
 }
@@ -29,6 +28,14 @@ void* readySurface{};
 uint64_t readyPresent{};
 decltype(LDBPresentCallV2::updateWorker) publishReady{};
 #endif
+void WINAPI observe(const LDBEventV2* e){
+#ifdef LDGF_HEV2_TEST
+ if(e&&(e->kind==LDB_BEFORE_PRESENT||e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY)){
+  once70.cancel();surface70=nullptr;plan70={};
+ }
+#endif
+ session.event(e);
+}
 void beforeNative(const LDBPresentCallV2* c){
 #ifdef LDGF_HEV2_TEST
  auto invalid=session.stats.invalid;
