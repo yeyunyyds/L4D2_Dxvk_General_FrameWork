@@ -1,4 +1,4 @@
-name: C81 remove unused timing readbacks with matching SDK build
+name: C82 shared HEV2 idle route and SDK controls
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -11,5 +11,5 @@ jobs:
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      timing_only: true
+      timing_only: false
       sdk_run: '53111296763'

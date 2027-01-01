@@ -2,7 +2,7 @@
 // Separate x64 ABI target. Never load the C50 bootstrap or claim a Vulkan Layer.
 #define LDB_BUILD_PLUGIN
 #include "session.h"
-#include "../core/idle_pair.h"
+#include "idle_route.h"
 #include "idle_clock.h"
 namespace {
 ldgf::hev2::Session session;
@@ -15,57 +15,24 @@ BOOL WINAPI start(const LDBHostV2* host){
  return TRUE;
 }
 void WINAPI receive(const LDBMessageV2* m){session.message(m);}
+ldgf::hev2::IdleRoute idleRoute;
 #ifdef LDGF_HEV2_TEST
-// Test owner keeps the dedicated RT alive through FIFO disarm.
-ldgf::core::IdlePair once70;
-ldgf::core::IdlePlan plan70{};
-void* surface70{};
-using Check72=bool (*)(void*,uint64_t,uint64_t,uint64_t);
-Check72 check72{};
-void* idle70(void*,void* device,uint64_t present,uint32_t ordinal){
- if(ldgf::hev2::idleNs()>=plan70.expires){once70.cancel();check72=nullptr;return nullptr;}
- if(check72){
-  auto callback=check72;check72=nullptr;
-  if(!device||ordinal!=1||session.stats.lastPresent!=present||
-     !callback(device,plan70.b.generation,plan70.b.serial,plan70.render)||
-     !once70.prove(plan70.b.generation,plan70.b.serial,ldgf::hev2::idleNs())){
-   once70.cancel();return nullptr;
-  }
- }
- if(!device||!once70.take(session.stats.generation==plan70.b.generation?session.id:0,
-                            present,ordinal,ldgf::hev2::idleNs()))return nullptr;
- return surface70;
-}
+using Check72=ldgf::hev2::IdleRoute::Probe;
 void* readySurface{};
 uint64_t readyPresent{};
 decltype(LDBPresentCallV2::updateWorker) publishReady{};
 #endif
 void WINAPI observe(const LDBEventV2* e){
-#ifdef LDGF_HEV2_TEST
- if(e&&(e->kind==LDB_BEFORE_PRESENT||e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY)){
-  once70.cancel();surface70=nullptr;plan70={};check72=nullptr;
- }
-#endif
+ if(e&&(e->kind==LDB_BEFORE_PRESENT||e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY))
+  idleRoute.cancel();
  session.event(e);
 }
 void beforeNative(const LDBPresentCallV2* c){
 #ifdef LDGF_HEV2_TEST
  auto invalid=session.stats.invalid;
 #endif
- session.present(c);
+ if(idleRoute.route(session,c))return;
 #ifdef LDGF_HEV2_TEST
- if(plan70.present){
-  const auto p=plan70;plan70.present=0;
-  if(!c||c->size<sizeof(*c)||!session.routed||invalid!=session.stats.invalid||
-     c->swapchain||!c->scheduleContext||!c->scheduleIdle||!c->presentOnce||
-     c->deviceId!=p.device||c->presentId!=p.present||p.render!=session.stats.frame||
-     (check72?!session.attempt.follows(p.a):!session.attempt.follows(p.b))||
-     !once70.reserve(p,ldgf::hev2::idleNs(),check72!=nullptr))return;
-  auto result=c->presentOnce(c->context);
-  if(once70.afterNative(c->deviceId,session.stats.generation,session.stats.frame,c->presentId,result==S_OK)&&
-     !c->scheduleIdle(c->scheduleContext,1,idle70,nullptr))once70.cancel();
-  return;
- }
  auto item=readySurface;readySurface=nullptr;
  if(item&&invalid==session.stats.invalid&&session.routed&&c&&c->size>=sizeof(*c)&&
     c->presentId==readyPresent&&c->scheduleWorker&&c->scheduleContext&&!c->swapchain)
@@ -90,8 +57,7 @@ extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v
 }
 #ifdef LDGF_HEV2_TEST
 extern "C" __declspec(dllexport) BOOL WINAPI Prepare70(const ldgf::core::IdlePlan* p,void* rt,Check72 probe){
- if(!p||!rt||plan70.present||readySurface)return FALSE;
- once70.cancel();plan70=*p;surface70=rt;check72=probe;return TRUE;
+ return p&&!readySurface&&idleRoute.prepare(*p,rt,probe);
 }
 // Only used by the isolated producer after arming, before unloading the test DLL.
 extern "C" __declspec(dllexport) BOOL WINAPI Update52(uint64_t present,uint64_t revision,void* image){
