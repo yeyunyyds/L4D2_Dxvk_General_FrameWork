@@ -39,7 +39,8 @@ ldgf::hev2::Display displayProbe;
 std::atomic<uint64_t> expectedRenderIds[17]{};
 std::atomic<unsigned> seen{},unmatchedOrigins{},extra{};
 std::atomic<unsigned> switched{};
-bool workerTest=false;
+bool workerTest=false,bound55=false;
+IDirect3DSurface9* activeRT{};
 void observe(const ldb::DisplayIdentity& id){
  const auto& o=id.origin;
  if(workerTest&&o.mode==3&&o.deviceId==7&&o.deviceGeneration==gen&&o.presentId==15&&o.commandUid==15&&o.renderFrameId==expectedRenderIds[15].load()&&id.acquireId&&id.source.outputFrameId){
@@ -182,6 +183,12 @@ void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t
    0,1,&cpu,0,nullptr,1,&b);
  OK(vkEndCommandBuffer(cmd));return cmd;
 }
+void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
+                  IDirect3DSurface9* rt,IDirect3DSurface9* ds){
+ assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
+ rendered=e.renderFrameId;api=&svc;
+ OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds));++consumed;
+}
 void consume(const Event& e,const LDBGpuApi& service,IDirect3DResource9* input){
  assert(input==published()&&gen==e.deviceGeneration);
  rendered=e.renderFrameId;api=&service;
@@ -210,12 +217,16 @@ int main(int argc,char** argv){
  setvbuf(stdout,nullptr,_IONBF,0);
  auto backend=LoadLibraryW(L".\\d3d9vk_x64.dll");check(backend!=nullptr,"backend");
  auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(backend,"Direct3DCreate9"));assert(create);
- Entry entry;assert(parse("Producer.dll",entry)&&ldb_host::bind(entry,nullptr,describe));
+ bound55=use("bound");
+ Entry entry;if(!bound55)assert(parse("Producer.dll",entry)&&ldb_host::bind(entry,nullptr,describe));
  initialize(true,[](const char* s){std::puts(s);});
- auto plugin=GetModuleHandleW(L"LDGF51.dll");assert(plugin&&live==2);
+ auto plugin=GetModuleHandleW(L"LDGF51.dll");assert(plugin&&live==(bound55?1:2));
  auto inspect=reinterpret_cast<void(WINAPI*)(Stats*)>(GetProcAddress(plugin,"Inspect51"));
  auto subscribe=reinterpret_cast<void(WINAPI*)(uint64_t,unsigned,Session::Borrow)>(GetProcAddress(plugin,"Subscribe51"));
- assert(inspect&&subscribe);subscribe(publisher,9,consume);
+ assert(inspect&&subscribe);if(bound55){
+  auto bindRead=reinterpret_cast<void(WINAPI*)(BoundRead)>(GetProcAddress(plugin,"Bound55"));
+  assert(bindRead);bindRead(consumeBound);
+ }else subscribe(publisher,9,consume);
  #define RESOLVE(sym) reinterpret_cast<sym##Fn>(GetProcAddress(backend,#sym "V2"))
  auto attachW=RESOLVE(LdbHev2RegisterWsi);
  auto detachW=RESOLVE(LdbHev2ReleaseWsi);
@@ -286,7 +297,7 @@ int main(int argc,char** argv){
    std::puts("C52_OUTPUT_RT verified_pixels=122880 distinct_surfaces=2 cpu_fixture=1 live_generation=0");
   }else OK(d->ColorFill(alternative,nullptr,0xff34cd87));
  }
- if(use("pair"))OK(d->CreateDepthStencilSurface(64,64,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&drawDepth,nullptr));
+ if(bound55||use("pair"))OK(d->CreateDepthStencilSurface(64,64,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&drawDepth,nullptr));
  if(drawDepth&&sdkMode)unpack54.init(context,sdk53.depth.image);
  if(use("depth")){
   assert(!closePass);
@@ -330,12 +341,23 @@ int main(int argc,char** argv){
     OK(d->SetRenderState(D3DRS_LIGHTING,FALSE));
     OK(d->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP,2,quad,sizeof(V)));
     OK(d->EndScene());
-    if(drawDepth)OK(d->SetDepthStencilSurface(nullptr));
+    if(drawDepth&&!bound55)OK(d->SetDepthStencilSurface(nullptr));
    }
-   OK(d->SetRenderTarget(0,back));
+   if(!bound55)OK(d->SetRenderTarget(0,back));
+  }
+  if(bound55){
+   activeRT=s;
+   ldgf_bridge::F7StageWitness stage{};stage.width=stage.height=64;stage.epoch=1;stage.serial=i;stage.thread=7;
+   ldgf_bridge::F7EngineCameraWitness camera{};camera.width=camera.height=64;camera.epoch=1;camera.serial=i;camera.thread=7;
+   camera.status=ldgf_bridge::F7EngineCameraReady;camera.worldToScreen[0]=camera.worldToView[0]=1;
+   dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7EngineCameraType,&camera,sizeof(camera));
+   dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7StageType,&stage,sizeof(stage));
   }
   dispatch(BeforePresent,7,d,i);
-  assert(consumed==i&&!ex->read(publisher,9));
+  if(bound55){
+   OK(d->SetDepthStencilSurface(nullptr));OK(d->SetRenderTarget(0,back));
+  }
+  assert(consumed==i&&(bound55||!ex->read(publisher,9)));
   if(gpuRoute&&i==15){
    for(unsigned j=0;j<2;++j){
     auto& src=privateImages[j];
@@ -438,6 +460,10 @@ int main(int argc,char** argv){
  assert(displayProbe.links==16+extra&&displayProbe.calls==16+extra&&displayProbe.ok==16+extra&&!displayProbe.miss&&seen==0x1fffe&&!unmatchedOrigins);
  std::printf("C51_DXVK_COMPARE mode=%s marker=%u mismatches=%u previous=%u zero=%u total=16\n",mode,unsigned(closePass),wrong,previous,zero);
  if(wrong)return 4;
+ if(bound55){
+  assert(stats.stages==16&&stats.cameraPairs==16&&stats.badInputs==0);
+  std::puts("C55_BOUND_PASS rt0_ds=16 injected_resources=0 simulated_metadata=1");
+ }
 
  std::puts("C51_DXVK_PASS real_texture=1 exchanged=16 reads=16 pixel_match=16 original_present=16 game=0");
 }

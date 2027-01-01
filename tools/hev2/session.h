@@ -3,6 +3,7 @@
 #include <hev2.h>
 #include "device.h"
 #include "inputs.h"
+#include "bound.h"
 #include "host_timing.h"
 #include <cstddef>
 #include <ldb_gpu.h>
@@ -46,6 +47,7 @@ struct Session {
  uint64_t producer=0;
  unsigned topic=0;
  Borrow consume=nullptr;
+ BoundRead bound=nullptr;
  uint32_t id=0,uid=0,drawUid=0;
  uint64_t draw=0,lastFrame=0;
  bool adopt(uint32_t dev,uint64_t gen,uint64_t frame)noexcept{
@@ -123,7 +125,8 @@ struct Session {
     if(pending||draw){++stats.invalid;pending=false;draw=0;return;}
     timing.take(id,stats.generation,lastFrame);
     uid=e->uid;pending=true;routed=false;++stats.attempts;inspectInputs();
-    if(gpu&&exchange&&consume&&producer&&producer!=owner&&topic){
+    if(gpu&&bound)readBound(*e,*gpu,inputs,bound);
+    else if(gpu&&exchange&&consume&&producer&&producer!=owner&&topic){
      if(auto* image=exchange->read(producer,topic))consume(*e,*gpu,image);
     }
     break;

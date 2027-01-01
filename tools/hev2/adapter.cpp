@@ -62,6 +62,9 @@ extern "C" __declspec(dllexport) void WINAPI Timing54(uint64_t* values){
 extern "C" __declspec(dllexport) void WINAPI Prepare52(IDirect3DSurface9* surface,uint64_t present){
  readySurface=surface;readyPresent=present;
 }
+extern "C" __declspec(dllexport) void WINAPI Bound55(ldgf::hev2::BoundRead read){
+ session.bound=read;
+}
 extern "C" __declspec(dllexport) void WINAPI Subscribe51(uint64_t publisher,unsigned topic,ldgf::hev2::Session::Borrow reader){
  session.producer=publisher;session.topic=topic;session.consume=reader;
 }
