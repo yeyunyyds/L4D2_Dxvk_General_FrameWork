@@ -148,7 +148,6 @@ const LDBGpuPinApi* pin87{};
 LDBGpuIdentity ids87[2]{};
 unsigned count87{};
 BOOL WINAPI producerStart(const LDBHostV2* h){
- pin87=static_cast<const LDBGpuPinApi*>(h->queryInterface(LDB_GPU_PIN_V2,1));
  ex=static_cast<const LDBExchangeV2*>(h->queryInterface(LDB_EXCHANGE_V2,1));
  return ex!=nullptr;
 }
@@ -161,7 +160,7 @@ void WINAPI produce(const Event* e){
  }
 }
 BOOL WINAPI describe(uint32_t,Api* a){
- *a={sizeof(Api),2,publisher,LDB_CAP_EXCHANGE,LDB_CAP_GPU_QUERY,LDB_EVENT_BIT(LDB_BEFORE_PRESENT),
+ *a={sizeof(Api),2,publisher,LDB_CAP_EXCHANGE,0,LDB_EVENT_BIT(LDB_BEFORE_PRESENT),
      producerStart,produce,nullptr,nullptr};return TRUE;
 }
 // All Vulkan calls are obtained from the actual borrowed context. Resources
@@ -544,6 +543,10 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  if(late72&&sourceTick==15)trace78.issue=phases80.enter;
  if(pinned87){
   LDBGpuIdentity current[2]{};
+  if(!count87){
+   assert(slot.issue(svc,e.device,7,gen+1,rendered,rt,record,&slot,ds,pin87,current)==E_INVALIDARG);
+   assert(slot.phase()==ReadState::Free&&!current[0].imageId&&!current[1].imageId);
+  }
   OK(slot.issue(svc,e.device,7,gen,rendered,rt,record,&slot,ds,pin87,current));
   assert(current[0].imageId!=current[1].imageId);
   for(unsigned j=0;j<2;++j){
@@ -633,6 +636,10 @@ int main(int argc,char** argv){
  assert(inspect&&subscribe);if(bound55){
   auto bindRead=reinterpret_cast<void(WINAPI*)(BoundRead)>(GetProcAddress(plugin,"Bound55"));
   assert(bindRead);bindRead(consumeBound);
+  if(pinned87){
+   auto pins=reinterpret_cast<const LDBGpuPinApi*(WINAPI*)()>(GetProcAddress(plugin,"Pins87"));
+   assert(pins);pin87=pins();
+  }
  }else subscribe(publisher,9,consume);
  #define RESOLVE(sym) reinterpret_cast<sym##Fn>(GetProcAddress(backend,#sym "V2"))
  auto attachW=RESOLVE(LdbHev2RegisterWsi);
@@ -1071,6 +1078,7 @@ int main(int argc,char** argv){
  if(wrong)return 4;
  if(pinned87){
   assert(count87==16);
+  if(sdk54)std::puts("C88_PIN_SDK_PASS wrong_generation_rejected=1 native=16 test_only=1");
   std::puts("C87_PIN_PASS color_depth=16 distinct=1 completed=16 standalone=1");
  }
  if(bound55){

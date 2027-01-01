@@ -191,6 +191,10 @@ jobs:
                 & ./c51.exe bound probe sdk54
                 if($LASTEXITCODE){throw "idle probe failed $LASTEXITCODE"}
                 }
+                foreach($route in 'idle','no-idle','reject'){
+                  & ./c51.exe pin $route sdk54
+                  if($LASTEXITCODE){throw "pinned SDK $route failed $LASTEXITCODE"}
+                }
                 & ./c51.exe bound budget220 sdk54
                 if($LASTEXITCODE){throw "220 budget failed $LASTEXITCODE"}
                 & ./c51.exe bound budget160 sdk54

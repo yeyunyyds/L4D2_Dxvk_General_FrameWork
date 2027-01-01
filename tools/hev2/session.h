@@ -44,6 +44,7 @@ struct Session {
   if(gpu->context(d,&ctx)==S_OK)stats.granted=negotiation.inspect(ctx.device,ctx.queue);
  }
  const LDBGpuApi* gpu=nullptr;
+ const LDBGpuPinApi* pins=nullptr;
  const LDBExchangeV2* exchange=nullptr;
  using Borrow=void (*)(const LDBEventV2&,const LDBGpuApi&,IDirect3DResource9*);
  uint64_t producer=0;
@@ -66,6 +67,8 @@ struct Session {
    auto* service=static_cast<const LDBGpuApi*>(h->queryInterface(LDB_GPU_V2,LDB_GPU_REVISION));
    if(service&&service->version==LDB_GPU_REVISION&&service->size>=sizeof(*service)&&
       service->context&&service->submitRead&&service->completion&&service->release)gpu=service;
+   auto* pin=static_cast<const LDBGpuPinApi*>(h->queryInterface(LDB_GPU_PIN_V2,1));
+   if(gpu&&pin&&pin->size>=sizeof(*pin)&&pin->version==1&&pin->submit)pins=pin;
   }
   if((h->granted&LDB_CAP_EXCHANGE)&&h->queryInterface){
    auto* ex=static_cast<const LDBExchangeV2*>(h->queryInterface(LDB_EXCHANGE_V2,1));

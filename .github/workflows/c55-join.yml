@@ -1,4 +1,4 @@
-name: C86 final-reader retirement during live HEV2 registration
+name: C88 pinned HEV2 FSR3 input to final blit with negative controls
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -11,5 +11,5 @@ jobs:
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      timing_only: false
+      timing_only: true
       sdk_run: '53111296763'
