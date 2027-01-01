@@ -22,5 +22,12 @@ int main(){
   assert(gate.take(7+(fault==4),p.present,1+(fault==5),fault==6?110:105)==(fault==8));
   assert(!gate.take(7,p.present,1,106));
  }
+ p.current=b;p.readyAt=0;
+ for(unsigned test=0;test<5;++test){
+  ++p.present;assert(!gate.arm(p,100)&&gate.reserve(p,100,true));
+  assert(gate.afterNative(7,4,912,p.present,true));
+  if(test)assert(gate.prove(4+(test==1),14+(test==2),test==3?110:105)==(test==4));
+  assert(gate.take(7,p.present,1,106)==(test==4));
+ }
  std::puts("C70_IDLE_PASS one_use=1 native_first=1 stale=reject late=reject synthetic=1");
 }
