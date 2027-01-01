@@ -2,6 +2,7 @@
 // Real, headless SDK stream with a synthetic two-bone triangle, occlusion,
 // camera fallback, HUD composite and independent CPU verification.
 // No external game resources, WSI, Layer or display authority.
+#include <fstream>
 #include "c51_compute.h"
 #include "../tools/core/stream.h"
 #include "../tools/host_extension/pose_surface.h"
@@ -275,6 +276,13 @@ void run(const char* path,const char* motionPath,const char* uiPath){
     }
     assert(dest[4*k+3]==255);++checked;
     varied+=source[4*k]!=source[4*k+1];
+   }
+   if(i==63){
+    // Offline transfer only. Capture after final-use proof and every CPU check.
+    std::ofstream file("c52.rgba",std::ios::binary|std::ios::trunc);
+    file.write(reinterpret_cast<const char*>(dest),4*W*H);
+    file.close();
+    if(!file)throw std::runtime_error("output fixture write failed");
    }
   }
   assert(dynamic&&occluded&&varied);

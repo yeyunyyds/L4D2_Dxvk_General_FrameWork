@@ -63,6 +63,8 @@ jobs:
           g++ "${extra[@]}" -std=c++17 -O2 -Itools -Wall -Wextra -Wno-missing-field-initializers -fsanitize=undefined -fno-sanitize-recover=all tests/c51_stream.cpp -lvulkan -ldl -o /tmp/c51
           timeout 120 /tmp/c51 "$(realpath build/c51/libLDGFFsrTrial64.so)" /tmp/mv.spv /tmp/composite.spv | tee /tmp/c51.txt
           grep -q 'C51_PRIVATE_PASS frames=64 reset_gap=1 dynamic_pixels=.* ui_pixels=3932160 synthetic_sources=1 final_fences=64 generated_present=0' /tmp/c51.txt
+          test "$(stat -c %s c52.rgba)" = 245760
+          cp c52.rgba verified.rgba
           if [[ "${{ matrix.mode }}" == service ]]; then
             grep -q C51_SERVICE_STREAM_PASS /tmp/c51.txt
             LDGF_TEST_BGRA=1 timeout 120 /tmp/c51 "$(realpath build/c51/libLDGFFsrTrial64.so)" /tmp/mv.spv /tmp/composite.spv | tee /tmp/bgra.txt
@@ -70,3 +72,20 @@ jobs:
             grep -q '^C51_OUTPUT ' /tmp/c51.txt
             diff <(grep '^C51_OUTPUT ' /tmp/c51.txt) <(grep '^C51_OUTPUT ' /tmp/bgra.txt)
           fi
+          cmp verified.rgba c52.rgba
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c52-${{ matrix.mode }}-rgba
+          path: verified.rgba
+          if-no-files-found: error
+          retention-days: 5
+  compare:
+    needs: integrated
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: c52-*-rgba
+      - run: |
+          cmp c52-direct-rgba/verified.rgba c52-service-rgba/verified.rgba
+          sha256sum c52-*-rgba/verified.rgba
