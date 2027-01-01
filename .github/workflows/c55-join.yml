@@ -1,4 +1,4 @@
-name: C93 correlate F7 alpha markers with filtered HEV2 pixel evidence
+name: C98 pinned FSR3 motion, input and native identity regression
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -12,4 +12,4 @@ jobs:
     with:
       sdk: true
       timing_only: true
-      sdk_run: '53146147655'
+      sdk_run: '53153280922'

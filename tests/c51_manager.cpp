@@ -3,9 +3,29 @@
 #include "hev2_route.h"
 #include "../tools/hev2/session.h"
 #include <cassert>
+#include "../tools/hev2/draw_window.h"
 #include <cstdio>
 using namespace ldb_host;
 int main(int argc,char**){
+ for(unsigned fault=0;fault<=8;++fault){
+  ldgf::hev2::DrawWindow gate;
+  LdbRenderEvent e{};e.size=sizeof(e);e.kind=LDB_R_UP;e.operation=23;e.generation=4;e.targets[0]=&gate;
+  assert(gate.arm(4,77)&&!gate.select(23));
+  if(fault==1)e.size=4;
+  if(fault==2)e.generation=5;
+  if(fault==3)e.kind=LDB_R_CLEAR;
+  if(fault==4)e.targets[0]=nullptr;
+  gate.observe(&e);
+  assert(!gate.select(24)&&gate.select(23)==(!fault||fault>4));
+  if(fault==5)++e.operation;
+  e.after=1;
+  if(fault==6)e.result=E_FAIL;
+  gate.observe(&e);
+  if(fault==7){e.after=0;++e.operation;gate.observe(&e);}
+  assert(gate.seal(4,fault==8?78:77)==(fault==0));
+  assert(!gate.select(23)&&!gate.seal(4,77)&&!gate.arm(4,78));
+ }
+ std::puts("C98_DRAW_WINDOW_PASS rejects=8 one_shot=1");
  initialize(false,nullptr);assert(!active());
  initialize(true,[](const char* t){std::puts(t);});
  if(argc==2){assert(!active());return 0;}

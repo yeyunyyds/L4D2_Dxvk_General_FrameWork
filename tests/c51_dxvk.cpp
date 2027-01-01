@@ -1153,10 +1153,11 @@ int main(int argc,char** argv){
  // while the last native output still needs the final-pass registration.
  // observe() sets seen before the WSI call, so also require its success.
  auto drained97=[]{
+  if(seen.load()!=0x1fffe)return false;
   const auto observed=extra.load();
   if(rolling91&&observed<(skip91?1u:2u))return false;
   if(!rolling91&&idleTest70&&!noIdle71&&!late72&&!observed)return false;
-  return seen.load()==0x1fffe&&displayProbe.ok.load()>=16+observed;
+  return displayProbe.ok.load()>=16+observed;
  };
  while(!drained97()&&GetTickCount64()<end)Sleep(1);
  std::printf("C97_DRAIN mask=%x success=%u repeats_and_mid=%u complete=%u\n",

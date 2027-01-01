@@ -2,6 +2,7 @@
 #pragma once
 #include <ldb_render.h>
 #include <atomic>
+#include <cstddef>
 namespace ldgf::hev2 {
 // One bounded window. Arm / observe / seal on the D3D frontend thread.
 // The CS sees only a scalar operation ID, never borrowed D3D pointers.
@@ -18,7 +19,8 @@ public:
  }
  void observe(const LdbRenderEvent* e)noexcept{
   if(!armed)return;
-  if(!e||!e->operation||e->generation!=generation||!e->targets[0]){
+  if(!e||e->size<offsetof(LdbRenderEvent,targets)+sizeof(void*)||e->after>1||
+     e->kind<LDB_R_DRAW||e->kind>LDB_R_INDEXED_UP||!e->operation||e->generation!=generation||!e->targets[0]){
    bad=true;return;
   }
   if(!e->after){
