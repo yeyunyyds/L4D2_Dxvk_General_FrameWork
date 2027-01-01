@@ -10,6 +10,7 @@
 #include "../tools/hev2/display.h"
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 #include "c52_output.h"
 using namespace ldb_host;
 using namespace ldgf::hev2;
@@ -35,10 +36,15 @@ bool closePass=false;
 ldgf::hev2::Display displayProbe;
 std::atomic<uint64_t> expectedRenderIds[17]{};
 std::atomic<unsigned> seen{},unmatchedOrigins{},extra{};
+std::atomic<unsigned> switched{};
 bool workerTest=false;
 void observe(const ldb::DisplayIdentity& id){
  const auto& o=id.origin;
- if(workerTest&&o.mode==3&&o.deviceId==7&&o.deviceGeneration==gen&&o.presentId==15&&o.commandUid==15&&o.renderFrameId==expectedRenderIds[15].load()&&id.acquireId&&id.source.outputFrameId){++extra;return;}
+ if(workerTest&&o.mode==3&&o.deviceId==7&&o.deviceGeneration==gen&&o.presentId==15&&o.commandUid==15&&o.renderFrameId==expectedRenderIds[15].load()&&id.acquireId&&id.source.outputFrameId){
+  if(o.revision==2)++switched;
+  else if(o.revision||switched)++unmatchedOrigins;
+  ++extra;return;
+ }
  if(!o.presentId||o.presentId>16||o.commandUid!=o.presentId||o.deviceId!=7||o.mode!=1||
     !o.deviceGeneration||o.deviceGeneration!=gen||!o.renderFrameId||
     expectedRenderIds[o.presentId].load()!=o.renderFrameId||!id.acquireId||!id.source.outputFrameId){
@@ -196,13 +202,16 @@ int main(int argc,char** argv){
  OK(d->CreateRenderTarget(64,64,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&src,nullptr));
  IDirect3DSurface9* back=nullptr;
  OK(d->GetRenderTarget(0,&back));
- IDirect3DSurface9* alternative=nullptr;
+ IDirect3DSurface9 *alternative=nullptr,*initial=nullptr;
+ auto publishRT=reinterpret_cast<BOOL(WINAPI*)(uint64_t,uint64_t,void*)>(GetProcAddress(plugin,"Update52"));
  auto prepare=reinterpret_cast<void(WINAPI*)(IDirect3DSurface9*,uint64_t)>(GetProcAddress(plugin,"Prepare52"));
  if(workerTest){
   pinOutput=reinterpret_cast<PinOutput>(GetProcAddress(backend,"LdbHev2PinOutputV2"));
   dropOutput=[](void* image){static_cast<IDirect3DSurface9*>(image)->Release();};
   outputSurface=reinterpret_cast<LDBOutputSurfaceV2>(GetProcAddress(backend,"LdbHev2OutputSurfaceV2"));
-  assert(prepare&&pinOutput&&outputSurface);
+  assert(prepare&&pinOutput&&outputSurface&&publishRT);
+  OK(d->CreateRenderTarget(pp.BackBufferWidth,pp.BackBufferHeight,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&initial,nullptr));
+  OK(d->ColorFill(initial,nullptr,0xff753322));
   OK(d->CreateRenderTarget(pp.BackBufferWidth,pp.BackBufferHeight,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&alternative,nullptr));
   if(replay){
    check(fixture52::upload(d,alternative),"output staging mismatch");
@@ -249,7 +258,7 @@ int main(int argc,char** argv){
   }
   dispatch(BeforePresent,7,d,i);
   assert(consumed==i&&!ex->read(publisher,9));
-  if(workerTest&&i==15)prepare(alternative,i);
+  if(workerTest&&i==15)prepare(initial,i);
   expectedRenderIds[i]=rendered;auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
   dispatch(AfterPresent,7,d,i,hr);OK(hr);
   if(workerTest&&i==15){
@@ -257,9 +266,20 @@ int main(int argc,char** argv){
    auto limit=GetTickCount64()+5000;
    while(extra<3&&!unmatchedOrigins&&GetTickCount64()<limit)Sleep(1);
    std::printf("C52_WORKER observed=%u rejected=%u\n",extra.load(),unmatchedOrigins.load());
-   assert(extra>=3);
+   assert(extra>=3&&!switched);
+   std::thread producer([&]{
+    assert(!publishRT(i+1,1,alternative));
+    assert(!publishRT(i,1,back));
+    assert(publishRT(i,2,alternative));
+    assert(!publishRT(i,2,initial)&&!publishRT(i,1,initial));
+   });
+   producer.join();
+   limit=GetTickCount64()+5000;
+   while(switched<3&&!unmatchedOrigins&&GetTickCount64()<limit)Sleep(1);
+   std::printf("C52_REVISION replacement=%u invalid=%u replay=%u\n",switched.load(),unmatchedOrigins.load(),unsigned(replay));
+   assert(switched>=3&&!unmatchedOrigins);
   }
-  if(workerTest&&i==16)assert(!workerArmed);
+  if(workerTest&&i==16)assert(!workerArmed&&!publishRT(15,3,initial));
   // Test driver waits outside callbacks. The adapter only polls once per call.
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
@@ -288,6 +308,7 @@ int main(int argc,char** argv){
   std::printf("C52_DEPTH format=%u mismatches=%u samples=16\n",depthFormat,wrong);
   depthTarget->Release();
  }
+ if(initial)initial->Release();
  if(alternative)alternative->Release();
  closeResources(d);back->Release();src->Release();s->Release();texture->Release();
  dispatch(DeviceDestroy,7,d,33);d->Release();factory->Release();DestroyWindow(window);

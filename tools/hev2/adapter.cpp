@@ -17,6 +17,7 @@ void WINAPI observe(const LDBEventV2* e){session.event(e);}
 #ifdef LDGF_HEV2_TEST
 void* readySurface{};
 uint64_t readyPresent{};
+decltype(LDBPresentCallV2::updateWorker) publishReady{};
 #endif
 void beforeNative(const LDBPresentCallV2* c){
 #ifdef LDGF_HEV2_TEST
@@ -27,7 +28,7 @@ void beforeNative(const LDBPresentCallV2* c){
  auto item=readySurface;readySurface=nullptr;
  if(item&&invalid==session.stats.invalid&&session.routed&&c&&c->size>=sizeof(*c)&&
     c->presentId==readyPresent&&c->scheduleWorker&&c->scheduleContext&&!c->swapchain)
-  c->scheduleWorker(c->scheduleContext,10,&item,1);
+  if(c->scheduleWorker(c->scheduleContext,10,&item,1))publishReady=c->updateWorker;
 #endif
 }
 }
@@ -43,6 +44,10 @@ extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v
  return TRUE;
 }
 #ifdef LDGF_HEV2_TEST
+// Only used by the isolated producer after arming, before unloading the test DLL.
+extern "C" __declspec(dllexport) BOOL WINAPI Update52(uint64_t present,uint64_t revision,void* image){
+ return publishReady&&image&&publishReady(present,revision,&image,1);
+}
 // Test driver retains the immutable RT through disarm. No borrowed Host pointer retained.
 extern "C" __declspec(dllexport) void WINAPI Prepare52(IDirect3DSurface9* surface,uint64_t present){
  readySurface=surface;readyPresent=present;
