@@ -44,7 +44,7 @@ ldgf::hev2::Display displayProbe;
 std::atomic<uint64_t> expectedRenderIds[17]{};
 std::atomic<unsigned> seen{},unmatchedOrigins{},extra{};
 std::atomic<unsigned> switched{};
-bool idleTest70=false,noIdle71=false,late72=false;
+bool reject74=false,idleTest70=false,noIdle71=false,late72=false;
 std::atomic<bool> sent72{};
 std::atomic<unsigned> order70{};
 std::atomic<uint64_t> queue73[3]{};
@@ -492,7 +492,8 @@ int main(int argc,char** argv){
  if(sdk54&&argc==4)fps73=!std::strcmp(argv[2],"budget220")?220:!std::strcmp(argv[2],"budget160")?160:0;
  late72=fps73||sdk54&&argc==4&&!std::strcmp(argv[2],"probe");
  if(late72)sdk53.firstOutput=14;
- idleTest70=late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
+ reject74=sdk54&&argc==4&&!std::strcmp(argv[2],"reject");
+ idleTest70=reject74||late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
  workerTest=idleTest70||join69||argc>2&&!std::strcmp(argv[2],"output");
  if(workerTest&&sdk54)stable65=true;
  sdkMode=sdk54||argc>2&&!std::strcmp(argv[2],"sdk");
@@ -557,7 +558,13 @@ int main(int argc,char** argv){
     if(noIdle71||o.mode!=2||o.presentId!=15)return nullptr;
     sent72=true;
     auto& lease=privateImages[1].lease;
-    if(!lease.claim({o.deviceId,o.deviceGeneration,o.renderFrameId,o.presentId,0},f->token))return nullptr;
+    // An incorrect revision may not overwrite the valid A surface.
+    if(!lease.claim({o.deviceId,o.deviceGeneration,o.renderFrameId,o.presentId,reject74?1u:0u},f->token)){
+     if(!reject74)return nullptr;
+     captures[1].endpoint70=true;
+     return captures[1].capture(f,0);
+    }
+    assert(!reject74);
     auto cmd=captures[1].capture(f,1);
     if(!cmd)lease.retire(f->token,false);
     return cmd;
@@ -594,6 +601,7 @@ int main(int argc,char** argv){
   dropOutput=[](void* image){static_cast<IDirect3DSurface9*>(image)->Release();};
   outputSurface=reinterpret_cast<LDBOutputSurfaceV2>(GetProcAddress(backend,"LdbHev2OutputSurfaceV2"));
   assert(prepare&&pinOutput&&outputSurface&&publishRT);
+  if(!idleTest70){
   OK(d->CreateRenderTarget(pp.BackBufferWidth,pp.BackBufferHeight,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&initial,nullptr));
   OK(d->ColorFill(initial,nullptr,0xff753322));
   OK(d->CreateRenderTarget(pp.BackBufferWidth,pp.BackBufferHeight,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&alternative,nullptr));
@@ -601,6 +609,7 @@ int main(int argc,char** argv){
    check(fixture52::upload(d,initial,"previous.rgba")&&fixture52::upload(d,alternative,"verified.rgba"),"output staging mismatch");
    std::puts("C52_OUTPUT_RT verified_pixels=122880 distinct_surfaces=2 cpu_fixture=1 live_generation=0");
   }else OK(d->ColorFill(alternative,nullptr,0xff34cd87));
+  }
  }
  if(bound55||use("pair"))OK(d->CreateDepthStencilSurface(64,64,D3DFMT_D24S8,D3DMULTISAMPLE_NONE,0,FALSE,&drawDepth,nullptr));
  if(drawDepth&&sdkMode)unpack54.init(context,sdk53.depth.image,sdk53.motion.image);
@@ -682,7 +691,7 @@ int main(int argc,char** argv){
    stop73=fps73?start73+1000000000ull/fps73:now+1000000000ull;
    ldgf::core::Source a{gen,1,sdk53.firstOutput,64,64},b{gen,1,sdk53.firstOutput+1,64,64},current{gen,1,i,64,64};
    ldgf::core::IdlePlan plan{a,b,a,current,7,rendered,i,late72?0:now,stop73};
-   assert(arm70&&arm70(&plan,initial,late72?proof72:nullptr));
+   assert(arm70&&arm70(&plan,held70[0],late72?proof72:nullptr));
   }else if(gpuRoute&&i==15){
    for(unsigned j=0;j<2;++j){
     auto& src=privateImages[j];
@@ -803,6 +812,11 @@ int main(int argc,char** argv){
    assert(!captures[1].token.load()&&!privateImages[1].lease.completed());
    if(privateImages[1].ready.load())assert(privateImages[1].lease.recycleAfterDrain());
    if(noIdle71)std::puts("C71_NO_IDLE_PASS order=A,B native=16 idle=0 missed=1 unused_after_drain=1");
+  }else if(reject74){
+   assert(captures[1].endpoint70&&captures[1].status==1);
+   captures[1].verify(context,0,false);
+   assert(!privateImages[1].lease.completed()&&privateImages[1].lease.recycleAfterDrain());
+   std::puts("C74_REJECT_PASS order=A,A,B revision_mismatch=1 generated_reads=0 placeholder=0");
   }else{
   assert(captures[1].status==1);
   edges62(workerRows68[1],workerRows68[2],captures[1].pixel+36*320,sdk53.firstOutput+1);
@@ -817,7 +831,7 @@ int main(int argc,char** argv){
     fps73,stop73-start73,native73-start73,proof73?proof73-start73:0,q?q-start73:0,unsigned(!missed),unsigned(q&&q<stop73));
   }
   if(late72)std::printf("C72_PROBE_PASS hit=%u held=1 native=16 polls=%u warmup_waits=14 idle_request_ms=1 target_gpu_waits=0 scanout=0\n",unsigned(!missed),polls72);
-  else if(!noIdle71)std::puts("C70_IDLE_GPU_PASS order=A,mid,B native=16 idle=1 held=2 forced_idle=1 driver_waits=1 scanout=0");
+  else if(!noIdle71&&!reject74)std::puts("C70_IDLE_GPU_PASS order=A,mid,B native=16 idle=1 held=2 forced_idle=1 driver_waits=1 scanout=0");
  }else if(workerTest){
   for(unsigned j=0;j<2;++j){
    std::printf("C52_BLIT index=%u state=%u token=%llu replay=%u\n",j,captures[j].status.load(),captures[j].token.load(),unsigned(replay));

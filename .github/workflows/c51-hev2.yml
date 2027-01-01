@@ -189,6 +189,8 @@ jobs:
                 & ./c51.exe bound budget220 sdk54
                 if($LASTEXITCODE){throw "220 budget failed $LASTEXITCODE"}
                 & ./c51.exe bound budget160 sdk54
+                if($LASTEXITCODE){throw "160 budget failed $LASTEXITCODE"}
+                & ./c51.exe bound reject sdk54
                 $status=$LASTEXITCODE
               } elseif ('${{ inputs.replay }}' -eq 'true') {
                 & ./c51.exe draw output replay
