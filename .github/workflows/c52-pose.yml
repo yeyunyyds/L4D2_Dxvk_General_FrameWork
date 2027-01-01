@@ -2,7 +2,7 @@ name: C52 pose ownership
 on:
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['tests/c52_pose.cpp','tools/hev2/pose_history.h','.github/workflows/c52-pose.yml']
+    paths: ['tests/c53_lease.cpp','tools/hev2/output_read.h','tests/c52_pose.cpp','tools/hev2/pose_history.h','.github/workflows/c52-pose.yml']
 permissions:
   contents: read
 jobs:
@@ -13,3 +13,5 @@ jobs:
       - run: |
           g++ -std=c++17 -O2 -fsanitize=undefined -fno-sanitize-recover=all tests/c52_pose.cpp -o /tmp/pairs
           /tmp/pairs
+          g++ -std=c++17 -O2 -pthread -fsanitize=undefined -fno-sanitize-recover=all tests/c53_lease.cpp -o /tmp/lease
+          /tmp/lease

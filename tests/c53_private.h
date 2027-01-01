@@ -3,6 +3,7 @@
 // Test-owned image. Producer is the ordered Host GPU read. The consumer
 // records on DXVK's graphics queue only after the producer token completes.
 struct PrivateImage53 {
+ ldgf::hev2::OutputRead lease;
  VkImage image{};
  VkDeviceMemory memory{};
  VkDevice device{};

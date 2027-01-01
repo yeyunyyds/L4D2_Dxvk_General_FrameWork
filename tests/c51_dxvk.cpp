@@ -90,6 +90,7 @@ VkBuffer dst{};
 uint32_t* pixel{};
 #define VK(name) auto name=reinterpret_cast<PFN_##name>(lookup(instance,#name));assert(name)
 #include "../tools/hev2/worker_blit.h"
+#include "../tools/hev2/output_read.h"
 #include "c53_private.h"
 #include "c52_final_probe.h"
 void* WINAPI record(void*,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t count){
@@ -210,9 +211,14 @@ int main(int argc,char** argv){
    auto& o=linked.output.origin;
    if(o.mode!=3||o.presentId!=15||(o.revision!=0&&o.revision!=2))return nullptr;
    if(o.deviceId!=7||o.commandUid!=15||o.deviceGeneration!=gen||o.renderFrameId!=expectedRenderIds[15].load())return nullptr;
-   return captures[o.revision==2].capture(f,o.revision==2);
+   auto& lease=privateImages[o.revision==2].lease;
+   if(gpuRoute&&!lease.claim({o.deviceId,o.deviceGeneration,o.renderFrameId,o.presentId,o.revision},f->token))return nullptr;
+   auto cmd=captures[o.revision==2].capture(f,o.revision==2);
+   if(gpuRoute&&!cmd)lease.retire(f->token,false);
+   return cmd;
   };
   pass.base.retired=[](void*,uint64_t token,uint32_t done){
+   if(gpuRoute)for(auto& src:privateImages)src.lease.retire(token,done==1);
    for(auto& p:captures)if(token&&token==p.token.load())p.status=done==1?1:2;
   };
  }
@@ -280,6 +286,12 @@ int main(int argc,char** argv){
   }
   dispatch(BeforePresent,7,d,i);
   assert(consumed==i&&!ex->read(publisher,9));
+  if(gpuRoute&&i==15){
+   for(unsigned j=0;j<2;++j){
+    auto& src=privateImages[j];
+    assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,2u*j}));
+   }
+  }
   if(workerTest&&i==15)prepare(initial,i);
   expectedRenderIds[i]=rendered;auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
   dispatch(AfterPresent,7,d,i,hr);OK(hr);
@@ -339,7 +351,10 @@ int main(int argc,char** argv){
    captures[j].verify(context,j,replay);
   }
   if(gpuRoute){
-   for(auto& image:privateImages)image.close(context);
+   for(auto& image:privateImages){
+    assert(image.lease.completed()&&image.lease.recycleAfterDrain());
+    image.close(context);
+   }
    std::puts("C53_GPU_PASS private_images=2 worker_writes=2 retired=2 cpu_upload=0 fsr=0");
   }
   std::puts("C52_BLIT_PASS source_pixels_match=2 gpu_retired=2 scanout=0");
