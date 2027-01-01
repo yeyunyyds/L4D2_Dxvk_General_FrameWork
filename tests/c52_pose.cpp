@@ -79,6 +79,12 @@ int main(){
   History::Camera c{};c.thread=4;c.width=320;c.height=192;c.serial=frame;c.epoch=3;
   c.status=ldgf_bridge::F7EngineCameraReady;
   c.worldToScreen[0]=c.worldToScreen[5]=c.worldToScreen[15]=1;
+  History::Anchor peek{};
+  auto at=[&](unsigned id,unsigned bone){return rig.preview({1,3,frame,320,192},c,id,bone,peek);};
+  assert(at(4097,1)==(frame==2));
+  if(frame==2)assert(peek.dx==-40&&peek.x==200&&at(4097,1));
+  assert(!at(4098,1)&&!at(4097,2)&&!at(4097,16));
+  assert(!rig.preview({2,3,frame,320,192},c,4097,1,peek));
   unsigned roots=0,points=0;
   rig.projected({1,3,frame,320,192},c,[&](const History::Anchor* v){
    assert(v&&v->dx==0);++roots;

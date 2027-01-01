@@ -18,6 +18,7 @@ struct Sdk53 {
  unsigned recorded=0,resets=0,firstOutput=13;
  uint64_t lastSerial=0;
  float fixtureMs=16.f;
+ float dx=-5.f; // Legacy fixed controls. Pinned tests overwrite from pose projection.
  bool contiguous=false,burst=false;
  void init(const LDBGpuContext& c){
   module=LoadLibraryW(L".\\LDGFFsrTrial64.dll");check(module!=nullptr,"load trial");
@@ -66,7 +67,7 @@ struct Sdk53 {
    color.barrier(command,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&sync,0,nullptr,0,nullptr);
    transition(depth.image,general,general);
    transition(motion.image,general,general);
-   unpack54.dispatch(command,depthFormat,contiguous?-5.f:0.f);
+   unpack54.dispatch(command,depthFormat,contiguous?dx:0.f);
    transition(motion.image,general,general);
    transition(depth.image,general,general);
   }

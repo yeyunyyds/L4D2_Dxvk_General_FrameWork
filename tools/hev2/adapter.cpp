@@ -73,6 +73,10 @@ extern "C" __declspec(dllexport) void WINAPI Timing54(uint64_t* values){
 extern "C" __declspec(dllexport) void WINAPI Prepare52(IDirect3DSurface9* surface,uint64_t present){
  readySurface=surface;readyPresent=present;
 }
+extern "C" __declspec(dllexport) BOOL WINAPI Motion89(uint64_t frame,unsigned id,unsigned bone,ldgf::hev2::PoseHistory::Anchor* out){
+ return out&&session.pending&&session.stats.frame==frame&&!session.inputs.bad&&
+  session.motion.preview(session.attempt,session.inputs.camera,id,bone,*out);
+}
 extern "C" __declspec(dllexport) const LDBGpuPinApi* WINAPI Pins87(){return session.pins;}
 extern "C" __declspec(dllexport) void WINAPI Bound55(ldgf::hev2::BoundRead read){
  session.bound=read;

@@ -76,6 +76,25 @@ struct PoseHistory {
   e.draw=d;e.pose.h=p.h;e.ambiguous=false;
   std::memcpy(e.pose.matrices,p.matrices,d.bones*48u);
  }
+ // Read-only candidate at BeforePresent. Cannot advance history or authorize
+ // visibility. The old bank only exists after a successful native receipt.
+ bool preview(core::Source source,const Camera& c,unsigned entity,unsigned bone,Anchor& out){
+  out={};
+  if(!source.follows(previous)||!matches(source,c)||!matches(previous,lastCamera)||
+     lastCamera.thread!=c.thread||banks[current].overflow||bone>=16)return false;
+  auto* a=banks[current^1].find(entity);auto* b=banks[current].find(entity);
+  if(!a||!b||!compatible(*a,*b))return false;
+  float x,y,u,v;
+  if(!project(lastCamera,a->pose,x,y,bone)||!project(c,b->pose,u,v,bone))return false;
+  out={x-u,y-v,u,v,entity,bone};return true;
+ }
+ static bool compatible(const Entry& a,const Entry& b){
+  const auto& x=a.draw;const auto& y=b.draw;
+  return !a.ambiguous&&!b.ambiguous&&x.clientClass==y.clientClass&&
+   x.kind==y.kind&&x.checksum==y.checksum&&x.lod==y.lod&&x.body==y.body&&
+   x.skin==y.skin&&x.bones==y.bones&&x.studioFlags==y.studioFlags&&
+   !std::memcmp(x.modelName,y.modelName,64);
+ }
  // Call synchronously only after a successful original Present. Borrowed
  // arrays are valid only during visit. No stale reuse after skipped frames.
  template<class Visit>
@@ -84,11 +103,7 @@ struct PoseHistory {
   if(!source.valid()||b.overflow){reset();return;}
   if(source.follows(previous))for(unsigned i=0;i<b.count;++i){
    auto& e=b.items[i];auto* a=old.find(e.draw.refEHandle);
-   if(!a||a->ambiguous||e.ambiguous||a->draw.clientClass!=e.draw.clientClass)continue;
-   const auto& x=a->draw;const auto& y=e.draw;
-   if(x.kind==y.kind&&x.checksum==y.checksum&&x.lod==y.lod&&x.body==y.body&&
-      x.skin==y.skin&&x.bones==y.bones&&x.studioFlags==y.studioFlags&&
-      !std::memcmp(x.modelName,y.modelName,64))visit(a->pose,e.pose);
+   if(a&&compatible(*a,e))visit(a->pose,e.pose);
   }
   previous=source;current^=1;old.count=0;old.overflow=false;
  }

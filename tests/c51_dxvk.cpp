@@ -143,6 +143,9 @@ void materialize(IDirect3DDevice9* d){
  VkImageSubresourceRange only{VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
  dev.p->transition(tex.p,&only,layout,layout);
 }
+using Motion89=BOOL(WINAPI*)(uint64_t,unsigned,unsigned,PoseHistory::Anchor*);
+Motion89 preview89{};
+unsigned projected89{};
 bool pinned87{};
 const LDBGpuPinApi* pin87{};
 LDBGpuIdentity ids87[2]{};
@@ -542,6 +545,15 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  if(late72)phases80.enter=idleNs();
  if(late72&&sourceTick==15)trace78.issue=phases80.enter;
  if(pinned87){
+  if(sdk54){
+   PoseHistory::Anchor anchor{};
+   assert(!preview89(rendered+1,4097,1,&anchor));
+   bool valid=preview89(rendered,4097,1,&anchor)!=0;
+   assert(valid==(sourceTick>1));
+   sdk53.dx=valid?anchor.dx*320.f/key.width:0.f;
+   assert(!valid||(anchor.dy==0&&sdk53.dx==-5.f));
+   projected89+=valid;
+  }
   LDBGpuIdentity current[2]{};
   if(!count87){
    assert(slot.issue(svc,e.device,7,gen+1,rendered,rt,record,&slot,ds,pin87,current)==E_INVALIDARG);
@@ -639,6 +651,7 @@ int main(int argc,char** argv){
   if(pinned87){
    auto pins=reinterpret_cast<const LDBGpuPinApi*(WINAPI*)()>(GetProcAddress(plugin,"Pins87"));
    assert(pins);pin87=pins();
+   preview89=reinterpret_cast<Motion89>(GetProcAddress(plugin,"Motion89"));assert(preview89);
   }
  }else subscribe(publisher,9,consume);
  #define RESOLVE(sym) reinterpret_cast<sym##Fn>(GetProcAddress(backend,#sym "V2"))
@@ -814,6 +827,19 @@ int main(int argc,char** argv){
    ldgf_bridge::F7StageWitness stage{};stage.width=stage.height=64;stage.epoch=1;stage.serial=i;stage.thread=7;
    ldgf_bridge::F7EngineCameraWitness camera{};camera.width=camera.height=64;camera.epoch=1;camera.serial=i;camera.thread=7;
    camera.status=ldgf_bridge::F7EngineCameraReady;camera.worldToScreen[0]=camera.worldToView[0]=1;
+   if(pinned87&&sdk54){
+    using namespace ldgf_bridge;
+    camera.worldToScreen[5]=camera.worldToScreen[15]=1.f;
+    StudioDraw actor{};actor.view=100+i;actor.refEHandle=4097;actor.bones=2;
+    actor.checksum=7;actor.clientClass=8;actor.handleStatus=6;actor.callerRva=0x6a35d;
+    VerifiedPose packet{};packet.h.view=actor.view;packet.h.refEHandle=actor.refEHandle;
+    packet.h.checksum=7;packet.h.bones=2;
+    for(unsigned j:{0u,12u})packet.matrices[j]=packet.matrices[j+5]=packet.matrices[j+10]=1;
+    // Known center of the controlled 10x16 foreground in a 64x64 source.
+    packet.matrices[15]=(float(i)+5.f)/32.f-1.f;packet.matrices[19]=.5f;
+    dispatchMessage(7,d,i,ldgf_bridge::Channel,StudioDrawType,&actor,sizeof(actor));
+    dispatchMessage(7,d,i,ldgf_bridge::Channel,VerifiedPoseType,&packet,sizeof(packet.h)+96);
+   }
    dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7EngineCameraType,&camera,sizeof(camera));
    dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7StageType,&stage,sizeof(stage));
   }
@@ -1078,6 +1104,7 @@ int main(int argc,char** argv){
  if(wrong)return 4;
  if(pinned87){
   assert(count87==16);
+  if(sdk54){assert(projected89==15);std::puts("C89_POSE_SDK_PASS pairs=15 depth_mask=fixture game=0");}
   if(sdk54)std::puts("C88_PIN_SDK_PASS wrong_generation_rejected=1 native=16 test_only=1");
   std::puts("C87_PIN_PASS color_depth=16 distinct=1 completed=16 standalone=1");
  }
