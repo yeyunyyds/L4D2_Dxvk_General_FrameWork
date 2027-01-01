@@ -1,4 +1,4 @@
-name: C115 indexed binding and motion plus UI composition
+name: C116 integrated HEV2 mesh, UI and paced regression
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -8,8 +8,12 @@ permissions:
   actions: read
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        section: [structural, paced]
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      freshness_only: true
+      section: ${{ matrix.section }}
       sdk_run: '53181385915'

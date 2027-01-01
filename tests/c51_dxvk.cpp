@@ -597,7 +597,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
  if(sourceTick==1&&!paced56&&!sdkMode&&!control79)verifyBinding64(e,svc);
  bound90=key;
- if(mesh114&&sourceTick>=12&&sourceTick<=14)submit114(e.device,gen);
+ if(mesh114&&sourceTick>=12&&sourceTick<=14)submit114(e.device,gen,e.renderFrameId);
  rendered=e.renderFrameId;api=&svc;
  if(control79==1){++skipped56;return;}
  if(near112&&sourceTick==14)source108=arrival77;
@@ -1312,9 +1312,11 @@ int main(int argc,char** argv){
   auto deadline=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<deadline);Sleep(1);}
   assert(slot.consume(7,gen,rendered));assert(pixel);
-  if(ticket114){
+  if(staging114.token.phase()==ReadState::Busy){
    // Offline verification only, after the later same-queue color token.
-   OK(api->completion(d,ticket114));OK(api->release(d,ticket114));ticket114=0;
+   auto& reader=staging114.token;
+   assert(reader.poll(*api,d,7,gen+1)==ReadState::Busy&&reader.poll(*api,d,7,gen)==ReadState::Complete);
+   assert(!reader.consume(7,gen,rendered+1)&&reader.consume(7,gen,rendered)&&!reader.consume(7,gen,rendered));
    assert(!std::memcmp(staging114.pixel,expected114,92));++verified114;
    verify115(i,pixel);
   }
@@ -1640,7 +1642,7 @@ int main(int argc,char** argv){
   assert(closed115==3&&!op115&&moving115==240&&hidden115==80&&stationary115==7952);
   assert(!wrong);
   std::printf("C115_INDEX_PASS joint=%u operations=3 projected=240 occluded=80 stationary=7952 controlled=1\n",unsigned(joint115));
-  assert(!ticket114&&verified114==3);closeResources(d,staging114);
+  assert(staging114.token.phase()==ReadState::Free&&verified114==3);closeResources(d,staging114);
   vb114->Release();ib114->Release();
   std::puts("C114_MESH_PASS pairs=3 indexed_draw=1 verified_bytes=276 controlled=1 game_owner=0");
  }

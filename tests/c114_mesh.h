@@ -6,7 +6,7 @@ const LDBGpuBufferApi* slices114{};
 IDirect3DVertexBuffer9* vb114{};
 IDirect3DIndexBuffer9* ib114{};
 Scratch58 staging114;
-uint64_t ticket114{},generation114{};
+uint64_t generation114{};
 unsigned char expected114[92]{};
 unsigned verified114{};
 uint64_t drawSerial115{};
@@ -17,7 +17,7 @@ void draw114(IDirect3DDevice9* d,const void* vertices){
   OK(d->CreateVertexBuffer(80,D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&vb114,nullptr));
   OK(d->CreateIndexBuffer(12,D3DUSAGE_DYNAMIC|D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,&ib114,nullptr));
  }
- assert(!ticket114);
+ assert(staging114.token.phase()==ReadState::Free);
  unsigned short indices[]={0,1,2,2,1,3};
  std::memcpy(expected114,vertices,80);std::memcpy(expected114+80,indices,12);
  void* ptr{};
@@ -87,11 +87,14 @@ void* WINAPI record114(void*,const LDBGpuContext* ctx,const LDBGpuBuffer* a,uint
   0,1,&barrier,0,nullptr,0,nullptr);
  OK(vkEndCommandBuffer(cmd));return cmd;
 }
-void submit114(IDirect3DDevice9* d,uint64_t generation){
- assert(drawSerial115==sourceTick&&!ticket114&&drawVB115&&drawIB115);
- IDirect3DResource9* inputs[]={drawVB115,drawIB115};generation114=generation;
- OK(slices114->submit(d,inputs,2,record114,nullptr,&ticket114,generation));
- assert(ticket114);drawVB115->Release();drawIB115->Release();
+void submit114(IDirect3DDevice9* d,uint64_t generation,uint64_t render){
+ assert(drawSerial115==sourceTick&&drawVB115&&drawIB115);
+ generation114=generation;
+ auto issue=[&](uint64_t g){return staging114.token.issueMesh(*slices114,d,7,g,render,
+     drawVB115,drawIB115,record114,&staging114);};
+ assert(issue(generation+1)==E_INVALIDARG&&staging114.token.phase()==ReadState::Free);
+ OK(issue(generation));assert(issue(generation)==D3DERR_WASSTILLDRAWING);
+ drawVB115->Release();drawIB115->Release();
  drawVB115=nullptr;drawIB115=nullptr;
 }
 // Fixture-only XYZRHW mesh, with known immutable contents between

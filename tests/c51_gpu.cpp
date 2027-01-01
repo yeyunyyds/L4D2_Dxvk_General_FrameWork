@@ -38,6 +38,25 @@ int main(){
    VK_ACCESS_MEMORY_READ_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
  d.submit();
  auto& api=*static_cast<const LDBGpuApi*>(queryInterface(LDB_GPU_V2,1));
+ // Fault injection only. A failed submit with a live token must drain,
+ // but can never provide a consumable mesh, even after successful release.
+ {
+  ReadSlot rejected;S other{};
+  LDBGpuBufferApi buffers{};buffers.size=sizeof(buffers);buffers.version=2;
+  buffers.submit=[](IDirect3DDevice9*,IDirect3DResource9* const*,uint32_t,LDBGpuBufferRecord,
+                    void*,uint64_t* t,uint64_t)->HRESULT{*t=77;return E_FAIL;};
+  auto callback=[](void*,const LDBGpuContext*,const LDBGpuBuffer*,uint32_t)->void*{return nullptr;};
+  static unsigned releases=0,checks=0;
+  auto fake=api;
+  fake.completion=[](IDirect3DDevice9*,uint64_t t)->HRESULT{assert(t==77);return checks++?S_OK:S_FALSE;};
+  fake.release=[](IDirect3DDevice9*,uint64_t t)->HRESULT{assert(t==77);++releases;return S_OK;};
+  assert(rejected.issueMesh(buffers,&dev,7,1,41,&surface,&other,callback,&b)==E_FAIL);
+  assert(rejected.poll(fake,&dev,7,2)==ReadState::Busy&&!checks);
+  assert(rejected.poll(fake,&dev,7,1)==ReadState::Busy&&!releases);
+  assert(rejected.poll(fake,&dev,7,1)==ReadState::Invalidated&&!rejected.consume(7,1,41));
+  assert(rejected.poll(fake,&dev,7,1)==ReadState::Invalidated&&releases==1&&checks==2);
+  std::puts("C116_TOKEN_PASS injected=1 pending=1 released_once=1 consumed=0");
+ }
  ReadSlot slot;
  auto issue=[&](unsigned frame){return slot.issue(api,&dev,7,1,frame,&surface,record,&b);};
  assert(issue(1)==E_UNEXPECTED);
