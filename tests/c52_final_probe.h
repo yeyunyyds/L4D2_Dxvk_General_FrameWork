@@ -85,7 +85,12 @@ struct FinalProbe {
  void verify(const LDBGpuContext& c,unsigned index,bool replay){
   assert(status==1&&token);
   if(endpoint70){
-   for(unsigned x=0;x<320;++x)assert(((pixel[36*320+x]>>8)&255)==((workerRows68[index+1][x]>>8)&255));
+   for(unsigned x=0;x<320;++x){
+    unsigned left=5*(sdk53.firstOutput+index);
+    unsigned expected=x>=left&&x<left+50?255:85;
+    if(!burst75||eligible75)assert(((workerRows68[index+1][x]>>8)&255)==expected);
+    assert(((pixel[36*320+x]>>8)&255)==expected);
+   }
   }else if(sdk54){
    auto* p=reinterpret_cast<unsigned char*>(pixel);
    for(unsigned j=0;j<bytes;j+=4){

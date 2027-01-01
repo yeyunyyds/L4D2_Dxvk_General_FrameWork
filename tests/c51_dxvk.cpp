@@ -44,6 +44,7 @@ ldgf::hev2::Display displayProbe;
 std::atomic<uint64_t> expectedRenderIds[17]{};
 std::atomic<unsigned> seen{},unmatchedOrigins{},extra{};
 std::atomic<unsigned> switched{};
+bool burst75=false,eligible75=false;
 bool reject74=false,idleTest70=false,noIdle71=false,late72=false;
 std::atomic<bool> sent72{};
 std::atomic<unsigned> order70{};
@@ -407,7 +408,8 @@ void verifyBinding64(const Event& e,const LDBGpuApi& svc){
 }
 using Probe72=bool (*)(void*,uint64_t,uint64_t,uint64_t);
 unsigned polls72{};
-uint64_t submitted72{};
+uint64_t submitted72{},inflight75{};
+unsigned serial75{},finished75{};
 bool proof72(void* device,uint64_t generation,uint64_t serial,uint64_t render){
  assert(!polls72++&&serial==15&&serial==sdk53.lastSerial&&generation==gen&&render==submitted72);
  const bool done=slot.poll(*api,static_cast<IDirect3DDevice9*>(device),7,gen)==ReadState::Complete;
@@ -417,12 +419,23 @@ bool proof72(void* device,uint64_t generation,uint64_t serial,uint64_t render){
  assert(src.recorded&&src.lease.publish({7,gen,render,15,0}));
  src.ready=true;return true;
 }
+bool collect75(IDirect3DDevice9* d){
+ if(!serial75)return true;
+ if(slot.poll(*api,d,7,gen)==ReadState::Busy)return false;
+ assert(slot.consume(7,gen,inflight75)&&serial75==sdk53.lastSerial);
+ if(serial75>=14)std::memcpy(workerRows68[serial75-13],pixel+row61/4+320,sizeof(workerRows68[0]));
+ ++finished75;serial75=0;return true;
+}
 void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
                   IDirect3DSurface9* rt,IDirect3DSurface9* ds){
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
  if(sourceTick==1&&!paced56&&!sdkMode)verifyBinding64(e,svc);
  rendered=e.renderFrameId;api=&svc;
  if(late72&&sourceTick==16){++skipped56;return;}
+ if(burst75){
+  if(!collect75(e.device)){++skipped56;return;}
+  inflight75=rendered;serial75=sourceTick;
+ }
  if(split65&&!take65(sourceTick)){++skipped56;return;}
  if(dual58){
   if(sourceTick!=2)collect58(e.device);
@@ -490,7 +503,9 @@ int main(int argc,char** argv){
  gpuRoute=join69||(sdk54&&!pacedSdk57)||argc>3&&!std::strcmp(argv[3],"gpu");
  noIdle71=sdk54&&argc==4&&!std::strcmp(argv[2],"no-idle");
  if(sdk54&&argc==4)fps73=!std::strcmp(argv[2],"budget220")?220:!std::strcmp(argv[2],"budget160")?160:0;
- late72=fps73||sdk54&&argc==4&&!std::strcmp(argv[2],"probe");
+ burst75=sdk54&&argc==4&&!std::strcmp(argv[2],"burst");
+ sdk53.burst=burst75;
+ late72=burst75||fps73||sdk54&&argc==4&&!std::strcmp(argv[2],"probe");
  if(late72)sdk53.firstOutput=14;
  reject74=sdk54&&argc==4&&!std::strcmp(argv[2],"reject");
  idleTest70=reject74||late72||noIdle71||sdk54&&argc==4&&!std::strcmp(argv[2],"idle");
@@ -691,7 +706,8 @@ int main(int argc,char** argv){
    stop73=fps73?start73+1000000000ull/fps73:now+1000000000ull;
    ldgf::core::Source a{gen,1,sdk53.firstOutput,64,64},b{gen,1,sdk53.firstOutput+1,64,64},current{gen,1,i,64,64};
    ldgf::core::IdlePlan plan{a,b,a,current,7,rendered,i,late72?0:now,stop73};
-   assert(arm70&&arm70(&plan,held70[0],late72?proof72:nullptr));
+   eligible75=!burst75||(serial75==15&&sdk53.contiguous);
+   if(eligible75)assert(arm70&&arm70(&plan,held70[0],late72?proof72:nullptr));
   }else if(gpuRoute&&i==15){
    for(unsigned j=0;j<2;++j){
     auto& src=privateImages[j];
@@ -703,7 +719,7 @@ int main(int argc,char** argv){
   dispatch(AfterPresent,7,d,i,hr);OK(hr);
   if(idleTest70&&i==15){
    native73=idleNs();
-   assert(!workerArmed&&(ldb_host::idle.callback||(fps73&&native73>=stop73)));
+   assert(!workerArmed&&(!eligible75||ldb_host::idle.callback||(fps73&&native73>=stop73)));
    if(!noIdle71&&ldb_host::idle.callback){
     ldb_host::idlePeek(1,[](uint32_t ms){Sleep(ms);return 0;},[]{return GetTickCount64();},[]{return true;});
     ldb_host::tickIdle();assert(!ldb_host::idle.callback);
@@ -728,7 +744,7 @@ int main(int argc,char** argv){
   }
   if(noIdle71&&i==16)assert(!ldb_host::idle.callback);
   if(workerTest&&i==16)assert(!workerArmed&&!publishRT(15,3,initial));
-  if(late72&&i>=15)continue;
+  if(burst75||(late72&&i>=15))continue;
   if(paced56||(split65&&!take65(i)))continue;
   // Test driver waits outside callbacks. The adapter only polls once per call.
   auto deadline=GetTickCount64()+3000;
@@ -784,7 +800,12 @@ int main(int argc,char** argv){
   while(heldSerial56&&!finish56(d)){assert(GetTickCount64()<until);Sleep(1);}
   assert(finished56==consumed&&finished56>1&&skipped56&&finished56+skipped56==16);
  }
- if(late72){
+ if(burst75){
+  auto until=GetTickCount64()+3000;
+  while(!collect75(d)){assert(GetTickCount64()<until);Sleep(1);}
+  assert(finished75==sdk53.recorded&&finished75==consumed&&consumed+skipped56==16);
+  assert(polls72==unsigned(eligible75));
+ }else if(late72){
   // Only teardown may drain. No second opportunity to publish an old image.
   auto limit=GetTickCount64()+3000;
   while(slot.poll(*api,d,7,gen)==ReadState::Busy){assert(GetTickCount64()<limit);Sleep(1);}
@@ -830,7 +851,8 @@ int main(int argc,char** argv){
    std::printf("C73_WINDOW fps=%u budget_ns=%llu native_return_ns=%llu poll_ns=%llu mid_wsi_ns=%llu admitted=%u before_deadline=%u\n",
     fps73,stop73-start73,native73-start73,proof73?proof73-start73:0,q?q-start73:0,unsigned(!missed),unsigned(q&&q<stop73));
   }
-  if(late72)std::printf("C72_PROBE_PASS hit=%u held=1 native=16 polls=%u warmup_waits=14 idle_request_ms=1 target_gpu_waits=0 scanout=0\n",unsigned(!missed),polls72);
+  if(burst75)std::printf("C75_BURST_PASS completed=%u skipped=%u resets=%u eligible=%u polls=%u hit=%u warmup_waits=0 native=16 forced_idle=%u scanout=0\n",finished75,skipped56,sdk53.resets,unsigned(eligible75),polls72,unsigned(!missed),unsigned(eligible75));
+  else if(late72)std::printf("C72_PROBE_PASS hit=%u held=1 native=16 polls=%u warmup_waits=14 idle_request_ms=1 target_gpu_waits=0 scanout=0\n",unsigned(!missed),polls72);
   else if(!noIdle71&&!reject74)std::puts("C70_IDLE_GPU_PASS order=A,mid,B native=16 idle=1 held=2 forced_idle=1 driver_waits=1 scanout=0");
  }else if(workerTest){
   for(unsigned j=0;j<2;++j){

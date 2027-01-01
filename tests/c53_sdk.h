@@ -17,7 +17,7 @@ struct Sdk53 {
  PFN_vkCmdClearColorImage clear{};
  unsigned recorded=0,resets=0,firstOutput=13;
  uint64_t lastSerial=0;
- bool contiguous=false;
+ bool contiguous=false,burst=false;
  void init(const LDBGpuContext& c){
   module=LoadLibraryW(L".\\LDGFFsrTrial64.dll");check(module!=nullptr,"load trial");
   copyScd=reinterpret_cast<ScdCopy>(GetProcAddress(module,"LdgfWindowCopyScd66"));
@@ -36,8 +36,8 @@ struct Sdk53 {
   motion.init(c,VK_FORMAT_R32G32_SFLOAT);result.init(c,VK_FORMAT_R8G8B8A8_UNORM);
  }
  void run(VkCommandBuffer command,VkImage source,unsigned serial,PrivateImage53* deferred){
-  assert(!pacedSdk57||serial>lastSerial);
-  contiguous=recorded&&(!pacedSdk57||serial==lastSerial+1);
+  assert(!(pacedSdk57||burst)||serial>lastSerial);
+  contiguous=recorded&&((!pacedSdk57&&!burst)||serial==lastSerial+1);
   constexpr auto general=VK_IMAGE_LAYOUT_GENERAL;
   constexpr auto write=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
   constexpr auto read=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
@@ -101,7 +101,7 @@ struct Sdk53 {
   if(retained){transition(out,general,general);retained->recorded=true;}
  }
  void close(const LDBGpuContext& c){
-  assert(pacedSdk57?recorded>1:recorded==(firstOutput==14?15u:16u));
+  assert(burst?recorded>=1:pacedSdk57?recorded>1:recorded==(firstOutput==14?15u:16u));
   legacy->destroy(handle);
   for(auto* x:{&color,&depth,&motion,&result})x->close(c);
   FreeLibrary(module);

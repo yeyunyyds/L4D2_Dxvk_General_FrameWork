@@ -1,4 +1,4 @@
-name: C74 idle fallback contents after pass rejection with matching SDK build
+name: C75 continuous nonwaiting FFX submissions and idle admission with matching SDK build
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -11,4 +11,4 @@ jobs:
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      sdk_run: '53108175954'
+      sdk_run: '53111296763'
