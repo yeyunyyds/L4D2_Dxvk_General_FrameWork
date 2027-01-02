@@ -59,13 +59,18 @@ uint64_t sealed93{};
 bool recover129{};
 unsigned breaks129{},continuations129{};
 unsigned lead128{};
+bool spin134{};
+unsigned native134[9]{},bank134[2]{},retired134{},reused134{},busy134{},cuts134{},verified134{};
+bool stop134{};
+
 unsigned offset123{},latePairs123{};
 bool rolling91{},skip91{},paced119{};
-uint64_t starts119[3]{},ready119[2]{},deadline119[2]{};
-std::atomic<uint64_t> wsi119[2]{};
+unsigned first134(){return 13+offset123-lead128;}
+uint64_t starts119[9]{},ready119[8]{},deadline119[8]{};
+std::atomic<uint64_t> wsi119[8]{};
 std::atomic<unsigned> offered119{},shown119{};
 unsigned attempts119{},drove119{},pre119{},pending121{},polled121{},published121{};
-uint64_t expected121[2]{},origin121[2]{};
+uint64_t expected121[8]{},origin121[8]{};
 bool reject74=false,idleTest70=false,noIdle71=false,late72=false;
 std::atomic<bool> sent72{};
 std::atomic<unsigned> order70{};
@@ -138,15 +143,15 @@ bool workerTest=false,bound55=false;
 IDirect3DSurface9* activeRT{};
 void observe(const ldb::DisplayIdentity& id){
  const auto& o=id.origin;
- if(paced119&&o.presentId>=14+offset123){
+ if(paced119&&o.presentId>=first134()+1){
   if(o.presentId>16+offset123||o.mode<1||o.mode>2||o.revision||o.deviceId!=7||
      o.deviceGeneration!=gen||o.commandUid!=o.presentId||!id.acquireId||!id.source.outputFrameId||
      o.renderFrameId!=expectedRenderIds[o.presentId].load()){
    ++unmatchedOrigins;return;
   }
   if(o.mode==2){
-   unsigned j=unsigned(o.presentId-14-offset123),bit=1u<<j;
-   if(j>=2||!(offered119.load()&bit)||!(seen.load()&(1ull<<o.presentId))||
+   unsigned j=unsigned(o.presentId-1-first134()),bit=1u<<j;
+   if(j>=2+lead128||!(offered119.load()&bit)||!(seen.load()&(1ull<<o.presentId))||
       (seen.load()&(2ull<<o.presentId))||(shown119.fetch_or(bit)&bit)){++unmatchedOrigins;return;}
    wsi119[j]=idleNs();++extra;return;
   }
@@ -596,9 +601,9 @@ bool collect75(IDirect3DDevice9* d){
  assert(slot.consume(7,gen,inflight75)&&(control79||serial75==sdk53.lastSerial));
  if(offset123&&serial75<sdk53.firstOutput)sdk53.finish127(serial75,pixel+row81()/4+320);
  if(offset123&&serial75>24&&sdk53.contiguous)++latePairs123;
- if(paced119&&serial75>=12+offset123&&serial75<=14+offset123){
-  std::memcpy(workerRows68[serial75-12-offset123],pixel+row81()/4,sizeof(workerRows68[0]));
-  if(serial75>=13+offset123&&sdk53.contiguous)ready119[serial75-13-offset123]=idleNs();
+ if(paced119&&serial75>=first134()-1&&serial75<=14+offset123){
+  std::memcpy(workerRows68[serial75+1-first134()],pixel+row81()/4,sizeof(workerRows68[0]));
+  if(serial75>=first134()&&sdk53.contiguous)ready119[serial75-first134()]=idleNs();
  }
  if(!control79&&serial75>=sdk53.firstOutput&&serial75<=sdk53.firstOutput+1)std::memcpy(workerRows68[serial75-sdk53.firstOutput+1],pixel+row81()/4,sizeof(workerRows68[0]));
  if(visible106){
@@ -628,13 +633,13 @@ bool collect75(IDirect3DDevice9* d){
  ++finished75;serial75=0;return true;
 }
 bool probe121(void* device,uint64_t generation,uint64_t serial,uint64_t render){
- if(generation!=gen||serial<13+offset123||serial>14+offset123||serial75!=serial||!sdk53.contiguous)return false;
- unsigned j=unsigned(serial-13-offset123),bit=1u<<j;
+ if(generation!=gen||serial<first134()||serial>14+offset123||serial75!=serial||!sdk53.contiguous)return false;
+ unsigned j=unsigned(serial-first134()),bit=1u<<j;
  if((polled121&bit)||render!=expected121[j]||origin121[j]!=(reading60?snap100.active.render:inflight75))return false;
  polled121|=bit;
  if(!collect75(static_cast<IDirect3DDevice9*>(device))||!ready119[j]||idleNs()>=deadline119[j])return false;
- auto& image=privateImages[j];
- assert(image.recorded&&image.lease.publish({7,gen,render,14u+j+offset123,0}));
+ auto& image=privateImages[j%2];
+ assert(image.recorded&&image.lease.publish({7,gen,render,first134()+1+j,0}));
  image.ready=true;published121|=bit;
  return true;
 }
@@ -646,7 +651,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
  if(mesh114&&sourceTick>=10&&sourceTick<=14)submit114(e.device,gen,e.renderFrameId);
  rendered=e.renderFrameId;api=&svc;
  if(control79==1){++skipped56;return;}
- if(paced119&&sourceTick>=12+offset123&&sourceTick<=14+offset123)starts119[sourceTick-12-offset123]=arrival77;
+ if(paced119&&sourceTick>=first134()-1&&sourceTick<=14+offset123)starts119[sourceTick+1-first134()]=arrival77;
  if(paced119&&sourceTick==15+offset123){collect75(e.device);++skipped56;return;}
  if(near112&&sourceTick==14)source108=arrival77;
  if(fast108&&sourceTick==13)source108=arrival77;
@@ -734,6 +739,17 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
    assert(snap100.active.source.serial==b.serial&&snap100.active.render==b.render);
    useSaved59=reading60=true;
    sdk53.elapsed94=snap100.active.ms;
+   }
+  }
+  if(spin134){
+   unsigned serial=useSaved59?second58.serial:sourceTick;
+   if(serial>=first134()){
+    unsigned bank=(serial-first134())%2;
+    if(privateImages[bank].recorded){
+     assert(!useSaved59);
+     ++busy134;++skipped56;return;
+    }
+    bank134[bank]=serial;
    }
   }
   if(saved103&&!direct108&&sourceTick>=target&&!useSaved59){++skipped56;return;}
@@ -864,7 +880,11 @@ int main(int argc,char** argv){
    if(!std::strcmp(argv[2],name)){saved103=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"recover%u",hz);
    if(!std::strcmp(argv[2],name))recover129=true;
-   else std::snprintf(name,sizeof(name),"long%u",hz);
+   else{
+    std::snprintf(name,sizeof(name),"spin%u",hz);
+    if(!std::strcmp(argv[2],name)){spin134=true;lead128=6;}
+    else std::snprintf(name,sizeof(name),"long%u",hz);
+   }
    if(!std::strcmp(argv[2],name))offset123=32;
    if(std::strcmp(argv[2],name))std::snprintf(name,sizeof(name),"dual%u",hz);
    if(!std::strcmp(argv[2],name)){paced119=fresh110=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
@@ -901,7 +921,7 @@ int main(int argc,char** argv){
  burst75=rate77||sdk54&&argc==4&&!std::strcmp(argv[2],"burst");
  sdk53.burst=burst75;
  late72=burst75||fps73||sdk54&&argc==4&&!std::strcmp(argv[2],"probe");
- if(offset123)sdk53.firstOutput=13+offset123;
+ if(offset123)sdk53.firstOutput=first134();
   if(early105)sdk53.firstOutput=12;
  if(late72&&!delayed96&&!saved103&&!paced119)sdk53.firstOutput=14;
  reject74=sdk54&&argc==4&&!std::strcmp(argv[2],"reject");
@@ -983,7 +1003,7 @@ int main(int argc,char** argv){
  auto pass=displayProbe.finalPass();
  if(workerTest){
   if(gpuRoute)for(auto& image:privateImages)image.init(context,sdk54?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_UNDEFINED);
-  if(idleTest70)for(unsigned j=0;j<(rolling91?3u:2u);++j){
+  if(idleTest70)for(unsigned j=0;j<(spin134?9u:rolling91?3u:2u);++j){
    auto& p=native70[j];p.endpoint70=true;p.init(&context,320,192);
   }
   for(auto& p:captures)if(((rolling91&&!skip91)||!idleTest70||(!noIdle71&& &p==&captures[1])))p.init(&context,pp.BackBufferWidth,pp.BackBufferHeight);
@@ -1001,12 +1021,12 @@ int main(int argc,char** argv){
     if(o.deviceId!=7||o.deviceGeneration!=gen||o.presentId<14+offset123-lead128||o.presentId>16+offset123||
        o.commandUid!=o.presentId||o.revision||o.renderFrameId!=expectedRenderIds[o.presentId].load())return nullptr;
     unsigned j=unsigned(o.presentId-14-offset123+lead128);
-    if(o.mode==1)return native70[j%3].capture(f,0);
+    if(o.mode==1)return native70[spin134?j:j%3].capture(f,0);
     if(o.mode!=2||j>=2+lead128||(skip91&&!j))return nullptr;
     auto& lease=privateImages[j%2].lease;
     if(!lease.claim({o.deviceId,o.deviceGeneration,o.renderFrameId,o.presentId,0},f->token))return nullptr;
     auto& probe=captures[j%2];
-    if(lead128&&j>=2){
+    if(lead128&&!spin134&&j>=2){
      auto stale=probe.previous.load();
      assert(stale&&stale!=f->token&&!lease.retire(stale,false));
     }
@@ -1118,6 +1138,24 @@ int main(int argc,char** argv){
    if(!first77)first77=arrival77;
    last77=arrival77;
    sdk53.fixtureMs=1000.f/fps73;
+  }
+  // Service only completed work. A missed offer remains isolated until
+  // detach when no final pass retirement is available.
+  if(spin134&&i>first134()+1){
+   for(unsigned k=0;k<2;++k){
+    auto old=bank134[k];
+    if(!old||i<=old+1||serial75==old)continue;
+    auto& image=privateImages[k];auto& probe=captures[k];
+    unsigned j=old-first134();
+    if(offered119.load()&(1u<<j)){
+     if(!image.lease.completed()||probe.status!=1)continue;
+     edges62(workerRows68[j],workerRows68[j+1],probe.pixel+36*320,old);
+     probe.verify(context,k,false,true);
+     assert(image.lease.recycleCompleted());
+     verified134|=1u<<j;++retired134;
+    }else assert(!image.ready.load()&&!probe.token.load());
+    image.recorded=false;image.ready=false;bank134[k]=0;++reused134;
+   }
   }
   sourceTick=i;bound90={};
   DWORD color=0xff0055aeu+0x00090000u*(stable65?1u:i);
@@ -1256,9 +1294,10 @@ int main(int argc,char** argv){
   }
   if(measured&&!measured94)trace78.copied=idleNs();
   if(rolling91){
-   if(paced119&&i>=14+offset123){
-    unsigned j=i-14-offset123;
-    if(j<2){
+   if(paced119&&i>=first134()+1){
+    unsigned j=i-1-first134();
+    if(stop134)current107=true;
+    if(j<2+lead128){
      ++attempts119;
      auto now=idleNs(),end=arrival77+period77;
      auto ageLimit=starts119[j]+3*period77;
@@ -1267,7 +1306,7 @@ int main(int argc,char** argv){
      ldgf::core::IdlePlan plan{};
      bool within=!current107&&now+1000000ull<end;
      bool ready=within&&ready119[j]&&pair90.plan(bound90,7,rendered,i,ready119[j],end,plan);
-     bool waiting=within&&!ready119[j]&&serial75==13+j+offset123&&sdk53.contiguous&&
+     bool waiting=within&&!ready119[j]&&serial75==first134()+j&&sdk53.contiguous&&
        pair90.probeSaved(bound90,7,rendered,i,end,plan)&&
        plan.savedRender==(reading60?snap100.active.render:inflight75);
      bool eligible=ready||waiting;
@@ -1276,15 +1315,16 @@ int main(int argc,char** argv){
      if(!j)current107=!eligible;
      if(eligible){
       if(ready){
-       auto& src=privateImages[j];
+       auto& src=privateImages[j%2];
        assert(src.recorded&&src.lease.publish({7,gen,rendered,i,0}));
        src.ready=true;published121|=1u<<j;
       }
       offered119.fetch_or(1u<<j);
-      assert(arm70&&arm70(&plan,held70[j],waiting?probe121:nullptr));
+      assert(arm70&&arm70(&plan,held70[j%3],waiting?probe121:nullptr));
      }
     }
-    OK(d->StretchRect(current107?s:held70[j],nullptr,back,nullptr,current107?D3DTEXF_POINT:D3DTEXF_NONE));
+    if(spin134)native134[j]=current107?i:i-2;
+    OK(d->StretchRect(current107?s:held70[j%3],nullptr,back,nullptr,current107?D3DTEXF_POINT:D3DTEXF_NONE));
    }else if(i>=14-lead128&&i<=15&&!paced119){
     unsigned j=i-14+lead128;
     auto& src=privateImages[j%2];assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,0}));
@@ -1292,7 +1332,13 @@ int main(int argc,char** argv){
     assert(pair90.plan(bound90,7,rendered,i,now,now+1000000000ull,plan));
     assert(arm70&&arm70(&plan,held70[j%3],nullptr));
    }
-   if(i>=12+offset123-lead128&&i<=14+offset123){
+   if(spin134&&!stop134&&i>=first134()+2&&i<=14+offset123){
+    unsigned prev=i-first134()-2;
+    if(native70[prev].status!=1||((offered119.load()&(1u<<prev))&&!(verified134&(1u<<prev)))){
+     stop134=true;++cuts134;
+    }
+   }
+   if(!stop134&&i>=12+offset123-lead128&&i<=14+offset123){
     if(i>=14+offset123-lead128)assert(pair90.advance());
     auto hr=d->StretchRect(compose104?src:s,nullptr,held70[(i+lead128-12-offset123)%3],nullptr,D3DTEXF_POINT);
     assert(pair90.copy(i==12+offset123-lead128?0:1,7,rendered,bound90,hr==S_OK));
@@ -1368,12 +1414,12 @@ int main(int argc,char** argv){
   if(early105&&i==14&&hr==S_OK){bridge105=bound90;middle105=rendered;}
   if(overlap100&&second58.serial==i)
    assert(snap100.lease.present(7,gen,rendered,hr==S_OK));
-  if(rolling91?(i>=12+offset123-lead128&&i<=14+offset123):(idleTest70&&i>=sdk53.firstOutput&&i<=sdk53.firstOutput+1+lead128))
+  if(rolling91?(!stop134&&i>=12+offset123-lead128&&i<=14+offset123):(idleTest70&&i>=sdk53.firstOutput&&i<=sdk53.firstOutput+1+lead128))
    assert(pair90.receipt(7,rendered,hr==S_OK));
   OK(hr);
   if(rate77)host79[i-1]=idleNs()-arrival77;
-  if(paced119&&(i==14+offset123||i==15+offset123)){
-   unsigned j=i-14-offset123;
+  if(paced119&&i>=first134()+1&&i<=15+offset123){
+   unsigned j=i-1-first134();
    if((offered119.load()&(1u<<j))&&ldb_host::idle.callback&&idleNs()+1000000ull<deadline119[j]){
     ++drove119;
     ldb_host::idlePeek(1,peek76,[]{return GetTickCount64();},[]{return true;});
@@ -1585,9 +1631,10 @@ int main(int argc,char** argv){
  }
  if(rolling91){
   if(paced119){
-   assert(attempts119==2&&!unmatchedOrigins&&!(shown119.load()&~offered119.load()));
-   assert(extra==((shown119.load()&1u)+(shown119.load()>>1))&&extra<=drove119);
-   if(current107)assert(!offered119.load()&&!extra);
+   assert(attempts119==2+lead128&&!unmatchedOrigins&&!(shown119.load()&~offered119.load()));
+   unsigned count=0;for(unsigned mask=shown119.load();mask;mask>>=1)count+=mask&1u;
+   assert(extra==count&&extra<=drove119);
+   if(current107&&!cuts134)assert(!offered119.load()&&!extra);
   }else assert(order70==(skip91?4u:5u+2*lead128)&&extra==(skip91?1u:2u+lead128)&&!unmatchedOrigins);
   if(compose104)for(unsigned j=0;j<3;++j){
    assert(native70[j].status==1);
@@ -1597,10 +1644,24 @@ int main(int argc,char** argv){
     assert(std::abs(green-(covered?170:85))<=1);
    }
   }
-  for(unsigned j=0;j<3;++j){native70[j].verify(context,j+lead128,false);held70[j]->Release();}
+  for(unsigned j=0;j<(spin134?9u:3u);++j)native70[j].verify(context,spin134?j:j+lead128,false);
+  for(auto* rt:held70)rt->Release();
   for(unsigned j=0;j<2;++j){
    auto& lease=privateImages[j].lease;
-   if(paced119&&!(shown119.load()&(1u<<j))){
+   if(spin134){
+    auto old=bank134[j];
+    if(lease.completed()){
+     assert(old&&captures[j].status==1);
+     auto index=old-first134();
+     edges62(workerRows68[index],workerRows68[index+1],captures[j].pixel+36*320,old);
+     captures[j].verify(context,j,false);assert(lease.recycleCompleted());
+     verified134|=1u<<index;
+    }else{
+     assert(!captures[j].token.load());
+     if(privateImages[j].ready.load())assert(lease.recycleAfterDrain());
+     captures[j].close(context);
+    }
+   }else if(paced119&&!(shown119.load()&(1u<<j))){
     assert(!captures[j].token.load()&&!lease.completed());
     if(privateImages[j].ready.load())assert(lease.recycleAfterDrain());
     captures[j].close(context);
@@ -1636,7 +1697,7 @@ int main(int argc,char** argv){
    if(offset123){
     std::printf("C129_POLICY hz=%u recover=%u deferred_starts=%u kept_opportunities=%u\n",fps73,unsigned(recover129),breaks129,continuations129);
     auto* counts=sdk53.cycles127;
-    assert(!sdk53.pending127&&counts[0]+counts[1]+unsigned(privateImages[0].recorded)+unsigned(privateImages[1].recorded)==finished75);
+    assert(!sdk53.pending127&&counts[0]+counts[1]+reused134+unsigned(privateImages[0].recorded)+unsigned(privateImages[1].recorded)==finished75);
     assert(counts[0]>=2&&counts[1]>=2&&sdk53.changed127);
     std::printf("C127_ROTATE hz=%u bank0=%u bank1=%u row_changes=%u producer_and_transfer_complete=1 worker_loop=0\n",fps73,counts[0],counts[1],sdk53.changed127);
     uint64_t times[24],cost[24],swing=0;
@@ -1652,11 +1713,15 @@ int main(int argc,char** argv){
      fps73,latePairs123,times[11],times[22],cost[22],cost[23],swing,over);
    }
    unsigned timely=0;
-   for(unsigned j=0;j<2;++j)if(wsi119[j]&&wsi119[j]<deadline119[j])timely|=1u<<j;
+   for(unsigned j=0;j<2+lead128;++j)if(wsi119[j]&&wsi119[j]<deadline119[j])timely|=1u<<j;
    assert(!(shown119.load()&~published121)&&!(polled121&~pending121));
    std::printf("C121_WINDOW hz=%u pre=%u pending=%u probed=%u published=%u wsi=%u timely=%u peak_after_four_ns=%llu\n",
     fps73,pre119,pending121,polled121,published121,shown119.load(),timely,*std::max_element(host79+4+offset123,host79+16+offset123));
-   std::printf("C119_DUAL hz=%u ready_mask=%u offered_mask=%u wsi_mask=%u timely_mask=%u current=%u native=%u completed=%u adjacent=%u driver_gpu_waits=0 scanout=0\n",
+   if(spin134){
+    assert(verified134==shown119.load());
+    std::printf("C134_SPIN hz=%u native=48 windows=8 offers=%u shown=%u timely=%u live_retired=%u skips=%u cut=%u verified=%u gpu_waits=0 scanout=0\n",
+     fps73,offered119.load(),shown119.load(),timely,retired134,busy134,cuts134,verified134);
+   }else std::printf("C119_DUAL hz=%u ready_mask=%u offered_mask=%u wsi_mask=%u timely_mask=%u current=%u native=%u completed=%u adjacent=%u driver_gpu_waits=0 scanout=0\n",
     fps73,unsigned(!!ready119[0])+2*unsigned(!!ready119[1]),offered119.load(),shown119.load(),timely,unsigned(current107),16+offset123,finished75,finished75-1-sdk53.resets);
    if(timer76){CloseHandle(timer76);timer76=nullptr;}
   }else if(lead128)std::puts("C132_CYCLE_PASS held_rt=3 native_pools=3 native=16 midpoint=8 images=2 worker_pools=2 live_reuse=6 stale_pending=reject forced_idle=1 driver_waits=1 scanout=0");

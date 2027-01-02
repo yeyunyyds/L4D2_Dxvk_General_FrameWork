@@ -95,7 +95,7 @@ struct Sdk53 {
   bool reuse127=lead128&&retained&&serial>=firstOutput+2;
   if(reuse127)assert(!retained->ready.load()&&!retained->recorded);
   if(offset123){
-   assert(!pending127&&serial<=firstOutput+1&&!deferred);
+   assert(!pending127&&serial<=firstOutput+1+lead128&&!deferred);
    if(serial<firstOutput){
     bank127=recorded%2;pending127=serial;
     retained=&privateImages[bank127];
