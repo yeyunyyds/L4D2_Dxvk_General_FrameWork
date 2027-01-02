@@ -137,6 +137,10 @@ jobs:
                   Set-Content -Encoding ascii HostPlugins/plugins.txt 'LDGF145.dll 1179075660 @present'
                   & ./field.exe integration copy pair
                   $status=$LASTEXITCODE
+                  if (!$status) {
+                    python -c "import sys,pathlib;sys.path.insert(0,'scripts');from c54_read import assess;r=assess(pathlib.Path('HostPlugins/LDGFHost.log').read_text());assert r['field']['fixture_pair_verified'] and not r['generated_display_verified'];print('C147_RECEIPT_PASS')"
+                    $status=$LASTEXITCODE
+                  }
               }
           } finally {
               reg.exe delete $key /v $env:VK_DRIVER_FILES /reg:$view /f

@@ -282,7 +282,8 @@ void WINAPI observe(const LDBEventV2* e){
   // Report a committed match on the next source, avoiding a second enqueue
   // in the Present callback itself. Retry on a busy log writer.
   static uint64_t loggedGen{},loggedRender{};
-  bool changed=joined122.render&&(loggedGen!=joined122.generation||loggedRender!=joined122.render);
+  static unsigned loggedSample{};
+  bool changed=joined122.render&&(loggedGen!=joined122.generation||loggedRender!=joined122.render||loggedSample!=joined122.sampleState);
   // A rejected window has no matching receipt. Report its counters even
   // outside the normal stage cadence. Retry if the async writer was busy.
   static unsigned loggedFailures{};
@@ -298,7 +299,7 @@ void WINAPI observe(const LDBEventV2* e){
   auto before=records;
   emit(e->kind,c,z);
   if(before!=records)loggedFailures=failures;
-  if(before!=records&&changed){loggedGen=joined122.generation;loggedRender=joined122.render;}
+  if(before!=records&&changed){loggedGen=joined122.generation;loggedRender=joined122.render;loggedSample=joined122.sampleState;}
  }else if(e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY)emit(e->kind);
 }
 }

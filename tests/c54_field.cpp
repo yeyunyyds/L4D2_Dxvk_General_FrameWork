@@ -97,6 +97,7 @@ int main(int argc,char**){
   auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
   assert(hr==S_OK);dispatch(AfterPresent,7,d,i,hr);
   if(i==7||i==8)continue;
+  if(copy145)std::printf("C147_NATIVE i=%u calls=%u\n",i,calls);
   auto limit=GetTickCount64()+3000;
   for(;;){
    std::ifstream f("HostPlugins/LDGFHost.log");
@@ -151,7 +152,13 @@ int main(int argc,char**){
     }
     break;
    }
-   assert(GetTickCount64()<limit);Sleep(10);
+   if(GetTickCount64()>=limit){
+    std::printf("C147_MISSING i=%u bytes=%zu\n",i,log.size());
+    auto k=log.rfind("LDGF_C54 ");
+    if(k!=std::string::npos)std::puts(log.substr(k).c_str());
+    assert(false);
+   }
+   Sleep(10);
   }
  }
  std::puts("C130_FIELD_PASS clear_after_indexed=reject next_clean=recovered content=0");
