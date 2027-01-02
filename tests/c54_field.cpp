@@ -7,8 +7,12 @@
 #include <cstdio>
 #include <fstream>
 using namespace ldb_host;
-int main(int argc,char**){
+int main(int argc,char** argv){
  bool integration=argc>=2, mismatch=argc==3,copy145=argc>=4,again148=argc==5;
+ const bool wrongColor=argc==5&&!std::strcmp(argv[4],"wrong-color");
+ const bool wrongDepth=argc==5&&!std::strcmp(argv[4],"wrong-depth");
+ if(wrongColor||wrongDepth)again148=false;
+ const unsigned expected=wrongColor?2u:wrongDepth?1u:3u;
  setvbuf(stdout,nullptr,_IONBF,0);
  ldgf_bridge::StudioViewBudget budget;
  assert(!budget.take(0));
@@ -79,7 +83,8 @@ int main(int argc,char**){
    if(copy145){
     assert(d->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE)==S_OK&&d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)==S_OK);
     assert(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE)==S_OK);
-    for(auto& vertex:v){vertex.z=.125f;vertex.color=i==5?0xffd62173:0xff28e964;}
+    for(auto& vertex:v){vertex.z=wrongDepth?.0625f:.125f;
+     vertex.color=wrongColor?0xff445566:i==5?0xffd62173:0xff28e964;}
    }
    assert(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE)==S_OK&&d->BeginScene()==S_OK);
    dispatchMessage(7,d,i,ldgf_bridge::Channel,F7PreHudType,&m,sizeof(m));
@@ -126,7 +131,7 @@ int main(int argc,char**){
    }
    std::printf("C153_POOL allocations=%u recycles=%u closes=%u\n",v[12],v[13],v[14]);
    assert(v[12]==1&&v[13]==(again148?2u:1u)&&!v[14]);
-   assert(v[1]==i&&v[2]==(again148?9u:5u)&&v[3]==2&&v[4]==3&&!v[11]);
+   assert(v[1]==i&&v[2]==(again148?9u:5u)&&v[3]==2&&v[4]==expected&&!v[11]);
   }
   if(i==7||i==8)continue;
   if(copy145)std::printf("C147_NATIVE i=%u calls=%u\n",i,calls);
@@ -157,7 +162,7 @@ int main(int argc,char**){
      if(copy145){
       auto n=log.rfind("LDGF_C145 ");
       if(n!=std::string::npos)std::puts(log.substr(n,log.find('\n',n)-n).c_str());
-      assert(n!=std::string::npos&&log.find("serial=5 state=2 checks=3 generated=0",n)!=std::string::npos);
+      assert(n!=std::string::npos&&log.find("serial=5 state=2 checks="+std::to_string(expected)+" generated=0",n)!=std::string::npos);
      }
      if(integration)assert(log.find(mismatch?"LDGF_C137 serial=5 gpu=1 matching_bindings=0 pixels=0":"LDGF_C137 serial=5 gpu=1 matching_bindings=1 pixels=0")!=std::string::npos);
      assert(log.find("LDGF_C122 joined=2 ")==std::string::npos);
@@ -217,7 +222,8 @@ int main(int argc,char**){
  std::puts("C133_SCREEN_PASS clear_after_up=reject outside_cadence=logged native=9 hud_certified=0");
  assert(calls==9);std::puts("C118_FIELD_PASS backend_draw=1 paired=1 hud_certified=0");
  dispatch(DeviceDestroy,7,d,10);d->Release();factory->Release();DestroyWindow(hwnd);
- if(copy145)std::puts("C145_COPY_PASS matched_center=1 covered_draw=1 released=1 generated=0");
+ if(wrongColor||wrongDepth)std::printf("C154_REJECT_PASS checks=%u native=9 generated=0\n",expected);
+ else if(copy145)std::puts("C145_COPY_PASS matched_center=1 covered_draw=1 released=1 generated=0");
  else if(integration)std::printf("C137_FIELD_PASS format_mismatch=%u gpu=1 pixels=0\n",unsigned(mismatch));
  if(integration)std::puts("C136_FIELD_PASS native=9 present_owner=1 generated=0");
  else std::puts("C54_PASSIVE_PASS native=9 simulated_stages=9 real_d3d=1 present_owner=0");

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Passive HEV2 field profile. No GPU commands, worker, queue request or Present owner.
+// Default passive profile. The isolated integration build owns native Present.
+// Only the COPY test variant records GPU work for controlled input checks.
 #define LDB_BUILD_PLUGIN
 #define LDGF_HEV2_FIELD
 #include "session.h"
@@ -73,8 +74,8 @@ void service145(const LDBEventV2& e){
  x.~FieldSample();new(&x) FieldSample{};
 }
 #endif
-// Allocation-free preflight inside an isolated DLL. Only the scalar
-// description survives the synchronous callback. Do not record GPU work.
+// The preflight variant cancels. COPY records only with prepared resources.
+// No borrowed image survives this synchronous callback.
 void* WINAPI inspect143(void* user,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t n){
  auto& joint=*static_cast<Joint*>(user);
  ++joint.callbacks;

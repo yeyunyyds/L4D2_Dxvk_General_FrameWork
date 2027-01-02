@@ -141,6 +141,12 @@ jobs:
                     python -c "import sys,pathlib;sys.path.insert(0,'scripts');from c54_read import assess;r=assess(pathlib.Path('HostPlugins/LDGFHost.log').read_text());assert r['field']['fixture_pair_verified'] and not r['generated_display_verified'];print('C147_RECEIPT_PASS')"
                     $status=$LASTEXITCODE
                     if (!$status) {
+                      foreach ($control in @('wrong-color','wrong-depth')) {
+                        & ./field.exe integration copy pair $control
+                        if ($LASTEXITCODE) { throw "field control failed $control" }
+                        python -c "import sys,pathlib;sys.path.insert(0,'scripts');from c54_read import assess;r=assess(pathlib.Path('HostPlugins/LDGFHost.log').read_text());f=r['field'];assert f['sample_completed'] and not f['fixture_pair_verified'] and f['distinct_fixture_pairs']==0"
+                        if ($LASTEXITCODE) { throw "unexpected field match $control" }
+                      }
                       & ./field.exe integration copy pair reset drain
                       if ($LASTEXITCODE) { throw "reset drain failed" }
                       & ./field.exe integration copy pair repeat
