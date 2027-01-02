@@ -61,6 +61,7 @@ unsigned breaks129{},continuations129{};
 unsigned lead128{};
 bool spin134{},hold135{};
 unsigned held138=3,blocked138{};
+bool flow139{};
 unsigned native134[9]{},bank134[2]{},retired134{},reused134{},busy134{},cuts134{},verified134{};
 bool stop134{};
 
@@ -885,7 +886,9 @@ int main(int argc,char** argv){
     std::snprintf(name,sizeof(name),"hold%u",hz);
     if(!std::strcmp(argv[2],name))hold135=true;
     else{
-     std::snprintf(name,sizeof(name),"wide%u",hz);
+     std::snprintf(name,sizeof(name),"flow%u",hz);
+     if(!std::strcmp(argv[2],name))flow139=true;
+     else std::snprintf(name,sizeof(name),"wide%u",hz);
      if(!std::strcmp(argv[2],name))held138=5;
      else std::snprintf(name,sizeof(name),"spin%u",hz);
     }
@@ -1301,6 +1304,15 @@ int main(int argc,char** argv){
   }
   if(measured&&!measured94)trace78.copied=idleNs();
   if(rolling91){
+   if(flow139&&i<=first134()){
+    // Explicit two-source delay, including the warm prefix. Only the
+    // first source repeats twice. All pre-window work is ordered D3D9.
+    auto index=[](unsigned serial){return (serial+held138*10-(first134()-1))%held138;};
+    if(i<first134()-1)
+     OK(d->StretchRect(s,nullptr,held70[index(i)],nullptr,D3DTEXF_POINT));
+    unsigned srcSerial=i>2?i-2:1;
+    OK(d->StretchRect(held70[index(srcSerial)],nullptr,back,nullptr,D3DTEXF_NONE));
+   }
    if(paced119&&i>=first134()+1){
     unsigned j=i-1-first134();
     if(stop134)current107=true;
@@ -1319,7 +1331,7 @@ int main(int argc,char** argv){
      bool eligible=ready||waiting;
      if(ready)pre119|=1u<<j;
      if(waiting){expected121[j]=rendered;origin121[j]=plan.savedRender;pending121|=1u<<j;}
-     if(!j)current107=!eligible;
+     if(!j&&!flow139)current107=!eligible;
      if(eligible){
       if(ready){
        auto& src=privateImages[j%2];
@@ -1330,7 +1342,10 @@ int main(int argc,char** argv){
       assert(arm70&&arm70(&plan,held70[j%held138],waiting?probe121:nullptr));
      }
     }
-    if(spin134)native134[j]=current107?i:i-2;
+    if(spin134){
+     native134[j]=current107?i:i-2;
+     if(j)assert(native134[j]>native134[j-1]);
+    }
     OK(d->StretchRect(current107?s:held70[j%held138],nullptr,back,nullptr,current107?D3DTEXF_POINT:D3DTEXF_NONE));
    }else if(i>=14-lead128&&i<=15&&!paced119){
     unsigned j=i-14+lead128;
@@ -1728,6 +1743,11 @@ int main(int argc,char** argv){
    if(spin134){
     assert(verified134==shown119.load());
     std::printf("C138_REUSE hz=%u held=%u stop_mask=%u writes_recycled=%u first_current=%u\n",fps73,held138,blocked138,reused134,unsigned(native134[0]==first134()+1));
+    if(flow139){
+     assert(native134[0]==first134()-1);
+     std::printf("C139_FLOW hz=%u delay=2 initial_repeats=2 later_offers=%u resumed=%u terminal_cut=%u\n",
+      fps73,offered119.load()>>1,unsigned(!(offered119.load()&1)&&shown119.load()),cuts134);
+    }
     if(hold135){
      assert(cuts134==1&&current107&&!(offered119.load()&~3u));
      for(unsigned j=2;j<9;++j)assert(native134[j]==first134()+1+j);
