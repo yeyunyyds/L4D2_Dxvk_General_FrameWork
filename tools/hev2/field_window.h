@@ -6,7 +6,7 @@ namespace ldgf::hev2 {
 // Only synchronous, single-operation brackets qualify. Never retain a
 // borrowed pointer or call D3D from a render callback.
 struct FrontendReceipt {
- uint64_t render{},serial{},operation{};
+ uint64_t generation{},render{},serial{},operation{}; unsigned device{};
  unsigned attempts{},matched{},rejected{},unavailable{},busy{};
 };
 class FieldWindow {
@@ -55,7 +55,7 @@ public:
   // Retry on the next lifecycle boundary. Never wait or unload a live sink.
   if(release(owner,d)!=1){++receipt.busy;invalid=true;return;}
   if(source&&source==serial&&render==frame&&operation&&closed&&!invalid&&!foreign.load()){
-   receipt.render=frame;receipt.serial=serial;receipt.operation=operation;++receipt.matched;
+   receipt.device=deviceId;receipt.generation=generation;receipt.render=frame;receipt.serial=serial;receipt.operation=operation;++receipt.matched;
   }else ++receipt.rejected;
   FreeLibrary(hold);hold=nullptr;
  }

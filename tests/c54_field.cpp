@@ -23,7 +23,7 @@ int main(){
  assert(factory->CreateDevice(0,D3DDEVTYPE_HAL,hwnd,D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&d)==S_OK);
  dispatch(DeviceCreated,7,d,1);
  unsigned calls=0;
- for(unsigned i=1;i<=4;++i){
+ for(unsigned i=1;i<=6;++i){
   using namespace ldgf_bridge;
   StudioDraw model{};model.view=100+i;model.refEHandle=4097;model.bones=1;
   model.checksum=7;model.clientClass=8;model.handleStatus=6;model.callerRva=0x6a35d;
@@ -33,7 +33,7 @@ int main(){
   packet.matrices[3]=.125f*i;
   dispatchMessage(7,d,i,ldgf_bridge::Channel,StudioDrawType,&model,sizeof(model));
   dispatchMessage(7,d,i,ldgf_bridge::Channel,VerifiedPoseType,&packet,sizeof(packet.h)+48);
-  if(i<=3){
+  if(i<=3||i==5){
    struct Vertex{float x,y,z,w;DWORD color;};
    Vertex verts[]={{0,0,.5f,1,0xffffffff},{64,0,.5f,1,0xffffffff},{0,64,.5f,1,0xffffffff}};
    unsigned short indices[]={0,1,2};
@@ -58,7 +58,7 @@ int main(){
   ldgf_bridge::F7StageWitness stage{};
   stage.width=320;stage.height=192;stage.thread=8;stage.epoch=1;stage.serial=i;
   dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7StageType,&stage,sizeof(stage));
-  if(i==2){
+  if(i==2||i==5){
    F7PreHudWitness m{};m.epoch=1;m.thread=8;m.serial=i;m.width=320;m.height=192;m.format=21;m.drawKind=3;
    struct V{float x,y,z,w;DWORD color;};
    V v[]={{0,0,0,1,0xffffffff},{64,0,0,1,0xffffffff},{0,64,0,1,0xffffffff}};
@@ -80,6 +80,15 @@ int main(){
     const auto n=std::to_string(i>1?i-2:0);
     assert(log.find(" anchors="+n+" moving_anchors="+n+" mv_certified=0")!=std::string::npos);
     assert(log.find(" bone_points="+n+" moving_bones="+n+"\n")!=std::string::npos);
+    if(i>=5){
+     if(i==5)assert(log.find("LDGF_C122 joined=1 ")==std::string::npos);
+     if(i==6&&log.find("LDGF_C122 joined=1 ")==std::string::npos){assert(GetTickCount64()<limit);Sleep(10);continue;}
+     if(i==6){
+      auto at=log.find("LDGF_C122 joined=1 ");
+      assert(log.find("epoch=1 serial=5 indexed=",at)!=std::string::npos);
+     }
+     break;
+    }
     auto tries=i>3?3:i;
     auto want="LDGF_C120 attempts="+std::to_string(tries)+" paired=1 rejected="+std::to_string(tries-1)+" unavailable=0 busy=0";
     if(log.find(want)==std::string::npos){assert(GetTickCount64()<limit);Sleep(10);continue;}
@@ -94,7 +103,8 @@ int main(){
   }
  }
  std::puts("C120_FIELD_PASS indexed=1 multiple=reject wrong_end=reject mesh_certified=0");
- assert(calls==4);std::puts("C118_FIELD_PASS backend_draw=1 paired=1 hud_certified=0");
- dispatch(DeviceDestroy,7,d,5);d->Release();factory->Release();DestroyWindow(hwnd);
- std::puts("C54_PASSIVE_PASS native=4 simulated_stages=4 real_d3d=1 present_owner=0");
+ std::puts("C122_JOIN_PASS separated=reject paired_after_native=1 actual_content=0");
+ assert(calls==6);std::puts("C118_FIELD_PASS backend_draw=1 paired=1 hud_certified=0");
+ dispatch(DeviceDestroy,7,d,7);d->Release();factory->Release();DestroyWindow(hwnd);
+ std::puts("C54_PASSIVE_PASS native=6 simulated_stages=6 real_d3d=1 present_owner=0");
 }

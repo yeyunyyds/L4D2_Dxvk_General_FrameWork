@@ -13,10 +13,17 @@ Session host;
 FieldWindow hud,mesh;
 ldgf_bridge::StudioDraw selected120{};
 bool pose120{};
+unsigned actorCount{};
+uint32_t matchedEntity{};
+struct Joint {
+ uint64_t generation{},render{},epoch{},serial{},meshOp{},hudOp{};
+ unsigned count{};
+} pending122{},joined122{};
 struct Surface { unsigned w,h,fmt,ms; };
 struct Report {
  Stats stats;
  FrontendReceipt window,actor;
+ Joint joined;
  uint64_t epoch,serial,render;
  unsigned width,height;
  Surface color,z;
@@ -56,6 +63,9 @@ void CALLBACK save(PTP_CALLBACK_INSTANCE instance,void*){
   auto& a=r.actor;
   std::fprintf(f,"LDGF_C120 attempts=%u paired=%u rejected=%u unavailable=%u busy=%u last_render=%llu last_view=%llu operation=%llu mesh_certified=0\n",
    a.attempts,a.matched,a.rejected,a.unavailable,a.busy,a.render,a.serial,a.operation);
+  auto& j=r.joined;
+  std::fprintf(f,"LDGF_C122 joined=%u gen=%llu render=%llu epoch=%llu serial=%llu indexed=%llu screen=%llu content_verified=0\n",
+   j.count,j.generation,j.render,j.epoch,j.serial,j.meshOp,j.hudOp);
   std::fclose(f);
  }
  writing.store(false);
@@ -67,7 +77,7 @@ void emit(unsigned event,Surface c={},Surface z={}){
   writing=false;return;
  }
  const auto& a=host.attempt;
- report={host.stats,hud.receipt,mesh.receipt,a.epoch,a.serial,host.stats.frame,a.width,a.height,c,z,event,probes,matching,overflow,drops,host.timing,host.projectedAnchors,host.movingAnchors,host.boneSamples,host.movingBones};
+ report={host.stats,hud.receipt,mesh.receipt,joined122,a.epoch,a.serial,host.stats.frame,a.width,a.height,c,z,event,probes,matching,overflow,drops,host.timing,host.projectedAnchors,host.movingAnchors,host.boneSamples,host.movingBones};
  if(!TrySubmitThreadpoolCallback(save,nullptr,nullptr)){
   FreeLibrary(held);writing=false;++drops;
  }else ++records;
@@ -95,7 +105,9 @@ void WINAPI receive(const LDBMessageV2* m){
  if(mesh.active()){
   bool end=m->type==StudioEnd120&&!in.bad&&m->bytes==sizeof(selected120)&&
     !std::memcmp(m->data,&selected120,sizeof(selected120));
+  auto previous=mesh.receipt.matched;
   mesh.close(m->device,m->deviceId,m->deviceGeneration,m->renderFrameId,end?selected120.view:0);
+  if(previous!=mesh.receipt.matched){++actorCount;matchedEntity=selected120.refEHandle;}
   if(mesh.active())return;
  }else if(m->type==StudioBegin120&&paired&&!in.bad&&!hud.active()&&!in.draw.kind&&
           m->bytes==sizeof(in.draw)&&!std::memcmp(m->data,&in.draw,sizeof(in.draw))){
@@ -110,17 +122,43 @@ void WINAPI receive(const LDBMessageV2* m){
     !in.bad&&in.post?in.candidate.serial:0);
 }
 void WINAPI observe(const LDBEventV2* e){
- if(!e)return;
+ if(!e||e->size<sizeof(*e)||e->version!=2||e->reserved)return;
  if(e->size>=sizeof(*e)&&(e->kind==LDB_BEFORE_PRESENT||e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY)){
   pose120=false;
   hud.close(e->device,e->deviceId,e->deviceGeneration,e->renderFrameId);
   mesh.close(e->device,e->deviceId,e->deviceGeneration,e->renderFrameId);
  }
  if(e->kind==LDB_AFTER_PRESENT&&host.motion.banks[host.motion.current].overflow)++overflow;
+ auto successes=host.stats.ok;
  host.event(e);
+ if(e->kind==LDB_DEVICE_CREATED||e->kind==LDB_DEVICE_DESTROY||e->kind==LDB_BEFORE_RESET){
+  actorCount=0;matchedEntity=0;pending122={};joined122={};pose120=false;
+ }
+ if(e->kind==LDB_AFTER_PRESENT){
+  if(pending122.render&&host.stats.ok==successes+1&&e->result==S_OK&&
+     pending122.generation==e->deviceGeneration&&pending122.render==e->renderFrameId&&
+     host.prior.valid()&&pending122.serial==host.prior.serial&&pending122.epoch==host.prior.epoch){
+   pending122.count=joined122.count+1;joined122=pending122;
+  }
+  actorCount=0;matchedEntity=0;pending122={};
+ }
  if(e->kind==LDB_BEFORE_PRESENT&&host.pending&&host.matches(e->deviceId,e->deviceGeneration,e->renderFrameId)){
   const auto& s=host.stats;const auto& a=host.attempt;
-  if(s.attempts!=1&&s.attempts%256&&!(a.valid()&&(s.stages<=4||s.stages%512==0)))return;
+  auto here=[&](const FrontendReceipt& r){
+   return r.device==e->deviceId&&r.generation==e->deviceGeneration&&r.render==s.frame&&r.operation;
+  };
+  auto& model=mesh.receipt;auto& screen=hud.receipt;
+  PoseHistory::Anchor anchor{};
+  pending122={};
+  if(actorCount==1&&here(model)&&here(screen)&&screen.serial==a.serial&&
+     host.inputs.post&&model.operation<screen.operation&&a.follows(host.prior)&&
+     host.motion.preview(a,host.inputs.camera,matchedEntity,0,anchor))
+   pending122={s.generation,s.frame,a.epoch,a.serial,model.operation,screen.operation,0};
+  // Report a committed match on the next source, avoiding a second enqueue
+  // in the Present callback itself. Retry on a busy log writer.
+  static uint64_t loggedGen{},loggedRender{};
+  bool changed=joined122.render&&(loggedGen!=joined122.generation||loggedRender!=joined122.render);
+  if(!changed&&!here(model)&&!here(screen)&&s.attempts!=1&&s.attempts%256&&!(a.valid()&&(s.stages<=4||s.stages%512==0)))return;
   Surface c{},z{};
   if(a.valid()&&probes<128){
    IDirect3DSurface9 *rt=nullptr,*ds=nullptr;
@@ -128,7 +166,9 @@ void WINAPI observe(const LDBEventV2* e){
    c=inspect(rt);z=inspect(ds);++probes;
    matching+=c.w==a.width&&c.h==a.height&&z.w==c.w&&z.h==c.h&&!z.ms&&!c.ms;
   }
+  auto before=records;
   emit(e->kind,c,z);
+  if(before!=records&&changed){loggedGen=joined122.generation;loggedRender=joined122.render;}
  }else if(e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY)emit(e->kind);
 }
 }
