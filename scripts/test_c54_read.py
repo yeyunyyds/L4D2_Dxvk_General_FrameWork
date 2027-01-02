@@ -53,3 +53,17 @@ assert assess(sample.replace('callbacks=1','callbacks=2'))['state']=='inconsiste
 assert not assess(sample.replace('cancelled=1','cancelled=0'))['field']['gpu_pair_observed']
 assert not assess(sample.replace('distinct=1','distinct=0'))['field']['gpu_pair_observed']
 print('C144_IDENTITY_PASS')
+
+pair=sample.replace('cancelled=1','cancelled=0').replace('LDGF_C126 ',
+    'LDGF_C145 gen=1 render=70 epoch=2 serial=2 state=2 checks=3 generated=0\nLDGF_C126 ')
+r=assess(pair)
+assert r['field']['fixture_pair_verified'] and r['field']['sample_completed'] and not r['game_pixels_verified']
+assert not assess(pair.replace('checks=3','checks=1'))['field']['fixture_pair_verified']
+for state in (0,1,3):
+    assert assess(pair.replace('state=2',f'state={state}'))['state']=='inconsistent'
+    assert not assess(pair.replace('state=2 checks=3',f'state={state} checks=0'))['field']['sample_completed']
+for k,v in [('render=70','render=71'),('serial=2','serial=3'),('epoch=2','epoch=3'),('gen=1','gen=2')]:
+    head,body=pair.split('LDGF_C145 ')
+    assert assess(head+'LDGF_C145 '+body.replace(k,v,1))['state']=='inconsistent'
+assert assess(pair.replace('cancelled=0','cancelled=1'))['state']=='inconsistent'
+print('C146_PAIR_PASS')

@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 SCHEMA={
+    145: 'gen render epoch serial state checks generated',
     143: 'gen render epoch serial callbacks distinct color_format depth_format cancelled pixels',
     118: 'attempts paired rejected unavailable busy last_render last_serial operation hud_certified',
     120: 'attempts paired rejected unavailable busy last_render last_view operation mesh_certified',
@@ -53,7 +54,12 @@ def _field(groups):
         if not owner:
             raise ValueError('inconsistent')
         order.insert(-1,143)
-    evidence={'gpu_pair_observed':False,'integration':owner,'joined_observed':False,'bindings_observed':False}
+    capture=any(145 in g for _,g in groups)
+    if capture:
+        if not preflight:
+            raise ValueError('inconsistent')
+        order.insert(-1,145)
+    evidence={'sample_completed':False,'fixture_pair_verified':False,'gpu_pair_observed':False,'integration':owner,'joined_observed':False,'bindings_observed':False}
     for line,g in groups:
         if list(g)!=order:
             raise ValueError('incomplete')
@@ -80,7 +86,19 @@ def _field(groups):
                     or (gpu['callbacks'] and not bind['matching_bindings'])
                     or ((gpu['cancelled'] or gpu['distinct']) and not gpu['callbacks'])):
                     raise ValueError('inconsistent')
-                if gpu['cancelled'] and gpu['distinct'] and gpu['color_format'] and gpu['depth_format']:
+                completed=False
+                if capture:
+                    copy=g[145]
+                    if (any(copy[k]!=joint[k] for k in ('gen','render','epoch','serial'))
+                        or copy['state']>3 or copy['checks']>3 or (copy['checks'] and copy['state']!=2)
+                        or (copy['state'] and not bind['matching_bindings'])
+                        or (copy['state'] in (1,2) and (gpu['cancelled'] or not gpu['distinct']
+                            or gpu['color_format']!=44 or gpu['depth_format']!=129))):
+                        raise ValueError('inconsistent')
+                    completed=copy['state']==2
+                    evidence['sample_completed'] |= completed
+                    evidence['fixture_pair_verified'] |= completed and copy['checks']==3
+                if (gpu['cancelled'] or completed) and gpu['distinct'] and gpu['color_format'] and gpu['depth_format']:
                     evidence['gpu_pair_observed']=True
                     evidence['formats']=[gpu['color_format'],gpu['depth_format']]
         evidence['actor_disturbed']=g[130]['actor_disturbed']
