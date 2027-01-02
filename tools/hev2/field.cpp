@@ -29,7 +29,31 @@ struct Joint {
  uint64_t generation{},render{},epoch{},serial{},meshOp{},hudOp{};
  unsigned count{};
  bool bindings{};
+ unsigned colorFormat{},depthFormat{},callbacks{};
+ bool cancelled{},distinct{};
 } pending122{},joined122{};
+#ifdef LDGF_HEV2_INTEGRATION
+// Allocation-free preflight inside an isolated DLL. Only the scalar
+// description survives the synchronous callback. Do not record GPU work.
+void* WINAPI inspect143(void* user,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t n){
+ auto& joint=*static_cast<Joint*>(user);
+ ++joint.callbacks;
+ if(!ctx||!ctx->device||!ctx->queue||!a||n!=2)return nullptr;
+ joint.colorFormat=a[0].format;joint.depthFormat=a[1].format;
+ joint.distinct=a[0].image&&a[1].image&&a[0].image!=a[1].image&&
+  a[0].width==host.attempt.width&&a[0].height==host.attempt.height&&
+  a[1].width==a[0].width&&a[1].height==a[0].height&&a[0].samples==1&&a[1].samples==1;
+ return nullptr;
+}
+void preflight143(const LDBEventV2& e,const LDBGpuApi& api,const ldgf::core::Source&,
+                  IDirect3DSurface9* color,IDirect3DSurface9* depth){
+ IDirect3DResource9* inputs[]={color,depth};
+ uint64_t token=0;
+ auto hr=api.submitRead(e.device,inputs,2,inspect143,&pending122,&token);
+ pending122.cancelled=hr==E_ABORT&&!token&&pending122.callbacks==1;
+ if(token)api.release(e.device,token);
+}
+#endif
 // Cumulative per device lifetime. A marker alone does not prove content.
 struct Evidence {
  unsigned actorOnly{},screenOnly{},both{},ambiguous{},order{},gap{},projection{},awaiting{},unconfirmed{};
@@ -90,6 +114,8 @@ void CALLBACK save(PTP_CALLBACK_INSTANCE instance,void*){
    j.count,j.generation,j.render,j.epoch,j.serial,j.meshOp,j.hudOp);
 #ifdef LDGF_HEV2_INTEGRATION
   std::fprintf(f,"LDGF_C137 serial=%llu gpu=%u matching_bindings=%u pixels=0\n",j.serial,s.gpu,unsigned(j.bindings));
+  std::fprintf(f,"LDGF_C143 gen=%llu render=%llu epoch=%llu serial=%llu callbacks=%u distinct=%u color_format=%u depth_format=%u cancelled=%u pixels=0\n",
+   j.generation,j.render,j.epoch,j.serial,j.callbacks,unsigned(j.distinct),j.colorFormat,j.depthFormat,unsigned(j.cancelled));
 #endif
   auto& b=r.evidence;
   std::fprintf(f,"LDGF_C126 actor_only=%u screen_only=%u both=%u ambiguous=%u wrong_order=%u gap=%u no_projection=%u candidates=%u unconfirmed=%u content_verified=0\n",
@@ -196,9 +222,7 @@ void WINAPI observe(const LDBEventV2* e){
     ++evidence.awaiting;
     pending122={s.generation,s.frame,a.epoch,a.serial,model.operation,screen.operation,0};
 #ifdef LDGF_HEV2_INTEGRATION
-    // Only inspect on a joint candidate. Never retain the borrowed bindings.
-    if(host.gpu)pending122.bindings=readBound(*e,*host.gpu,host.inputs,
-     [](const LDBEventV2&,const LDBGpuApi&,const ldgf::core::Source&,IDirect3DSurface9*,IDirect3DSurface9*){});
+    if(host.gpu)pending122.bindings=readBound(*e,*host.gpu,host.inputs,preflight143);
 #endif
    }
   }

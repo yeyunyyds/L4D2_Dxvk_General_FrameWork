@@ -119,7 +119,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Vulkan ICD registration failed' }
           try {
               function Test-FieldEvidence([int]$owner,[int]$bound) {
-                  python -c "import sys,pathlib;sys.path.insert(0,'scripts');from c54_read import assess;r=assess(pathlib.Path('HostPlugins/LDGFHost.log').read_text());print('C141_FIELD',r['state']);f=r['field'];assert f['integration']==$owner and f.get('present_owner',False)==$owner and f['joined_observed'] and f['bindings_observed']==$bound and f['actor_disturbed']==f['screen_disturbed']==1 and not r['generated_display_verified']"
+                  python -c "import sys,pathlib;sys.path.insert(0,'scripts');from c54_read import assess;r=assess(pathlib.Path('HostPlugins/LDGFHost.log').read_text());print('C141_FIELD',r['state']);f=r['field'];assert f['integration']==$owner and f.get('present_owner',False)==$owner and f['joined_observed'] and f['bindings_observed']==$bound and f['gpu_pair_observed']==$bound and f['actor_disturbed']==f['screen_disturbed']==1 and not r['generated_display_verified']"
                   if ($LASTEXITCODE) { throw 'field packet mismatch' }
               }
               & ./field.exe

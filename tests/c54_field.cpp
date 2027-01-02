@@ -105,6 +105,11 @@ int main(int argc,char**){
      if(integration&&log.find("LDGF_C136 present_owner=1 last_present=8 native_ok=8 invalid=0 generated=0")==std::string::npos){
       assert(GetTickCount64()<limit);Sleep(10);continue;
      }
+     if(integration){
+      auto k=log.rfind("LDGF_C143 ");
+      assert(k!=std::string::npos);
+      std::puts(log.substr(k,log.find('\n',k)-k).c_str());
+     }
      if(integration)assert(log.find(mismatch?"LDGF_C137 serial=5 gpu=1 matching_bindings=0 pixels=0":"LDGF_C137 serial=5 gpu=1 matching_bindings=1 pixels=0")!=std::string::npos);
      assert(log.find("LDGF_C122 joined=2 ")==std::string::npos);
      break;

@@ -6,6 +6,7 @@ from pathlib import Path
 
 
 SCHEMA={
+    143: 'gen render epoch serial callbacks distinct color_format depth_format cancelled pixels',
     118: 'attempts paired rejected unavailable busy last_render last_serial operation hud_certified',
     120: 'attempts paired rejected unavailable busy last_render last_view operation mesh_certified',
     122: 'joined gen render epoch serial indexed screen content_verified',
@@ -47,7 +48,12 @@ def _groups(lines):
 def _field(groups):
     owner=any(136 in x or 137 in x for _,x in groups)
     order=[136,118,120,130,122,137,126] if owner else [118,120,130,122,126]
-    evidence={'integration':owner,'joined_observed':False,'bindings_observed':False}
+    preflight=any(143 in g for _,g in groups)
+    if preflight:
+        if not owner:
+            raise ValueError('inconsistent')
+        order.insert(-1,143)
+    evidence={'gpu_pair_observed':False,'integration':owner,'joined_observed':False,'bindings_observed':False}
     for line,g in groups:
         if list(g)!=order:
             raise ValueError('incomplete')
@@ -67,6 +73,16 @@ def _field(groups):
                 raise ValueError('inconsistent')
             evidence['bindings_observed'] |= bool(bind['matching_bindings'])
             evidence['present_owner']=bool(native['present_owner'])
+            if preflight:
+                gpu=g[143]
+                if (any(gpu[k]!=joint[k] for k in ('gen','render','epoch','serial'))
+                    or gpu['callbacks']>1 or gpu['distinct']>1 or gpu['cancelled']>1
+                    or (gpu['callbacks'] and not bind['matching_bindings'])
+                    or ((gpu['cancelled'] or gpu['distinct']) and not gpu['callbacks'])):
+                    raise ValueError('inconsistent')
+                if gpu['cancelled'] and gpu['distinct'] and gpu['color_format'] and gpu['depth_format']:
+                    evidence['gpu_pair_observed']=True
+                    evidence['formats']=[gpu['color_format'],gpu['depth_format']]
         evidence['actor_disturbed']=g[130]['actor_disturbed']
         evidence['screen_disturbed']=g[130]['screen_disturbed']
     return evidence
