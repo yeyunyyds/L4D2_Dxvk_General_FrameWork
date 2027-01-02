@@ -76,6 +76,11 @@ int main(int argc,char**){
    F7PreHudWitness m{};m.epoch=1;m.thread=8;m.serial=i;m.width=320;m.height=192;m.format=21;m.drawKind=3;
    struct V{float x,y,z,w;DWORD color;};
    V v[]={{0,0,0,1,0xffffffff},{64,0,0,1,0xffffffff},{0,64,0,1,0xffffffff}};
+   if(copy145){
+    assert(d->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE)==S_OK&&d->SetRenderState(D3DRS_ZWRITEENABLE,TRUE)==S_OK);
+    assert(d->SetRenderState(D3DRS_CULLMODE,D3DCULL_NONE)==S_OK);
+    for(auto& vertex:v){vertex.z=.125f;vertex.color=i==5?0xffd62173:0xff28e964;}
+   }
    assert(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE)==S_OK&&d->BeginScene()==S_OK);
    dispatchMessage(7,d,i,ldgf_bridge::Channel,F7PreHudType,&m,sizeof(m));
    assert(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,v,sizeof(V))==S_OK);
@@ -98,7 +103,7 @@ int main(int argc,char**){
   assert(hr==S_OK);dispatch(AfterPresent,7,d,i,hr);
   if(copy145&&i>=5){
    auto inspect=reinterpret_cast<void(WINAPI*)(unsigned*)>(GetProcAddress(GetModuleHandleW(L"LDGF145.dll"),"Inspect149"));
-   assert(inspect);unsigned v[12]{};inspect(v);
+   assert(inspect);unsigned v[15]{};inspect(v);
    std::printf("C149_STEP i=%u attempts=%u ok=%u serial=%u state=%u checks=%u slot=%u records=%u drops=%u writer=%u callbacks=%u ready=%u invalid=%u\n",i,v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11]);
    if(argc==6&&i==5){
     assert(v[1]==5&&v[2]==5&&v[3]==1&&!v[4]&&v[10]);
@@ -106,6 +111,7 @@ int main(int argc,char**){
     assert(d->SetIndices(nullptr)==S_OK&&d->SetStreamSource(0,nullptr,0,0)==S_OK);
     dispatch(BeforeReset,7,d,70);
     inspect(v);assert(!v[2]&&!v[3]&&!v[4]&&!v[5]&&!v[10]);
+    assert(v[12]==1&&!v[13]&&v[14]==1);
     D3DPRESENT_PARAMETERS reset=pp;
     HRESULT result=d->Reset(&reset);dispatch(AfterReset,7,d,70,result);
     assert(result==S_OK&&frames.at(7).generation!=prior);
@@ -118,6 +124,8 @@ int main(int argc,char**){
     std::ifstream log150("HostPlugins/LDGFHost.log");std::string row;
     while(std::getline(log150,row))if(row.find("LDGF_C12")==0||row.find("LDGF_C118")==0)std::puts(row.c_str());
    }
+   std::printf("C153_POOL allocations=%u recycles=%u closes=%u\n",v[12],v[13],v[14]);
+   assert(v[12]==1&&v[13]==(again148?2u:1u)&&!v[14]);
    assert(v[1]==i&&v[2]==(again148?9u:5u)&&v[3]==2&&v[4]==3&&!v[11]);
   }
   if(i==7||i==8)continue;
@@ -195,7 +203,12 @@ int main(int argc,char**){
   }
  }
  if(again148){
-  assert(calls==12);dispatch(DeviceDestroy,7,d,13);d->Release();factory->Release();DestroyWindow(hwnd);
+  assert(calls==12);dispatch(DeviceDestroy,7,d,13);
+  auto inspect=reinterpret_cast<void(WINAPI*)(unsigned*)>(GetProcAddress(GetModuleHandleW(L"LDGF145.dll"),"Inspect149"));
+  unsigned v[15]{};assert(inspect);inspect(v);
+  assert(!v[2]&&!v[5]&&!v[10]&&v[12]==1&&v[13]==2&&v[14]==1);
+  std::puts("C153_DESTROY_PASS active=0 allocations=1 recycles=2 closes=1");
+  d->Release();factory->Release();DestroyWindow(hwnd);
   std::puts("C148_REPEAT_PASS distinct_pairs=2 native=12 generated=0");return 0;
  }
  std::puts("C130_FIELD_PASS clear_after_indexed=reject next_clean=recovered content=0");
@@ -204,7 +217,7 @@ int main(int argc,char**){
  std::puts("C133_SCREEN_PASS clear_after_up=reject outside_cadence=logged native=9 hud_certified=0");
  assert(calls==9);std::puts("C118_FIELD_PASS backend_draw=1 paired=1 hud_certified=0");
  dispatch(DeviceDestroy,7,d,10);d->Release();factory->Release();DestroyWindow(hwnd);
- if(copy145)std::puts("C145_COPY_PASS matched_center=1 released=1 generated=0");
+ if(copy145)std::puts("C145_COPY_PASS matched_center=1 covered_draw=1 released=1 generated=0");
  else if(integration)std::printf("C137_FIELD_PASS format_mismatch=%u gpu=1 pixels=0\n",unsigned(mismatch));
  if(integration)std::puts("C136_FIELD_PASS native=9 present_owner=1 generated=0");
  else std::puts("C54_PASSIVE_PASS native=9 simulated_stages=9 real_d3d=1 present_owner=0");

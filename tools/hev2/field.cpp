@@ -39,6 +39,7 @@ struct Joint {
 #ifdef LDGF_HEV2_INTEGRATION
 #ifdef LDGF_HEV2_COPY
 FieldSample sample145;
+unsigned allocations153{},recycles153{},closes153{};
 void service145(const LDBEventV2& e){
  auto& x=sample145;
  if(!host.gpu||!x.id||x.id!=e.deviceId||x.gen!=e.deviceGeneration)return;
@@ -56,15 +57,19 @@ void service145(const LDBEventV2& e){
    auto depth=data[1]&0xffffffu;
    auto value=x.serial==5?0xff2468acu:0xff93b72du;
    auto z=x.serial==5?4194304u:12582911u;
-   j.sampleChecks=unsigned(data[0]==value)+2*unsigned(depth>=z-1&&depth<=z+1);
+   const auto foreground=x.serial==5?0xffd62173u:0xff28e964u;
+   const auto covered=data[3]&0xffffffu;
+   j.sampleChecks=unsigned(data[0]==value&&data[2]==foreground)+
+     2*unsigned(depth>=z-1&&depth<=z+1&&covered>=2097151u&&covered<=2097153u);
    j.sampleState=2;
   }
   if(x.reset((VkDevice)c.device,x.pool,0)==VK_SUCCESS){
+   ++recycles153;
    x.render=0;x.serial=0;x.epoch=0;return;
   }
  }
  // The lifecycle contract drains the device before Reset and Destroy.
- x.close((VkDevice)c.device);
+ x.close((VkDevice)c.device);++closes153;
  x.~FieldSample();new(&x) FieldSample{};
 }
 #endif
@@ -94,6 +99,7 @@ void preflight143(const LDBEventV2& e,const LDBGpuApi& api,const ldgf::core::Sou
  if(api.context(e.device,&ctx)!=S_OK||!ctx.device)return;
  if(!x.ready&&!x.init(ctx)){x.close((VkDevice)ctx.device);return;}
  if(x.ready&&ctx.queueFamily!=x.family)return;
+ if(!x.ready)++allocations153;
  x.ready=true;x.id=e.deviceId;x.gen=e.deviceGeneration;x.render=e.renderFrameId;
  x.epoch=pending122.epoch;x.serial=pending122.serial;
  auto hr=x.slot.issue(api,e.device,x.id,x.gen,x.render,color,inspect143,&pending122,depth);
@@ -331,5 +337,6 @@ extern "C" __declspec(dllexport) void WINAPI Inspect149(unsigned* a){
  a[2]=unsigned(joined122.serial);a[3]=joined122.sampleState;a[4]=joined122.sampleChecks;
  a[5]=unsigned(sample145.slot.phase());a[6]=records;a[7]=drops;a[8]=writing.load();
  a[9]=unsigned(joined122.callbacks);a[10]=sample145.ready;a[11]=unsigned(host.stats.invalid);
+ a[12]=allocations153;a[13]=recycles153;a[14]=closes153;
 }
 #endif

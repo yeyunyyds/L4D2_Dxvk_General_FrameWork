@@ -50,7 +50,7 @@ struct FieldSample {
   ai.commandPool=pool;ai.commandBufferCount=1;ai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   if(vkAllocateCommandBuffers(d,&ai,&cmd)!=VK_SUCCESS)return false;
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-  bi.size=8;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  bi.size=16;bi.usage=VK_BUFFER_USAGE_TRANSFER_DST_BIT;
   if(vkCreateBuffer(d,&bi,nullptr,&dst)!=VK_SUCCESS)return false;
   VkMemoryRequirements req{};vkGetBufferMemoryRequirements(d,dst,&req);
   VkPhysicalDeviceMemoryProperties props{};vkGetPhysicalDeviceMemoryProperties((VkPhysicalDevice)c.physicalDevice,&props);
@@ -61,7 +61,7 @@ struct FieldSample {
    if((req.memoryTypeBits&(1u<<i))&&(props.memoryTypes[i].propertyFlags&flags)==flags)break;
   }
   if(ma.memoryTypeIndex==props.memoryTypeCount||vkAllocateMemory(d,&ma,nullptr,&mem)!=VK_SUCCESS||
-     vkBindBufferMemory(d,dst,mem,0)!=VK_SUCCESS||vkMapMemory(d,mem,0,8,0,&mapped)!=VK_SUCCESS)return false;
+     vkBindBufferMemory(d,dst,mem,0)!=VK_SUCCESS||vkMapMemory(d,mem,0,16,0,&mapped)!=VK_SUCCESS)return false;
   return true;
  }
  void close(VkDevice d){
@@ -72,7 +72,7 @@ struct FieldSample {
   pool={};cmd={};dst={};mem={};mapped=nullptr;ready=false;
  }
  void* record(const LDBGpuContext& c,const LDBGpuImage* a){
-  if(!ready||family!=c.queueFamily||a[0].format!=VK_FORMAT_B8G8R8A8_UNORM||
+  if(a[0].width<=16||a[0].height<=16||!ready||family!=c.queueFamily||a[0].format!=VK_FORMAT_B8G8R8A8_UNORM||
      a[1].format!=VK_FORMAT_D24_UNORM_S8_UINT)return nullptr;
   VkImageMemoryBarrier images[2]{};
   for(unsigned k=0;k<2;++k){
@@ -89,10 +89,12 @@ struct FieldSample {
   if(begin(cmd,&info)!=VK_SUCCESS)return nullptr;
   barrier(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,2,images);
   for(unsigned k=0;k<2;++k){
-   VkBufferImageCopy r{};r.bufferOffset=k*4;
+   VkBufferImageCopy regions[2]{};
+   auto& r=regions[0];r.bufferOffset=k*4;
    r.imageSubresource={VkImageAspectFlags(k?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT),0,0,1};
    r.imageOffset={int(a[k].width/2),int(a[k].height/2),0};r.imageExtent={1,1,1};
-   auto& b=images[k];copy(cmd,b.image,b.newLayout,dst,1,&r);
+   regions[1]=r;regions[1].bufferOffset+=8;regions[1].imageOffset={16,16,0};
+   auto& b=images[k];copy(cmd,b.image,b.newLayout,dst,2,regions);
    std::swap(b.oldLayout,b.newLayout);std::swap(b.srcAccessMask,b.dstAccessMask);
   }
   VkMemoryBarrier cpu{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
