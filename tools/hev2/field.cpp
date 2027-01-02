@@ -297,6 +297,22 @@ void preflight155(const LDBEventV2& e,const LDBGpuApi& api,const ldgf::core::Sou
  pending122.sampleState=issue==FieldGpu::Issue::Submitted?1:
    issue==FieldGpu::Issue::Busy?2:3;
 }
+// Continuous private capture: only the current source prepares surfaces.
+// Unlike the C137/C154 bounded window probe this does not depend on Studio or
+// HUD draw-window sampling; content remains an unverified post-draw candidate.
+void capture155(const LDBEventV2& e,const ldgf::core::Source& key){
+ if(!host.gpu||!e.device||!key.valid())return;
+ struct Guard {IDirect3DSurface9* p{};~Guard(){if(p)p->Release();}} color,depth;
+ if(e.device->GetRenderTarget(0,&color.p)!=S_OK||!color.p||
+    e.device->GetDepthStencilSurface(&depth.p)!=S_OK||!depth.p||depth.p==color.p)return;
+ D3DSURFACE_DESC c{},z{};
+ if(color.p->GetDesc(&c)!=S_OK||depth.p->GetDesc(&z)!=S_OK||
+    c.Width!=key.width||c.Height!=key.height||z.Width!=c.Width||z.Height!=c.Height||
+    c.MultiSampleType||z.MultiSampleType||c.Pool!=D3DPOOL_DEFAULT||z.Pool!=D3DPOOL_DEFAULT||
+    c.Format!=D3DFMT_A8R8G8B8||z.Format!=D3DFMT_D24S8||
+    !(c.Usage&D3DUSAGE_RENDERTARGET)||!(z.Usage&D3DUSAGE_DEPTHSTENCIL))return;
+ preflight155(e,*host.gpu,key,color.p,depth.p);
+}
 #endif
 #endif
 // Cumulative per device lifetime. A marker alone does not prove content.
@@ -486,6 +502,9 @@ void WINAPI observe(const LDBEventV2* e){
   PoseHistory::Anchor anchor{};
   pending122={};
   const bool actor=here(model),ui=here(screen)&&screen.serial==a.serial&&host.inputs.post;
+#ifdef LDGF_HEV2_GPU
+  capture155(*e,a);
+#endif
   if(actor&&!ui)++evidence.actorOnly;
   if(ui&&!actor)++evidence.screenOnly;
   if(actor&&ui){
@@ -499,7 +518,7 @@ void WINAPI observe(const LDBEventV2* e){
     pending122={s.generation,s.frame,a.epoch,a.serial,model.operation,screen.operation,0};
 #ifdef LDGF_HEV2_INTEGRATION
 #ifdef LDGF_HEV2_GPU
-    if(host.gpu)pending122.bindings=readBound(*e,*host.gpu,host.inputs,preflight155);
+    if(host.gpu&&pending122.sampleState==1)pending122.bindings=1;
 #else
     if(host.gpu)pending122.bindings=readBound(*e,*host.gpu,host.inputs,preflight143);
 #endif

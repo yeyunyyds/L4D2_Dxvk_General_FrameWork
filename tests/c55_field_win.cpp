@@ -60,7 +60,7 @@ int main(int argc,char** argv){
   if(!wrongColor&&!wrongDepth)assert(v[11]==i-1&&v[12]==(i>=2?2u:0u));
   if(i==1)assert(v[8]==0);
   else if(!wrongColor&&!wrongDepth)assert(v[8]==i-1);
-  if(i<10)Sleep(25);
+  if(i<10)Sleep(50);
  }
  unsigned long long v[21]{};
  inspect(v);
