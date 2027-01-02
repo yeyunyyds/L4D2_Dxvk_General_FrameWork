@@ -1,4 +1,4 @@
-name: C129 pair-aware native overrun recovery comparison
+name: C131 cycle two final pass pools through eight SDK midpoints
 on:
   push:
     branches: [research/ldgf-c51-core]

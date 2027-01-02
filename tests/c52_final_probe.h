@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Two bounded, one-use secondary buffers. Read the supplied pre-blit source,
+// Two bounded secondary buffers. Read the supplied pre-blit source,
 // never the WSI target. No allocation, queue operation or waiting in record.
 struct FinalProbe {
  bool endpoint70=false,draw92=false;
@@ -9,7 +9,7 @@ struct FinalProbe {
  VkBuffer dst{};
  uint32_t* pixel{};
  uint64_t signature{};
- std::atomic<uint64_t> token{};
+ std::atomic<uint64_t> token{},previous{};
  std::atomic<unsigned> status{};
  uint32_t width{},height{},bytes{};
  PFN_vkBeginCommandBuffer beginFn{};
@@ -87,7 +87,7 @@ struct FinalProbe {
  OK(endFn(cmd));return cmd;
 }
 
- void verify(const LDBGpuContext& c,unsigned index,bool replay){
+ void verify(const LDBGpuContext& c,unsigned index,bool replay,bool recycle=false){
   assert(status==1&&token);
   if(endpoint70){
    for(unsigned x=0;x<320;++x){
@@ -110,7 +110,14 @@ struct FinalProbe {
    for(unsigned j=0;j<bytes;j+=4)std::swap(ref[j],ref[j+2]);
    assert(!std::memcmp(pixel,ref.data(),bytes));
   }else for(unsigned j=0;j<bytes/4;++j)assert(pixel[j]==(gpuRoute?0xff0055aeu+0x00090000u*(13+index):(index?0xff34cd87u:0xff753322u)));
- close(c);
+ if(recycle){
+  // Structural driver only. Caller saw successful final pass retirement.
+  auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
+  auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
+  VK(vkResetCommandPool);
+  OK(vkResetCommandPool(device,pool,0));
+  previous=token.exchange(0);signature=0;status=0;
+ }else close(c);
  }
  void close(const LDBGpuContext& c){
  auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
@@ -120,4 +127,4 @@ struct FinalProbe {
  vkDestroyBuffer(device,dst,nullptr);vkFreeMemory(device,memory,nullptr);
  }
 };
-FinalProbe captures[4],native70[5];
+FinalProbe captures[2],native70[9];
