@@ -59,7 +59,7 @@ uint64_t sealed93{};
 bool recover129{};
 unsigned breaks129{},continuations129{};
 unsigned lead128{};
-bool spin134{};
+bool spin134{},hold135{};
 unsigned native134[9]{},bank134[2]{},retired134{},reused134{},busy134{},cuts134{},verified134{};
 bool stop134{};
 
@@ -881,7 +881,9 @@ int main(int argc,char** argv){
    std::snprintf(name,sizeof(name),"recover%u",hz);
    if(!std::strcmp(argv[2],name))recover129=true;
    else{
-    std::snprintf(name,sizeof(name),"spin%u",hz);
+    std::snprintf(name,sizeof(name),"hold%u",hz);
+    if(!std::strcmp(argv[2],name))hold135=true;
+    else std::snprintf(name,sizeof(name),"spin%u",hz);
     if(!std::strcmp(argv[2],name)){spin134=true;lead128=6;}
     else std::snprintf(name,sizeof(name),"long%u",hz);
    }
@@ -1334,7 +1336,7 @@ int main(int argc,char** argv){
    }
    if(spin134&&!stop134&&i>=first134()+2&&i<=14+offset123){
     unsigned prev=i-first134()-2;
-    if(native70[prev].status!=1||((offered119.load()&(1u<<prev))&&!(verified134&(1u<<prev)))){
+    if((hold135&&prev==0)||native70[prev].status!=1||((offered119.load()&(1u<<prev))&&!(verified134&(1u<<prev)))){
      stop134=true;++cuts134;
     }
    }
@@ -1719,7 +1721,12 @@ int main(int argc,char** argv){
     fps73,pre119,pending121,polled121,published121,shown119.load(),timely,*std::max_element(host79+4+offset123,host79+16+offset123));
    if(spin134){
     assert(verified134==shown119.load());
-    std::printf("C134_SPIN hz=%u native=48 windows=8 offers=%u shown=%u timely=%u live_retired=%u skips=%u cut=%u verified=%u gpu_waits=0 scanout=0\n",
+    if(hold135){
+     assert(cuts134==1&&current107&&!(offered119.load()&~3u));
+     for(unsigned j=2;j<9;++j)assert(native134[j]==first134()+1+j);
+     std::puts("C135_HOLD withheld_native_proof=1 current_endpoints=7 verified=1");
+    }
+    std::printf("C134_SPIN row_bytes=2560 hz=%u native=48 windows=8 offers=%u shown=%u timely=%u live_retired=%u skips=%u cut=%u verified=%u gpu_waits=0 scanout=0\n",
      fps73,offered119.load(),shown119.load(),timely,retired134,busy134,cuts134,verified134);
    }else std::printf("C119_DUAL hz=%u ready_mask=%u offered_mask=%u wsi_mask=%u timely_mask=%u current=%u native=%u completed=%u adjacent=%u driver_gpu_waits=0 scanout=0\n",
     fps73,unsigned(!!ready119[0])+2*unsigned(!!ready119[1]),offered119.load(),shown119.load(),timely,unsigned(current107),16+offset123,finished75,finished75-1-sdk53.resets);

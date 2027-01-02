@@ -1,4 +1,4 @@
-name: C134 nonblocking eight-window reuse
+name: C135 reject unresolved native reuse and trim timed readback
 on:
   push:
     branches: [research/ldgf-c51-core]

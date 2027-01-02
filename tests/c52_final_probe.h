@@ -68,14 +68,14 @@ struct FinalProbe {
  barrierFn(cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
  VkBufferImageCopy region{};region.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
  region.imageExtent=a->extent;
- if(endpoint70){region.imageOffset={0,36,0};region.imageExtent={320,1,1};region.bufferOffset=36*320*4;}
+ if(endpoint70||(spin134&&!draw92)){region.imageOffset={0,36,0};region.imageExtent={320,1,1};region.bufferOffset=36*320*4;}
  copyFn(cmd,b.image,b.newLayout,dst,1,&region);
  if(endpoint70&&compose104){
   region.imageOffset.y=90;region.bufferOffset=90*320*4;
   copyFn(cmd,b.image,b.newLayout,dst,1,&region);
  }
  if(sdk54&&!endpoint70&&!draw92){
-  region.bufferOffset=bytes;
+  region.bufferOffset=bytes+(spin134?36*320*4:0);
   copyFn(cmd,privateImages[index].image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&region);
  }
  std::swap(b.oldLayout,b.newLayout);b.srcAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
@@ -98,7 +98,10 @@ struct FinalProbe {
    }
   }else if(sdk54){
    auto* p=reinterpret_cast<unsigned char*>(pixel);
-   for(unsigned j=0;j<bytes;j+=4){
+   // Only the diagnostic row on the timed path. Structural runs still
+   // compare every pixel, including alpha, after actual GPU retirement.
+   const unsigned lo=spin134?36*320*4:0,hi=spin134?lo+320*4:bytes;
+   for(unsigned j=lo;j<hi;j+=4){
     auto* ref=p+bytes+j;
     assert(p[j]==ref[2]&&p[j+1]==ref[1]&&p[j+2]==ref[0]&&p[j+3]==ref[3]);
     signature=signature*131+pixel[j/4];
@@ -111,7 +114,7 @@ struct FinalProbe {
    assert(!std::memcmp(pixel,ref.data(),bytes));
   }else for(unsigned j=0;j<bytes/4;++j)assert(pixel[j]==(gpuRoute?0xff0055aeu+0x00090000u*(13+index):(index?0xff34cd87u:0xff753322u)));
  if(recycle){
-  // Structural driver only. Caller saw successful final pass retirement.
+  // Caller has observed successful final pass retirement.
   auto instance=(VkInstance)c.instance;auto device=(VkDevice)c.device;
   auto lookup=reinterpret_cast<PFN_vkGetInstanceProcAddr>(c.getInstanceProcAddr);
   VK(vkResetCommandPool);
