@@ -173,7 +173,7 @@ bool bridgeCamera(NativeScene& n){
  e.width=n.width;e.height=n.height;e.flags=1;
  return lease.send(ldgf_bridge::FrameEnvelopeType,&e,sizeof(e));
 }
-bool bridgePose(const RecordSample& s,DWORD view){
+bool bridgePose(const RecordSample& s,DWORD view,ldgf_bridge::StudioDraw* bracket=nullptr){
  if(bridgeMode.load()!=1||s.status!=5||!s.entity||!s.checksum||(s.kind!=0&&s.kind!=2)||!s.bones||s.bones>ldgf_bridge::MaxBones)return false;
  BridgeLease lease;if(!lease.open(nativeDevice.load(),GetCurrentThreadId()))return false;
  // Only one message per existing pose. A verified producer-side EHANDLE
@@ -201,7 +201,9 @@ bool bridgePose(const RecordSample& s,DWORD view){
   ldgf_bridge::StudioDraw validated{};
   if(!ldgf_bridge::studioDraw(&draw,sizeof(draw),validated)||
      !lease.send(ldgf_bridge::StudioDrawType,&validated,sizeof(validated)))return false;
-  return lease.send(ldgf_bridge::VerifiedPoseType,&p,sizeof(h)+s.bones*48u);
+  if(!lease.send(ldgf_bridge::VerifiedPoseType,&p,sizeof(h)+s.bones*48u))return false;
+  if(bracket&&validated.kind==0)*bracket=validated;
+  return true;
  }
  ldgf_bridge::Pose p{};auto& h=p.h;h.view=view;h.kind=s.kind;
  h.identity=ldgf_bridge::identity(s.entity,s.instanceWord,s.checksum);

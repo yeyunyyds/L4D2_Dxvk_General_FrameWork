@@ -4,16 +4,19 @@
 #define LDGF_HEV2_FIELD
 #include "session.h"
 #include "field_window.h"
+#include "../../integration/host_extension/studio_window.h"
 #include <atomic>
 #include <cstdio>
 namespace {
 using namespace ldgf::hev2;
 Session host;
-FieldWindow hud;
+FieldWindow hud,mesh;
+ldgf_bridge::StudioDraw selected120{};
+bool pose120{};
 struct Surface { unsigned w,h,fmt,ms; };
 struct Report {
  Stats stats;
- FrontendReceipt window;
+ FrontendReceipt window,actor;
  uint64_t epoch,serial,render;
  unsigned width,height;
  Surface color,z;
@@ -50,6 +53,9 @@ void CALLBACK save(PTP_CALLBACK_INSTANCE instance,void*){
   auto& w=r.window;
   std::fprintf(f,"LDGF_C118 attempts=%u paired=%u rejected=%u unavailable=%u busy=%u last_render=%llu last_serial=%llu operation=%llu hud_certified=0\n",
    w.attempts,w.matched,w.rejected,w.unavailable,w.busy,w.render,w.serial,w.operation);
+  auto& a=r.actor;
+  std::fprintf(f,"LDGF_C120 attempts=%u paired=%u rejected=%u unavailable=%u busy=%u last_render=%llu last_view=%llu operation=%llu mesh_certified=0\n",
+   a.attempts,a.matched,a.rejected,a.unavailable,a.busy,a.render,a.serial,a.operation);
   std::fclose(f);
  }
  writing.store(false);
@@ -61,7 +67,7 @@ void emit(unsigned event,Surface c={},Surface z={}){
   writing=false;return;
  }
  const auto& a=host.attempt;
- report={host.stats,hud.receipt,a.epoch,a.serial,host.stats.frame,a.width,a.height,c,z,event,probes,matching,overflow,drops,host.timing,host.projectedAnchors,host.movingAnchors,host.boneSamples,host.movingBones};
+ report={host.stats,hud.receipt,mesh.receipt,a.epoch,a.serial,host.stats.frame,a.width,a.height,c,z,event,probes,matching,overflow,drops,host.timing,host.projectedAnchors,host.movingAnchors,host.boneSamples,host.movingBones};
  if(!TrySubmitThreadpoolCallback(save,nullptr,nullptr)){
   FreeLibrary(held);writing=false;++drops;
  }else ++records;
@@ -79,10 +85,24 @@ BOOL WINAPI start(const LDBHostV2* h){
  return TRUE;
 }
 void WINAPI receive(const LDBMessageV2* m){
- auto n=host.stats.messages;
+ auto n=host.stats.messages;auto pairs=host.inputs.paired;
  host.message(m);
  if(n==host.stats.messages||m->channel!=ldgf_bridge::Channel)return;
  const auto& in=host.inputs;
+ bool paired=pose120;
+ pose120=m->type==ldgf_bridge::VerifiedPoseType&&in.paired>pairs&&!in.repeated;
+ using namespace ldgf_bridge;
+ if(mesh.active()){
+  bool end=m->type==StudioEnd120&&!in.bad&&m->bytes==sizeof(selected120)&&
+    !std::memcmp(m->data,&selected120,sizeof(selected120));
+  mesh.close(m->device,m->deviceId,m->deviceGeneration,m->renderFrameId,end?selected120.view:0);
+  if(mesh.active())return;
+ }else if(m->type==StudioBegin120&&paired&&!in.bad&&!hud.active()&&!in.draw.kind&&
+          m->bytes==sizeof(in.draw)&&!std::memcmp(m->data,&in.draw,sizeof(in.draw))){
+  selected120=in.draw;
+  mesh.open(*m,selected120.view,2,true);
+  return;
+ }
  if(m->type==ldgf_bridge::F7PreHudType&&!in.bad&&in.proposals==1)
   hud.open(*m,in.candidate.serial,in.candidate.drawKind);
  else if(m->type==c50::postType||in.bad)
@@ -91,8 +111,11 @@ void WINAPI receive(const LDBMessageV2* m){
 }
 void WINAPI observe(const LDBEventV2* e){
  if(!e)return;
- if(e->size>=sizeof(*e)&&(e->kind==LDB_BEFORE_PRESENT||e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY))
+ if(e->size>=sizeof(*e)&&(e->kind==LDB_BEFORE_PRESENT||e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY)){
+  pose120=false;
   hud.close(e->device,e->deviceId,e->deviceGeneration,e->renderFrameId);
+  mesh.close(e->device,e->deviceId,e->deviceGeneration,e->renderFrameId);
+ }
  if(e->kind==LDB_AFTER_PRESENT&&host.motion.banks[host.motion.current].overflow)++overflow;
  host.event(e);
  if(e->kind==LDB_BEFORE_PRESENT&&host.pending&&host.matches(e->deviceId,e->deviceGeneration,e->renderFrameId)){

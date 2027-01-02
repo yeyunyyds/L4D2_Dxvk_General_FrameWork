@@ -2,6 +2,7 @@
 #include "m129_host.h"
 #include "hev2_route.h"
 #include "../tools/hev2/inputs.h"
+#include "../integration/host_extension/studio_window.h"
 #include <cassert>
 #include <cstdio>
 #include <fstream>
@@ -32,6 +33,24 @@ int main(){
   packet.matrices[3]=.125f*i;
   dispatchMessage(7,d,i,ldgf_bridge::Channel,StudioDrawType,&model,sizeof(model));
   dispatchMessage(7,d,i,ldgf_bridge::Channel,VerifiedPoseType,&packet,sizeof(packet.h)+48);
+  if(i<=3){
+   struct Vertex{float x,y,z,w;DWORD color;};
+   Vertex verts[]={{0,0,.5f,1,0xffffffff},{64,0,.5f,1,0xffffffff},{0,64,.5f,1,0xffffffff}};
+   unsigned short indices[]={0,1,2};
+   IDirect3DVertexBuffer9* vb{};IDirect3DIndexBuffer9* ib{};void* ptr{};
+   assert(d->CreateVertexBuffer(sizeof(verts),D3DUSAGE_WRITEONLY,0,D3DPOOL_DEFAULT,&vb,nullptr)==S_OK);
+   assert(d->CreateIndexBuffer(sizeof(indices),D3DUSAGE_WRITEONLY,D3DFMT_INDEX16,D3DPOOL_DEFAULT,&ib,nullptr)==S_OK);
+   assert(vb->Lock(0,sizeof(verts),&ptr,0)==S_OK);std::memcpy(ptr,verts,sizeof(verts));assert(vb->Unlock()==S_OK);
+   assert(ib->Lock(0,sizeof(indices),&ptr,0)==S_OK);std::memcpy(ptr,indices,sizeof(indices));assert(ib->Unlock()==S_OK);
+   assert(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE)==S_OK&&d->SetStreamSource(0,vb,0,sizeof(Vertex))==S_OK&&d->SetIndices(ib)==S_OK);
+   assert(d->BeginScene()==S_OK);
+   dispatchMessage(7,d,i,ldgf_bridge::Channel,StudioBegin120,&model,sizeof(model));
+   for(unsigned k=0;k<(i==2?2u:1u);++k)assert(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,3,0,1)==S_OK);
+   if(i==3)++model.view;
+   dispatchMessage(7,d,i,ldgf_bridge::Channel,StudioEnd120,&model,sizeof(model));
+   assert(d->EndScene()==S_OK);
+   vb->Release();ib->Release();
+  }
   F7EngineCameraWitness cam{};cam.width=320;cam.height=192;cam.epoch=1;cam.thread=8;cam.serial=i;
   cam.status=F7EngineCameraReady;cam.worldToView[0]=1;
   cam.worldToScreen[0]=cam.worldToScreen[5]=cam.worldToScreen[15]=1;
@@ -61,6 +80,9 @@ int main(){
     const auto n=std::to_string(i>1?i-2:0);
     assert(log.find(" anchors="+n+" moving_anchors="+n+" mv_certified=0")!=std::string::npos);
     assert(log.find(" bone_points="+n+" moving_bones="+n+"\n")!=std::string::npos);
+    auto tries=i>3?3:i;
+    auto want="LDGF_C120 attempts="+std::to_string(tries)+" paired=1 rejected="+std::to_string(tries-1)+" unavailable=0 busy=0";
+    if(log.find(want)==std::string::npos){assert(GetTickCount64()<limit);Sleep(10);continue;}
     if(i>=2){
      auto at=log.find("LDGF_C118 attempts=1 paired=1 rejected=0 unavailable=0 busy=0");
      if(at==std::string::npos){assert(GetTickCount64()<limit);Sleep(10);continue;}
@@ -71,6 +93,7 @@ int main(){
    assert(GetTickCount64()<limit);Sleep(10);
   }
  }
+ std::puts("C120_FIELD_PASS indexed=1 multiple=reject wrong_end=reject mesh_certified=0");
  assert(calls==4);std::puts("C118_FIELD_PASS backend_draw=1 paired=1 hud_certified=0");
  dispatch(DeviceDestroy,7,d,5);d->Release();factory->Release();DestroyWindow(hwnd);
  std::puts("C54_PASSIVE_PASS native=4 simulated_stages=4 real_d3d=1 present_owner=0");

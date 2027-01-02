@@ -10,7 +10,7 @@
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/c48_stamp.h"
 #include "../../integration/host_extension/frame_envelope.h"
-#include "../../integration/host_extension/studio_draw_wire.h"
+#include "../../integration/host_extension/studio_window.h"
 #include <bcrypt.h>
 #include <MinHook.h>
 #include <intrin.h>
@@ -332,7 +332,7 @@ int cohortSlot(DWORD serial,DWORD base) noexcept {
   return int(i*burstViews+delta-offsets[i]);
  return -1;
 }
-void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD singlePose=0,void* caller=nullptr) noexcept{
+void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD singlePose=0,void* caller=nullptr,ldgf_bridge::StudioDraw* bracket=nullptr) noexcept{
  if(!observing.load(std::memory_order_relaxed)||viewDepth!=1||!viewSerial||kind>2||!c||c>4096)return;
  if(kind&&stride!=(kind==1?72u:96u))return;
  DWORD base=cohortBase.load(std::memory_order_relaxed);
@@ -382,7 +382,7 @@ void cohort(unsigned kind,DWORD a,DWORD c,DWORD d,DWORD stride,DWORD flags,DWORD
   if(kind==0||kind==2)inspectClientTail(tmp,caller);
 #ifdef LDGF_C32_STREAM_ONLY
   if(v.bridgePoses[kind]<4&&tmp.handleStatus==static_cast<DWORD>(studio_probe::ClientHandleStatus::FieldObserved)
-      &&ldgf_bridge::validRefEHandle(tmp.observedRefHandle)&&bridgePose(tmp,viewSerial))
+      &&ldgf_bridge::validRefEHandle(tmp.observedRefHandle)&&bridgePose(tmp,viewSerial,bracket))
     ++v.bridgePoses[kind];
   if(v.bridgePoses[kind]>=4)return;
   continue;
@@ -491,7 +491,24 @@ void observe(unsigned kind,DWORD count,DWORD stride,DWORD flags,void* caller) no
  addBucket(c.callers,rva,c);
 }
 void __fastcall single(void* s,void*,DWORD a,DWORD b,DWORD c,DWORD d,DWORD e){
- sample(0,a,b,1,0,0,e,_ReturnAddress(),c);cohort(0,a,1,0,0,e,c,_ReturnAddress());observe(0,1,0,e,_ReturnAddress());originalSingle(s,a,b,c,d,e);
+ sample(0,a,b,1,0,0,e,_ReturnAddress(),c);
+#ifdef LDGF_C32_STREAM_ONLY
+ ldgf_bridge::StudioDraw mark{};
+ cohort(0,a,1,0,0,e,c,_ReturnAddress(),&mark);
+ observe(0,1,0,e,_ReturnAddress());
+ static std::atomic<unsigned> attempts{};
+ const auto epoch=nativeDeviceEpoch.load();
+ auto send=[&](uint32_t type){
+  BridgeLease lease;
+  return nativeDeviceEpoch.load()==epoch&&lease.open(nativeDevice.load(),GetCurrentThreadId())&&
+         lease.send(type,&mark,sizeof(mark));
+ };
+ bool began=mark.view&&attempts.load()<8&&attempts.fetch_add(1)<8&&send(ldgf_bridge::StudioBegin120);
+ originalSingle(s,a,b,c,d,e);
+ if(began)send(ldgf_bridge::StudioEnd120);
+#else
+ cohort(0,a,1,0,0,e,c,_ReturnAddress());observe(0,1,0,e,_ReturnAddress());originalSingle(s,a,b,c,d,e);
+#endif
 }
 void __fastcall array1(void* s,void*,DWORD a,DWORD b,DWORD c,DWORD d,DWORD e,DWORD f){
  sample(1,a,b,c,d,e,f,_ReturnAddress());cohort(1,a,c,d,e,f);observe(1,c,e,f,_ReturnAddress());originalArray(s,a,b,c,d,e,f);

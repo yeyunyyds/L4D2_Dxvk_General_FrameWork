@@ -14,7 +14,7 @@ class FieldWindow {
  HMODULE hold{};
  uint64_t generation{},frame{},serial{},operation{};
  unsigned deviceId{},kind{},thread{};
- bool closed{},invalid{};
+ bool closed{},invalid{},indexed{};
  std::atomic<bool> foreign{};
  static void receive(void* user,const LdbRenderEvent* e)noexcept{
   auto& w=*static_cast<FieldWindow*>(user);
@@ -22,6 +22,8 @@ class FieldWindow {
   if(!e||e->size<offsetof(LdbRenderEvent,targets)+sizeof(void*)||
      e->generation!=w.generation||!e->operation||!e->targets[0]||
      e->kind!=w.kind||e->after>1||w.closed){w.invalid=true;return;}
+  if(w.indexed&&(e->size<sizeof(LdbRenderEvent)||!e->indices||!e->streams[0].buffer||
+        !e->streams[0].stride||!e->depth)){w.invalid=true;return;}
   if(!e->after){
    if(w.operation)w.invalid=true;
    else w.operation=e->operation;
@@ -30,8 +32,10 @@ class FieldWindow {
  }
 public:
  FrontendReceipt receipt{};
- void open(const LDBMessageV2& m,uint64_t source,unsigned drawKind)noexcept{
-  if(hold||receipt.attempts>=8||drawKind<1||drawKind>4||!c50::sample(source))return;
+ bool active()const noexcept{return hold!=nullptr;}
+ void open(const LDBMessageV2& m,uint64_t source,unsigned drawKind,bool mesh=false)noexcept{
+  if(hold||receipt.attempts>=8||drawKind<1||drawKind>4||(!mesh&&!c50::sample(source)))return;
+  indexed=mesh;
   ++receipt.attempts;
   auto backend=GetModuleHandleW(L"d3d9vk_x64.dll");
   auto attach=backend?reinterpret_cast<LdbRegisterRenderFn>(GetProcAddress(backend,"LdbHev2RegisterRenderV2")):nullptr;

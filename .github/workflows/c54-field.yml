@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['tools/hev2/field_window.h','tools/hev2/field.cpp','tests/c54_field.cpp','scripts/c54_bin.py','.github/workflows/c54-field.yml']
+    paths: ['integration/host_extension/studio_window.h','tools/studio_observer/studio_observer.cpp','tools/studio_observer/native_scene.inc','tools/hev2/field_window.h','tools/hev2/field.cpp','tests/c54_field.cpp','scripts/c54_bin.py','.github/workflows/c54-field.yml']
 permissions:
   contents: read
 jobs:
