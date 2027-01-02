@@ -1802,7 +1802,7 @@ int main(int argc,char** argv){
   std::puts("C87_PIN_PASS color_depth=16 distinct=1 completed=16 standalone=1");
  }
  if(bound55){
-  assert(stats.stages==16&&stats.cameraPairs==16&&stats.badInputs==0);
+  assert(stats.stages==16+offset123&&stats.cameraPairs==16+offset123&&stats.badInputs==0);
   if(split65){
    assert(rows61==3&&sdk53.resets==3&&sdk53.recorded==7&&skipped56==9);
    std::printf("C65_FIXED_GAPS rows=%u near_half=%u endpoint=%u other=%u differs_both=%u waits_outside_callback=1 native=16 deferred=0\n",rows61,interior62,endpoint62,outside62,different61);
