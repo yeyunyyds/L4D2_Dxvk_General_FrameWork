@@ -1,4 +1,4 @@
-name: C135 reject unresolved native reuse and trim timed readback
+name: C138 compare native ring distance without changing source deadlines
 on:
   push:
     branches: [research/ldgf-c51-core]

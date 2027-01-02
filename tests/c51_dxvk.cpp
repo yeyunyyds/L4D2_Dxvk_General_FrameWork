@@ -60,6 +60,7 @@ bool recover129{};
 unsigned breaks129{},continuations129{};
 unsigned lead128{};
 bool spin134{},hold135{};
+unsigned held138=3,blocked138{};
 unsigned native134[9]{},bank134[2]{},retired134{},reused134{},busy134{},cuts134{},verified134{};
 bool stop134{};
 
@@ -883,7 +884,11 @@ int main(int argc,char** argv){
    else{
     std::snprintf(name,sizeof(name),"hold%u",hz);
     if(!std::strcmp(argv[2],name))hold135=true;
-    else std::snprintf(name,sizeof(name),"spin%u",hz);
+    else{
+     std::snprintf(name,sizeof(name),"wide%u",hz);
+     if(!std::strcmp(argv[2],name))held138=5;
+     else std::snprintf(name,sizeof(name),"spin%u",hz);
+    }
     if(!std::strcmp(argv[2],name)){spin134=true;lead128=6;}
     else std::snprintf(name,sizeof(name),"long%u",hz);
    }
@@ -1095,9 +1100,9 @@ int main(int argc,char** argv){
  OK(d->GetRenderTarget(0,&back));
  IDirect3DSurface9 *alternative=nullptr,*initial=nullptr;
  ldgf::core::HeldPair pair90;
- IDirect3DSurface9* held70[3]{};
+ IDirect3DSurface9* held70[5]{};
  auto arm70=reinterpret_cast<BOOL(WINAPI*)(const ldgf::core::IdlePlan*,void*,Probe72)>(GetProcAddress(plugin,"Prepare70"));
- if(idleTest70)for(unsigned n=0;n<(rolling91?3u:2u);++n)OK(d->CreateRenderTarget(320,192,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&held70[n],nullptr));
+ if(idleTest70)for(unsigned n=0;n<(rolling91?held138:2u);++n)OK(d->CreateRenderTarget(320,192,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&held70[n],nullptr));
  auto publishRT=reinterpret_cast<BOOL(WINAPI*)(uint64_t,uint64_t,void*)>(GetProcAddress(plugin,"Update52"));
  auto prepare=reinterpret_cast<void(WINAPI*)(IDirect3DSurface9*,uint64_t)>(GetProcAddress(plugin,"Prepare52"));
  if(workerTest){
@@ -1322,27 +1327,28 @@ int main(int argc,char** argv){
        src.ready=true;published121|=1u<<j;
       }
       offered119.fetch_or(1u<<j);
-      assert(arm70&&arm70(&plan,held70[j%3],waiting?probe121:nullptr));
+      assert(arm70&&arm70(&plan,held70[j%held138],waiting?probe121:nullptr));
      }
     }
     if(spin134)native134[j]=current107?i:i-2;
-    OK(d->StretchRect(current107?s:held70[j%3],nullptr,back,nullptr,current107?D3DTEXF_POINT:D3DTEXF_NONE));
+    OK(d->StretchRect(current107?s:held70[j%held138],nullptr,back,nullptr,current107?D3DTEXF_POINT:D3DTEXF_NONE));
    }else if(i>=14-lead128&&i<=15&&!paced119){
     unsigned j=i-14+lead128;
     auto& src=privateImages[j%2];assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,0}));
     auto now=idleNs();ldgf::core::IdlePlan plan{};
     assert(pair90.plan(bound90,7,rendered,i,now,now+1000000000ull,plan));
-    assert(arm70&&arm70(&plan,held70[j%3],nullptr));
+    assert(arm70&&arm70(&plan,held70[j%held138],nullptr));
    }
-   if(spin134&&!stop134&&i>=first134()+2&&i<=14+offset123){
-    unsigned prev=i-first134()-2;
+   if(spin134&&!stop134&&i+1>=first134()+held138&&i<=14+offset123){
+    unsigned prev=i+1-first134()-held138;
     if((hold135&&prev==0)||native70[prev].status!=1||((offered119.load()&(1u<<prev))&&!(verified134&(1u<<prev)))){
+     blocked138=1u*unsigned(native70[prev].status!=1)+2u*unsigned((offered119.load()&(1u<<prev))&&!(verified134&(1u<<prev)))+4u*unsigned(hold135);
      stop134=true;++cuts134;
     }
    }
    if(!stop134&&i>=12+offset123-lead128&&i<=14+offset123){
     if(i>=14+offset123-lead128)assert(pair90.advance());
-    auto hr=d->StretchRect(compose104?src:s,nullptr,held70[(i+lead128-12-offset123)%3],nullptr,D3DTEXF_POINT);
+    auto hr=d->StretchRect(compose104?src:s,nullptr,held70[(i+lead128-12-offset123)%held138],nullptr,D3DTEXF_POINT);
     assert(pair90.copy(i==12+offset123-lead128?0:1,7,rendered,bound90,hr==S_OK));
    }
   }else if(idleTest70&&i==15+offset123){
@@ -1647,7 +1653,7 @@ int main(int argc,char** argv){
    }
   }
   for(unsigned j=0;j<(spin134?9u:3u);++j)native70[j].verify(context,spin134?j:j+lead128,false);
-  for(auto* rt:held70)rt->Release();
+  for(unsigned k=0;k<held138;++k)held70[k]->Release();
   for(unsigned j=0;j<2;++j){
    auto& lease=privateImages[j].lease;
    if(spin134){
@@ -1721,6 +1727,7 @@ int main(int argc,char** argv){
     fps73,pre119,pending121,polled121,published121,shown119.load(),timely,*std::max_element(host79+4+offset123,host79+16+offset123));
    if(spin134){
     assert(verified134==shown119.load());
+    std::printf("C138_REUSE hz=%u held=%u stop_mask=%u writes_recycled=%u first_current=%u\n",fps73,held138,blocked138,reused134,unsigned(native134[0]==first134()+1));
     if(hold135){
      assert(cuts134==1&&current107&&!(offered119.load()&~3u));
      for(unsigned j=2;j<9;++j)assert(native134[j]==first134()+1+j);
