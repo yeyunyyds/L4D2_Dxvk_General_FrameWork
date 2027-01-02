@@ -59,7 +59,8 @@ bool rolling91{},skip91{},paced119{};
 uint64_t starts119[3]{},ready119[2]{},deadline119[2]{};
 std::atomic<uint64_t> wsi119[2]{};
 std::atomic<unsigned> offered119{},shown119{};
-unsigned attempts119{},drove119{};
+unsigned attempts119{},drove119{},pre119{},pending121{},polled121{},published121{};
+uint64_t expected121[2]{},origin121[2]{};
 bool reject74=false,idleTest70=false,noIdle71=false,late72=false;
 std::atomic<bool> sent72{};
 std::atomic<unsigned> order70{};
@@ -612,6 +613,17 @@ bool collect75(IDirect3DDevice9* d){
  }
  ++finished75;serial75=0;return true;
 }
+bool probe121(void* device,uint64_t generation,uint64_t serial,uint64_t render){
+ if(generation!=gen||serial<13||serial>14||serial75!=serial||!sdk53.contiguous)return false;
+ unsigned j=unsigned(serial-13),bit=1u<<j;
+ if((polled121&bit)||render!=expected121[j]||origin121[j]!=(reading60?snap100.active.render:inflight75))return false;
+ polled121|=bit;
+ if(!collect75(static_cast<IDirect3DDevice9*>(device))||!ready119[j]||idleNs()>=deadline119[j])return false;
+ auto& image=privateImages[j];
+ assert(image.recorded&&image.lease.publish({7,gen,render,14u+j,0}));
+ image.ready=true;published121|=bit;
+ return true;
+}
 void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& key,
                   IDirect3DSurface9* rt,IDirect3DSurface9* ds){
  assert(rt==activeRT&&ds==drawDepth&&key.serial==sourceTick&&key.generation==gen);
@@ -825,7 +837,7 @@ int main(int argc,char** argv){
  if(sdk54&&argc==4){
   control79=!std::strcmp(argv[2],"native160")?1:!std::strcmp(argv[2],"capture160")?2:0;
   if(control79){fps73=160;rate77=true;period77=6250000;}
-  for(unsigned hz:{60u,160u,220u}){
+  for(unsigned hz:{30u,45u,60u,160u,220u}){
    char name[24];std::snprintf(name,sizeof(name),"saved%u",hz);
    if(!std::strcmp(argv[2],name)){saved103=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
    std::snprintf(name,sizeof(name),"dual%u",hz);
@@ -1220,14 +1232,23 @@ int main(int argc,char** argv){
      if(end>ageLimit)end=ageLimit;
      deadline119[j]=end;
      ldgf::core::IdlePlan plan{};
-     bool eligible=!current107&&ready119[j]&&now+1000000ull<end&&
-        pair90.plan(bound90,7,rendered,i,ready119[j],end,plan);
+     bool within=!current107&&now+1000000ull<end;
+     bool ready=within&&ready119[j]&&pair90.plan(bound90,7,rendered,i,ready119[j],end,plan);
+     bool waiting=within&&!ready119[j]&&serial75==13+j&&sdk53.contiguous&&
+       pair90.probeSaved(bound90,7,rendered,i,end,plan)&&
+       plan.savedRender==(reading60?snap100.active.render:inflight75);
+     bool eligible=ready||waiting;
+     if(ready)pre119|=1u<<j;
+     if(waiting){expected121[j]=rendered;origin121[j]=plan.savedRender;pending121|=1u<<j;}
      if(!j)current107=!eligible;
      if(eligible){
-      auto& src=privateImages[j];
-      assert(src.recorded&&src.lease.publish({7,gen,rendered,i,0}));
-      src.ready=true;offered119.fetch_or(1u<<j);
-      assert(arm70&&arm70(&plan,held70[j],nullptr));
+      if(ready){
+       auto& src=privateImages[j];
+       assert(src.recorded&&src.lease.publish({7,gen,rendered,i,0}));
+       src.ready=true;published121|=1u<<j;
+      }
+      offered119.fetch_or(1u<<j);
+      assert(arm70&&arm70(&plan,held70[j],waiting?probe121:nullptr));
      }
     }
     OK(d->StretchRect(current107?s:held70[j],nullptr,back,nullptr,current107?D3DTEXF_POINT:D3DTEXF_NONE));
@@ -1564,6 +1585,9 @@ int main(int argc,char** argv){
   if(paced119){
    unsigned timely=0;
    for(unsigned j=0;j<2;++j)if(wsi119[j]&&wsi119[j]<deadline119[j])timely|=1u<<j;
+   assert(!(shown119.load()&~published121)&&!(polled121&~pending121));
+   std::printf("C121_WINDOW hz=%u pre=%u pending=%u probed=%u published=%u wsi=%u timely=%u peak_after_four_ns=%llu\n",
+    fps73,pre119,pending121,polled121,published121,shown119.load(),timely,*std::max_element(host79+4,host79+16));
    std::printf("C119_DUAL hz=%u ready_mask=%u offered_mask=%u wsi_mask=%u timely_mask=%u current=%u native=16 completed=%u adjacent=%u driver_gpu_waits=0 scanout=0\n",
     fps73,unsigned(!!ready119[0])+2*unsigned(!!ready119[1]),offered119.load(),shown119.load(),timely,unsigned(current107),finished75,finished75-1-sdk53.resets);
    if(timer76){CloseHandle(timer76);timer76=nullptr;}
