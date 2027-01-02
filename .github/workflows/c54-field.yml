@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['tools/hev2/field_sample.h','tools/hev2/field_gpu.h','tools/hev2/camera_inputs.h','tools/hev2/camera_inputs_spirv.h','tools/hev2/read.h','shaders/fsr_camera_inputs.comp','integration/host_extension/studio_window.h','tools/studio_observer/studio_observer.cpp','tools/studio_observer/native_scene.inc','tools/hev2/field_window.h','tools/hev2/field.cpp','tests/c54_field.cpp','tests/c55_camera.cpp','tests/c55_field_gpu.cpp','tests/c55_field_win.cpp','scripts/c54_read.py','scripts/c54_bin.py','.github/workflows/c54-field.yml']
+    paths: ['tools/hev2/field_sample.h','tools/hev2/field_gpu.h','tools/hev2/field_fsr.h','tools/hev2/camera_inputs.h','tools/hev2/camera_inputs_spirv.h','tools/hev2/read.h','shaders/fsr_camera_inputs.comp','integration/host_extension/studio_window.h','tools/studio_observer/studio_observer.cpp','tools/studio_observer/native_scene.inc','tools/hev2/field_window.h','tools/hev2/field.cpp','tests/c54_field.cpp','tests/c55_camera.cpp','tests/c55_field_gpu.cpp','tests/c55_field_win.cpp','tests/c56_field_fsr.cpp','scripts/c54_read.py','scripts/c54_bin.py','scripts/build_fsr_vulkan.py','scripts/build_fsr_backend.py','.github/workflows/c54-field.yml']
 permissions:
   contents: read
 jobs:
@@ -209,6 +209,49 @@ jobs:
           if [ -z "$ICD" ]; then echo 'lavapipe ICD missing'; exit 1; fi
           VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" ./c55_camera
           VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" ./c55_field_gpu
+  linux-c157:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: 17fcd68de71435a9f506f2d3fe0bfe16a99e2bf2
+          path: ldb
+          persist-credentials: false
+      - name: Install build tools, lavapipe and validation layers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential g++ git python3 libvulkan-dev glslang-tools spirv-tools mesa-vulkan-drivers vulkan-validationlayers vulkan-tools
+      - name: Map system shaders into isolated build path
+        run: |
+          set -euo pipefail
+          mkdir -p .research/tools/root/usr/bin
+          for exe in glslangValidator spirv-val; do
+            ln -s "$(command -v "$exe")" ".research/tools/root/usr/bin/$exe"
+          done
+      - name: Fetch exact FidelityFX and Vulkan header revisions
+        run: python3 scripts/prepare_research.py --only fidelityfx vulkan_headers
+      - name: Build pinned SDK components and native trial FSR3 library
+        run: |
+          python3 scripts/build_fsr_vulkan.py
+          python3 scripts/build_fsr_backend.py --target native --ldgf-trial
+          test -s .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so
+      - name: C157 real FSR3 stream dispatch over FieldGpu on lavapipe with validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          FLAGS='-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-function -Itools -Ildb/tests/hev2_gpu_mocks -Ildb/plugins/sdk/v2 -Ildb/plugins/backend'
+          g++ $FLAGS tests/c56_field_fsr.cpp -lvulkan -ldl -o c56_field_fsr
+          ICD="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
+          if [ -z "$ICD" ]; then echo 'lavapipe ICD missing'; exit 1; fi
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export VK_ICD_FILENAMES="$ICD"
+          export VK_DRIVER_FILES="$ICD"
+          timeout 180s ./c56_field_fsr "$(realpath .research/fsr-backend/native-ldgf-trial/libLDGFFsrTrial64.so)" | tee c157-field.log
+          grep -q 'C157_FIELD_CASES_PASS' c157-field.log
+          grep -q 'C157_FIELD_FSR_PASS recorded=5 resets=3 contexts_created=2 validation=0 generated_present=0 hud_certified=0' c157-field.log
   bin:
     if: github.event_name == 'workflow_dispatch'
     needs: [producers,dxvk]

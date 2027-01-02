@@ -18,6 +18,7 @@
 #include "../core/frame.h"
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <new>
 
 namespace ldgf::hev2 {
@@ -39,7 +40,9 @@ public:
   VkImageLayout generatedLayout=VK_IMAGE_LAYOUT_UNDEFINED;
   uint32_t width{},height{};
   uint64_t generation{},epoch{},serial{},previousSerial{};
-  bool historyAdjacent{},cameraValid{};
+  bool historyAdjacent{},cameraValid{},cameraAssoc{};
+  float viewProjection[16]{};
+  float frameTimeMs{};
  };
  using RecordSink=bool (*)(void*,VkCommandBuffer,const LDBGpuContext*,const Outputs&);
  struct Capture {
@@ -92,6 +95,7 @@ private:
  ReadSlot slot_;
  CameraConvert camera_;
  Image color_,generated_[2]{};
+ VkImageLayout generatedLayout_[2]{VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_UNDEFINED};
  Image depthHistory_[2]{};
  Image depthPrevious_,depth_,motion_{};
  Counters counters_{};
@@ -175,7 +179,9 @@ private:
   FieldGpu* self{};
   core::Source source{};
   uint32_t newSlot{},previousSlot{};
-  bool adjacent{},cameraValid{};
+  bool adjacent{},cameraValid{},cameraAssoc{};
+  CameraFrame camera{};
+  float frameTimeMs{};
   CameraPush push{};
   RecordSink sink{};
   void* sinkUser{};
@@ -274,15 +280,28 @@ private:
   if(call.sink){
    Outputs out{};
    out.color=self.color_.image;out.depth=self.depth_.image;out.motion=self.motion_.image;
-   out.generated=self.generated_[0].image;
+   auto& generated=self.generated_[call.newSlot];
+   // Output is private to this capture slot and is handed to the sink in
+   // GENERAL layout. Its prior contents are always disposable.
+   imageBarrier(self.v_,cmd,generated.image,
+      self.generatedLayout_[call.newSlot],VK_IMAGE_LAYOUT_GENERAL,
+      0,VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT,
+      VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+      colorAspect);
+   self.generatedLayout_[call.newSlot]=VK_IMAGE_LAYOUT_GENERAL;
+   out.generated=generated.image;
    out.colorLayout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
    out.depthLayout=VK_IMAGE_LAYOUT_GENERAL;
    out.motionLayout=VK_IMAGE_LAYOUT_GENERAL;
-   out.generatedLayout=VK_IMAGE_LAYOUT_UNDEFINED;
+   out.generatedLayout=VK_IMAGE_LAYOUT_GENERAL;
    out.width=call.source.width;out.height=call.source.height;
    out.generation=call.source.generation;out.epoch=call.source.epoch;
    out.serial=call.source.serial;out.previousSerial=call.source.serial-1;
    out.historyAdjacent=call.adjacent;out.cameraValid=call.cameraValid;
+   out.cameraAssoc=call.cameraAssoc;
+   std::memcpy(out.viewProjection,call.camera.worldToScreen.data(),
+               sizeof(out.viewProjection));
+   out.frameTimeMs=call.frameTimeMs;
    if(!call.sink(call.sinkUser,cmd,ctx,out)){self.failCallback();return nullptr;}
   }
   if(self.v_.end(cmd)!=VK_SUCCESS){self.failCallback();return nullptr;}
@@ -344,6 +363,7 @@ public:
    if(pool_&&v_.destroyPool)v_.destroyPool(device_,pool_,nullptr);
   }
   pool_=VK_NULL_HANDLE;cmd_=VK_NULL_HANDLE;
+  generatedLayout_[0]=generatedLayout_[1]=VK_IMAGE_LAYOUT_UNDEFINED;
   slot_.~ReadSlot();new(&slot_) ReadSlot{};
   haveHistory_=haveCamera_=false;historySlot_=0;
   historyGeneration_=historyEpoch_=historySerial_=0;
@@ -365,7 +385,8 @@ public:
               uint64_t generation,uint64_t render,const core::Source& source,
               IDirect3DResource9* color,IDirect3DResource9* depth,
               const CameraFrame* currentCamera,bool currentPrePresentQualified,
-              RecordSink sink=nullptr,void* sinkUser=nullptr)noexcept{
+              RecordSink sink=nullptr,void* sinkUser=nullptr,
+              float frameTimeMs=0.f)noexcept{
   if(poisoned_)return Issue::Poisoned;
   if(!ready_)return Issue::Invalid;
   if(slot_.phase()==ReadState::Invalidated){poisoned_=true;++counters_.failed;return Issue::Poisoned;}
@@ -445,7 +466,10 @@ public:
   Call call{};
   call.self=this;call.source=source;call.newSlot=newSlot;
   call.previousSlot=previousSlot;call.adjacent=adjacent;
-  call.cameraValid=cameraValid;call.push=push;
+  call.cameraValid=cameraValid;call.cameraAssoc=cameraAssoc;
+  if(cameraAssoc&&currentCamera)call.camera=*currentCamera;
+  call.frameTimeMs=frameTimeMs;
+  call.push=push;
   call.sink=sink;call.sinkUser=sinkUser;
   const auto recordStart=nowNs();
   auto hr=slot_.issue(api,device,deviceId,source.generation,render,color,

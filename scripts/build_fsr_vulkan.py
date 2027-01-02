@@ -59,7 +59,8 @@ def reflect(data):
         op, args = types[types[pointer][1][1]]
         name = names.get(ident, "")
         if storage == 2 and op == 30:
-            name = names[types[pointer][1][1]].removesuffix("_t")
+            name = names[types[pointer][1][1]]
+            if name.endswith("_t"): name = name[:-2]
             group = 0
         elif storage == 0 and op == 25:
             group = {1: 1, 2: 2}.get(args[5])
@@ -160,8 +161,10 @@ def build(args):
         if any(options.values()):
             continue
         effect = shader.parent.name
-        stem = shader.stem.removeprefix(f"ffx_{effect}_")
-        short = stem.removesuffix("_pass")
+        stem = shader.stem
+        prefix = f"ffx_{effect}_"
+        if stem.startswith(prefix): stem = stem[len(prefix):]
+        short = stem[:-5] if stem.endswith("_pass") else stem
         if short == "pass":
             short = ""
         index = PASSES[effect].index(short)
@@ -251,7 +254,7 @@ def build(args):
                            'reflection':g, 'command':c} for e,i,p,g,c in records],
               'exe_sha256':hashlib.sha256(exe.read_bytes()).hexdigest()}
     report['project_source_hashes'] = {str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest()
-                                     for p in [Path(__file__), ROOT/'tools/fsr_sdk_portability.h',
+                                     for p in [Path(__file__).resolve(), ROOT/'tools/fsr_sdk_portability.h',
                                                ROOT/'tools/fsr_sdk_support.cpp', ROOT/'tools/fsr_component_backend.h',
                                                ROOT/'tools/fsr_vulkan_smoke.cpp', ROOT/'integration/ldb/fsr_camera.h']}
     (out/'build.json').write_text(json.dumps(report, indent=2)+'\n')
