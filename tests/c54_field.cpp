@@ -42,7 +42,7 @@ int main(){
   packet.matrices[3]=.125f*i;
   dispatchMessage(7,d,i,ldgf_bridge::Channel,StudioDrawType,&model,sizeof(model));
   dispatchMessage(7,d,i,ldgf_bridge::Channel,VerifiedPoseType,&packet,sizeof(packet.h)+48);
-  if(i<=3||i==5){
+  if(i<=5){
    struct Vertex{float x,y,z,w;DWORD color;};
    Vertex verts[]={{0,0,.5f,1,0xffffffff},{64,0,.5f,1,0xffffffff},{0,64,.5f,1,0xffffffff}};
    unsigned short indices[]={0,1,2};
@@ -55,6 +55,7 @@ int main(){
    assert(d->BeginScene()==S_OK);
    dispatchMessage(7,d,i,ldgf_bridge::Channel,StudioBegin120,&model,sizeof(model));
    for(unsigned k=0;k<(i==2?2u:1u);++k)assert(d->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,0,0,3,0,1)==S_OK);
+   if(i==4)assert(d->Clear(0,nullptr,D3DCLEAR_TARGET,0xff000000,1,0)==S_OK);
    if(i==3)++model.view;
    dispatchMessage(7,d,i,ldgf_bridge::Channel,StudioEnd120,&model,sizeof(model));
    assert(d->EndScene()==S_OK);
@@ -101,7 +102,8 @@ int main(){
      }
      break;
     }
-    auto tries=i>3?3:i;
+    if(i==4&&log.find("LDGF_C130 actor_disturbed=1 screen_disturbed=0 last_stride=20 ")==std::string::npos){assert(GetTickCount64()<limit);Sleep(10);continue;}
+    auto tries=i;
     auto want="LDGF_C120 attempts="+std::to_string(tries)+" paired=1 rejected="+std::to_string(tries-1)+" unavailable=0 busy=0";
     if(log.find(want)==std::string::npos){assert(GetTickCount64()<limit);Sleep(10);continue;}
     if(i>=2){
@@ -114,6 +116,7 @@ int main(){
    assert(GetTickCount64()<limit);Sleep(10);
   }
  }
+ std::puts("C130_FIELD_PASS clear_after_indexed=reject next_clean=recovered content=0");
  std::puts("C120_FIELD_PASS indexed=1 multiple=reject wrong_end=reject mesh_certified=0");
  std::puts("C122_JOIN_PASS separated=reject paired_after_native=1 actual_content=0");
  assert(calls==6);std::puts("C118_FIELD_PASS backend_draw=1 paired=1 hud_certified=0");

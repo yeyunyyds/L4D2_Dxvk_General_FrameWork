@@ -68,6 +68,8 @@ void CALLBACK save(PTP_CALLBACK_INSTANCE instance,void*){
   auto& a=r.actor;
   std::fprintf(f,"LDGF_C120 attempts=%u paired=%u rejected=%u unavailable=%u busy=%u last_render=%llu last_view=%llu operation=%llu mesh_certified=0\n",
    a.attempts,a.matched,a.rejected,a.unavailable,a.busy,a.render,a.serial,a.operation);
+  std::fprintf(f,"LDGF_C130 actor_disturbed=%u screen_disturbed=%u last_stride=%u actor_textures=%u screen_textures=%u actor_shaders=%u screen_shaders=%u contents=0\n",
+   a.disturbed,w.disturbed,a.stride,a.textures,w.textures,a.shaderMask,w.shaderMask);
   auto& j=r.joined;
   std::fprintf(f,"LDGF_C122 joined=%u gen=%llu render=%llu epoch=%llu serial=%llu indexed=%llu screen=%llu content_verified=0\n",
    j.count,j.generation,j.render,j.epoch,j.serial,j.meshOp,j.hudOp);
