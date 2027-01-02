@@ -1,4 +1,4 @@
-name: C139 recover later opportunities with an explicit source delay
+name: C140 nonblocking bounded worker reuse and full matrix
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -8,8 +8,12 @@ permissions:
   actions: read
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        section: [structural, paced]
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      mesh_only: true
+      section: ${{ matrix.section }}
       sdk_run: '53181385915'

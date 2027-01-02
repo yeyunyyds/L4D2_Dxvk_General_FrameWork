@@ -60,9 +60,10 @@ bool recover129{};
 unsigned breaks129{},continuations129{};
 unsigned lead128{};
 bool spin134{},hold135{};
+unsigned workers140=2;
 unsigned held138=3,blocked138{};
 bool flow139{};
-unsigned native134[9]{},bank134[2]{},retired134{},reused134{},busy134{},cuts134{},verified134{};
+unsigned native134[9]{},bank134[4]{},retired134{},reused134{},busy134{},cuts134{},verified134{};
 bool stop134{};
 
 unsigned offset123{},latePairs123{};
@@ -640,7 +641,7 @@ bool probe121(void* device,uint64_t generation,uint64_t serial,uint64_t render){
  if((polled121&bit)||render!=expected121[j]||origin121[j]!=(reading60?snap100.active.render:inflight75))return false;
  polled121|=bit;
  if(!collect75(static_cast<IDirect3DDevice9*>(device))||!ready119[j]||idleNs()>=deadline119[j])return false;
- auto& image=privateImages[j%2];
+ auto& image=privateImages[j%workers140];
  assert(image.recorded&&image.lease.publish({7,gen,render,first134()+1+j,0}));
  image.ready=true;published121|=bit;
  return true;
@@ -746,7 +747,7 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   if(spin134){
    unsigned serial=useSaved59?second58.serial:sourceTick;
    if(serial>=first134()){
-    unsigned bank=(serial-first134())%2;
+    unsigned bank=(serial-first134())%workers140;
     if(privateImages[bank].recorded){
      assert(!useSaved59);
      ++busy134;++skipped56;return;
@@ -886,7 +887,9 @@ int main(int argc,char** argv){
     std::snprintf(name,sizeof(name),"hold%u",hz);
     if(!std::strcmp(argv[2],name))hold135=true;
     else{
-     std::snprintf(name,sizeof(name),"flow%u",hz);
+     std::snprintf(name,sizeof(name),"ring%u",hz);
+     if(!std::strcmp(argv[2],name))workers140=4;
+     else std::snprintf(name,sizeof(name),"flow%u",hz);
      if(!std::strcmp(argv[2],name))flow139=true;
      else std::snprintf(name,sizeof(name),"wide%u",hz);
      if(!std::strcmp(argv[2],name))held138=5;
@@ -1012,11 +1015,11 @@ int main(int argc,char** argv){
  if(pair59||overlap100)saved59.init(context);
  auto pass=displayProbe.finalPass();
  if(workerTest){
-  if(gpuRoute)for(auto& image:privateImages)image.init(context,sdk54?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_UNDEFINED);
+  if(gpuRoute)for(unsigned n=0;n<workers140;++n)privateImages[n].init(context,sdk54?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_UNDEFINED);
   if(idleTest70)for(unsigned j=0;j<(spin134?9u:rolling91?3u:2u);++j){
    auto& p=native70[j];p.endpoint70=true;p.init(&context,320,192);
   }
-  for(auto& p:captures)if(((rolling91&&!skip91)||!idleTest70||(!noIdle71&& &p==&captures[1])))p.init(&context,pp.BackBufferWidth,pp.BackBufferHeight);
+  for(auto& p:captures)if(&p<captures+workers140&&((rolling91&&!skip91)||!idleTest70||(!noIdle71&& &p==&captures[1])))p.init(&context,pp.BackBufferWidth,pp.BackBufferHeight);
   pass.base.record=[](void*,const LdbPassFrameV2* f)->VkCommandBuffer{
    auto& linked=*reinterpret_cast<const LdbLinkedFrameV2*>(f);
    if(rolling91&&linked.output.pass.stage!=LDB_PASS_FINAL){
@@ -1033,14 +1036,14 @@ int main(int argc,char** argv){
     unsigned j=unsigned(o.presentId-14-offset123+lead128);
     if(o.mode==1)return native70[spin134?j:j%3].capture(f,0);
     if(o.mode!=2||j>=2+lead128||(skip91&&!j))return nullptr;
-    auto& lease=privateImages[j%2].lease;
+    auto& lease=privateImages[j%workers140].lease;
     if(!lease.claim({o.deviceId,o.deviceGeneration,o.renderFrameId,o.presentId,0},f->token))return nullptr;
-    auto& probe=captures[j%2];
+    auto& probe=captures[j%workers140];
     if(lead128&&!spin134&&j>=2){
      auto stale=probe.previous.load();
      assert(stale&&stale!=f->token&&!lease.retire(stale,false));
     }
-    auto cmd=probe.capture(f,j%2);
+    auto cmd=probe.capture(f,j%workers140);
     if(!cmd)lease.retire(f->token,false);
     return cmd;
    }
@@ -1152,7 +1155,7 @@ int main(int argc,char** argv){
   // Service only completed work. A missed offer remains isolated until
   // detach when no final pass retirement is available.
   if(spin134&&i>first134()+1){
-   for(unsigned k=0;k<2;++k){
+   for(unsigned k=0;k<workers140;++k){
     auto old=bank134[k];
     if(!old||i<=old+1||serial75==old)continue;
     auto& image=privateImages[k];auto& probe=captures[k];
@@ -1334,7 +1337,7 @@ int main(int argc,char** argv){
      if(!j&&!flow139)current107=!eligible;
      if(eligible){
       if(ready){
-       auto& src=privateImages[j%2];
+       auto& src=privateImages[j%workers140];
        assert(src.recorded&&src.lease.publish({7,gen,rendered,i,0}));
        src.ready=true;published121|=1u<<j;
       }
@@ -1349,7 +1352,7 @@ int main(int argc,char** argv){
     OK(d->StretchRect(current107?s:held70[j%held138],nullptr,back,nullptr,current107?D3DTEXF_POINT:D3DTEXF_NONE));
    }else if(i>=14-lead128&&i<=15&&!paced119){
     unsigned j=i-14+lead128;
-    auto& src=privateImages[j%2];assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,0}));
+    auto& src=privateImages[j%workers140];assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,0}));
     auto now=idleNs();ldgf::core::IdlePlan plan{};
     assert(pair90.plan(bound90,7,rendered,i,now,now+1000000000ull,plan));
     assert(arm70&&arm70(&plan,held70[j%held138],nullptr));
@@ -1514,7 +1517,7 @@ int main(int argc,char** argv){
   }
   if(lead128&&i>=14-lead128&&i<14){
    // Structural fixture only. Never wait in a plugin or reuse based on WSI.
-   auto j=i-(14-lead128),bank=j%2;
+   auto j=i-(14-lead128),bank=j%workers140;
    auto& image=privateImages[bank];
    auto until=GetTickCount64()+4000;
    while(!image.lease.completed()||captures[bank].status!=1||native70[j%3].status!=1){
@@ -1669,7 +1672,7 @@ int main(int argc,char** argv){
   }
   for(unsigned j=0;j<(spin134?9u:3u);++j)native70[j].verify(context,spin134?j:j+lead128,false);
   for(unsigned k=0;k<held138;++k)held70[k]->Release();
-  for(unsigned j=0;j<2;++j){
+  for(unsigned j=0;j<workers140;++j){
    auto& lease=privateImages[j].lease;
    if(spin134){
     auto old=bank134[j];
@@ -1720,7 +1723,8 @@ int main(int argc,char** argv){
    if(offset123){
     std::printf("C129_POLICY hz=%u recover=%u deferred_starts=%u kept_opportunities=%u\n",fps73,unsigned(recover129),breaks129,continuations129);
     auto* counts=sdk53.cycles127;
-    assert(!sdk53.pending127&&counts[0]+counts[1]+reused134+unsigned(privateImages[0].recorded)+unsigned(privateImages[1].recorded)==finished75);
+    unsigned retained140=0;for(unsigned n=0;n<workers140;++n)retained140+=privateImages[n].recorded;
+    assert(!sdk53.pending127&&counts[0]+counts[1]+reused134+retained140==finished75);
     assert(counts[0]>=2&&counts[1]>=2&&sdk53.changed127);
     std::printf("C127_ROTATE hz=%u bank0=%u bank1=%u row_changes=%u producer_and_transfer_complete=1 worker_loop=0\n",fps73,counts[0],counts[1],sdk53.changed127);
     uint64_t times[24],cost[24],swing=0;
@@ -1745,8 +1749,8 @@ int main(int argc,char** argv){
     std::printf("C138_REUSE hz=%u held=%u stop_mask=%u writes_recycled=%u first_current=%u\n",fps73,held138,blocked138,reused134,unsigned(native134[0]==first134()+1));
     if(flow139){
      assert(native134[0]==first134()-1);
-     std::printf("C139_FLOW hz=%u delay=2 initial_repeats=2 later_offers=%u resumed=%u terminal_cut=%u\n",
-      fps73,offered119.load()>>1,unsigned(!(offered119.load()&1)&&shown119.load()),cuts134);
+     std::printf("C139_FLOW hz=%u workers=%u delay=2 initial_repeats=2 later_offers=%u resumed=%u terminal_cut=%u\n",
+      fps73,workers140,offered119.load()>>1,unsigned(!(offered119.load()&1)&&shown119.load()),cuts134);
     }
     if(hold135){
      assert(cuts134==1&&current107&&!(offered119.load()&~3u));
@@ -1785,7 +1789,7 @@ int main(int argc,char** argv){
   captures[1].verify(context,1,false);
   assert(interior62==1&&(live86||(privateImages[1].lease.completed()&&privateImages[1].lease.recycleAfterDrain())));
   }
-  for(auto& image:privateImages)image.close(context);
+  for(auto& image:privateImages)if(image.image)image.close(context);
   if(late72){
    auto q=queue73[1].load();
    phases80.report();
@@ -1857,7 +1861,7 @@ int main(int argc,char** argv){
    captures[j].verify(context,j,replay);
   }
   if(gpuRoute){
-   for(auto& image:privateImages){
+   for(auto& image:privateImages)if(image.image){
     assert(image.lease.completed()&&image.lease.recycleAfterDrain());
     image.close(context);
    }

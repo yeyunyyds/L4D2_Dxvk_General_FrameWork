@@ -62,6 +62,6 @@ struct PrivateImage53 {
   vkDestroyImage(device,image,nullptr);vkFreeMemory(device,memory,nullptr);
  }
 };
-PrivateImage53 privateImages[2];
+PrivateImage53 privateImages[4];
 bool gpuRoute=false;
 unsigned sourceTick=0;

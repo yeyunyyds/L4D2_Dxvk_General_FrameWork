@@ -19,7 +19,7 @@ struct Sdk53 {
  // ordered submission. Do not recycle until that exact read completes.
  unsigned cycles127[2]{},pending127{},bank127{},changed127{};
  uint64_t digest127[2]{};
- bool used127[2]{};
+ bool used127[4]{};
  void finish127(unsigned serial,const uint32_t* row){
   assert(serial&&serial==pending127&&serial==lastSerial&&bank127<2);
   auto& image=privateImages[bank127];
@@ -87,7 +87,7 @@ struct Sdk53 {
    transition(motion.image,general,general);
    transition(depth.image,general,general);
   }
-  auto* retained=sdk54&&!pacedSdk57&&serial>=firstOutput&&serial<=firstOutput+1+lead128?&privateImages[(serial-firstOutput)%2]:nullptr;
+  auto* retained=sdk54&&!pacedSdk57&&serial>=firstOutput&&serial<=firstOutput+1+lead128?&privateImages[(serial-firstOutput)%workers140]:nullptr;
   if(deferred){
    assert(!retained&&pacedSdk57&&contiguous&&!deferred->recorded&&deferred->image);
    retained=deferred;
@@ -101,7 +101,7 @@ struct Sdk53 {
     retained=&privateImages[bank127];
    }
    unsigned bank=unsigned(retained-privateImages);
-   assert(bank<2&&!retained->recorded&&!retained->ready.load());
+   assert(bank<workers140&&!retained->recorded&&!retained->ready.load());
    reuse127=used127[bank];used127[bank]=true;
   }
   auto out=retained?retained->image:result.image;
