@@ -983,7 +983,7 @@ int main(int argc,char** argv){
  auto pass=displayProbe.finalPass();
  if(workerTest){
   if(gpuRoute)for(auto& image:privateImages)image.init(context,sdk54?VK_FORMAT_R8G8B8A8_UNORM:VK_FORMAT_UNDEFINED);
-  if(idleTest70)for(unsigned j=0;j<(rolling91?3u+lead128:2u);++j){
+  if(idleTest70)for(unsigned j=0;j<(rolling91?3u:2u);++j){
    auto& p=native70[j];p.endpoint70=true;p.init(&context,320,192);
   }
   for(auto& p:captures)if(((rolling91&&!skip91)||!idleTest70||(!noIdle71&& &p==&captures[1])))p.init(&context,pp.BackBufferWidth,pp.BackBufferHeight);
@@ -1001,7 +1001,7 @@ int main(int argc,char** argv){
     if(o.deviceId!=7||o.deviceGeneration!=gen||o.presentId<14+offset123-lead128||o.presentId>16+offset123||
        o.commandUid!=o.presentId||o.revision||o.renderFrameId!=expectedRenderIds[o.presentId].load())return nullptr;
     unsigned j=unsigned(o.presentId-14-offset123+lead128);
-    if(o.mode==1)return native70[j].capture(f,0);
+    if(o.mode==1)return native70[j%3].capture(f,0);
     if(o.mode!=2||j>=2+lead128||(skip91&&!j))return nullptr;
     auto& lease=privateImages[j%2].lease;
     if(!lease.claim({o.deviceId,o.deviceGeneration,o.renderFrameId,o.presentId,0},f->token))return nullptr;
@@ -1073,9 +1073,9 @@ int main(int argc,char** argv){
  OK(d->GetRenderTarget(0,&back));
  IDirect3DSurface9 *alternative=nullptr,*initial=nullptr;
  ldgf::core::HeldPair pair90;
- IDirect3DSurface9* held70[9]{};
+ IDirect3DSurface9* held70[3]{};
  auto arm70=reinterpret_cast<BOOL(WINAPI*)(const ldgf::core::IdlePlan*,void*,Probe72)>(GetProcAddress(plugin,"Prepare70"));
- if(idleTest70)for(unsigned n=0;n<(rolling91?3u+lead128:2u);++n)OK(d->CreateRenderTarget(320,192,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&held70[n],nullptr));
+ if(idleTest70)for(unsigned n=0;n<(rolling91?3u:2u);++n)OK(d->CreateRenderTarget(320,192,D3DFMT_A8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&held70[n],nullptr));
  auto publishRT=reinterpret_cast<BOOL(WINAPI*)(uint64_t,uint64_t,void*)>(GetProcAddress(plugin,"Update52"));
  auto prepare=reinterpret_cast<void(WINAPI*)(IDirect3DSurface9*,uint64_t)>(GetProcAddress(plugin,"Prepare52"));
  if(workerTest){
@@ -1245,7 +1245,7 @@ int main(int argc,char** argv){
   assert(consumed+skipped56==i&&(bound55||!ex->read(publisher,9)));
   if(measured)trace78.copies=idleNs();
   if(rolling91){
-   if(i>=14-lead128&&!paced119)OK(d->StretchRect(held70[i-14+lead128],nullptr,back,nullptr,D3DTEXF_NONE));
+   if(i>=14-lead128&&!paced119)OK(d->StretchRect(held70[(i+lead128-14)%3],nullptr,back,nullptr,D3DTEXF_NONE));
   }else if(idleTest70&&i>=sdk53.firstOutput){
    if(i<=sdk53.firstOutput+1+lead128){
     unsigned index=i-sdk53.firstOutput;
@@ -1290,11 +1290,11 @@ int main(int argc,char** argv){
     auto& src=privateImages[j%2];assert(src.ready.load()&&src.lease.publish({7,gen,rendered,i,0}));
     auto now=idleNs();ldgf::core::IdlePlan plan{};
     assert(pair90.plan(bound90,7,rendered,i,now,now+1000000000ull,plan));
-    assert(arm70&&arm70(&plan,held70[j],nullptr));
+    assert(arm70&&arm70(&plan,held70[j%3],nullptr));
    }
    if(i>=12+offset123-lead128&&i<=14+offset123){
     if(i>=14+offset123-lead128)assert(pair90.advance());
-    auto hr=d->StretchRect(compose104?src:s,nullptr,held70[i-12-offset123+lead128],nullptr,D3DTEXF_POINT);
+    auto hr=d->StretchRect(compose104?src:s,nullptr,held70[(i+lead128-12-offset123)%3],nullptr,D3DTEXF_POINT);
     assert(pair90.copy(i==12+offset123-lead128?0:1,7,rendered,bound90,hr==S_OK));
    }
   }else if(idleTest70&&i==15+offset123){
@@ -1448,12 +1448,15 @@ int main(int argc,char** argv){
    auto j=i-(14-lead128),bank=j%2;
    auto& image=privateImages[bank];
    auto until=GetTickCount64()+4000;
-   while(!image.lease.completed()||captures[bank].status!=1){
+   while(!image.lease.completed()||captures[bank].status!=1||native70[j%3].status!=1){
     assert(GetTickCount64()<until);Sleep(1);
    }
    auto& probe=captures[bank];
    edges62(workerRows68[j],workerRows68[j+1],probe.pixel+36*320,sdk53.firstOutput+j);
    probe.verify(context,bank,false,true);
+   // The source surface may be staged again only after both the original
+   // proof and the paired worker proof. Driver validation stays out of callbacks.
+   native70[j%3].verify(context,j,false,true);
    assert(image.lease.recycleCompleted());
    image.ready=false;image.recorded=false;
   }
@@ -1594,7 +1597,7 @@ int main(int argc,char** argv){
     assert(std::abs(green-(covered?170:85))<=1);
    }
   }
-  for(unsigned j=0;j<3+lead128;++j){native70[j].verify(context,j,false);held70[j]->Release();}
+  for(unsigned j=0;j<3;++j){native70[j].verify(context,j+lead128,false);held70[j]->Release();}
   for(unsigned j=0;j<2;++j){
    auto& lease=privateImages[j].lease;
    if(paced119&&!(shown119.load()&(1u<<j))){
@@ -1656,7 +1659,7 @@ int main(int argc,char** argv){
    std::printf("C119_DUAL hz=%u ready_mask=%u offered_mask=%u wsi_mask=%u timely_mask=%u current=%u native=%u completed=%u adjacent=%u driver_gpu_waits=0 scanout=0\n",
     fps73,unsigned(!!ready119[0])+2*unsigned(!!ready119[1]),offered119.load(),shown119.load(),timely,unsigned(current107),16+offset123,finished75,finished75-1-sdk53.resets);
    if(timer76){CloseHandle(timer76);timer76=nullptr;}
-  }else if(lead128)std::puts("C131_CYCLE_PASS native=16 midpoint=8 images=2 worker_pools=2 live_reuse=6 stale_pending=reject forced_idle=1 driver_waits=1 scanout=0");
+  }else if(lead128)std::puts("C132_CYCLE_PASS held_rt=3 native_pools=3 native=16 midpoint=8 images=2 worker_pools=2 live_reuse=6 stale_pending=reject forced_idle=1 driver_waits=1 scanout=0");
   else std::printf("C91_ROLL_PASS order=%s native=16 mids=%u forced_idle=1 driver_waits=1 scanout=0\n",skip91?"A,B,BC,C":"A,AB,B,BC,C",interior62);
  }else if(idleTest70){
   bool missed=noIdle71||(late72&&!sent72.load());

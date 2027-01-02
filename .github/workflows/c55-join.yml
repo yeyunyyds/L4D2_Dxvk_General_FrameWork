@@ -1,4 +1,4 @@
-name: C131 cycle two final pass pools through eight SDK midpoints
+name: C132 bounded native and worker rings plus full paced regression
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -8,8 +8,12 @@ permissions:
   actions: read
 jobs:
   verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        section: [structural, paced]
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      mesh_only: true
+      section: ${{ matrix.section }}
       sdk_run: '53181385915'
