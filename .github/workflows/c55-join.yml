@@ -1,4 +1,4 @@
-name: C121 bounded late GPU proof for both timed outputs
+name: C123 late-session paired deadlines and native jitter
 on:
   push:
     branches: [research/ldgf-c51-core]
