@@ -496,14 +496,14 @@ void __fastcall single(void* s,void*,DWORD a,DWORD b,DWORD c,DWORD d,DWORD e){
  ldgf_bridge::StudioDraw mark{};
  cohort(0,a,1,0,0,e,c,_ReturnAddress(),&mark);
  observe(0,1,0,e,_ReturnAddress());
- static std::atomic<unsigned> attempts{};
+ static ldgf_bridge::StudioViewBudget budget124;
  const auto epoch=nativeDeviceEpoch.load();
  auto send=[&](uint32_t type){
   BridgeLease lease;
   return nativeDeviceEpoch.load()==epoch&&lease.open(nativeDevice.load(),GetCurrentThreadId())&&
          lease.send(type,&mark,sizeof(mark));
  };
- bool began=mark.view&&attempts.load()<8&&attempts.fetch_add(1)<8&&send(ldgf_bridge::StudioBegin120);
+ bool began=budget124.take(mark.view)&&send(ldgf_bridge::StudioBegin120);
  originalSingle(s,a,b,c,d,e);
  if(began)send(ldgf_bridge::StudioEnd120);
 #else

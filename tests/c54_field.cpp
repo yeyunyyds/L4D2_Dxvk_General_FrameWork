@@ -8,6 +8,15 @@
 #include <fstream>
 using namespace ldb_host;
 int main(){
+ ldgf_bridge::StudioViewBudget budget;
+ assert(!budget.take(0));
+ for(unsigned v=100;v<108;++v){
+  assert(budget.take(v));
+  for(unsigned k=0;k<4;++k)assert(!budget.take(v));
+  assert(!budget.take(v-1));
+ }
+ assert(!budget.take(108));
+ std::puts("C124_BUDGET_PASS unique_views=8 repeated=reject stale=reject full=reject");
  auto backend=LoadLibraryW(L".\\d3d9vk_x64.dll");assert(backend);
  auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(backend,"Direct3DCreate9"));assert(create);
  initialize(true,[](const char* s){std::puts(s);});
