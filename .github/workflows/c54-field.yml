@@ -120,8 +120,10 @@ jobs:
           try {
               & ./field.exe
               if ($LASTEXITCODE) { throw "passive field failed $LASTEXITCODE" }
-              Set-Content -Encoding ascii HostPlugins/plugins.txt 'LDGF136.dll 1179075660'
+              Set-Content -Encoding ascii HostPlugins/plugins.txt 'LDGF136.dll 1179075660 @present'
               & ./field.exe integration
+              if ($LASTEXITCODE) { throw "field owner failed $LASTEXITCODE" }
+              & ./field.exe integration mismatch
               $status=$LASTEXITCODE
           } finally {
               reg.exe delete $key /v $env:VK_DRIVER_FILES /reg:$view /f

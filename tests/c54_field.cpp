@@ -8,7 +8,8 @@
 #include <fstream>
 using namespace ldb_host;
 int main(int argc,char**){
- bool integration=argc==2;
+ bool integration=argc>=2, mismatch=argc==3;
+ setvbuf(stdout,nullptr,_IONBF,0);
  ldgf_bridge::StudioViewBudget budget;
  assert(!budget.take(0));
  for(unsigned v=100;v<108;++v){
@@ -80,7 +81,17 @@ int main(int argc,char**){
    dispatchMessage(7,d,i,ldgf_bridge::Channel,c50::postType,&m,sizeof(m));
    assert(d->EndScene()==S_OK);
   }
+  IDirect3DSurface9 *original{},*other{};
+  if(mismatch&&i==5){
+   assert(d->GetRenderTarget(0,&original)==S_OK);
+   assert(d->CreateRenderTarget(320,192,D3DFMT_X8R8G8B8,D3DMULTISAMPLE_NONE,0,FALSE,&other,nullptr)==S_OK);
+   assert(d->SetRenderTarget(0,other)==S_OK);
+  }
   dispatch(BeforePresent,7,d,i);
+  if(other){
+   assert(d->SetRenderTarget(0,original)==S_OK);
+   original->Release();other->Release();
+  }
   auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
   assert(hr==S_OK);dispatch(AfterPresent,7,d,i,hr);
   if(i==7||i==8)continue;
@@ -94,6 +105,7 @@ int main(int argc,char**){
      if(integration&&log.find("LDGF_C136 present_owner=1 last_present=8 native_ok=8 invalid=0 generated=0")==std::string::npos){
       assert(GetTickCount64()<limit);Sleep(10);continue;
      }
+     if(integration)assert(log.find(mismatch?"LDGF_C137 serial=5 gpu=1 matching_bindings=0 pixels=0":"LDGF_C137 serial=5 gpu=1 matching_bindings=1 pixels=0")!=std::string::npos);
      assert(log.find("LDGF_C122 joined=2 ")==std::string::npos);
      break;
     }
@@ -136,6 +148,7 @@ int main(int argc,char**){
  std::puts("C133_SCREEN_PASS clear_after_up=reject outside_cadence=logged native=9 hud_certified=0");
  assert(calls==9);std::puts("C118_FIELD_PASS backend_draw=1 paired=1 hud_certified=0");
  dispatch(DeviceDestroy,7,d,10);d->Release();factory->Release();DestroyWindow(hwnd);
+ if(integration)std::printf("C137_FIELD_PASS format_mismatch=%u gpu=1 pixels=0\n",unsigned(mismatch));
  if(integration)std::puts("C136_FIELD_PASS native=9 present_owner=1 generated=0");
  else std::puts("C54_PASSIVE_PASS native=9 simulated_stages=9 real_d3d=1 present_owner=0");
 }

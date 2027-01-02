@@ -28,6 +28,7 @@ uint32_t matchedEntity{};
 struct Joint {
  uint64_t generation{},render{},epoch{},serial{},meshOp{},hudOp{};
  unsigned count{};
+ bool bindings{};
 } pending122{},joined122{};
 // Cumulative per device lifetime. A marker alone does not prove content.
 struct Evidence {
@@ -87,6 +88,9 @@ void CALLBACK save(PTP_CALLBACK_INSTANCE instance,void*){
   auto& j=r.joined;
   std::fprintf(f,"LDGF_C122 joined=%u gen=%llu render=%llu epoch=%llu serial=%llu indexed=%llu screen=%llu content_verified=0\n",
    j.count,j.generation,j.render,j.epoch,j.serial,j.meshOp,j.hudOp);
+#ifdef LDGF_HEV2_INTEGRATION
+  std::fprintf(f,"LDGF_C137 serial=%llu gpu=%u matching_bindings=%u pixels=0\n",j.serial,s.gpu,unsigned(j.bindings));
+#endif
   auto& b=r.evidence;
   std::fprintf(f,"LDGF_C126 actor_only=%u screen_only=%u both=%u ambiguous=%u wrong_order=%u gap=%u no_projection=%u candidates=%u unconfirmed=%u content_verified=0\n",
    b.actorOnly,b.screenOnly,b.both,b.ambiguous,b.order,b.gap,b.projection,b.awaiting,b.unconfirmed);
@@ -191,6 +195,11 @@ void WINAPI observe(const LDBEventV2* e){
    else {
     ++evidence.awaiting;
     pending122={s.generation,s.frame,a.epoch,a.serial,model.operation,screen.operation,0};
+#ifdef LDGF_HEV2_INTEGRATION
+    // Only inspect on a joint candidate. Never retain the borrowed bindings.
+    if(host.gpu)pending122.bindings=readBound(*e,*host.gpu,host.inputs,
+     [](const LDBEventV2&,const LDBGpuApi&,const ldgf::core::Source&,IDirect3DSurface9*,IDirect3DSurface9*){});
+#endif
    }
   }
   // Report a committed match on the next source, avoiding a second enqueue
@@ -220,7 +229,7 @@ extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v
  if(!a||v!=2||a->version!=2||a->size<sizeof(*a))return FALSE;
 #ifdef LDGF_HEV2_INTEGRATION
  *a={sizeof(*a),2,ldgf::hev2::owner,LDB_CAP_LIFECYCLE|LDB_CAP_ORDERED,
-     LDB_CAP_TELEMETRY|LDB_CAP_PRESENT_ONCE,LDB_LIFECYCLE_MASK,start,observe,receive,beforeNative136};
+     LDB_CAP_TELEMETRY|LDB_CAP_GPU_QUERY|LDB_CAP_PRESENT_ONCE,LDB_LIFECYCLE_MASK,start,observe,receive,beforeNative136};
 #else
  *a={sizeof(*a),2,ldgf::hev2::owner,LDB_CAP_LIFECYCLE|LDB_CAP_ORDERED,LDB_CAP_TELEMETRY,
      LDB_LIFECYCLE_MASK,start,observe,receive,nullptr};
