@@ -67,3 +67,12 @@ for k,v in [('render=70','render=71'),('serial=2','serial=3'),('epoch=2','epoch=
     assert assess(head+'LDGF_C145 '+body.replace(k,v,1))['state']=='inconsistent'
 assert assess(pair.replace('cancelled=0','cancelled=1'))['state']=='inconsistent'
 print('C146_PAIR_PASS')
+
+# A delayed or repeated summary is not another sample.
+again=pair[len(boot):]
+assert assess(pair+again)['field']['distinct_fixture_pairs']==1
+assert assess(pair+again.replace('checks=3','checks=1'))['state']=='inconsistent'
+assert assess(pair+again.replace('state=2 checks=3','state=1 checks=0'))['state']=='inconsistent'
+second=again.replace('render=71','render=72').replace('render=70','render=71').replace('serial=3','serial=4').replace('serial=2','serial=3')
+assert assess(pair+second)['field']['distinct_fixture_pairs']==2
+print('C151_DISTINCT_PASS')

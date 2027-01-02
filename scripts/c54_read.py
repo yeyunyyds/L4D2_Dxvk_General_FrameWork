@@ -60,6 +60,7 @@ def _field(groups):
             raise ValueError('inconsistent')
         order.insert(-1,145)
     evidence={'sample_completed':False,'fixture_pair_verified':False,'gpu_pair_observed':False,'integration':owner,'joined_observed':False,'bindings_observed':False}
+    completed_pairs={}
     for line,g in groups:
         if list(g)!=order:
             raise ValueError('incomplete')
@@ -96,6 +97,11 @@ def _field(groups):
                             or gpu['color_format']!=44 or gpu['depth_format']!=129))):
                         raise ValueError('inconsistent')
                     completed=copy['state']==2
+                    key=tuple(copy[k] for k in ('gen','render','epoch','serial'))
+                    if key in completed_pairs and (not completed or completed_pairs[key]!=copy['checks']):
+                        raise ValueError('inconsistent')
+                    if completed:
+                        completed_pairs[key]=copy['checks']
                     evidence['sample_completed'] |= completed
                     evidence['fixture_pair_verified'] |= completed and copy['checks']==3
                 if (gpu['cancelled'] or completed) and gpu['distinct'] and gpu['color_format'] and gpu['depth_format']:
@@ -103,6 +109,8 @@ def _field(groups):
                     evidence['formats']=[gpu['color_format'],gpu['depth_format']]
         evidence['actor_disturbed']=g[130]['actor_disturbed']
         evidence['screen_disturbed']=g[130]['screen_disturbed']
+    if capture:
+        evidence['distinct_fixture_pairs']=sum(v==3 for v in completed_pairs.values())
     return evidence
 
 
