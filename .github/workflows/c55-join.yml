@@ -1,4 +1,4 @@
-name: C128 exercise live reuse after four consecutive midpoints
+name: C129 pair-aware native overrun recovery comparison
 on:
   push:
     branches: [research/ldgf-c51-core]

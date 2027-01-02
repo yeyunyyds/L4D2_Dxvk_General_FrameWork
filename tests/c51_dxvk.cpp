@@ -56,6 +56,8 @@ bool overlay93{},occlusion95{},visible106{};
 unsigned rows106{},saved106{},cold106{};
 unsigned visible95{},occluded95{},distractor95{};
 uint64_t sealed93{};
+bool recover129{};
+unsigned breaks129{},continuations129{};
 unsigned lead128{};
 unsigned offset123{},latePairs123{};
 bool rolling91{},skip91{},paced119{};
@@ -676,6 +678,14 @@ void consumeBound(const Event& e,const LDBGpuApi& svc,const ldgf::core::Source& 
   const bool captureB=saved103&&sourceTick==target&&serial75==target-1&&deferred60.empty()&&snap100.lease.empty();
   // Prefer the original B slot when A's GPU use is already retired.
   const bool free=(!captureB||fast108)&&collect75(e.device);
+  // Always service in-flight tokens first. Under native pressure keep a
+  // useful second half, but avoid immediately starting an unrelated pair.
+  if(recover129&&sourceTick>2&&!second58.serial&&sdk53.lastSerial){
+   const bool next=sdk53.lastSerial+1==sourceTick&&key.follows(prior60);
+   const bool over=host79[sourceTick-2]>period77||idleNs()-arrival77>=period77/2;
+   if(over&&!next&&free){++breaks129;++skipped56;return;}
+   if(over&&next)++continuations129;
+  }
   if(fast108&&captureB&&free&&allow&&key.follows(prior60)&&sdk53.lastSerial==target-1){
    direct108=true;reader108=rendered;
   }
@@ -852,7 +862,9 @@ int main(int argc,char** argv){
   for(unsigned hz:{30u,45u,60u,160u,220u}){
    char name[24];std::snprintf(name,sizeof(name),"saved%u",hz);
    if(!std::strcmp(argv[2],name)){saved103=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
-   std::snprintf(name,sizeof(name),"long%u",hz);
+   std::snprintf(name,sizeof(name),"recover%u",hz);
+   if(!std::strcmp(argv[2],name))recover129=true;
+   else std::snprintf(name,sizeof(name),"long%u",hz);
    if(!std::strcmp(argv[2],name))offset123=32;
    if(std::strcmp(argv[2],name))std::snprintf(name,sizeof(name),"dual%u",hz);
    if(!std::strcmp(argv[2],name)){paced119=fresh110=overlap100=measured94=true;fps73=hz;rate77=true;period77=1000000000ull/hz;}
@@ -1617,6 +1629,7 @@ int main(int argc,char** argv){
   assert(interior62==extra);
   if(paced119){
    if(offset123){
+    std::printf("C129_POLICY hz=%u recover=%u deferred_starts=%u kept_opportunities=%u\n",fps73,unsigned(recover129),breaks129,continuations129);
     auto* counts=sdk53.cycles127;
     assert(!sdk53.pending127&&counts[0]+counts[1]+unsigned(privateImages[0].recorded)+unsigned(privateImages[1].recorded)==finished75);
     assert(counts[0]>=2&&counts[1]>=2&&sdk53.changed127);
