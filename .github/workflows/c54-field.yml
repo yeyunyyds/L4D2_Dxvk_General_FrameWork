@@ -70,6 +70,7 @@ jobs:
           set "FLAGS=/nologo /EHsc /std:c++17 /Ildb\plugins\host /Ildb\plugins\backend /Ildb\plugins\sdk\v2 /Ildb\scripts"
           mkdir HostPlugins
           cl %FLAGS% /MT /O2 /LD tools\hev2\field.cpp /Fe:HostPlugins\LDGF54.dll || exit /b 1
+          cl %FLAGS% /MT /O2 /LD /DLDGF_HEV2_INTEGRATION tools\hev2\field.cpp /Fe:HostPlugins\LDGF136.dll || exit /b 1
           cl %FLAGS% /MT tests\c54_field.cpp /Fe:field.exe user32.lib || exit /b 1
           > HostPlugins\plugins.txt echo LDGF54.dll 1179075660
       - uses: actions/checkout@v4
@@ -118,6 +119,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'Vulkan ICD registration failed' }
           try {
               & ./field.exe
+              if ($LASTEXITCODE) { throw "passive field failed $LASTEXITCODE" }
+              Set-Content -Encoding ascii HostPlugins/plugins.txt 'LDGF136.dll 1179075660'
+              & ./field.exe integration
               $status=$LASTEXITCODE
           } finally {
               reg.exe delete $key /v $env:VK_DRIVER_FILES /reg:$view /f

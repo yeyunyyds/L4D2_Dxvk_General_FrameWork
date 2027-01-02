@@ -7,7 +7,8 @@
 #include <cstdio>
 #include <fstream>
 using namespace ldb_host;
-int main(){
+int main(int argc,char**){
+ bool integration=argc==2;
  ldgf_bridge::StudioViewBudget budget;
  assert(!budget.take(0));
  for(unsigned v=100;v<108;++v){
@@ -20,7 +21,7 @@ int main(){
  auto backend=LoadLibraryW(L".\\d3d9vk_x64.dll");assert(backend);
  auto create=reinterpret_cast<decltype(&Direct3DCreate9)>(GetProcAddress(backend,"Direct3DCreate9"));assert(create);
  initialize(true,[](const char* s){std::puts(s);});
- assert(live==1&&messagesActive()&&!presentHandler());
+ assert(live==1&&messagesActive()&&bool(presentHandler())==integration);
  auto factory=create(D3D_SDK_VERSION);assert(factory);
  HWND hwnd=CreateWindowW(L"STATIC",L"C54",WS_OVERLAPPEDWINDOW,0,0,400,260,nullptr,nullptr,nullptr,nullptr);
  assert(hwnd);ShowWindow(hwnd,SW_SHOW);
@@ -90,6 +91,9 @@ int main(){
    if(i==9){
     if(log.find("LDGF_C130 actor_disturbed=1 screen_disturbed=1 ")!=std::string::npos){
      assert(log.find("LDGF_C118 attempts=3 paired=2 rejected=1 ")!=std::string::npos);
+     if(integration&&log.find("LDGF_C136 present_owner=1 last_present=8 native_ok=8 invalid=0 generated=0")==std::string::npos){
+      assert(GetTickCount64()<limit);Sleep(10);continue;
+     }
      assert(log.find("LDGF_C122 joined=2 ")==std::string::npos);
      break;
     }
@@ -132,5 +136,6 @@ int main(){
  std::puts("C133_SCREEN_PASS clear_after_up=reject outside_cadence=logged native=9 hud_certified=0");
  assert(calls==9);std::puts("C118_FIELD_PASS backend_draw=1 paired=1 hud_certified=0");
  dispatch(DeviceDestroy,7,d,10);d->Release();factory->Release();DestroyWindow(hwnd);
- std::puts("C54_PASSIVE_PASS native=9 simulated_stages=9 real_d3d=1 present_owner=0");
+ if(integration)std::puts("C136_FIELD_PASS native=9 present_owner=1 generated=0");
+ else std::puts("C54_PASSIVE_PASS native=9 simulated_stages=9 real_d3d=1 present_owner=0");
 }

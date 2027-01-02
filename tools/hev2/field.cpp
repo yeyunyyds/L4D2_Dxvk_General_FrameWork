@@ -3,6 +3,9 @@
 #define LDB_BUILD_PLUGIN
 #define LDGF_HEV2_FIELD
 #include "session.h"
+#ifdef LDGF_HEV2_INTEGRATION
+#include "idle_route.h"
+#endif
 #include "field_window.h"
 #include "../../integration/host_extension/studio_window.h"
 #include <atomic>
@@ -10,6 +13,13 @@
 namespace {
 using namespace ldgf::hev2;
 Session host;
+#ifdef LDGF_HEV2_INTEGRATION
+// Native-only integration. No external arming export or simulated inputs.
+IdleRoute output136;
+void WINAPI beforeNative136(const LDBPresentCallV2* c){
+ output136.route(host,c);
+}
+#endif
 FieldWindow hud,mesh;
 ldgf_bridge::StudioDraw selected120{};
 bool pose120{};
@@ -62,6 +72,10 @@ void CALLBACK save(PTP_CALLBACK_INSTANCE instance,void*){
    t.count,t.invalid,t.percentile(50,&Row::interval),t.percentile(99,&Row::interval),
    t.percentile(99,&Row::native),t.percentile(99,&Row::callback),r.drops,r.projected,r.moving,
    t.cadence.edges,t.cadence.turns,t.cadence.longest,t.cadence.peak,t.breaks,r.bones,r.movingBones);
+#ifdef LDGF_HEV2_INTEGRATION
+  std::fprintf(f,"LDGF_C136 present_owner=%u last_present=%llu native_ok=%llu invalid=%llu generated=0\n",
+   s.once,s.lastPresent,s.ok,s.invalid);
+#endif
   auto& w=r.window;
   std::fprintf(f,"LDGF_C118 attempts=%u paired=%u rejected=%u unavailable=%u busy=%u last_render=%llu last_serial=%llu operation=%llu hud_certified=0\n",
    w.attempts,w.matched,w.rejected,w.unavailable,w.busy,w.render,w.serial,w.operation);
@@ -134,6 +148,9 @@ void WINAPI receive(const LDBMessageV2* m){
 void WINAPI observe(const LDBEventV2* e){
  if(!e||e->size<sizeof(*e)||e->version!=2||e->reserved)return;
  if(e->size>=sizeof(*e)&&(e->kind==LDB_BEFORE_PRESENT||e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY)){
+#ifdef LDGF_HEV2_INTEGRATION
+  output136.cancel();
+#endif
   pose120=false;
   hud.close(e->device,e->deviceId,e->deviceGeneration,e->renderFrameId);
   mesh.close(e->device,e->deviceId,e->deviceGeneration,e->renderFrameId);
@@ -201,7 +218,12 @@ void WINAPI observe(const LDBEventV2* e){
 }
 extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v,LDBPluginV2* a){
  if(!a||v!=2||a->version!=2||a->size<sizeof(*a))return FALSE;
+#ifdef LDGF_HEV2_INTEGRATION
+ *a={sizeof(*a),2,ldgf::hev2::owner,LDB_CAP_LIFECYCLE|LDB_CAP_ORDERED,
+     LDB_CAP_TELEMETRY|LDB_CAP_PRESENT_ONCE,LDB_LIFECYCLE_MASK,start,observe,receive,beforeNative136};
+#else
  *a={sizeof(*a),2,ldgf::hev2::owner,LDB_CAP_LIFECYCLE|LDB_CAP_ORDERED,LDB_CAP_TELEMETRY,
      LDB_LIFECYCLE_MASK,start,observe,receive,nullptr};
+#endif
  return TRUE;
 }
