@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#if defined(LDGF_HEV2_CLIENT)
-#include <host_extension_client_api.h>
-static_assert(ldb_extension::Version==2 && ldb_extension::MaxPayload==16384,"HEV2 client ABI");
-#else
 #include <windows.h>
 #include <unknwn.h>
 #include <cstdint>
@@ -18,4 +14,3 @@ struct IStream : IUnknown {
  virtual HRESULT STDMETHODCALLTYPE Submit(uint32_t channel,uint32_t type,const void* bytes,uint32_t size)=0;
 };
 }
-#endif

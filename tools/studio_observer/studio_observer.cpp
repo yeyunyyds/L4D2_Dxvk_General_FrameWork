@@ -6,7 +6,12 @@
 #include <d3d9.h>
 #include <tlhelp32.h>
 #include "../../integration/native_dxvk/native_api.h"
+#if defined(LDGF_HEV2_CLIENT)
+#include <host_extension_client_api.h>
+static_assert(ldb_extension::Version==2 && ldb_extension::MaxPayload==16384,"HEV2 client ABI");
+#else
 #include "../../integration/host_extension/host_extension_client_api.h"
+#endif
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/c48_stamp.h"
 #include "../../integration/host_extension/frame_envelope.h"

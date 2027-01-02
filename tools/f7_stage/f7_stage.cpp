@@ -16,7 +16,12 @@
 #include "c22_budget.h"
 #include <cstring>
 #include <iterator>
+#if defined(LDGF_HEV2_CLIENT)
+#include <host_extension_client_api.h>
+static_assert(ldb_extension::Version==2 && ldb_extension::MaxPayload==16384,"HEV2 client ABI");
+#else
 #include "../../integration/host_extension/host_extension_client_api.h"
+#endif
 #include "../../integration/host_extension/diagnostic_wire.h"
 #include "../../integration/host_extension/c48_stamp.h"
 #include "../../integration/host_extension/f7_stage_witness.h"
