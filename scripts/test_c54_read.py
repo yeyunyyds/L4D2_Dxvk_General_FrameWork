@@ -34,3 +34,5 @@ assert assess(extended.replace('LDGF_C137 serial=0','LDGF_C137 serial=9'))['stat
 assert assess(extended+line)['state']=='incomplete'
 assert assess(extended.replace('matching_bindings=0','matching_bindings=1'))['state']=='inconsistent'
 print('C141_GROUPS_PASS')
+assert assess(extended.replace(' pixels=0',''))['state']=='incomplete'
+assert assess(extended.replace('joined=0 gen=0','joined=1 gen=9'))['state']=='inconsistent'

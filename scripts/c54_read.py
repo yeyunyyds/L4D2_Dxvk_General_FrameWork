@@ -33,6 +33,8 @@ def _groups(lines):
         pairs=[x.partition('=') for x in fields]
         if any(not sep or not v.isascii() or not v.isdecimal() for k,sep,v in pairs):
             raise ValueError('malformed')
+        if len({k for k,sep,v in pairs})!=len(pairs):
+            raise ValueError('malformed')
         if [k for k,sep,v in pairs]!=SCHEMA[tag].split():
             raise ValueError('incomplete')
         row={k:int(v) for k,sep,v in pairs}
@@ -50,13 +52,15 @@ def _field(groups):
         if list(g)!=order:
             raise ValueError('incomplete')
         joint=g[122]
+        base=dict(x.split('=',1) for x in line.split()[1:])
         if joint['joined']:
+            if str(joint['gen'])!=base.get('gen'):
+                raise ValueError('inconsistent')
             if not all(joint[k] for k in ('gen','epoch','serial','render','indexed','screen')) or joint['indexed']>=joint['screen']:
                 raise ValueError('inconsistent')
             evidence['joined_observed']=True
         if owner:
             native,bind=g[136],g[137]
-            base=dict(x.split('=',1) for x in line.split()[1:])
             if (str(native['native_ok'])!=base.get('ok') or str(native['invalid'])!=base.get('invalid')
                 or bind['serial']!=joint['serial'] or native['present_owner']>1 or bind['gpu']>1
                 or bind['matching_bindings']>1 or (bind['matching_bindings'] and not (joint['joined'] and bind['gpu']))):
@@ -77,7 +81,7 @@ def assess(text):
     try:
         groups=_groups(lines[1:])
     except ValueError as exc:
-        return {'state':str(exc) if str(exc)=='unexpected_record' else 'malformed'}
+        return {'state':str(exc) if str(exc) in ('unexpected_record','profile_mismatch','incomplete') else 'malformed'}
     previous={}
     cadence='host_edges host_turns host_run host_peak_us host_breaks'.split()
     count=0
