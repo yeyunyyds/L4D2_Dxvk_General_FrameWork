@@ -27,10 +27,10 @@ inline bool projectionCompatible(const float* nowVP,const float* nowV,const floa
  difference=1e9f;
  if(!transform(nowV,nowVP,a)||!transform(prevV,prevVP,b))return false;
  float scaleA=0,scaleB=0;
- for(unsigned i=0;i<16;++i){scaleA=std::max(scaleA,std::abs(a[i]));scaleB=std::max(scaleB,std::abs(b[i]));}
+ for(unsigned i=0;i<16;++i){scaleA=(std::max)(scaleA,std::abs(a[i]));scaleB=(std::max)(scaleB,std::abs(b[i]));}
  if(scaleA<1e-8f||scaleB<1e-8f)return false;
  difference=0;
- for(unsigned i=0;i<16;++i)difference=std::max(difference,std::abs(a[i]/scaleA-b[i]/scaleB));
+ for(unsigned i=0;i<16;++i)difference=(std::max)(difference,std::abs(a[i]/scaleA-b[i]/scaleB));
  return difference<=0.002f;
 }
 }
