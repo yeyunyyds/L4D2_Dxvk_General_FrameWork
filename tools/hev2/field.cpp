@@ -19,8 +19,13 @@ struct Joint {
  uint64_t generation{},render{},epoch{},serial{},meshOp{},hudOp{};
  unsigned count{};
 } pending122{},joined122{};
+// Cumulative per device lifetime. A marker alone does not prove content.
+struct Evidence {
+ unsigned actorOnly{},screenOnly{},both{},ambiguous{},order{},gap{},projection{},awaiting{},unconfirmed{};
+} evidence;
 struct Surface { unsigned w,h,fmt,ms; };
 struct Report {
+ Evidence evidence;
  Stats stats;
  FrontendReceipt window,actor;
  Joint joined;
@@ -66,6 +71,9 @@ void CALLBACK save(PTP_CALLBACK_INSTANCE instance,void*){
   auto& j=r.joined;
   std::fprintf(f,"LDGF_C122 joined=%u gen=%llu render=%llu epoch=%llu serial=%llu indexed=%llu screen=%llu content_verified=0\n",
    j.count,j.generation,j.render,j.epoch,j.serial,j.meshOp,j.hudOp);
+  auto& b=r.evidence;
+  std::fprintf(f,"LDGF_C126 actor_only=%u screen_only=%u both=%u ambiguous=%u wrong_order=%u gap=%u no_projection=%u candidates=%u unconfirmed=%u content_verified=0\n",
+   b.actorOnly,b.screenOnly,b.both,b.ambiguous,b.order,b.gap,b.projection,b.awaiting,b.unconfirmed);
   std::fclose(f);
  }
  writing.store(false);
@@ -77,7 +85,7 @@ void emit(unsigned event,Surface c={},Surface z={}){
   writing=false;return;
  }
  const auto& a=host.attempt;
- report={host.stats,hud.receipt,mesh.receipt,joined122,a.epoch,a.serial,host.stats.frame,a.width,a.height,c,z,event,probes,matching,overflow,drops,host.timing,host.projectedAnchors,host.movingAnchors,host.boneSamples,host.movingBones};
+ report={evidence,host.stats,hud.receipt,mesh.receipt,joined122,a.epoch,a.serial,host.stats.frame,a.width,a.height,c,z,event,probes,matching,overflow,drops,host.timing,host.projectedAnchors,host.movingAnchors,host.boneSamples,host.movingBones};
  if(!TrySubmitThreadpoolCallback(save,nullptr,nullptr)){
   FreeLibrary(held);writing=false;++drops;
  }else ++records;
@@ -132,6 +140,8 @@ void WINAPI observe(const LDBEventV2* e){
  auto successes=host.stats.ok;
  host.event(e);
  if(e->kind==LDB_DEVICE_CREATED||e->kind==LDB_DEVICE_DESTROY||e->kind==LDB_BEFORE_RESET){
+  if(e->kind==LDB_DEVICE_CREATED)evidence={};
+  if(pending122.render)++evidence.unconfirmed;
   actorCount=0;matchedEntity=0;pending122={};joined122={};pose120=false;
  }
  if(e->kind==LDB_AFTER_PRESENT){
@@ -139,7 +149,7 @@ void WINAPI observe(const LDBEventV2* e){
      pending122.generation==e->deviceGeneration&&pending122.render==e->renderFrameId&&
      host.prior.valid()&&pending122.serial==host.prior.serial&&pending122.epoch==host.prior.epoch){
    pending122.count=joined122.count+1;joined122=pending122;
-  }
+  }else if(pending122.render)++evidence.unconfirmed;
   actorCount=0;matchedEntity=0;pending122={};
  }
  if(e->kind==LDB_BEFORE_PRESENT&&host.pending&&host.matches(e->deviceId,e->deviceGeneration,e->renderFrameId)){
@@ -150,10 +160,20 @@ void WINAPI observe(const LDBEventV2* e){
   auto& model=mesh.receipt;auto& screen=hud.receipt;
   PoseHistory::Anchor anchor{};
   pending122={};
-  if(actorCount==1&&here(model)&&here(screen)&&screen.serial==a.serial&&
-     host.inputs.post&&model.operation<screen.operation&&a.follows(host.prior)&&
-     host.motion.preview(a,host.inputs.camera,matchedEntity,0,anchor))
-   pending122={s.generation,s.frame,a.epoch,a.serial,model.operation,screen.operation,0};
+  const bool actor=here(model),ui=here(screen)&&screen.serial==a.serial&&host.inputs.post;
+  if(actor&&!ui)++evidence.actorOnly;
+  if(ui&&!actor)++evidence.screenOnly;
+  if(actor&&ui){
+   ++evidence.both;
+   if(actorCount!=1)++evidence.ambiguous;
+   else if(model.operation>=screen.operation)++evidence.order;
+   else if(!a.follows(host.prior))++evidence.gap;
+   else if(!host.motion.preview(a,host.inputs.camera,matchedEntity,0,anchor))++evidence.projection;
+   else {
+    ++evidence.awaiting;
+    pending122={s.generation,s.frame,a.epoch,a.serial,model.operation,screen.operation,0};
+   }
+  }
   // Report a committed match on the next source, avoiding a second enqueue
   // in the Present callback itself. Retry on a busy log writer.
   static uint64_t loggedGen{},loggedRender{};

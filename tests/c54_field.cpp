@@ -93,6 +93,9 @@ int main(){
      if(i==5)assert(log.find("LDGF_C122 joined=1 ")==std::string::npos);
      if(i==6&&log.find("LDGF_C122 joined=1 ")==std::string::npos){assert(GetTickCount64()<limit);Sleep(10);continue;}
      if(i==6){
+      if(log.find("LDGF_C126 actor_only=1 screen_only=1 both=1 ambiguous=0 wrong_order=0 gap=0 no_projection=0 candidates=1 unconfirmed=0 content_verified=0")==std::string::npos){
+       assert(GetTickCount64()<limit);Sleep(10);continue;
+      }
       auto at=log.find("LDGF_C122 joined=1 ");
       assert(log.find("epoch=1 serial=5 indexed=",at)!=std::string::npos);
      }
