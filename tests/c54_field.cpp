@@ -37,16 +37,16 @@ int main(int argc,char**){
  for(unsigned i=1;i<=(again148?12u:9u);++i){
   using namespace ldgf_bridge;
   if(copy145)assert(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,
-    i==5?0xff2468ac:i==6?0xff93b72d:0xff112233,i==5?.25f:i==6?.75f:.5f,0)==S_OK);
+    i==5?0xff2468ac:i==9?0xff93b72d:0xff112233,i==5?.25f:i==9?.75f:.5f,0)==S_OK);
   StudioDraw model{};model.view=100+i;model.refEHandle=4097;model.bones=1;
   model.checksum=7;model.clientClass=8;model.handleStatus=6;model.callerRva=0x6a35d;
   VerifiedPose packet{};packet.h.view=model.view;packet.h.refEHandle=model.refEHandle;
   packet.h.checksum=7;packet.h.bones=1;
   packet.matrices[0]=packet.matrices[5]=packet.matrices[10]=1;
-  packet.matrices[3]=.125f*i;
+  packet.matrices[3]=(again148?.0625f:.125f)*i;
   dispatchMessage(7,d,i,ldgf_bridge::Channel,StudioDrawType,&model,sizeof(model));
   dispatchMessage(7,d,i,ldgf_bridge::Channel,VerifiedPoseType,&packet,sizeof(packet.h)+48);
-  if(i<=5||(again148&&i==6)){
+  if(i<=5||(again148&&i==9)){
    struct Vertex{float x,y,z,w;DWORD color;};
    Vertex verts[]={{0,0,.5f,1,0xffffffff},{64,0,.5f,1,0xffffffff},{0,64,.5f,1,0xffffffff}};
    unsigned short indices[]={0,1,2};
@@ -72,7 +72,7 @@ int main(int argc,char**){
   ldgf_bridge::F7StageWitness stage{};
   stage.width=320;stage.height=192;stage.thread=8;stage.epoch=1;stage.serial=i;
   dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7StageType,&stage,sizeof(stage));
-  if(i==2||i==5||(again148?i==6:i==9)){
+  if(i==2||i==5||i==9){
    F7PreHudWitness m{};m.epoch=1;m.thread=8;m.serial=i;m.width=320;m.height=192;m.format=21;m.drawKind=3;
    struct V{float x,y,z,w;DWORD color;};
    V v[]={{0,0,0,1,0xffffffff},{64,0,0,1,0xffffffff},{0,64,0,1,0xffffffff}};
@@ -114,11 +114,11 @@ int main(int argc,char**){
     std::puts("C150_RESET_PASS submitted=1 consumed=0 drained=1 new_generation=1");return 0;
    }
    if(i<(again148?12u:9u)){Sleep(12);continue;}
-   if(v[2]!=(again148?6u:5u)){
+   if(v[2]!=(again148?9u:5u)){
     std::ifstream log150("HostPlugins/LDGFHost.log");std::string row;
     while(std::getline(log150,row))if(row.find("LDGF_C12")==0||row.find("LDGF_C118")==0)std::puts(row.c_str());
    }
-   assert(v[1]==i&&v[2]==(again148?6u:5u)&&v[3]==2&&v[4]==3&&!v[11]);
+   assert(v[1]==i&&v[2]==(again148?9u:5u)&&v[3]==2&&v[4]==3&&!v[11]);
   }
   if(i==7||i==8)continue;
   if(copy145)std::printf("C147_NATIVE i=%u calls=%u\n",i,calls);
@@ -128,7 +128,7 @@ int main(int argc,char**){
    std::string log((std::istreambuf_iterator<char>(f)),{});
    if(again148&&i>=9){
     if(i==9&&log.find("LDGF_C120 attempts=6 ")!=std::string::npos)break;
-    if(i>9&&log.find("serial=6 state=2 checks=3 generated=0")!=std::string::npos){
+    if(i>9&&log.find("serial=9 state=2 checks=3 generated=0")!=std::string::npos){
      assert(log.find("serial=5 state=2 checks=3 generated=0")!=std::string::npos);
      break;
     }

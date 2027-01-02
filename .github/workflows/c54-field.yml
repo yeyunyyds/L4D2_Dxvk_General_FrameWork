@@ -144,6 +144,8 @@ jobs:
                       & ./field.exe integration copy pair reset drain
                       if ($LASTEXITCODE) { throw "reset drain failed" }
                       & ./field.exe integration copy pair repeat
+                      if ($LASTEXITCODE) { throw "reuse failed" }
+                      python -c "import sys,pathlib;sys.path.insert(0,'scripts');from c54_read import assess;r=assess(pathlib.Path('HostPlugins/LDGFHost.log').read_text());assert r['field']['distinct_fixture_pairs']==2 and not r['game_pixels_verified'];print('C152_DISTINCT_PASS')"
                       $status=$LASTEXITCODE
                     }
                   }
