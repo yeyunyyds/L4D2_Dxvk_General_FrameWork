@@ -5,18 +5,85 @@ import sys
 from pathlib import Path
 
 
+SCHEMA={
+    118: 'attempts paired rejected unavailable busy last_render last_serial operation hud_certified',
+    120: 'attempts paired rejected unavailable busy last_render last_view operation mesh_certified',
+    122: 'joined gen render epoch serial indexed screen content_verified',
+    126: 'actor_only screen_only both ambiguous wrong_order gap no_projection candidates unconfirmed content_verified',
+    130: 'actor_disturbed screen_disturbed last_stride actor_textures screen_textures actor_shaders screen_shaders contents',
+    136: 'present_owner last_present native_ok invalid generated',
+    137: 'serial gpu matching_bindings pixels',
+}
+
+
+def _groups(lines):
+    """Keep related lines within the writer's single Report snapshot."""
+    groups=[]
+    for line in lines:
+        head,*fields=line.split(' ')
+        if head=='LDGF_C54':
+            groups.append((line,{}))
+            continue
+        if not groups or head not in {f'LDGF_C{k}' for k in SCHEMA}:
+            raise ValueError('unexpected_record')
+        tag=int(head[6:])
+        block=groups[-1][1]
+        if tag in block:
+            raise ValueError('malformed')
+        pairs=[x.partition('=') for x in fields]
+        if any(not sep or not v.isascii() or not v.isdecimal() for k,sep,v in pairs):
+            raise ValueError('malformed')
+        if [k for k,sep,v in pairs]!=SCHEMA[tag].split():
+            raise ValueError('incomplete')
+        row={k:int(v) for k,sep,v in pairs}
+        if any(row.get(k,0) for k in ('generated','hud_certified','mesh_certified','contents','pixels','content_verified')):
+            raise ValueError('profile_mismatch')
+        block[tag]=row
+    return groups
+
+
+def _field(groups):
+    owner=any(136 in x or 137 in x for _,x in groups)
+    order=[136,118,120,130,122,137,126] if owner else [118,120,130,122,126]
+    evidence={'integration':owner,'joined_observed':False,'bindings_observed':False}
+    for line,g in groups:
+        if list(g)!=order:
+            raise ValueError('incomplete')
+        joint=g[122]
+        if joint['joined']:
+            if not all(joint[k] for k in ('gen','epoch','serial','render','indexed','screen')) or joint['indexed']>=joint['screen']:
+                raise ValueError('inconsistent')
+            evidence['joined_observed']=True
+        if owner:
+            native,bind=g[136],g[137]
+            base=dict(x.split('=',1) for x in line.split()[1:])
+            if (str(native['native_ok'])!=base.get('ok') or str(native['invalid'])!=base.get('invalid')
+                or bind['serial']!=joint['serial'] or native['present_owner']>1 or bind['gpu']>1
+                or bind['matching_bindings']>1 or (bind['matching_bindings'] and not (joint['joined'] and bind['gpu']))):
+                raise ValueError('inconsistent')
+            evidence['bindings_observed'] |= bool(bind['matching_bindings'])
+            evidence['present_owner']=bool(native['present_owner'])
+        evidence['actor_disturbed']=g[130]['actor_disturbed']
+        evidence['screen_disturbed']=g[130]['screen_disturbed']
+    return evidence
+
+
 def assess(text):
     lines=text.splitlines()
     if not lines or not lines[0].startswith('LDGF_C54_BOOT '):
         return {'state':'boot_missing'}
     if sum(line.startswith('LDGF_C54_BOOT ') for line in lines)!=1:
         return {'state':'multiple_sessions'}
+    try:
+        groups=_groups(lines[1:])
+    except ValueError as exc:
+        return {'state':str(exc) if str(exc)=='unexpected_record' else 'malformed'}
     previous={}
     cadence='host_edges host_turns host_run host_peak_us host_breaks'.split()
     count=0
     last_timed={}
     monotone='attempts stages messages probes matching camera alpha_windows pose_pairs adjacent resets bad'.split()
-    for line in lines[1:]:
+    for line,_ in groups:
         if not line.startswith('LDGF_C54 '):
             return {'state':'unexpected_record'}
         pairs=[part.split('=',1) for part in line.split()[1:]]
@@ -46,7 +113,11 @@ def assess(text):
         count+=1
     if not count:
         return {'state':'boot_only'}
-    return {'state':'observed','records':count,
+    try:
+        field=_field(groups) if any(g for _,g in groups) else None
+    except ValueError as exc:
+        return {'state':str(exc)}
+    return {'field':field,'state':'observed','records':count,
             'counters':{k:previous[k] for k in monotone},
             'host_cadence':{k:previous[k] for k in cadence} if cadence[0] in previous else None,
             'host_timing':last_timed or None,

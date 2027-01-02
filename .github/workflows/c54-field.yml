@@ -118,13 +118,20 @@ jobs:
           reg.exe add $key /v $env:VK_DRIVER_FILES /t REG_DWORD /d 0 /reg:$view /f
           if ($LASTEXITCODE) { throw 'Vulkan ICD registration failed' }
           try {
+              function Test-FieldEvidence([int]$owner,[int]$bound) {
+                  python -c "import sys,pathlib;sys.path.insert(0,'scripts');from c54_read import assess;r=assess(pathlib.Path('HostPlugins/LDGFHost.log').read_text());print('C141_FIELD',r['state']);f=r['field'];assert f['integration']==$owner and f.get('present_owner',False)==$owner and f['joined_observed'] and f['bindings_observed']==$bound and f['actor_disturbed']==f['screen_disturbed']==1 and not r['generated_display_verified']"
+                  if ($LASTEXITCODE) { throw 'field packet mismatch' }
+              }
               & ./field.exe
               if ($LASTEXITCODE) { throw "passive field failed $LASTEXITCODE" }
+              Test-FieldEvidence 0 0
               Set-Content -Encoding ascii HostPlugins/plugins.txt 'LDGF136.dll 1179075660 @present'
               & ./field.exe integration
               if ($LASTEXITCODE) { throw "field owner failed $LASTEXITCODE" }
+              Test-FieldEvidence 1 1
               & ./field.exe integration mismatch
               $status=$LASTEXITCODE
+              if (!$status) { Test-FieldEvidence 1 0 }
           } finally {
               reg.exe delete $key /v $env:VK_DRIVER_FILES /reg:$view /f
           }

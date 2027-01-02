@@ -22,3 +22,15 @@ assert assess(boot+extra.replace('host_turns=1','host_turns=2'))['state']=='inco
 assert assess(boot+extra+line)['state']=='incomplete'
 assert assess(boot+extra+extra.replace('2200','1100'))['state']=='counter_regression'
 print("C57_HOST_CADENCE_PASS")
+
+from c54_read import SCHEMA
+def packet(*tags):
+    return ''.join('LDGF_C%d '%k+' '.join(x+'=0' for x in SCHEMA[k].split())+'\n' for k in tags)
+extended=boot+line.rstrip()+' ok=0 invalid=0\n'+packet(136,118,120,130,122,137,126)
+assert not assess(extended)['field']['bindings_observed']
+assert assess(extended.replace('pixels=0','pixels=1'))['state']=='profile_mismatch'
+assert assess(extended.replace('gpu=0','gpu=0 gpu=0'))['state']=='malformed'
+assert assess(extended.replace('LDGF_C137 serial=0','LDGF_C137 serial=9'))['state']=='inconsistent'
+assert assess(extended+line)['state']=='incomplete'
+assert assess(extended.replace('matching_bindings=0','matching_bindings=1'))['state']=='inconsistent'
+print('C141_GROUPS_PASS')
