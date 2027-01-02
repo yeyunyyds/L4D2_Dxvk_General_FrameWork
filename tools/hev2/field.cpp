@@ -3,14 +3,17 @@
 #define LDB_BUILD_PLUGIN
 #define LDGF_HEV2_FIELD
 #include "session.h"
+#include "field_window.h"
 #include <atomic>
 #include <cstdio>
 namespace {
 using namespace ldgf::hev2;
 Session host;
+FieldWindow hud;
 struct Surface { unsigned w,h,fmt,ms; };
 struct Report {
  Stats stats;
+ FrontendReceipt window;
  uint64_t epoch,serial,render;
  unsigned width,height;
  Surface color,z;
@@ -44,6 +47,9 @@ void CALLBACK save(PTP_CALLBACK_INSTANCE instance,void*){
    t.count,t.invalid,t.percentile(50,&Row::interval),t.percentile(99,&Row::interval),
    t.percentile(99,&Row::native),t.percentile(99,&Row::callback),r.drops,r.projected,r.moving,
    t.cadence.edges,t.cadence.turns,t.cadence.longest,t.cadence.peak,t.breaks,r.bones,r.movingBones);
+  auto& w=r.window;
+  std::fprintf(f,"LDGF_C118 attempts=%u paired=%u rejected=%u unavailable=%u busy=%u last_render=%llu last_serial=%llu operation=%llu hud_certified=0\n",
+   w.attempts,w.matched,w.rejected,w.unavailable,w.busy,w.render,w.serial,w.operation);
   std::fclose(f);
  }
  writing.store(false);
@@ -55,7 +61,7 @@ void emit(unsigned event,Surface c={},Surface z={}){
   writing=false;return;
  }
  const auto& a=host.attempt;
- report={host.stats,a.epoch,a.serial,host.stats.frame,a.width,a.height,c,z,event,probes,matching,overflow,drops,host.timing,host.projectedAnchors,host.movingAnchors,host.boneSamples,host.movingBones};
+ report={host.stats,hud.receipt,a.epoch,a.serial,host.stats.frame,a.width,a.height,c,z,event,probes,matching,overflow,drops,host.timing,host.projectedAnchors,host.movingAnchors,host.boneSamples,host.movingBones};
  if(!TrySubmitThreadpoolCallback(save,nullptr,nullptr)){
   FreeLibrary(held);writing=false;++drops;
  }else ++records;
@@ -72,9 +78,21 @@ BOOL WINAPI start(const LDBHostV2* h){
  std::fputs("LDGF_C54_BOOT observer=1 abi=2 generated_present=0\n",f);std::fclose(f);
  return TRUE;
 }
-void WINAPI receive(const LDBMessageV2* m){host.message(m);}
+void WINAPI receive(const LDBMessageV2* m){
+ auto n=host.stats.messages;
+ host.message(m);
+ if(n==host.stats.messages||m->channel!=ldgf_bridge::Channel)return;
+ const auto& in=host.inputs;
+ if(m->type==ldgf_bridge::F7PreHudType&&!in.bad&&in.proposals==1)
+  hud.open(*m,in.candidate.serial,in.candidate.drawKind);
+ else if(m->type==c50::postType||in.bad)
+  hud.close(m->device,m->deviceId,m->deviceGeneration,m->renderFrameId,
+    !in.bad&&in.post?in.candidate.serial:0);
+}
 void WINAPI observe(const LDBEventV2* e){
  if(!e)return;
+ if(e->size>=sizeof(*e)&&(e->kind==LDB_BEFORE_PRESENT||e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY))
+  hud.close(e->device,e->deviceId,e->deviceGeneration,e->renderFrameId);
  if(e->kind==LDB_AFTER_PRESENT&&host.motion.banks[host.motion.current].overflow)++overflow;
  host.event(e);
  if(e->kind==LDB_BEFORE_PRESENT&&host.pending&&host.matches(e->deviceId,e->deviceGeneration,e->renderFrameId)){

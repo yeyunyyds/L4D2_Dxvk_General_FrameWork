@@ -39,6 +39,16 @@ int main(){
   ldgf_bridge::F7StageWitness stage{};
   stage.width=320;stage.height=192;stage.thread=8;stage.epoch=1;stage.serial=i;
   dispatchMessage(7,d,i,ldgf_bridge::Channel,ldgf_bridge::F7StageType,&stage,sizeof(stage));
+  if(i==2){
+   F7PreHudWitness m{};m.epoch=1;m.thread=8;m.serial=i;m.width=320;m.height=192;m.format=21;m.drawKind=3;
+   struct V{float x,y,z,w;DWORD color;};
+   V v[]={{0,0,0,1,0xffffffff},{64,0,0,1,0xffffffff},{0,64,0,1,0xffffffff}};
+   assert(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE)==S_OK&&d->BeginScene()==S_OK);
+   dispatchMessage(7,d,i,ldgf_bridge::Channel,F7PreHudType,&m,sizeof(m));
+   assert(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,v,sizeof(V))==S_OK);
+   dispatchMessage(7,d,i,ldgf_bridge::Channel,c50::postType,&m,sizeof(m));
+   assert(d->EndScene()==S_OK);
+  }
   dispatch(BeforePresent,7,d,i);
   auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
   assert(hr==S_OK);dispatch(AfterPresent,7,d,i,hr);
@@ -51,12 +61,17 @@ int main(){
     const auto n=std::to_string(i>1?i-2:0);
     assert(log.find(" anchors="+n+" moving_anchors="+n+" mv_certified=0")!=std::string::npos);
     assert(log.find(" bone_points="+n+" moving_bones="+n+"\n")!=std::string::npos);
+    if(i>=2){
+     auto at=log.find("LDGF_C118 attempts=1 paired=1 rejected=0 unavailable=0 busy=0");
+     if(at==std::string::npos){assert(GetTickCount64()<limit);Sleep(10);continue;}
+     assert(log.find("last_serial=2 operation=",at)!=std::string::npos);
+    }
     break;
    }
    assert(GetTickCount64()<limit);Sleep(10);
   }
  }
- assert(calls==4);
+ assert(calls==4);std::puts("C118_FIELD_PASS backend_draw=1 paired=1 hud_certified=0");
  dispatch(DeviceDestroy,7,d,5);d->Release();factory->Release();DestroyWindow(hwnd);
  std::puts("C54_PASSIVE_PASS native=4 simulated_stages=4 real_d3d=1 present_owner=0");
 }
