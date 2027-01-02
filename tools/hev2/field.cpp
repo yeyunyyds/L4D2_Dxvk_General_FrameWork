@@ -180,7 +180,11 @@ void WINAPI observe(const LDBEventV2* e){
   // in the Present callback itself. Retry on a busy log writer.
   static uint64_t loggedGen{},loggedRender{};
   bool changed=joined122.render&&(loggedGen!=joined122.generation||loggedRender!=joined122.render);
-  if(!changed&&!here(model)&&!here(screen)&&s.attempts!=1&&s.attempts%256&&!(a.valid()&&(s.stages<=4||s.stages%512==0)))return;
+  // A rejected window has no matching receipt. Report its counters even
+  // outside the normal stage cadence. Retry if the async writer was busy.
+  static unsigned loggedFailures{};
+  auto failures=model.rejected+screen.rejected+model.unavailable+screen.unavailable;
+  if(failures==loggedFailures&&!changed&&!here(model)&&!here(screen)&&s.attempts!=1&&s.attempts%256&&!(a.valid()&&(s.stages<=4||s.stages%512==0)))return;
   Surface c{},z{};
   if(a.valid()&&probes<128){
    IDirect3DSurface9 *rt=nullptr,*ds=nullptr;
@@ -190,6 +194,7 @@ void WINAPI observe(const LDBEventV2* e){
   }
   auto before=records;
   emit(e->kind,c,z);
+  if(before!=records)loggedFailures=failures;
   if(before!=records&&changed){loggedGen=joined122.generation;loggedRender=joined122.render;}
  }else if(e->kind==LDB_BEFORE_RESET||e->kind==LDB_DEVICE_DESTROY)emit(e->kind);
 }
