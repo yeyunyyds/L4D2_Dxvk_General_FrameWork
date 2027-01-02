@@ -1,4 +1,4 @@
-name: C117 verify draw content across discarded locks
+name: C119 two adjacent deadline-bound SDK opportunities
 on:
   push:
     branches: [research/ldgf-c51-core]

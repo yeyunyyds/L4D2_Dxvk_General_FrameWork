@@ -176,7 +176,7 @@ jobs:
           try {
               if ('${{ inputs.sdk }}' -eq 'true') {
                 if ('${{ inputs.mesh_only }}' -eq 'true') {
-                  foreach($profile in 'joint','mesh'){
+                  foreach($profile in 'dual60','dual160','dual220','joint','mesh'){
                     & ./c51.exe pin $profile sdk54
                     if($LASTEXITCODE){throw "mesh lifetime $profile failed $LASTEXITCODE"}
                   }
@@ -250,7 +250,7 @@ jobs:
                 if($LASTEXITCODE){throw "source admission failed $LASTEXITCODE"}
                 }
                 if ('${{ inputs.section }}' -ne 'structural') {
-                foreach($timed in 'near60','near160','near220','fresh60','fresh160','fresh220','fast60','fast160','fast220','visible160','safe160','visible220','safe220','early60','early160','early220','saved160','saved220','saved60','overlap160','overlap220','measured160','delayed160','measured220','delayed220','delayed60'){
+                foreach($timed in 'dual60','dual160','dual220','near60','near160','near220','fresh60','fresh160','fresh220','fast60','fast160','fast220','visible160','safe160','visible220','safe220','early60','early160','early220','saved160','saved220','saved60','overlap160','overlap220','measured160','delayed160','measured220','delayed220','delayed60'){
                   & ./c51.exe pin $timed sdk54
                   if($LASTEXITCODE){throw "timed pinned $timed failed $LASTEXITCODE"}
                 }
