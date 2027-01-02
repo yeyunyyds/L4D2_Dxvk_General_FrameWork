@@ -120,4 +120,4 @@ struct FinalProbe {
  vkDestroyBuffer(device,dst,nullptr);vkFreeMemory(device,memory,nullptr);
  }
 };
-FinalProbe captures[2],native70[3];
+FinalProbe captures[4],native70[5];

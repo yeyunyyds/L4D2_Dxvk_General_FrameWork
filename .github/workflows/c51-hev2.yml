@@ -176,7 +176,7 @@ jobs:
           try {
               if ('${{ inputs.sdk }}' -eq 'true') {
                 if ('${{ inputs.mesh_only }}' -eq 'true') {
-                  foreach($profile in 'long30','long60','long160','long220','dual30','dual45','dual60','dual160','dual220','joint','mesh'){
+                  foreach($profile in 'cycle','long30','long60','long160','long220','dual30','dual45','dual60','dual160','dual220','joint','mesh'){
                     & ./c51.exe pin $profile sdk54
                     if($LASTEXITCODE){throw "mesh lifetime $profile failed $LASTEXITCODE"}
                   }
@@ -230,7 +230,7 @@ jobs:
                   & ./c51.exe pin occlusion sdk54
                   if($LASTEXITCODE){throw "visibility control failed $LASTEXITCODE"}
                 }
-                foreach($route in 'overlay','rolling','rolling-miss','idle','no-idle','reject'){
+                foreach($route in 'cycle','overlay','rolling','rolling-miss','idle','no-idle','reject'){
                   & ./c51.exe pin $route sdk54
                   if($LASTEXITCODE){throw "pinned SDK $route failed $LASTEXITCODE"}
                 }

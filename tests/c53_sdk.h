@@ -87,12 +87,13 @@ struct Sdk53 {
    transition(motion.image,general,general);
    transition(depth.image,general,general);
   }
-  auto* retained=sdk54&&!pacedSdk57&&serial>=firstOutput&&serial<=firstOutput+1?&privateImages[serial-firstOutput]:nullptr;
+  auto* retained=sdk54&&!pacedSdk57&&serial>=firstOutput&&serial<=firstOutput+1+lead128?&privateImages[(serial-firstOutput)%2]:nullptr;
   if(deferred){
    assert(!retained&&pacedSdk57&&contiguous&&!deferred->recorded&&deferred->image);
    retained=deferred;
   }
-  bool reuse127=false;
+  bool reuse127=lead128&&retained&&serial>=firstOutput+2;
+  if(reuse127)assert(!retained->ready.load()&&!retained->recorded);
   if(offset123){
    assert(!pending127&&serial<=firstOutput+1&&!deferred);
    if(serial<firstOutput){

@@ -1,4 +1,4 @@
-name: C127 rotate real SDK outputs before the WSI window
+name: C128 exercise live reuse after four consecutive midpoints
 on:
   push:
     branches: [research/ldgf-c51-core]
