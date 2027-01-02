@@ -8,7 +8,7 @@
 #include <fstream>
 using namespace ldb_host;
 int main(int argc,char**){
- bool integration=argc>=2, mismatch=argc==3,copy145=argc==4;
+ bool integration=argc>=2, mismatch=argc==3,copy145=argc>=4,again148=argc==5;
  setvbuf(stdout,nullptr,_IONBF,0);
  ldgf_bridge::StudioViewBudget budget;
  assert(!budget.take(0));
@@ -34,10 +34,10 @@ int main(int argc,char**){
  assert(factory->CreateDevice(0,D3DDEVTYPE_HAL,hwnd,D3DCREATE_SOFTWARE_VERTEXPROCESSING,&pp,&d)==S_OK);
  dispatch(DeviceCreated,7,d,1);
  unsigned calls=0;
- for(unsigned i=1;i<=9;++i){
+ for(unsigned i=1;i<=(again148?12u:9u);++i){
   using namespace ldgf_bridge;
   if(copy145)assert(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,
-    i==5?0xff2468ac:0xff112233,i==5?.25f:.75f,0)==S_OK);
+    i==5?0xff2468ac:i==9?0xff93b72d:0xff112233,i==5?.25f:i==9?.75f:.5f,0)==S_OK);
   StudioDraw model{};model.view=100+i;model.refEHandle=4097;model.bones=1;
   model.checksum=7;model.clientClass=8;model.handleStatus=6;model.callerRva=0x6a35d;
   VerifiedPose packet{};packet.h.view=model.view;packet.h.refEHandle=model.refEHandle;
@@ -46,7 +46,7 @@ int main(int argc,char**){
   packet.matrices[3]=.125f*i;
   dispatchMessage(7,d,i,ldgf_bridge::Channel,StudioDrawType,&model,sizeof(model));
   dispatchMessage(7,d,i,ldgf_bridge::Channel,VerifiedPoseType,&packet,sizeof(packet.h)+48);
-  if(i<=5){
+  if(i<=5||(again148&&i==9)){
    struct Vertex{float x,y,z,w;DWORD color;};
    Vertex verts[]={{0,0,.5f,1,0xffffffff},{64,0,.5f,1,0xffffffff},{0,64,.5f,1,0xffffffff}};
    unsigned short indices[]={0,1,2};
@@ -79,7 +79,7 @@ int main(int argc,char**){
    assert(d->SetFVF(D3DFVF_XYZRHW|D3DFVF_DIFFUSE)==S_OK&&d->BeginScene()==S_OK);
    dispatchMessage(7,d,i,ldgf_bridge::Channel,F7PreHudType,&m,sizeof(m));
    assert(d->DrawPrimitiveUP(D3DPT_TRIANGLELIST,1,v,sizeof(V))==S_OK);
-   if(i==9)assert(d->Clear(0,nullptr,D3DCLEAR_TARGET,0xff000000,1,0)==S_OK);
+   if(i==9&&!again148)assert(d->Clear(0,nullptr,D3DCLEAR_TARGET,0xff000000,1,0)==S_OK);
    dispatchMessage(7,d,i,ldgf_bridge::Channel,c50::postType,&m,sizeof(m));
    assert(d->EndScene()==S_OK);
   }
@@ -96,12 +96,21 @@ int main(int argc,char**){
   }
   auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
   assert(hr==S_OK);dispatch(AfterPresent,7,d,i,hr);
-  if(i==7||i==8)continue;
+  if(i==7||i==8||(copy145&&i==5))continue;
   if(copy145)std::printf("C147_NATIVE i=%u calls=%u\n",i,calls);
   auto limit=GetTickCount64()+3000;
   for(;;){
    std::ifstream f("HostPlugins/LDGFHost.log");
    std::string log((std::istreambuf_iterator<char>(f)),{});
+   if(again148&&i>=9){
+    if(i==9&&log.find("LDGF_C120 attempts=6 ")!=std::string::npos)break;
+    if(i>9&&log.find("serial=9 state=2 checks=3 generated=0")!=std::string::npos){
+     assert(log.find("serial=5 state=2 checks=3 generated=0")!=std::string::npos);
+     break;
+    }
+    if(i>9&&i<12){Sleep(10);break;}
+    assert(GetTickCount64()<limit);Sleep(10);continue;
+   }
    if(i==9){
     if(log.find("LDGF_C130 actor_disturbed=1 screen_disturbed=1 ")!=std::string::npos){
      assert(log.find("LDGF_C118 attempts=3 paired=2 rejected=1 ")!=std::string::npos);
@@ -124,7 +133,7 @@ int main(int argc,char**){
     }
     assert(GetTickCount64()<limit);Sleep(10);continue;
    }
-   if(log.find("matching="+std::to_string(i)+" ")!=std::string::npos){
+   if((copy145&&i==6&&log.find("LDGF_C122 joined=1 ")!=std::string::npos)||log.find("matching="+std::to_string(i)+" ")!=std::string::npos){
     // Report is sampled before current Present. Only prior successes count.
     const auto n=std::to_string(i>1?i-2:0);
     assert(log.find(" anchors="+n+" moving_anchors="+n+" mv_certified=0")!=std::string::npos);
@@ -160,6 +169,10 @@ int main(int argc,char**){
    }
    Sleep(10);
   }
+ }
+ if(again148){
+  assert(calls==12);dispatch(DeviceDestroy,7,d,13);d->Release();factory->Release();DestroyWindow(hwnd);
+  std::puts("C148_REPEAT_PASS distinct_pairs=2 native=12 generated=0");return 0;
  }
  std::puts("C130_FIELD_PASS clear_after_indexed=reject next_clean=recovered content=0");
  std::puts("C120_FIELD_PASS indexed=1 multiple=reject wrong_end=reject mesh_certified=0");

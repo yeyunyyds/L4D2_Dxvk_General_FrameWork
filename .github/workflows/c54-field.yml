@@ -140,6 +140,10 @@ jobs:
                   if (!$status) {
                     python -c "import sys,pathlib;sys.path.insert(0,'scripts');from c54_read import assess;r=assess(pathlib.Path('HostPlugins/LDGFHost.log').read_text());assert r['field']['fixture_pair_verified'] and not r['generated_display_verified'];print('C147_RECEIPT_PASS')"
                     $status=$LASTEXITCODE
+                    if (!$status) {
+                      & ./field.exe integration copy pair repeat
+                      $status=$LASTEXITCODE
+                    }
                   }
               }
           } finally {

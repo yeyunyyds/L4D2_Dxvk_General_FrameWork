@@ -54,8 +54,13 @@ void service145(const LDBEventV2& e){
    auto data=static_cast<const uint32_t*>(x.mapped);
    // Known fixture values only. Do not log pixels.
    auto depth=data[1]&0xffffffu;
-   j.sampleChecks=unsigned(data[0]==0xff2468acu)+2*unsigned(depth>=4194303&&depth<=4194305);
+   auto value=x.serial==5?0xff2468acu:0xff93b72du;
+   auto z=x.serial==5?4194304u:12582911u;
+   j.sampleChecks=unsigned(data[0]==value)+2*unsigned(depth>=z-1&&depth<=z+1);
    j.sampleState=2;
+  }
+  if(x.reset((VkDevice)c.device,x.pool,0)==VK_SUCCESS){
+   x.render=0;x.serial=0;x.epoch=0;return;
   }
  }
  // The lifecycle contract drains the device before Reset and Destroy.
@@ -82,10 +87,14 @@ void preflight143(const LDBEventV2& e,const LDBGpuApi& api,const ldgf::core::Sou
                   IDirect3DSurface9* color,IDirect3DSurface9* depth){
 #ifdef LDGF_HEV2_COPY
  auto& x=sample145;
- if(x.id){pending122.sampleState=3;return;}
+ if(x.id&&(x.id!=e.deviceId||x.gen!=e.deviceGeneration||x.render||x.slot.phase()!=ReadState::Free)){
+  pending122.sampleState=3;return;
+ }
  LDBGpuContext ctx{};
  if(api.context(e.device,&ctx)!=S_OK||!ctx.device)return;
- if(!x.init(ctx)){x.close((VkDevice)ctx.device);return;}
+ if(!x.ready&&!x.init(ctx)){x.close((VkDevice)ctx.device);return;}
+ if(x.ready&&ctx.queueFamily!=x.family)return;
+ std::printf("C148_PREPARE reused=%u\n",unsigned(x.ready));
  x.ready=true;x.id=e.deviceId;x.gen=e.deviceGeneration;x.render=e.renderFrameId;
  x.epoch=pending122.epoch;x.serial=pending122.serial;
  auto hr=x.slot.issue(api,e.device,x.id,x.gen,x.render,color,inspect143,&pending122,depth);
@@ -296,6 +305,9 @@ void WINAPI observe(const LDBEventV2* e){
    c=inspect(rt);z=inspect(ds);++probes;
    matching+=c.w==a.width&&c.h==a.height&&z.w==c.w&&z.h==c.h&&!z.ms&&!c.ms;
   }
+#ifdef LDGF_HEV2_COPY
+  std::printf("C148_EVIDENCE attempt=%llu state=%u ready=%u callbacks=%u completed=%u check=%u writer=%u probes=%u\n",s.attempts,pending122.sampleState,unsigned(sample145.ready),pending122.callbacks,joined122.sampleState,joined122.sampleChecks,unsigned(writing.load()),probes);
+#endif
   auto before=records;
   emit(e->kind,c,z);
   if(before!=records)loggedFailures=failures;
