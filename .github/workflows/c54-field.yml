@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['integration/host_extension/studio_window.h','tools/studio_observer/studio_observer.cpp','tools/studio_observer/native_scene.inc','tools/hev2/field_window.h','tools/hev2/field.cpp','tests/c54_field.cpp','scripts/c54_bin.py','.github/workflows/c54-field.yml']
+    paths: ['tools/hev2/field_sample.h','integration/host_extension/studio_window.h','tools/studio_observer/studio_observer.cpp','tools/studio_observer/native_scene.inc','tools/hev2/field_window.h','tools/hev2/field.cpp','tests/c54_field.cpp','scripts/c54_bin.py','.github/workflows/c54-field.yml']
 permissions:
   contents: read
 jobs:
@@ -71,6 +71,7 @@ jobs:
           mkdir HostPlugins
           cl %FLAGS% /MT /O2 /LD tools\hev2\field.cpp /Fe:HostPlugins\LDGF54.dll || exit /b 1
           cl %FLAGS% /MT /O2 /LD /DLDGF_HEV2_INTEGRATION tools\hev2\field.cpp /Fe:HostPlugins\LDGF136.dll || exit /b 1
+          cl %FLAGS% /Ivulkan\include /MT /O2 /LD /DLDGF_HEV2_INTEGRATION /DLDGF_HEV2_COPY tools\hev2\field.cpp /Fe:HostPlugins\LDGF145.dll || exit /b 1
           cl %FLAGS% /MT tests\c54_field.cpp /Fe:field.exe user32.lib || exit /b 1
           > HostPlugins\plugins.txt echo LDGF54.dll 1179075660
       - uses: actions/checkout@v4
@@ -131,7 +132,12 @@ jobs:
               Test-FieldEvidence 1 1
               & ./field.exe integration mismatch
               $status=$LASTEXITCODE
-              if (!$status) { Test-FieldEvidence 1 0 }
+              if (!$status) {
+                  Test-FieldEvidence 1 0
+                  Set-Content -Encoding ascii HostPlugins/plugins.txt 'LDGF145.dll 1179075660 @present'
+                  & ./field.exe integration copy pair
+                  $status=$LASTEXITCODE
+              }
           } finally {
               reg.exe delete $key /v $env:VK_DRIVER_FILES /reg:$view /f
           }

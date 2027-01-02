@@ -5,6 +5,9 @@
 #include "session.h"
 #ifdef LDGF_HEV2_INTEGRATION
 #include "idle_route.h"
+#ifdef LDGF_HEV2_COPY
+#include "field_sample.h"
+#endif
 #endif
 #include "field_window.h"
 #include "../../integration/host_extension/studio_window.h"
@@ -31,8 +34,35 @@ struct Joint {
  bool bindings{};
  unsigned colorFormat{},depthFormat{},callbacks{};
  bool cancelled{},distinct{};
+ unsigned sampleState{},sampleChecks{};
 } pending122{},joined122{};
 #ifdef LDGF_HEV2_INTEGRATION
+#ifdef LDGF_HEV2_COPY
+FieldSample sample145;
+void service145(const LDBEventV2& e){
+ auto& x=sample145;
+ if(!host.gpu||!x.id||x.id!=e.deviceId||x.gen!=e.deviceGeneration)return;
+ bool cut=e.kind==LDB_BEFORE_RESET||e.kind==LDB_DEVICE_DESTROY;
+ if(!cut&&e.kind!=LDB_BEFORE_PRESENT)return;
+ if(!cut&&x.slot.poll(*host.gpu,e.device,x.id,x.gen)!=ReadState::Complete)return;
+ LDBGpuContext c{};
+ if(host.gpu->context(e.device,&c)!=S_OK||!c.device)return;
+ if(!cut){
+  if(!x.slot.consume(x.id,x.gen,x.render))return;
+  auto& j=joined122;
+  if(j.render==x.render&&j.generation==x.gen&&j.serial==x.serial&&j.epoch==x.epoch){
+   auto data=static_cast<const uint32_t*>(x.mapped);
+   // Known fixture values only. Do not log pixels.
+   auto depth=data[1]&0xffffffu;
+   j.sampleChecks=unsigned(data[0]==0xff2468acu)+2*unsigned(depth>=4194303&&depth<=4194305);
+   j.sampleState=2;
+  }
+ }
+ // The lifecycle contract drains the device before Reset and Destroy.
+ x.close((VkDevice)c.device);
+ x.~FieldSample();new(&x) FieldSample{};
+}
+#endif
 // Allocation-free preflight inside an isolated DLL. Only the scalar
 // description survives the synchronous callback. Do not record GPU work.
 void* WINAPI inspect143(void* user,const LDBGpuContext* ctx,const LDBGpuImage* a,uint32_t n){
@@ -43,15 +73,31 @@ void* WINAPI inspect143(void* user,const LDBGpuContext* ctx,const LDBGpuImage* a
  joint.distinct=a[0].image&&a[1].image&&a[0].image!=a[1].image&&
   a[0].width==host.attempt.width&&a[0].height==host.attempt.height&&
   a[1].width==a[0].width&&a[1].height==a[0].height&&a[0].samples==1&&a[1].samples==1;
+#ifdef LDGF_HEV2_COPY
+ if(joint.distinct&&joint.callbacks==1)return sample145.record(*ctx,a);
+#endif
  return nullptr;
 }
 void preflight143(const LDBEventV2& e,const LDBGpuApi& api,const ldgf::core::Source&,
                   IDirect3DSurface9* color,IDirect3DSurface9* depth){
+#ifdef LDGF_HEV2_COPY
+ auto& x=sample145;
+ if(x.id){pending122.sampleState=3;return;}
+ LDBGpuContext ctx{};
+ if(api.context(e.device,&ctx)!=S_OK||!ctx.device)return;
+ if(!x.init(ctx)){x.close((VkDevice)ctx.device);return;}
+ x.ready=true;x.id=e.deviceId;x.gen=e.deviceGeneration;x.render=e.renderFrameId;
+ x.epoch=pending122.epoch;x.serial=pending122.serial;
+ auto hr=x.slot.issue(api,e.device,x.id,x.gen,x.render,color,inspect143,&pending122,depth);
+ if(hr==S_OK)pending122.sampleState=1;
+ else if(x.slot.phase()==ReadState::Free){x.close((VkDevice)ctx.device);x.id=0;}
+#else
  IDirect3DResource9* inputs[]={color,depth};
  uint64_t token=0;
  auto hr=api.submitRead(e.device,inputs,2,inspect143,&pending122,&token);
  pending122.cancelled=hr==E_ABORT&&!token&&pending122.callbacks==1;
  if(token)api.release(e.device,token);
+#endif
 }
 #endif
 // Cumulative per device lifetime. A marker alone does not prove content.
@@ -116,6 +162,10 @@ void CALLBACK save(PTP_CALLBACK_INSTANCE instance,void*){
   std::fprintf(f,"LDGF_C137 serial=%llu gpu=%u matching_bindings=%u pixels=0\n",j.serial,s.gpu,unsigned(j.bindings));
   std::fprintf(f,"LDGF_C143 gen=%llu render=%llu epoch=%llu serial=%llu callbacks=%u distinct=%u color_format=%u depth_format=%u cancelled=%u pixels=0\n",
    j.generation,j.render,j.epoch,j.serial,j.callbacks,unsigned(j.distinct),j.colorFormat,j.depthFormat,unsigned(j.cancelled));
+#endif
+#ifdef LDGF_HEV2_COPY
+  std::fprintf(f,"LDGF_C145 gen=%llu render=%llu epoch=%llu serial=%llu state=%u checks=%u generated=0\n",
+   j.generation,j.render,j.epoch,j.serial,j.sampleState,j.sampleChecks);
 #endif
   auto& b=r.evidence;
   std::fprintf(f,"LDGF_C126 actor_only=%u screen_only=%u both=%u ambiguous=%u wrong_order=%u gap=%u no_projection=%u candidates=%u unconfirmed=%u content_verified=0\n",
@@ -186,6 +236,9 @@ void WINAPI observe(const LDBEventV2* e){
   mesh.close(e->device,e->deviceId,e->deviceGeneration,e->renderFrameId);
  }
  if(e->kind==LDB_AFTER_PRESENT&&host.motion.banks[host.motion.current].overflow)++overflow;
+#ifdef LDGF_HEV2_COPY
+ service145(*e);
+#endif
  auto successes=host.stats.ok;
  host.event(e);
  if(e->kind==LDB_DEVICE_CREATED||e->kind==LDB_DEVICE_DESTROY||e->kind==LDB_BEFORE_RESET){

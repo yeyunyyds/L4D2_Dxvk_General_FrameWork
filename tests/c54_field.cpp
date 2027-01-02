@@ -8,7 +8,7 @@
 #include <fstream>
 using namespace ldb_host;
 int main(int argc,char**){
- bool integration=argc>=2, mismatch=argc==3;
+ bool integration=argc>=2, mismatch=argc==3,copy145=argc==4;
  setvbuf(stdout,nullptr,_IONBF,0);
  ldgf_bridge::StudioViewBudget budget;
  assert(!budget.take(0));
@@ -36,6 +36,8 @@ int main(int argc,char**){
  unsigned calls=0;
  for(unsigned i=1;i<=9;++i){
   using namespace ldgf_bridge;
+  if(copy145)assert(d->Clear(0,nullptr,D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER,
+    i==5?0xff2468ac:0xff112233,i==5?.25f:.75f,0)==S_OK);
   StudioDraw model{};model.view=100+i;model.refEHandle=4097;model.bones=1;
   model.checksum=7;model.clientClass=8;model.handleStatus=6;model.callerRva=0x6a35d;
   VerifiedPose packet{};packet.h.view=model.view;packet.h.refEHandle=model.refEHandle;
@@ -110,6 +112,11 @@ int main(int argc,char**){
       assert(k!=std::string::npos);
       std::puts(log.substr(k,log.find('\n',k)-k).c_str());
      }
+     if(copy145){
+      auto n=log.rfind("LDGF_C145 ");
+      if(n!=std::string::npos)std::puts(log.substr(n,log.find('\n',n)-n).c_str());
+      assert(n!=std::string::npos&&log.find("serial=5 state=2 checks=3 generated=0",n)!=std::string::npos);
+     }
      if(integration)assert(log.find(mismatch?"LDGF_C137 serial=5 gpu=1 matching_bindings=0 pixels=0":"LDGF_C137 serial=5 gpu=1 matching_bindings=1 pixels=0")!=std::string::npos);
      assert(log.find("LDGF_C122 joined=2 ")==std::string::npos);
      break;
@@ -153,7 +160,8 @@ int main(int argc,char**){
  std::puts("C133_SCREEN_PASS clear_after_up=reject outside_cadence=logged native=9 hud_certified=0");
  assert(calls==9);std::puts("C118_FIELD_PASS backend_draw=1 paired=1 hud_certified=0");
  dispatch(DeviceDestroy,7,d,10);d->Release();factory->Release();DestroyWindow(hwnd);
- if(integration)std::printf("C137_FIELD_PASS format_mismatch=%u gpu=1 pixels=0\n",unsigned(mismatch));
+ if(copy145)std::puts("C145_COPY_PASS matched_center=1 released=1 generated=0");
+ else if(integration)std::printf("C137_FIELD_PASS format_mismatch=%u gpu=1 pixels=0\n",unsigned(mismatch));
  if(integration)std::puts("C136_FIELD_PASS native=9 present_owner=1 generated=0");
  else std::puts("C54_PASSIVE_PASS native=9 simulated_stages=9 real_d3d=1 present_owner=0");
 }
