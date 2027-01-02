@@ -36,3 +36,20 @@ assert assess(extended.replace('matching_bindings=0','matching_bindings=1'))['st
 print('C141_GROUPS_PASS')
 assert assess(extended.replace(' pixels=0',''))['state']=='incomplete'
 assert assess(extended.replace('joined=0 gen=0','joined=1 gen=9'))['state']=='inconsistent'
+
+# Isolated parser examples. Never infer submitted GPU work from a cancelled probe.
+sample=extended.replace('LDGF_C126 ',packet(143)+'LDGF_C126 ')
+sample=sample.replace('joined=0 gen=0 render=0 epoch=0 serial=0 indexed=0 screen=0',
+                      'joined=1 gen=1 render=70 epoch=2 serial=2 indexed=31 screen=35')
+sample=sample.replace('serial=0 gpu=0 matching_bindings=0','serial=2 gpu=1 matching_bindings=1')
+sample=sample.replace('gen=0 render=0 epoch=0 serial=0 callbacks=0 distinct=0 color_format=0 depth_format=0 cancelled=0',
+                      'gen=1 render=70 epoch=2 serial=2 callbacks=1 distinct=1 color_format=44 depth_format=129 cancelled=1')
+r=assess(sample)
+assert r['field']['gpu_pair_observed'] and not r['generated_display_verified'] and not r['game_pixels_verified']
+for bad in ('gen=2 render=70 epoch=2 serial=2','gen=1 render=71 epoch=2 serial=2',
+            'gen=1 render=70 epoch=3 serial=2','gen=1 render=70 epoch=2 serial=1'):
+    assert assess(sample.replace('LDGF_C143 gen=1 render=70 epoch=2 serial=2','LDGF_C143 '+bad))['state']=='inconsistent'
+assert assess(sample.replace('callbacks=1','callbacks=2'))['state']=='inconsistent'
+assert not assess(sample.replace('cancelled=1','cancelled=0'))['field']['gpu_pair_observed']
+assert not assess(sample.replace('distinct=1','distinct=0'))['field']['gpu_pair_observed']
+print('C144_IDENTITY_PASS')
