@@ -15,6 +15,21 @@ struct Sdk53 {
  void* handle{};
  PrivateImage53 color,depth,motion,result;
  PFN_vkCmdClearColorImage clear{};
+ // Before the WSI window the only reader is a transfer in the same
+ // ordered submission. Do not recycle until that exact read completes.
+ unsigned cycles127[2]{},pending127{},bank127{},changed127{};
+ uint64_t digest127[2]{};
+ bool used127[2]{};
+ void finish127(unsigned serial,const uint32_t* row){
+  assert(serial&&serial==pending127&&serial==lastSerial&&bank127<2);
+  auto& image=privateImages[bank127];
+  assert(image.recorded&&!image.ready.load());
+  uint64_t hash=1469598103934665603ull;
+  for(unsigned x=0;x<320;++x)hash=(hash^row[x])*1099511628211ull;
+  if(cycles127[bank127]&&hash!=digest127[bank127])++changed127;
+  digest127[bank127]=hash;++cycles127[bank127];
+  image.recorded=false;pending127=0;
+ }
  unsigned recorded=0,resets=0,firstOutput=13;
  uint64_t lastSerial=0;
  float elapsed94{};unsigned measuredRecords{};
@@ -77,8 +92,19 @@ struct Sdk53 {
    assert(!retained&&pacedSdk57&&contiguous&&!deferred->recorded&&deferred->image);
    retained=deferred;
   }
+  bool reuse127=false;
+  if(offset123){
+   assert(!pending127&&serial<=firstOutput+1&&!deferred);
+   if(serial<firstOutput){
+    bank127=recorded%2;pending127=serial;
+    retained=&privateImages[bank127];
+   }
+   unsigned bank=unsigned(retained-privateImages);
+   assert(bank<2&&!retained->recorded&&!retained->ready.load());
+   reuse127=used127[bank];used127[bank]=true;
+  }
   auto out=retained?retained->image:result.image;
-  transition(out,recorded&&!retained?general:VK_IMAGE_LAYOUT_UNDEFINED,general);
+  transition(out,(reuse127||(recorded&&!retained))?general:VK_IMAGE_LAYOUT_UNDEFINED,general);
   transition(color.image,recorded?read:VK_IMAGE_LAYOUT_UNDEFINED,write);
   VkImageBlit r{};r.srcSubresource=r.dstSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
   r.srcOffsets[1]={64,64,1};r.dstOffsets[1]={320,192,1};

@@ -1,4 +1,4 @@
-name: C125 complete SDK integration and 48-source regression
+name: C127 rotate real SDK outputs before the WSI window
 on:
   push:
     branches: [research/ldgf-c51-core]
@@ -8,12 +8,8 @@ permissions:
   actions: read
 jobs:
   verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        section: [structural, paced]
     uses: ./.github/workflows/c51-hev2.yml
     with:
       sdk: true
-      section: ${{ matrix.section }}
+      mesh_only: true
       sdk_run: '53181385915'

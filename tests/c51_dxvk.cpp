@@ -250,7 +250,7 @@ uint32_t reference104[2][320*192]{};
 // The timed runs never inspect converted depth and motion on the CPU.
 // Keep the raw depth input and one color row. Full verification stays in controls.
 unsigned row81(){return burst75?depthBytes+8:row61;}
-unsigned capacity81(){return compose104?before104+sizeof(reference104[0]):burst75?row81()+320*4+(visible106?3*320*8:0):capacity61;}
+unsigned capacity81(){return compose104?before104+sizeof(reference104[0]):burst75?row81()+320*4+(visible106?3*320*8:offset123?320*4:0):capacity61;}
 unsigned cuts66{},clear66{},cutMid66{},clearMid66{};
 unsigned rows61{},different61{},newPixels61{},changed61{},mixed61{};
 uint32_t previous61[320]{},priorInput61[320]{};
@@ -426,6 +426,13 @@ void* WINAPI record(void* scratch,const LDBGpuContext* ctx,const LDBGpuImage* a,
     std::swap(src.oldLayout,src.newLayout);std::swap(src.srcAccessMask,src.dstAccessMask);
     vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,0,0,nullptr,0,nullptr,1,&src);
    }
+   if(offset123&&sdk53.pending127){
+    VkBufferImageCopy test{};
+    test.bufferOffset=row81()+320*4;
+    test.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+    test.imageOffset={0,36,0};test.imageExtent={320,1,1};
+    vkCmdCopyImageToBuffer(cmd,privateImages[sdk53.bank127].image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&test);
+   }
    if((useSaved59&&!burst75)||steady63){
     r.bufferOffset=row61;r.imageOffset={0,36,0};r.imageExtent={320,1,1};
     vkCmdCopyImageToBuffer(cmd,retain69?retain69->image:sdk53.result.image,VK_IMAGE_LAYOUT_GENERAL,dst,1,&r);
@@ -584,6 +591,7 @@ bool collect75(IDirect3DDevice9* d){
  if(!serial75)return true;
  if(slot.poll(*api,d,7,gen)==ReadState::Busy)return false;
  assert(slot.consume(7,gen,inflight75)&&(control79||serial75==sdk53.lastSerial));
+ if(offset123&&serial75<sdk53.firstOutput)sdk53.finish127(serial75,pixel+row81()/4+320);
  if(offset123&&serial75>24&&sdk53.contiguous)++latePairs123;
  if(paced119&&serial75>=12+offset123&&serial75<=14+offset123){
   std::memcpy(workerRows68[serial75-12-offset123],pixel+row81()/4,sizeof(workerRows68[0]));
@@ -1590,6 +1598,10 @@ int main(int argc,char** argv){
   assert(interior62==extra);
   if(paced119){
    if(offset123){
+    auto* counts=sdk53.cycles127;
+    assert(!sdk53.pending127&&counts[0]+counts[1]+unsigned(privateImages[0].recorded)+unsigned(privateImages[1].recorded)==finished75);
+    assert(counts[0]>=2&&counts[1]>=2&&sdk53.changed127);
+    std::printf("C127_ROTATE hz=%u bank0=%u bank1=%u row_changes=%u producer_and_transfer_complete=1 worker_loop=0\n",fps73,counts[0],counts[1],sdk53.changed127);
     uint64_t times[24],cost[24],swing=0;
     unsigned over=0;
     for(unsigned n=0;n<24;++n){
