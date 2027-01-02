@@ -239,22 +239,11 @@ GpuStatus155 status155{};
 unsigned allocations155{},closes155{},checks155{};
 uint32_t gpuId155{};
 uint64_t gpuGen155{};
-void service155(const LDBEventV2& e){
- if(!host.gpu)return;
- const bool cut=e.kind==LDB_BEFORE_RESET||e.kind==LDB_DEVICE_DESTROY;
- if(!cut&&e.kind!=LDB_BEFORE_PRESENT)return;
- LDBGpuContext c{};
- if(host.gpu->context(e.device,&c)!=S_OK||!c.device)return;
- if(cut){
-  if(gpu155.ready()||gpu155.occupied()||probe155.valid()){
-   gpu155.close((VkDevice)c.device);probe155.close((VkDevice)c.device);
-   ++closes155;
-  }
-  gpuId155=0;gpuGen155=0;return;
- }
- if(!gpu155.ready()||e.deviceId!=gpuId155||e.deviceGeneration!=gpuGen155)return;
+void poll155(const LDBGpuApi& api,IDirect3DDevice9* device,uint32_t id,
+             uint64_t generation){
+ if(!gpu155.ready()||id!=gpuId155||generation!=gpuGen155)return;
  FieldGpu::Capture cap{};
- if(gpu155.poll(*host.gpu,e.device,e.deviceId,e.deviceGeneration,cap)!=FieldGpu::Poll::Completed)return;
+ if(gpu155.poll(api,device,id,generation,cap)!=FieldGpu::Poll::Completed)return;
  bool colorOk=false,depthOk=false,motionOk=false;
  if(probe155.valid()){
   const auto* raw=static_cast<const unsigned char*>(probe155.mapped);
@@ -271,6 +260,21 @@ void service155(const LDBEventV2& e){
  const unsigned checks=unsigned(colorOk)+unsigned(depthOk)+unsigned(motionOk);
  status155={cap.generation,cap.render,cap.epoch,cap.serial,2,checks};
  if(checks==3)++checks155;
+}
+void service155(const LDBEventV2& e){
+ if(!host.gpu)return;
+ const bool cut=e.kind==LDB_BEFORE_RESET||e.kind==LDB_DEVICE_DESTROY;
+ if(!cut&&e.kind!=LDB_BEFORE_PRESENT)return;
+ LDBGpuContext c{};
+ if(host.gpu->context(e.device,&c)!=S_OK||!c.device)return;
+ if(cut){
+  if(gpu155.ready()||gpu155.occupied()||probe155.valid()){
+   gpu155.close((VkDevice)c.device);probe155.close((VkDevice)c.device);
+   ++closes155;
+  }
+  gpuId155=0;gpuGen155=0;return;
+ }
+ poll155(*host.gpu,e.device,e.deviceId,e.deviceGeneration);
 }
 void preflight155(const LDBEventV2& e,const LDBGpuApi& api,const ldgf::core::Source& key,
                   IDirect3DSurface9* color,IDirect3DSurface9* depth){
@@ -564,6 +568,15 @@ extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v
 }
 
 #if defined(LDGF_HEV2_INTEGRATION) && defined(LDGF_HEV2_GPU)
+// Test-only completion pump: fixture paces its synthetic Presents without a
+// timing sleep. Not exported by any shipped profile.
+extern "C" __declspec(dllexport) void WINAPI Pump155(IDirect3DDevice9* device,
+                                                   uint32_t id,uint64_t generation){
+ if(!host.gpu||!device)return;
+ LDBGpuContext c{};
+ if(host.gpu->context(device,&c)!=S_OK||!c.device)return;
+ poll155(*host.gpu,device,id,generation);
+}
 extern "C" __declspec(dllexport) void WINAPI Inspect155(unsigned long long* a){
  const auto& c=gpu155.counters();
  a[0]=c.allocated;a[1]=c.submitted;a[2]=c.completed;a[3]=c.busySkipped;

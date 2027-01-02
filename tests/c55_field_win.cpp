@@ -22,6 +22,8 @@ int main(int argc,char** argv){
  HMODULE plugin=GetModuleHandleW(L"LDGF155.dll");assert(plugin);
  auto inspect=reinterpret_cast<void(WINAPI*)(unsigned long long*)>(GetProcAddress(plugin,"Inspect155"));
  assert(inspect);
+ auto pump=reinterpret_cast<void(WINAPI*)(IDirect3DDevice9*,uint32_t,uint64_t)>(GetProcAddress(plugin,"Pump155"));
+ assert(pump);
  auto factory=create(D3D_SDK_VERSION);assert(factory);
  HWND hwnd=CreateWindowW(L"STATIC",L"C155",WS_OVERLAPPEDWINDOW,0,0,400,260,nullptr,nullptr,nullptr,nullptr);
  assert(hwnd);ShowWindow(hwnd,SW_SHOW);
@@ -60,7 +62,18 @@ int main(int argc,char** argv){
   if(!wrongColor&&!wrongDepth)assert(v[11]==i-1&&v[12]==(i>=2?2u:0u));
   if(i==1)assert(v[8]==0);
   else if(!wrongColor&&!wrongDepth)assert(v[8]==i-1);
-  if(i<10)Sleep(50);
+  if(i<10){
+   // Pace synthetic Presents on actual Host GPU completion rather than a
+   // fixed sleep; software Vulkan frame one can exceed any small constant.
+   const DWORD deadline=GetTickCount()+10000;
+   for(;;){
+    inspect(v);
+    if(v[2]>=i)break;
+    assert(GetTickCount()<deadline);
+    pump(d,7,1);
+    if(v[2]<i)Sleep(2);
+   }
+  }
  }
  unsigned long long v[21]{};
  inspect(v);
