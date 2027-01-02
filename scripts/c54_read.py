@@ -7,6 +7,7 @@ from pathlib import Path
 
 SCHEMA={
     145: 'gen render epoch serial state checks generated',
+    155: 'gen render epoch serial state checks allocations closes submitted completed busy rejected failed resets discontinuous camera_pairs camera_fallbacks record_ns completion_ns max_record_ns max_completion_ns generated',
     143: 'gen render epoch serial callbacks distinct color_format depth_format cancelled pixels',
     118: 'attempts paired rejected unavailable busy last_render last_serial operation hud_certified',
     120: 'attempts paired rejected unavailable busy last_render last_view operation mesh_certified',
@@ -59,7 +60,13 @@ def _field(groups):
         if not preflight:
             raise ValueError('inconsistent')
         order.insert(-1,145)
-    evidence={'sample_completed':False,'fixture_pair_verified':False,'gpu_pair_observed':False,'integration':owner,'joined_observed':False,'bindings_observed':False}
+    field_gpu=any(155 in g for _,g in groups)
+    if field_gpu:
+        if not preflight:
+            raise ValueError('inconsistent')
+        order.insert(-1,155)
+    evidence={'sample_completed':False,'fixture_pair_verified':False,'gpu_pair_observed':False,'integration':owner,'joined_observed':False,'bindings_observed':False,
+              'gpu_field_completed':0,'gpu_field_verified':False,'gpu_field_checks':0,'gpu_field_submitted':0,'gpu_field_camera_pairs':0}
     completed_pairs={}
     for line,g in groups:
         if list(g)!=order:
@@ -107,6 +114,21 @@ def _field(groups):
                 if (gpu['cancelled'] or completed) and gpu['distinct'] and gpu['color_format'] and gpu['depth_format']:
                     evidence['gpu_pair_observed']=True
                     evidence['formats']=[gpu['color_format'],gpu['depth_format']]
+        if field_gpu:
+            g155=g[155]
+            if (g155['state']>3 or g155['checks']>3 or
+                (g155['checks'] and g155['state']!=2) or
+                (g155['state']==2 and not g155['checks']) or
+                g155['completed']>g155['submitted'] or
+                g155['allocations']>1 or g155['closes']>1 or
+                (g155['closes'] and not g155['allocations']) or
+                (g155['camera_pairs']+g155['camera_fallbacks']>g155['submitted'])):
+                raise ValueError('inconsistent')
+            evidence['gpu_field_completed']=max(evidence['gpu_field_completed'],g155['completed'])
+            evidence['gpu_field_submitted']=max(evidence['gpu_field_submitted'],g155['submitted'])
+            evidence['gpu_field_camera_pairs']=max(evidence['gpu_field_camera_pairs'],g155['camera_pairs'])
+            evidence['gpu_field_checks']=max(evidence['gpu_field_checks'],g155['checks'])
+            evidence['gpu_field_verified'] |= g155['state']==2 and g155['checks']==3
         evidence['actor_disturbed']=g[130]['actor_disturbed']
         evidence['screen_disturbed']=g[130]['screen_disturbed']
     if capture:

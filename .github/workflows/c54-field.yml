@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [research/ldgf-c51-core]
-    paths: ['tools/hev2/field_sample.h','integration/host_extension/studio_window.h','tools/studio_observer/studio_observer.cpp','tools/studio_observer/native_scene.inc','tools/hev2/field_window.h','tools/hev2/field.cpp','tests/c54_field.cpp','scripts/c54_bin.py','.github/workflows/c54-field.yml']
+    paths: ['tools/hev2/field_sample.h','tools/hev2/field_gpu.h','tools/hev2/camera_inputs.h','tools/hev2/camera_inputs_spirv.h','tools/hev2/read.h','shaders/fsr_camera_inputs.comp','integration/host_extension/studio_window.h','tools/studio_observer/studio_observer.cpp','tools/studio_observer/native_scene.inc','tools/hev2/field_window.h','tools/hev2/field.cpp','tests/c54_field.cpp','tests/c55_camera.cpp','tests/c55_field_gpu.cpp','tests/c55_field_win.cpp','scripts/c54_read.py','scripts/c54_bin.py','.github/workflows/c54-field.yml']
 permissions:
   contents: read
 jobs:
@@ -72,7 +72,9 @@ jobs:
           cl %FLAGS% /MT /O2 /LD tools\hev2\field.cpp /Fe:HostPlugins\LDGF54.dll || exit /b 1
           cl %FLAGS% /MT /O2 /LD /DLDGF_HEV2_INTEGRATION tools\hev2\field.cpp /Fe:HostPlugins\LDGF136.dll || exit /b 1
           cl %FLAGS% /Ivulkan\include /MT /O2 /LD /DLDGF_HEV2_INTEGRATION /DLDGF_HEV2_COPY tools\hev2\field.cpp /Fe:HostPlugins\LDGF145.dll || exit /b 1
+          cl %FLAGS% /Ivulkan\include /MT /O2 /LD /DLDGF_HEV2_INTEGRATION /DLDGF_HEV2_GPU tools\hev2\field.cpp /Fe:HostPlugins\LDGF155.dll || exit /b 1
           cl %FLAGS% /MT tests\c54_field.cpp /Fe:field.exe user32.lib || exit /b 1
+          cl %FLAGS% /MT tests\c55_field_win.cpp /Fe:field155.exe user32.lib || exit /b 1
           > HostPlugins\plugins.txt echo LDGF54.dll 1179075660
       - uses: actions/checkout@v4
         with:
@@ -154,6 +156,22 @@ jobs:
                       python -c "import sys,pathlib;sys.path.insert(0,'scripts');from c54_read import assess;r=assess(pathlib.Path('HostPlugins/LDGFHost.log').read_text());assert r['field']['distinct_fixture_pairs']==2 and not r['game_pixels_verified'];print('C152_DISTINCT_PASS')"
                       $status=$LASTEXITCODE
                     }
+                    if (!$status) {
+                      Set-Content -Encoding ascii HostPlugins/plugins.txt 'LDGF155.dll 1179075660 @present'
+                      & ./field155.exe
+                      if ($LASTEXITCODE) { throw "C155 field failed $LASTEXITCODE" }
+                      python -c "import sys,pathlib;sys.path.insert(0,'scripts');from c54_read import assess;r=assess(pathlib.Path('HostPlugins/LDGFHost.log').read_text());f=r['field'];assert f['gpu_field_verified'] and f['gpu_field_submitted']==10 and f['gpu_field_completed']==9 and f['gpu_field_camera_pairs']==9 and not r['generated_display_verified'];print('C155_FIELD_WIN_PASS submitread=1 color=1 depth=1 motion=1 camera_pair=1')"
+                      $status=$LASTEXITCODE
+                      if (!$status) {
+                        foreach ($control in @('wrong-color','wrong-depth')) {
+                          & ./field155.exe $control
+                          if ($LASTEXITCODE) { throw "C155 control failed $control" }
+                          python -c "import sys,pathlib;sys.path.insert(0,'scripts');from c54_read import assess;r=assess(pathlib.Path('HostPlugins/LDGFHost.log').read_text());f=r['field'];assert not f['gpu_field_verified'] and f['gpu_field_checks']==2 and f['gpu_field_completed']==9"
+                          if ($LASTEXITCODE) { throw "unexpected C155 match $control" }
+                        }
+                        $status=0
+                      }
+                    }
                   }
               }
           } finally {
@@ -166,6 +184,31 @@ jobs:
           name: tested-host
           path: HostPlugins/LDGF54.dll
           if-no-files-found: error
+  linux-c55:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: yeyunyyds/L4D2_Dxvk_32to64_Bridge
+          ref: 17fcd68de71435a9f506f2d3fe0bfe16a99e2bf2
+          path: ldb
+          persist-credentials: false
+      - name: Install Vulkan validation and lavapipe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
+      - name: C156 camera component and C155 FieldGpu on lavapipe
+        shell: bash
+        run: |
+          set -euo pipefail
+          FLAGS='-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-function -Itools -Ildb/tests/hev2_gpu_mocks -Ildb/plugins/sdk/v2 -Ildb/plugins/backend'
+          g++ $FLAGS tests/c55_camera.cpp -lvulkan -o c55_camera
+          g++ $FLAGS tests/c55_field_gpu.cpp -lvulkan -o c55_field_gpu
+          ICD="$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)"
+          if [ -z "$ICD" ]; then echo 'lavapipe ICD missing'; exit 1; fi
+          VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" ./c55_camera
+          VK_ICD_FILENAMES="$ICD" VK_DRIVER_FILES="$ICD" ./c55_field_gpu
   bin:
     if: github.event_name == 'workflow_dispatch'
     needs: [producers,dxvk]
