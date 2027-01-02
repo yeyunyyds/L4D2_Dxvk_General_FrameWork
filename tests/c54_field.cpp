@@ -96,7 +96,14 @@ int main(int argc,char**){
   }
   auto hr=routePresent(presentHandler(7),7,i,d,nullptr,0,[&](){++calls;return d->Present(nullptr,nullptr,nullptr,nullptr);},disablePresent);
   assert(hr==S_OK);dispatch(AfterPresent,7,d,i,hr);
-  if(i==7||i==8||(copy145&&i==5))continue;
+  if(copy145&&i>=5){
+   auto inspect=reinterpret_cast<void(WINAPI*)(unsigned*)>(GetProcAddress(GetModuleHandleW(L"LDGF145.dll"),"Inspect149"));
+   assert(inspect);unsigned v[12]{};inspect(v);
+   std::printf("C149_STEP i=%u attempts=%u ok=%u serial=%u state=%u checks=%u slot=%u records=%u drops=%u writer=%u callbacks=%u ready=%u invalid=%u\n",i,v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],v[11]);
+   if(i<(again148?12u:9u)){Sleep(12);continue;}
+   assert(v[1]==i&&v[2]==(again148?9u:5u)&&v[3]==2&&v[4]==3&&!v[11]);
+  }
+  if(i==7||i==8)continue;
   if(copy145)std::printf("C147_NATIVE i=%u calls=%u\n",i,calls);
   auto limit=GetTickCount64()+3000;
   for(;;){

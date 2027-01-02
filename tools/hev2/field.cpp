@@ -94,7 +94,6 @@ void preflight143(const LDBEventV2& e,const LDBGpuApi& api,const ldgf::core::Sou
  if(api.context(e.device,&ctx)!=S_OK||!ctx.device)return;
  if(!x.ready&&!x.init(ctx)){x.close((VkDevice)ctx.device);return;}
  if(x.ready&&ctx.queueFamily!=x.family)return;
- std::printf("C148_PREPARE reused=%u\n",unsigned(x.ready));
  x.ready=true;x.id=e.deviceId;x.gen=e.deviceGeneration;x.render=e.renderFrameId;
  x.epoch=pending122.epoch;x.serial=pending122.serial;
  auto hr=x.slot.issue(api,e.device,x.id,x.gen,x.render,color,inspect143,&pending122,depth);
@@ -306,7 +305,6 @@ void WINAPI observe(const LDBEventV2* e){
    matching+=c.w==a.width&&c.h==a.height&&z.w==c.w&&z.h==c.h&&!z.ms&&!c.ms;
   }
 #ifdef LDGF_HEV2_COPY
-  std::printf("C148_EVIDENCE attempt=%llu state=%u ready=%u callbacks=%u completed=%u check=%u writer=%u probes=%u\n",s.attempts,pending122.sampleState,unsigned(sample145.ready),pending122.callbacks,joined122.sampleState,joined122.sampleChecks,unsigned(writing.load()),probes);
 #endif
   auto before=records;
   emit(e->kind,c,z);
@@ -326,3 +324,12 @@ extern "C" __declspec(dllexport) BOOL WINAPI LDBHostExtensionGetApiV2(uint32_t v
 #endif
  return TRUE;
 }
+
+#ifdef LDGF_HEV2_COPY
+extern "C" __declspec(dllexport) void WINAPI Inspect149(unsigned* a){
+ a[0]=unsigned(host.stats.attempts);a[1]=unsigned(host.stats.ok);
+ a[2]=unsigned(joined122.serial);a[3]=joined122.sampleState;a[4]=joined122.sampleChecks;
+ a[5]=unsigned(sample145.slot.phase());a[6]=records;a[7]=drops;a[8]=writing.load();
+ a[9]=unsigned(joined122.callbacks);a[10]=sample145.ready;a[11]=unsigned(host.stats.invalid);
+}
+#endif
